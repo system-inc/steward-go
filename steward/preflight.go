@@ -88,22 +88,28 @@ type candidateHistory struct {
 // readCandidateHistory finds the candidate and its history: STEWARD_CANDIDATE, or the checkout's HEAD when that is
 // unset, in STEWARD_HISTORY's repository, or the checkout's when that is unset. Either missing is a refusal.
 func readCandidateHistory(stepContext *Context) (candidateHistory, error) {
-	inputs := stepContext.Inputs
-	candidate := inputs.Candidate
+	candidate := stepContext.Inputs.Candidate
 	if candidate == nil {
 		candidate = readHead(stepContext.WorkingDirectory)
 	}
 	if candidate == nil {
 		return candidateHistory{}, Refuse(fmt.Sprintf("%s is unset and the checkout's HEAD can't be read, so there is no candidate to judge", VariableCandidate))
 	}
-	if inputs.History != nil {
-		return candidateHistory{candidate: *candidate, gitDirectory: historyGitDirectory(stepContext.WorkingDirectory, *inputs.History), source: VariableHistory}, nil
-	}
-	gitDirectory, found := gitDirectoryOf(stepContext.WorkingDirectory)
+	gitDirectory, source, found := stepGitDirectory(stepContext)
 	if !found {
 		return candidateHistory{}, Refuse(fmt.Sprintf("the checkout holds no git directory and %s is unset, so the candidate %s can't be read", VariableHistory, *candidate))
 	}
-	return candidateHistory{candidate: *candidate, gitDirectory: gitDirectory, source: "the checkout's history"}, nil
+	return candidateHistory{candidate: *candidate, gitDirectory: gitDirectory, source: source}, nil
+}
+
+// stepGitDirectory is the git directory a step reads history from: STEWARD_HISTORY's, or the checkout's when that is
+// unset, and source names which for a refusal's words. found is false when neither names one.
+func stepGitDirectory(stepContext *Context) (gitDirectory string, source string, found bool) {
+	if stepContext.Inputs.History != nil {
+		return historyGitDirectory(stepContext.WorkingDirectory, *stepContext.Inputs.History), VariableHistory, true
+	}
+	gitDirectory, found = gitDirectoryOf(stepContext.WorkingDirectory)
+	return gitDirectory, "the checkout's history", found
 }
 
 // unreadable is the refusal for a history that doesn't read whole: the runner handed it, so it judged nothing.
