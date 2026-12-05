@@ -157,7 +157,10 @@ func verbCaseAgrees(t *testing.T, caseDirectory string) bool {
 	if variables == nil {
 		variables = map[string]string{}
 	}
-	project, failure := buildProject(given.Project, variables)
+	// The verb's deadline passes when a WaitForDeadline action begins, never on a clock that started before the run,
+	// so a busy box can't spend it before the step the case times.
+	deadline := &testDeadline{}
+	project, failure := buildProject(given.Project, variables, deadline)
 	if failure != nil {
 		t.Errorf("building the project: %v", failure)
 		return false
@@ -181,6 +184,7 @@ func verbCaseAgrees(t *testing.T, caseDirectory string) bool {
 		WorkingDirectory:         workingDirectory,
 		StandardOutputIsTerminal: given.Terminal,
 		Now:                      fakeClock(),
+		Deadline:                 deadline.start,
 	})
 	output := standardOutput.String()
 
@@ -234,8 +238,9 @@ var verbsByWord = map[string]func(*steward.Project) **steward.Verb{
 }
 
 // buildProject builds the Project a case's script declares, each step doing its actions in order. variables are
-// the ones the steward is handed, which a SetVariable action sets as a step setting a process variable would.
-func buildProject(script scriptedProject, variables map[string]string) (steward.Project, error) {
+// the ones the steward is handed, which a SetVariable action sets as a step setting a process variable would, and
+// deadline is the verb's, which a WaitForDeadline action passes.
+func buildProject(script scriptedProject, variables map[string]string, deadline *testDeadline) (steward.Project, error) {
 	project := steward.Project{
 		Name:       script.Name,
 		Toolchains: script.Toolchains,
@@ -257,7 +262,7 @@ func buildProject(script scriptedProject, variables map[string]string) (steward.
 		}
 		verb := &steward.Verb{Flags: scripted.Flags, Deadline: time.Duration(scripted.DeadlineMilliseconds) * time.Millisecond}
 		for _, scriptedStep := range scripted.Steps {
-			actions, failure := buildActions(scriptedStep.Does, variables)
+			actions, failure := buildActions(scriptedStep.Does, variables, deadline)
 			if failure != nil {
 				return steward.Project{}, fmt.Errorf("%s step %s: %w", word, scriptedStep.Name, failure)
 			}
@@ -279,14 +284,14 @@ func buildProject(script scriptedProject, variables map[string]string) (steward.
 type stepAction func(*steward.Context) error
 
 // buildActions reads each action of a step, an object of one key naming it, into what it does.
-func buildActions(does []map[string]json.RawMessage, variables map[string]string) ([]stepAction, error) {
+func buildActions(does []map[string]json.RawMessage, variables map[string]string, deadline *testDeadline) ([]stepAction, error) {
 	actions := make([]stepAction, 0, len(does))
 	for index, scripted := range does {
 		if len(scripted) != 1 {
 			return nil, fmt.Errorf("action %d names %d actions, and an action is an object of one key", index+1, len(scripted))
 		}
 		for name, fields := range scripted {
-			action, failure := buildAction(name, fields, variables)
+			action, failure := buildAction(name, fields, variables, deadline)
 			if failure != nil {
 				return nil, fmt.Errorf("action %d, %s: %w", index+1, name, failure)
 			}
@@ -305,8 +310,8 @@ func decodeFields(fields json.RawMessage, value any) error {
 }
 
 // buildAction maps one action of the closed set onto what a step is handed. variables are the steward's, which
-// SetVariable sets.
-func buildAction(name string, fields json.RawMessage, variables map[string]string) (stepAction, error) {
+// SetVariable sets, and deadline the verb's, which WaitForDeadline passes as it begins.
+func buildAction(name string, fields json.RawMessage, variables map[string]string, deadline *testDeadline) (stepAction, error) {
 	switch name {
 	case "SetVariable":
 		var given struct {
@@ -385,6 +390,9 @@ func buildAction(name string, fields json.RawMessage, variables map[string]strin
 		return func(*steward.Context) error { return steward.Skip(given.Reason) }, decodeFields(fields, &given)
 	case "WaitForDeadline":
 		return func(stepContext *steward.Context) error {
+			// The step has begun, so the deadline the case gives the verb passes now: a deadline that times a step is
+			// never spent before that step starts.
+			deadline.pass()
 			select {
 			case <-stepContext.Done():
 				return stepContext.Err()
