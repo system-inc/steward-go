@@ -128,6 +128,41 @@ func TestTheDefaultSamplerReadsBusyCoresFromProcStat(t *testing.T) {
 	}
 }
 
+// TestTheDefaultSamplerReadsTheLoadFromProcLoadavg holds a read to the one-minute load /proc/loadavg says after the
+// second read of /proc/stat, which goes on past the cores where busy cores stop, and to no load at all when the file
+// is missing or its first field isn't a load, while the busy cores still read.
+func TestTheDefaultSamplerReadsTheLoadFromProcLoadavg(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name    string
+		loadavg []string
+		want    string
+	}{
+		{"a load past the cores", []string{"19.20 12.04 9.87 25/1203 48211\n"}, "19.2"},
+		{"no /proc/loadavg", nil, "none"},
+		{"a first field that isn't a load", []string{"busy 1.0 1.0 1/1 1\n"}, "none"},
+	} {
+		recordings := map[string][]string{"/proc/stat": {procStat(8, 0, 0, 0, 1000, 0, 0, 0, 0, 0),
+			procStat(8, 0, 0, 0, 1000, 0, 0, 0, 0, 0), procStat(8, 800, 0, 0, 1000, 0, 0, 0, 0, 0)}}
+		if test.loadavg != nil {
+			recordings["/proc/loadavg"] = test.loadavg
+		}
+		sampler, failure := DefaultSampler(newRecordedFiles("linux", recordings).files(), newFakeClock().clock(), 8)
+		if failure != nil {
+			t.Fatalf("%s: the sampler was refused: %v", test.name, failure)
+		}
+		sample, failure := sampler(t.Context())
+		load := "none"
+		if sample.Load != nil {
+			load = fmt.Sprint(*sample.Load)
+		}
+		if failure != nil || sample.BusyCores != 8 || load != test.want {
+			t.Errorf("%s: the read answered %v busy cores, load %s, %v, want 8 busy cores, load %s", test.name, sample.BusyCores,
+				load, failure, test.want)
+		}
+	}
+}
+
 // TestTheDefaultsAreTheThresholdsASchemaFourProjectJudgedBy pins the quiet's defaults to the ones a project on schema
 // 4 judged its machine by, so its numbers don't move when it reads its machine here: a quarter of the cores, three
 // minutes to settle, five seconds after a read that failed, and a read over two seconds.

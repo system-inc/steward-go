@@ -50,7 +50,7 @@ The note, how the run compared, is printed on the step's output and kept in the 
 
 | System | What it reads |
 |---|---|
-| linux | `/proc/stat`, twice, `DefaultInterval` (two seconds) apart. Its cores are the CPU lines it lists, as a machine's logical CPUs. Busy is the whole machine's ticks across the interval less those spent idle or waiting on a disk, over all of them, of those cores. The guest states are already in user and nice, so they aren't counted twice |
+| linux | `/proc/stat`, twice, `DefaultInterval` (two seconds) apart. Its cores are the CPU lines it lists, as a machine's logical CPUs. Busy is the whole machine's ticks across the interval less those spent idle or waiting on a disk, over all of them, of those cores. The guest states are already in user and nice, so they aren't counted twice. After the second read, `/proc/loadavg`'s one-minute load is the sample's `Load`, left out when it can't be read: a measurement judges by busy cores alone, and a go test's budgets judge by the load, which goes on past the cores where busy cores stop |
 | darwin | nothing. darwin keeps its CPU ticks behind Mach's `host_processor_info`, which the standard library doesn't reach, and the load average sysctl gives lags what runs by about a minute, too slow to judge a run by. A project on darwin hands its own `Sampler`, such as an `iostat` read |
 | any other | nothing |
 

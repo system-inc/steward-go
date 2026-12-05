@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/system-inc/steward-go/performance"
 )
 
 // RaceRunSeparator divides a race token's package from its run when the token is written as one word,
@@ -73,8 +75,18 @@ type Plan struct {
 	// Beside runs a pass's jobs side by side, each its own go test, so the pass takes about as long as its longest job.
 	// Unset, they run one after another, and a red stops every job after it before it starts.
 	Beside bool
-	// Timeout is go test's -timeout for each package's test binary; zero leaves go's own default.
+	// Timeout is go test's -timeout for each package's test binary; zero leaves go's own default. It bounds every
+	// unit, with a budget or without.
 	Timeout time.Duration
+	// Budgets are how long units, or top-level tests of them, take on the project's reference machine, each judged by
+	// the box's load while it ran, as QuietLoadPerCore says. A unit with no budget is judged by its tests and Timeout
+	// alone. A budget naming no unit the plan runs is refused, so a misspelt one never goes unjudged unseen.
+	Budgets []UnitBudget
+	// Sampler reads the box's load for Budgets, again and again while the tests run. Nil leaves the load unknown, and
+	// a box whose load is unknown is never called quiet, so a unit past its budget ends the run NotNow and never red,
+	// as the step says on its standard output. A project whose boxes are Macs, where performance's DefaultSampler
+	// reads nothing, hands one of its own, or its budgets can never fail a step.
+	Sampler performance.Sampler
 	// CountOnce gives every go test -count=1, so no result is replayed from Go's test cache: the run for a cache that
 	// can't be trusted. Unset, a package whose inputs didn't change replays, unless the run's STEWARD_REPLAY is None,
 	// which RunTests holds to -count=1 too.

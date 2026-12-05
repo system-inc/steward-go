@@ -182,11 +182,13 @@ func (locked *lockedBuffer) String() string {
 
 // planOptions are what runPlanWith runs a plan with beyond runPlan: explain answers the RerunReport its units are
 // written with, nil writing them with none, output takes its standard output, so a fake can read it as the run goes,
-// and variables are what the runner hands the steward, none when nil.
+// variables are what the runner hands the steward, none when nil, and machine reads the machine the run is on, its
+// zero value reading none.
 type planOptions struct {
 	explain   func(ran TestsRan) *RerunReport
 	output    *lockedBuffer
 	variables map[string]string
+	machine   steward.MachineReader
 }
 
 // runPlan runs plan as the one Test step of a verify, its go tests through fake, writes its units with no RerunReport,
@@ -234,6 +236,7 @@ func runPlanWith(t *testing.T, plan Plan, fake *fakeTestGo, options planOptions)
 		WorkingDirectory: t.TempDir(),
 		Now:              func() time.Time { return start.Add(time.Duration(ticks.Add(1)) * time.Millisecond) },
 		Tools:            fake.runner(),
+		Machine:          options.machine,
 	})
 	result.output = standardOutput.String()
 	read, readError := report.ReadLog(strings.NewReader(result.output), report.ReadOptions{Exit: new(result.exit)})

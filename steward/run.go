@@ -84,6 +84,8 @@ type commandRun struct {
 	// stops what is still being read. Both are nil for a run that reads no machine.
 	machineRead     <-chan *report.Machine
 	stopMachineRead context.CancelFunc
+	// machine is the Machine written, nil while none is: set once before any step starts, and only read after.
+	machine *report.Machine
 }
 
 // because keeps the first reason a run ended without judging, and later ones only on standard error.
@@ -341,6 +343,7 @@ func (run *commandRun) writeMachine(commandContext context.Context) {
 	case machine := <-run.machineRead:
 		if machine != nil {
 			run.write(*machine)
+			run.machine = machine
 		}
 	case <-commandContext.Done():
 		run.stopMachineRead()

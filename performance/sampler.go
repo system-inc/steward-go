@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"regexp"
 	"runtime"
@@ -35,6 +36,10 @@ const DefaultInterval = 2 * time.Second
 
 // procStatPath is where Linux says how long its CPUs have spent in each state since boot.
 const procStatPath = "/proc/stat"
+
+// procLoadAveragePath is where Linux says its load averages: "0.52 0.58 0.59 1/389 12345", the first over the last
+// minute.
+const procLoadAveragePath = "/proc/loadavg"
 
 // procStatCore is a line of /proc/stat for one CPU of its own: cpu0, cpu1 and on.
 var procStatCore = regexp.MustCompile(`^cpu[0-9]+\s`)
@@ -80,9 +85,23 @@ func readProcStat(text []byte) (cpuTicks, int, error) {
 	return ticks, cores, nil
 }
 
+// readLoadAverage is the one-minute load /proc/loadavg's text says, or nil when its first field isn't a load.
+func readLoadAverage(text []byte) *float64 {
+	fields := strings.Fields(string(text))
+	if len(fields) == 0 {
+		return nil
+	}
+	load, failure := strconv.ParseFloat(fields[0], 64)
+	if failure != nil || math.IsNaN(load) || math.IsInf(load, 0) || load < 0 {
+		return nil
+	}
+	return &load
+}
+
 // DefaultSampler is the sampler a measurement that hands none reads: the machine's own report of its CPU time, read
-// twice an interval apart, its busy share across them as busy cores of the cores it lists. It reads files the system
-// keeps and runs no program. It reads Linux's /proc/stat. On any other system, darwin among them, it can't read the
+// twice an interval apart, its busy share across them as busy cores of the cores it lists, and its one-minute load
+// as /proc/loadavg says it after the second read, left nil when that file can't be read, since a measurement judges
+// by busy cores alone. It reads files the system keeps and runs no program. It reads Linux's /proc/stat. On any other system, darwin among them, it can't read the
 // machine: darwin keeps its CPU ticks behind a Mach call the standard library doesn't reach, and its load average,
 // which sysctl does give, lags what runs by a minute, too slow to judge a run by. A machine it can't read is refused,
 // never read as quiet. It reads the machine once before it answers, so one whose file is missing, doesn't parse, or
@@ -128,6 +147,10 @@ func DefaultSampler(files MachineFiles, clock Clock, cores int) (Sampler, error)
 		}
 		spent := float64(after.total - before.total)
 		idle := float64(after.idle - before.idle)
-		return Sample{BusyCores: (spent - idle) / spent * float64(cores), Seconds: clock.now().Sub(started).Seconds()}, nil
+		sample := Sample{BusyCores: (spent - idle) / spent * float64(cores), Seconds: clock.now().Sub(started).Seconds()}
+		if text, failure := files.ReadFile(procLoadAveragePath); failure == nil {
+			sample.Load = readLoadAverage(text)
+		}
+		return sample, nil
 	}, nil
 }

@@ -8,10 +8,16 @@ import (
 	"time"
 )
 
-// Sample is one reading of how busy the machine was: how many of its cores were busy, on average, across Seconds.
+// Sample is one reading of how busy the machine was: how many of its cores were busy, on average, across Seconds, and
+// its load as the system said it when the read ended.
 type Sample struct {
 	BusyCores float64
 	Seconds   float64
+	// Load is the machine's one-minute load average when the read ended: how many threads were running or waiting
+	// for a core. Busy cores stop at the machine's cores however much waits, and the load goes on past them, so it is
+	// what says a machine has more to run than cores to run it. Nil when the sampler doesn't read it, which a
+	// measurement never needs.
+	Load *float64
 }
 
 // Sampler reads the machine once, as iostat's report over a couple of seconds does, so one read spans its own

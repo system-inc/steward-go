@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -65,6 +66,28 @@ func (stepContext *Context) Variable(name string) (value string, set bool) {
 	}
 	value, set = stepContext.run.environment.Variables[name]
 	return value, set
+}
+
+// Machine is the machine the run is on, as the report's Machine says it, read as the run began: nil when nothing
+// was read, or the command's deadline passed before the read ended. A step reads it to say the machine in its own
+// words, such as a NotNow naming the machine too busy to judge on. The answer is the step's own copy.
+func (stepContext *Context) Machine() *report.Machine {
+	written := stepContext.run.machine
+	if written == nil {
+		return nil
+	}
+	return &report.Machine{Model: copyOf(written.Model), Chip: copyOf(written.Chip), Cores: copyOf(written.Cores),
+		MemoryBytes: copyOf(written.MemoryBytes), OperatingSystem: copyOf(written.OperatingSystem),
+		OperatingSystemVersion: copyOf(written.OperatingSystemVersion), Load: copyOf(written.Load),
+		Toolchains: maps.Clone(written.Toolchains)}
+}
+
+// copyOf is a pointer to a copy of what value points to, nil for nil, so a copy shares nothing with its original.
+func copyOf[Value any](value *Value) *Value {
+	if value == nil {
+		return nil
+	}
+	return new(*value)
 }
 
 // write writes one object while the step is open.
