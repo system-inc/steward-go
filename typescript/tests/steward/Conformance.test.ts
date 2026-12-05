@@ -15,7 +15,7 @@ import { PhaseOrder } from '../../source/record/Objects.ts';
 import type { ReadResult } from '../../source/record/Reader.ts';
 import { readFile, readLog } from '../../source/record/Reader.ts';
 import type { Context } from '../../source/steward/Context.ts';
-import { NotNow, Refuse } from '../../source/steward/Outcomes.ts';
+import { NotNow, Refuse, Skip } from '../../source/steward/Outcomes.ts';
 import type { Flag, Project, Step, StepVerdict, Verb } from '../../source/steward/Project.ts';
 import { run } from '../../source/steward/Run.ts';
 import { answerAsValue } from '../support/Answers.ts';
@@ -227,6 +227,7 @@ const actionFields: ReadonlyMap<string, ReadonlyArray<string>> = new Map<string,
     ['Panic', ['message']],
     ['Refuse', ['reason']],
     ['NotNow', ['reason']],
+    ['Skip', ['reason']],
     ['WaitForDeadline', []],
     ['Replay', []],
     ['Unit', ['name', 'outcome', 'seconds', 'why', 'shard', 'slowest']],
@@ -317,6 +318,12 @@ function buildAction(name: string, fields: JsonObject, caseText: string, variabl
             const reason = text(fields, 'reason');
             return async function () {
                 throw new NotNow(reason);
+            };
+        }
+        case 'Skip': {
+            const reason = text(fields, 'reason');
+            return async function () {
+                throw new Skip(reason);
             };
         }
         case 'WaitForDeadline':

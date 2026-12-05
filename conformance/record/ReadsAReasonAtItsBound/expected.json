@@ -1,0 +1,45 @@
+{
+    "answer": "Read",
+    "outcome": "Passed",
+    "notes": [],
+    "objects": [
+        {
+            "type": "Begin",
+            "format": "StewardRecord",
+            "version": 1,
+            "verb": "Verify",
+            "project": "example",
+            "commit": "0123456789abcdef0123456789abcdef01234567"
+        },
+        {
+            "type": "StepStarted",
+            "name": "Build",
+            "phase": "Build"
+        },
+        {
+            "type": "StepEnded",
+            "name": "Build",
+            "phase": "Build",
+            "outcome": "Passed",
+            "seconds": 41.2
+        },
+        {
+            "type": "StepStarted",
+            "name": "Assemble",
+            "phase": "Package"
+        },
+        {
+            "type": "StepEnded",
+            "name": "Assemble",
+            "phase": "Package",
+            "outcome": "Skipped",
+            "seconds": 0.01,
+            "reason": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+        },
+        {
+            "type": "End",
+            "outcome": "Passed",
+            "seconds": 830.1
+        }
+    ]
+}

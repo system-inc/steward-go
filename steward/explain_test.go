@@ -144,6 +144,24 @@ func TestExplainReadsARecord(t *testing.T) {
 	}
 }
 
+// TestExplainSaysWhyAStepWasSkipped says a skipped step's reason beside it, when the step gave one.
+func TestExplainSaysWhyAStepWasSkipped(t *testing.T) {
+	t.Parallel()
+	directory := t.TempDir()
+	project := verifyProject(
+		step(&journal{}, "Build", record.PhaseBuild, nil),
+		step(&journal{}, "Assemble", record.PhasePackage, func(*steward.Context) error {
+			return steward.Skip("this run's stage is build")
+		}),
+	)
+	expectExit(t, runVerb(t, project, setup{arguments: []string{"verify", "--record", "run.jsonl"}, directory: directory}), 0)
+	explained := runVerb(t, project, setup{arguments: []string{"explain", "run.jsonl"}, directory: directory})
+	expectExit(t, explained, 0)
+	if !strings.Contains(explained.stdout, "Assemble (Package): Skipped, not judged: this run's stage is build\n") {
+		t.Errorf("explain doesn't say why Assemble was skipped:\n%s", explained.stdout)
+	}
+}
+
 // TestExplainRefusesARecordThatDoesntRead exits 2 for a record that doesn't read, or can't be read,
 // saying why, and its own record says Refused.
 func TestExplainRefusesARecordThatDoesntRead(t *testing.T) {

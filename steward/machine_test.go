@@ -318,16 +318,16 @@ func TestMachineToolchainVersions(t *testing.T) {
 }
 
 // TestMachineBeforeASkippedFirstStep writes the Machine before a step that ends Skipped with no StepStarted, the
-// first step object of a fill that measures nothing.
+// first step object of a fill that measures nothing, and so judges nothing and is refused.
 func TestMachineBeforeASkippedFirstStep(t *testing.T) {
 	t.Parallel()
 	fake := &fakeMachine{system: "darwin", commands: macCommands()}
 	project := verifyProject(steward.Step{Name: "Speed", Phase: record.PhaseMeasure, Run: func(*steward.Context) error { return nil }})
 	exit, objects, _, _ := runOnMachine(t, project, fake, map[string]string{steward.VariableEvent: "Fill"})
-	if exit != 0 {
-		t.Fatalf("exit %d, want 0", exit)
+	if exit != 2 {
+		t.Fatalf("exit %d, want 2", exit)
 	}
-	if want := []string{"Begin Verify", "Machine", "Ended Speed Skipped", "End Passed"}; !reflect.DeepEqual(objects, want) {
+	if want := []string{"Begin Verify", "Machine", "Ended Speed Skipped", "End Refused"}; !reflect.DeepEqual(objects, want) {
 		t.Errorf("record %v, want %v", objects, want)
 	}
 }

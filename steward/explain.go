@@ -273,6 +273,8 @@ func describeRead(words *strings.Builder, result record.Result) {
 		switch {
 		case !didEnd:
 			fmt.Fprintf(words, "  %s (%s): started, never ended\n", plain(name), started[name])
+		case stepEnded.Outcome == record.StepSkipped && stepEnded.Reason != nil:
+			fmt.Fprintf(words, "  %s (%s): Skipped, not judged: %s\n", plain(name), stepEnded.Phase, plain(*stepEnded.Reason))
 		case stepEnded.Outcome == record.StepSkipped:
 			fmt.Fprintf(words, "  %s (%s): Skipped, not judged\n", plain(name), stepEnded.Phase)
 		default:

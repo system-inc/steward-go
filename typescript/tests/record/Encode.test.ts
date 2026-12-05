@@ -6,7 +6,7 @@ import { Buffer } from 'node:buffer';
 
 import { describe, expect, test } from 'vitest';
 
-import { compactJson, compareCodePoints, encodeObject, failureLines, jsonString, shorten } from '../../source/record/Encode.ts';
+import { compactJson, compareCodePoints, encodeObject, failureLines, jsonString, oneLine, shorten } from '../../source/record/Encode.ts';
 import { FrameLineBound, frameLines, PiecesBound } from '../../source/record/Writer.ts';
 import { expectCut } from './Examples.ts';
 
@@ -59,6 +59,31 @@ describe('failureLines', function () {
         const kept = failureLines(['short', '€'.repeat(401)]);
         expect(kept[0]).toBe('short');
         expectCut('long line', kept[1], 400, 401);
+    });
+});
+
+// A line holds no control, format, line or paragraph separator character: each run of them becomes one space, and a
+// run at either end is dropped, before the line is held to its bound with the roots taken out first.
+describe('oneLine', function () {
+    test('each run becomes one space, and a run at either end is dropped', function () {
+        expect(oneLine("\nthis run's stage\r\n\tis\u200bbuild\u202e")).toBe("this run's stage is build");
+        expect(oneLine('a\u2028b\u2029c\u0085d')).toBe('a b c d');
+        expect(oneLine('  spaces stay  ')).toBe('  spaces stay  ');
+        expect(oneLine('\n\t\u200b')).toBe('');
+        expect(oneLine('')).toBe('');
+    });
+
+    test("a step's reason is written on one line, its root out and held to its bound", function () {
+        const encoded = encodeObject({ type: 'StepEnded', name: 'Assemble', phase: 'Package', outcome: 'Skipped', seconds: 0, reason: 'in /work/project\n' + 'é'.repeat(500) }, [
+            '/work/project',
+        ]);
+        const written: unknown = JSON.parse(encoded.text ?? '');
+        const reason = typeof written === 'object' && written !== null && 'reason' in written ? written.reason : undefined;
+        if(typeof reason !== 'string') {
+            throw new Error('the StepEnded holds no reason: ' + String(encoded.text));
+        }
+        expectCut('reason', reason, 400, 505);
+        expect(reason.startsWith('in . éé')).toBe(true);
     });
 });
 

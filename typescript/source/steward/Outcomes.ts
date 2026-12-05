@@ -25,6 +25,19 @@ export class NotNow extends Error {
     }
 }
 
+// Ends the step Skipped, saying why it doesn't belong to this run, such as a release's Assemble on a machine whose
+// stage is the build, and the next step runs. A skip judged nothing, so a run whose every step of the project's own
+// skipped is Refused, and a Land that asked for a landing lands nothing.
+export class Skip extends Error {
+    readonly reason: string;
+
+    constructor(reason: string) {
+        super(reason);
+        this.name = 'Skip';
+        this.reason = reason;
+    }
+}
+
 // Answered by a Context whose step has already ended, since an object written then would belong to no open step. A
 // step cut off by its verb's deadline meets it.
 export class StepEnded extends Error {

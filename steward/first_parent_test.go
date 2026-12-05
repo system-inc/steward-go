@@ -27,11 +27,18 @@ type firstParentRun struct {
 func runWithFirstParent(t *testing.T, root string, variables map[string]string) firstParentRun {
 	t.Helper()
 	passing := func(*Context) error { return nil }
-	project := Project{Name: "example", Verify: &Verb{Steps: []Step{
+	return runStepsWithFirstParent(t, root, variables, []Step{
 		{Name: "Tests", Phase: record.PhaseTest, Run: passing},
 		{Name: "Format", Phase: record.PhasePreflight, Run: passing},
 		{Name: "Toolchain", Phase: record.PhasePrepare, Run: passing},
-	}}}
+	})
+}
+
+// runStepsWithFirstParent runs verify of a project holding steps, in the checkout at root with the variables given,
+// and reads its record.
+func runStepsWithFirstParent(t *testing.T, root string, variables map[string]string, steps []Step) firstParentRun {
+	t.Helper()
+	project := Project{Name: "example", Verify: &Verb{Steps: steps}}
 	var standardOutput, standardError bytes.Buffer
 	var ticks atomic.Int64
 	start := time.Date(2026, time.December, 3, 12, 0, 0, 0, time.UTC)
@@ -145,6 +152,26 @@ func TestFirstParentPassesOnTheMerge(t *testing.T) {
 		})
 		expectObjects(t, ran, firstParentPassed...)
 	})
+}
+
+// TestFirstParentJudgesNoProject refuses a Land whose FirstParent passed and whose own steps all skipped
+// themselves, since FirstParent judges where the candidate sits and never the project, so the run judged nothing.
+func TestFirstParentJudgesNoProject(t *testing.T) {
+	t.Parallel()
+	root, gitDirectory := laidCheckout(t, "")
+	candidate := writeLoose(t, gitDirectory, objectCommit, commitText("Merge", exampleBaseA, exampleBaseB))
+	skipping := func(*Context) error { return Skip("this run's stage is build") }
+	ran := runStepsWithFirstParent(t, root, map[string]string{"STEWARD_EVENT": "Land", "STEWARD_BASE": exampleBaseA, "STEWARD_CANDIDATE": candidate}, []Step{
+		{Name: "Assemble", Phase: record.PhasePackage, Run: skipping},
+		{Name: "Upload", Phase: record.PhasePublish, Run: skipping},
+	})
+	expectObjects(t, ran,
+		"Started FirstParent", "Ended FirstParent Passed", "Started Assemble", "Ended Assemble Skipped",
+		"Started Upload", "Ended Upload Skipped", "End Refused",
+	)
+	if ran.exit != 2 {
+		t.Errorf("exit %d, want 2", ran.exit)
+	}
 }
 
 // TestFirstParentFailsAMislaidTree fails a Land whose candidate's first parent isn't STEWARD_BASE, a second parent

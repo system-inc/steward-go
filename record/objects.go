@@ -169,6 +169,9 @@ type StepEnded struct {
 	Seconds float64
 	// Parts are the step's own pieces. Nil when the step names none.
 	Parts []Part
+	// Reason is why a Skipped step didn't run, in words for a person, one line. Nil on any other outcome, and on a
+	// skip that gives none.
+	Reason *string
 }
 
 // Part is one piece of a step's work.

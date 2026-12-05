@@ -67,6 +67,11 @@ type verbRun struct {
 	// endReason is why a run that judged nothing ended: the first refusal, hold or deadline, written as End's
 	// reason, since such a run has no Failure to say it.
 	endReason string
+	// judged is true once a step of the project's own passed or replayed. A run in which none did judged nothing,
+	// and is refused rather than passed. Only the run's own goroutine reads or writes it, as it does every StepEnded.
+	judged bool
+	// firstSkipped names the first step that ended Skipped, whatever skipped it, empty while none has.
+	firstSkipped string
 	// machineRead delivers the machine read as the run began, nil when nothing was read, and stopMachineRead
 	// stops what is still being read. Both are nil for a run that reads no machine.
 	machineRead     <-chan *record.Machine
@@ -266,6 +271,17 @@ func (run *verbRun) runSteps() record.Outcome {
 		}
 	}
 
+	// A skip judged nothing, so a run whose every step of the project's own was skipped never reads green.
+	if outcome == record.OutcomePassed && !run.judged {
+		reason := "every step was skipped, so the run judged nothing"
+		if len(run.held.Steps) == 0 {
+			reason = "the verb holds no step, so the run judged nothing"
+		}
+		fmt.Fprintf(run.environment.StandardError, "steward %s: refused: %s\n", run.invocation.word, reason)
+		run.because(reason)
+		outcome = record.OutcomeRefused
+	}
+
 	// A step cut off by the deadline may still be running, so what steps hand back is read under the mutex.
 	run.mutex.Lock()
 	changed, landing := len(run.generatedChanged), run.landing
@@ -275,6 +291,12 @@ func (run *verbRun) runSteps() record.Outcome {
 		// the verb's failure, said file by file in the Findings.
 		run.say("%d generated files changed, and the record's Generated findings name each; commit them", changed)
 		outcome = record.OutcomeFailed
+	}
+	if landing != nil && outcome == record.OutcomePassed && run.firstSkipped != "" {
+		// A landing is printed only once every step passed, and the runner would otherwise land the candidate without
+		// the tree its project asked for, so the run fails.
+		fmt.Fprintf(run.environment.StandardError, "steward %s: a step asked for a landing, and %s was skipped, so nothing can land\n", run.invocation.word, plain(run.firstSkipped))
+		return record.OutcomeFailed
 	}
 	if landing != nil && outcome == record.OutcomePassed {
 		if failure := run.writer.Write(*landing); failure != nil {
@@ -356,6 +378,7 @@ func (run *verbRun) runStep(verbContext context.Context, step Step) record.Outco
 
 	var refused *refusal
 	var held *notNow
+	var skip *skipped
 	switch {
 	case timedOut:
 		run.writeFailure(step, fmt.Sprintf("the verb's deadline of %s passed while this step ran", run.held.Deadline))
@@ -377,6 +400,15 @@ func (run *verbRun) runStep(verbContext context.Context, step Step) record.Outco
 	case stepRecordedFailure:
 		run.endStep(step, record.StepFailed, seconds, "")
 		return record.OutcomeFailed
+	case errors.As(failure, &skip):
+		// The step said it doesn't belong to this run: it ends Skipped with its reason, as one line, and the verb goes
+		// on. A recorded Failure is met first, since a step that said why it failed ends Failed whatever it returns.
+		reason := record.OneLine(skip.reason)
+		if reason == "" {
+			reason = "the step skipped itself and gave no reason"
+		}
+		run.endStepWith(record.StepEnded{Name: step.Name, Phase: step.Phase, Outcome: record.StepSkipped, Seconds: seconds, Reason: &reason}, run.relative(reason))
+		return record.OutcomePassed
 	case failure == nil:
 		run.endStep(step, record.StepPassed, seconds, "")
 		return record.OutcomePassed
@@ -415,14 +447,28 @@ func (run *verbRun) tellFailure(failure record.Failure) {
 	}
 }
 
-// endStep writes a step's end and its line on standard output: name, outcome and seconds.
+// endStep writes a step's end and its line on standard output: name, outcome and seconds, and the reason when
+// there is one.
 func (run *verbRun) endStep(step Step, outcome record.StepOutcome, seconds float64, reason string) {
-	run.write(record.StepEnded{Name: step.Name, Phase: step.Phase, Outcome: outcome, Seconds: seconds})
+	run.endStepWith(record.StepEnded{Name: step.Name, Phase: step.Phase, Outcome: outcome, Seconds: seconds}, reason)
+}
+
+// endStepWith writes a step's end as given and its line on standard output, and keeps what the run's outcome reads
+// from it: whether a step of the project's own judged, and the first step skipped.
+func (run *verbRun) endStepWith(ended record.StepEnded, reason string) {
+	run.write(ended)
+	switch {
+	case ended.Outcome == record.StepSkipped && run.firstSkipped == "":
+		run.firstSkipped = ended.Name
+	case (ended.Outcome == record.StepPassed || ended.Outcome == record.StepReplayed) && ended.Name != FirstParentStepName:
+		// The steward's own FirstParent step judges where the candidate sits, never the project.
+		run.judged = true
+	}
 	if reason != "" {
-		run.say("%s %s %.1fs, %s", plain(step.Name), outcome, seconds, reason)
+		run.say("%s %s %.1fs, %s", plain(ended.Name), ended.Outcome, ended.Seconds, reason)
 		return
 	}
-	run.say("%s %s %.1fs", plain(step.Name), outcome, seconds)
+	run.say("%s %s %.1fs", plain(ended.Name), ended.Outcome, ended.Seconds)
 }
 
 // skip records a step that didn't run, standing alone with no StepStarted, so the record shows what

@@ -71,6 +71,15 @@ func (builder *objectBuilder) optionalText(name string, value *string, bound int
 	}
 }
 
+// optionalLine writes free text as one line: the roots taken out, each run of characters a line may not hold
+// made one space and a run at either end dropped, then shortened to the text's bound.
+func (builder *objectBuilder) optionalLine(name string, value *string) {
+	if value != nil {
+		builder.key(name)
+		builder.buffer = appendString(builder.buffer, shorten(OneLine(RelativeToRoots(*value, builder.encoder.roots...)), textBound))
+	}
+}
+
 // exact writes text held to a grammar or a closed set, such as a path or a phase, as it was given. Cutting
 // it would make it name something else, so the reader's check refuses it instead when it doesn't fit.
 func (builder *objectBuilder) exact(name string, value string) {
@@ -181,6 +190,25 @@ func shorten(value string, bound int) string {
 	return value[:cut] + marker
 }
 
+// OneLine is text as contract/Record.md's line holds it, as the writer makes it: each run of control characters,
+// format characters and line or paragraph separators made one space, and a run at either end dropped.
+func OneLine(text string) string {
+	var builder strings.Builder
+	pendingSpace := false
+	for _, character := range text {
+		if breaksLine(character) {
+			pendingSpace = builder.Len() > 0
+			continue
+		}
+		if pendingSpace {
+			builder.WriteByte(' ')
+			pendingSpace = false
+		}
+		builder.WriteRune(character)
+	}
+	return builder.String()
+}
+
 // FailureLines holds a tool's lines to a Failure's bounds, as the writer does: its last lines, since they say
 // most about a failure, at most 30, each at most 400 characters. Past 30, the first line kept says how many
 // came before and from how many, and a longer line keeps its start and says it was cut.
@@ -266,6 +294,7 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 				}
 			})
 		}
+		builder.optionalLine("reason", value.Reason)
 	case UnitEnded:
 		builder.text("step", value.Step, textBound)
 		builder.text("name", value.Name, textBound)

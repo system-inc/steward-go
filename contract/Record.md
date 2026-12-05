@@ -13,6 +13,7 @@ The record is a sequence of JSON objects. Every object has a `type` from the clo
 Field names are camelCase. A value chosen from a closed set is PascalCase. In the field lists:
 
 - `text` is a JSON string, bounded (Bounds).
+- `line` is text on one line: it holds no control character (Unicode's `Cc`), format character (`Cf`), line separator (`Zl`) or paragraph separator (`Zp`), so no newline, carriage return, tab, zero-width character or direction override. It is bounded as every other text, 400 characters, which is at most 1,600 bytes in UTF-8. A writer puts one space in place of each run of those characters, drops a run at either end, and then shortens the line to its bound.
 - `seconds` is a JSON number, zero or more, that a 64-bit float holds finite (`1e400` isn't one).
 - `count` is a JSON number written with no fraction, no exponent and no minus sign, at most 9,007,199,254,740,991: `3`, never `3.0`, `3e0` or `-0`. `version` is written the same way. `load` is held as `seconds` is.
 - `commit` is 40 lowercase hex digits, and `sha256` 64.
@@ -75,15 +76,19 @@ Steps line up across projects by phase, never by name. Steps don't nest: a `Step
 | `outcome` | `Passed`, `Failed`, `Skipped` or `Replayed` |
 | `seconds` | seconds |
 | `parts?` | array of `{name: text, seconds: seconds, beside?: true}`: the step's own pieces, `beside` when a part ran beside the one before it rather than after |
+| `reason?` | line: why the step didn't run, in words for a person. Present only when `outcome` is `Skipped`, and then optional; checked right after `outcome`. |
 
 - `Passed` and `Failed` close the open step of the same name and phase. Anything else is refused.
 - `Skipped` (the step didn't run) and `Replayed` (its verdict was read from a kept verdict whose inputs all match, not run again) close the open step of the same name and phase when there is one, and otherwise stand alone, with no `StepStarted`. Their `seconds` are what deciding took.
 - `Replayed` counts as passed. `Skipped` is never counted as passed: a reader showing what was judged shows a skipped step as not judged. It doesn't change the outcome by itself, since a release's `--dry-run` skips `Publish` and passes.
+- A `Skipped` step's `reason` is the step's own word on why it didn't run (`this run's stage is build`). A reader shows it and never parses it.
 - A step name starts at most once and ends at most once.
 
 ```json
 {"type":"StepStarted","name":"Tests","phase":"Test"}
 {"type":"StepEnded","name":"Tests","phase":"Test","outcome":"Passed","seconds":778.3,"parts":[{"name":"plain","seconds":512.0},{"name":"race","seconds":266.3,"beside":true}]}
+{"type":"StepStarted","name":"Assemble","phase":"Package"}
+{"type":"StepEnded","name":"Assemble","phase":"Package","outcome":"Skipped","seconds":0.01,"reason":"this run's stage is build"}
 ```
 
 ### UnitEnded
@@ -283,7 +288,7 @@ There is no record, and the outcome is `Failed`. The answer names one reason fro
 A reader stops at the first reason it meets, reading in order:
 
 1. **Each line of a log,** in order: its length (`LineTooLong`), its grammar (`FrameMalformed`, which takes in a `<pieces>` that differs from the object's first frame), its order (`PieceMissing`, `PieceOutOfOrder`, `EndLineRepeated`), then, on an object's first frame, its pieces (`ObjectTooLarge`). Once the end line has arrived, any later frame or end line is `EndLineRepeated`. The end line's count, then its sha256, are checked when it arrives. An object is checked as soon as its last piece arrives, before any later line.
-2. **Each object's shape:** `NotJson` (which takes in a duplicate key, invalid UTF-8 and a lone surrogate), then `TypeUnknown`, then each field the type lists, in the order its table lists them, checked for `FieldMissing`, `FieldWrongType`, `ValueNotInSet` and `FieldPastBound` in that order. A field whose presence depends on another (`Metric.value` on `measured`, `End.reason` on `outcome`) is checked right after the field it depends on. A field's own type and count bound are checked before the values it holds, and those values are checked the same way, in the order the field holds them, so the first that fails is named. Then every field the type doesn't list, in the order the object's text holds them, is `FieldUnknown`. `Begin`'s `format` and then `version` are checked before its other fields: absent is `FieldMissing`, the wrong JSON type `FieldWrongType`, and a value of the right type that isn't known `VersionUnknown`.
+2. **Each object's shape:** `NotJson` (which takes in a duplicate key, invalid UTF-8 and a lone surrogate), then `TypeUnknown`, then each field the type lists, in the order its table lists them, checked for `FieldMissing`, `FieldWrongType`, `ValueNotInSet` and `FieldPastBound` in that order. A field whose presence depends on another (`Metric.value` on `measured`, `StepEnded.reason` and `End.reason` on `outcome`) is checked right after the field it depends on. A field's own type and count bound are checked before the values it holds, and those values are checked the same way, in the order the field holds them, so the first that fails is named. Then every field the type doesn't list, in the order the object's text holds them, is `FieldUnknown`. `Begin`'s `format` and then `version` are checked before its other fields: absent is `FieldMissing`, the wrong JSON type `FieldWrongType`, and a value of the right type that isn't known `VersionUnknown`.
 3. **Each object's place,** in the order of the table below.
 
 | reason | when |
@@ -302,9 +307,9 @@ A reader stops at the first reason it meets, reading in order:
 | `VersionUnknown` | `Begin.format` isn't `StewardRecord`, or `Begin.version` isn't a version the reader knows |
 | `FieldMissing` | a field the type requires is absent, or one it requires on a condition that holds (a `Metric`'s `value` when `Measured`, an `End`'s `reason` when it judged nothing) |
 | `FieldWrongType` | a value of another JSON type than its field takes, a `count` written with a fraction or an exponent among them |
-| `ValueNotInSet` | a value outside its field's closed set or grammar |
+| `ValueNotInSet` | a value outside its field's closed set or grammar, a `line` holding a character a line may not among them |
 | `FieldPastBound` | a value past its bound, or a type's objects past their count |
-| `FieldUnknown` | a field the type doesn't list, or one it lists on a condition that doesn't hold |
+| `FieldUnknown` | a field the type doesn't list, or one it lists on a condition that doesn't hold (a `reason` on a step that wasn't `Skipped`) |
 | `FirstNotBegin` | the first object isn't `Begin`, `Begin` appears again, or the record has no objects |
 | `ObjectMisplaced` | an object where its type may not be: a second `Machine`, `Baseline` or `Landing`; `Machine` after a step; an `Explain` record whose second object isn't `Declaration`, or a `Declaration` anywhere else; a `Landing` in a record whose verb isn't `Verify`, or with a step open, or after a step that ended `Failed` or `Skipped`; anything after a `Landing` but `End`; anything after `End` |
 | `StepOverlaps` | a `StepStarted` while another step is open |

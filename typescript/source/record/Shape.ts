@@ -118,6 +118,7 @@ const eventFieldNamePattern = /^[a-z][A-Za-z0-9]{0,63}$/u;
 
 const plainText = textKind(TextBound);
 const messageText = textKind(MessageBound);
+const lineKind = grammarKind(isLine);
 const secondsKind: Kind = { form: 'Seconds' };
 const countKind: Kind = { form: 'Count', minimum: 0 };
 const countFromOneKind: Kind = { form: 'Count', minimum: 1 };
@@ -167,7 +168,7 @@ const objectShapes: ReadonlyMap<string, ShapeKind> = new Map<string, ShapeKind>(
         shapeKind(
             required('name', plainText),
             required('phase', phaseKind),
-            required('outcome', stepOutcomeKind),
+            { name: 'outcome', kind: stepOutcomeKind, presence: 'Required', after: stepReasonAsOutcome },
             required('seconds', secondsKind),
             optional(
                 'parts',
@@ -176,6 +177,7 @@ const objectShapes: ReadonlyMap<string, ShapeKind> = new Map<string, ShapeKind>(
                     0,
                 ),
             ),
+            { name: 'reason', kind: lineKind, presence: 'Dependent' },
         ),
     ],
     [
@@ -580,6 +582,30 @@ function endReasonAsOutcome(object: JsonObject, path: string): Problem | undefin
         return fieldProblem('FieldUnknown', reasonPath);
     }
     return undefined;
+}
+
+// Checks a step's reason right after `outcome`, which decides whether it may be there: only a Skipped step says why
+// it didn't run.
+function stepReasonAsOutcome(object: JsonObject, path: string): Problem | undefined {
+    const reasonPath = joinPath(path, 'reason');
+    const reason = memberOf(object, 'reason');
+    if(reason === undefined) {
+        return undefined;
+    }
+    const outcome = memberOf(object, 'outcome');
+    if(outcome?.kind !== 'String' || outcome.value !== 'Skipped') {
+        return fieldProblem('FieldUnknown', reasonPath);
+    }
+    return checkValue(lineKind, reason, reasonPath);
+}
+
+// A run of the characters a line may not hold: Unicode's control (Cc), format (Cf), line separator (Zl) and
+// paragraph separator (Zp) characters, so no newline, tab, zero-width character or direction override.
+export const NotOnALine = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/u;
+
+// Holds text to one line, as a `line` field is held.
+export function isLine(text: string): boolean {
+    return !NotOnALine.test(text);
 }
 
 // Names a field inside another, keys and array indices joined by dots.

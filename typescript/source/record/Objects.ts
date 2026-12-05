@@ -83,6 +83,9 @@ export interface StepEnded {
     readonly seconds: number;
     // The step's own pieces, when it names any.
     readonly parts?: ReadonlyArray<Part>;
+    // Why a Skipped step didn't run, in words for a person, on one line: the writer puts a space in place of each run
+    // of control and format characters. Only a Skipped step holds one.
+    readonly reason?: string;
 }
 
 // One piece of a step's work.
