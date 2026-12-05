@@ -1,0 +1,9 @@
+{"Time":"2026-12-05T13:15:31.487428-07:00","Action":"start","Package":"example.com/fixture/parser"}
+{"Time":"2026-12-05T13:15:31.553749-07:00","Action":"run","Package":"example.com/fixture/parser","Test":"TestSkips"}
+{"Time":"2026-12-05T13:15:31.553817-07:00","Action":"output","Package":"example.com/fixture/parser","Test":"TestSkips","Output":"=== RUN   TestSkips\n","OutputType":"frame"}
+{"Time":"2026-12-05T13:15:31.553852-07:00","Action":"output","Package":"example.com/fixture/parser","Test":"TestSkips","Output":"    golden_test.go:30: the golden files are written elsewhere\n"}
+{"Time":"2026-12-05T13:15:31.553874-07:00","Action":"output","Package":"example.com/fixture/parser","Test":"TestSkips","Output":"--- SKIP: TestSkips (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-05T13:15:31.553923-07:00","Action":"skip","Package":"example.com/fixture/parser","Test":"TestSkips","Elapsed":0}
+{"Time":"2026-12-05T13:15:31.553948-07:00","Action":"output","Package":"example.com/fixture/parser","Output":"PASS\n","OutputType":"frame"}
+{"Time":"2026-12-05T13:15:31.554244-07:00","Action":"output","Package":"example.com/fixture/parser","Output":"ok  \texample.com/fixture/parser\t0.067s\n"}
+{"Time":"2026-12-05T13:15:31.554275-07:00","Action":"pass","Package":"example.com/fixture/parser","Elapsed":0.067}

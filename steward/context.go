@@ -43,6 +43,9 @@ type Context struct {
 	measurementFailure *string
 	// check names the check RunChecks is running, empty outside one, and is the Where of a Failure written with none.
 	check string
+	// toolsRoot is the scratch tree RunTool runs tools under while a generator is judged in one, empty for the
+	// project's root.
+	toolsRoot string
 }
 
 // ErrStepEnded is answered by a Context whose step has already ended, since an object written then
@@ -106,6 +109,29 @@ func (stepContext *Context) enterCheck(name string) (before string) {
 	defer stepContext.mutex.Unlock()
 	before, stepContext.check = stepContext.check, name
 	return before
+}
+
+// runToolsIn has RunTool run every tool under root, a scratch tree laid from the candidate, until the function it
+// answers is called, which gives the root RunTool ran under before back. A caller defers that call, so the step's
+// later tools run in the project's root again however the judge ended, a panic among the ways. A tool the step runs
+// side by side meanwhile runs under root too, as each RunChecks check's Failure names the check running.
+func (stepContext *Context) runToolsIn(root string) (giveBack func()) {
+	stepContext.mutex.Lock()
+	defer stepContext.mutex.Unlock()
+	before := stepContext.toolsRoot
+	stepContext.toolsRoot = root
+	return func() {
+		stepContext.mutex.Lock()
+		defer stepContext.mutex.Unlock()
+		stepContext.toolsRoot = before
+	}
+}
+
+// toolsRootNow is the scratch tree RunTool runs tools under, empty when it runs them in the project's root.
+func (stepContext *Context) toolsRootNow() string {
+	stepContext.mutex.Lock()
+	defer stepContext.mutex.Unlock()
+	return stepContext.toolsRoot
 }
 
 // Unit records one unit of the step's work finished: a package's tests, a target's build. Its Step is

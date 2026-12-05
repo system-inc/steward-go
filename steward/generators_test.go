@@ -187,6 +187,7 @@ func TestGeneratorsDeclared(t *testing.T) {
 		{"NeitherWay", []steward.Generator{{Name: "tables", Owns: []string{"tables"}}}, "neither a Write nor an InPlace tool"},
 		{"BothWays", []steward.Generator{{Name: "tables", Owns: []string{"tables"}, Write: write, InPlace: inPlace, Check: inPlace}}, "both a Write and an InPlace tool"},
 		{"OwnsOutsideTheRoot", []steward.Generator{{Name: "tables", Owns: []string{"../tables"}, Write: write}}, "relative to the project's root"},
+		{"RunToolWithoutInPlace", []steward.Generator{{Name: "tables", Owns: []string{"tables"}, Write: write, RunTool: (*steward.Context).RunTool}}, "has a RunTool and no InPlace tool"},
 		{"OwnsWhatAnotherOwns", []steward.Generator{{Name: "tables", Owns: []string{"generated"}, Write: write}, {Name: "golden", Owns: []string{"generated/golden"}, Write: write}}, "both own generated"},
 	} {
 		t.Run(declared.name, func(t *testing.T) {
@@ -282,13 +283,20 @@ func TestInPlaceGeneratorThatFails(t *testing.T) {
 	}
 
 	checked := inPlaceTool(0, true)
-	verified := runCommand(t, generatorProject(inPlaceGenerator()), setup{arguments: []string{"verify"}, directory: directory, tools: checked.runner()})
+	rerun := inPlaceGenerator()
+	rerun.Rerun = "generate -check"
+	verified := runCommand(t, generatorProject(rerun), setup{arguments: []string{"verify"}, directory: directory, tools: checked.runner()})
 	expectExit(t, verified, 1)
-	expectReport(t, readLog(t, verified),
+	read := readLog(t, verified)
+	expectReport(t, read,
 		"Begin Verify", "Started Generated",
 		"Failure Generated: the check of the generator tables exited 1, so the tree isn't what it makes; run generate to write its files again",
 		"Ended Generated Failed", "End Failed",
 	)
+	// A failed check is what a person reruns, so its Failure carries the generator's rerun.
+	if failure := read.Objects[2].Object.(report.Failure); failure.Rerun == nil || *failure.Rerun != "generate -check" {
+		t.Errorf("the check's Failure has rerun %v, want the generator's", failure.Rerun)
+	}
 	if commands := checked.commands(); len(commands) != 1 || !slices.Equal(commands[0].Arguments, []string{"-check"}) {
 		t.Errorf("verify ran %+v, want the check alone", commands)
 	}
@@ -332,4 +340,46 @@ func TestCheckGenerators(t *testing.T) {
 	clean := runCommand(t, project, setup{arguments: []string{"verify"}, directory: directory})
 	expectExit(t, clean, 0)
 	expectReport(t, readLog(t, clean), "Begin Verify", "Started Generated", "Ended Generated Passed", "End Passed")
+}
+
+// judgedGenerator is inPlaceGenerator with a RunTool that runs each tool and then says it did no work, as a go test
+// that ran no test does, with a rerun.
+func judgedGenerator() steward.Generator {
+	generator := inPlaceGenerator()
+	generator.Rerun = "generate -check"
+	generator.RunTool = func(stepContext *steward.Context, tool steward.Tool) (steward.ToolResult, error) {
+		result, failure := stepContext.RunTool(tool)
+		if failure != nil || result.Failed() {
+			return result, failure
+		}
+		return result, &steward.GeneratorFailure{Message: "it ran nothing", Lines: []string{"no work to do"}}
+	}
+	return generator
+}
+
+// TestInPlaceGeneratorRunTool fails a generator whose RunTool says its tool did no work though it exited 0: generate
+// puts the tree back and says so with the generator's rerun, and verify fails the check with its words and rerun.
+func TestInPlaceGeneratorRunTool(t *testing.T) {
+	t.Parallel()
+	directory := t.TempDir()
+	before := map[string]string{"tables/table.txt": "old\n", "tables/retired.txt": "retired\n", "tables/kept.txt": "kept\n"}
+	layFiles(t, directory, before)
+	for _, command := range []struct {
+		name   string
+		step   string
+		says   string
+		before []string
+	}{
+		{"generate", "Generators", "Failure Generators: the generator tables failed: it ran nothing", []string{"Begin Generate", "Started Generators"}},
+		{"verify", "Generated", "Failure Generated: the check of the generator tables failed: it ran nothing", []string{"Begin Verify", "Started Generated"}},
+	} {
+		result := runCommand(t, generatorProject(judgedGenerator()), setup{arguments: []string{command.name}, directory: directory, tools: inPlaceTool(0, false).runner()})
+		expectExit(t, result, 1)
+		read := readLog(t, result)
+		expectReport(t, read, append(command.before, command.says, "Ended "+command.step+" Failed", "End Failed")...)
+		if failure := read.Objects[2].Object.(report.Failure); !slices.Equal(failure.Lines, []string{"no work to do"}) || failure.Rerun == nil || *failure.Rerun != "generate -check" {
+			t.Errorf("%s's Failure holds lines %q and rerun %v", command.name, failure.Lines, failure.Rerun)
+		}
+		expectTree(t, directory, before)
+	}
 }

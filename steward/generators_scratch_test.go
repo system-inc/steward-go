@@ -61,7 +61,7 @@ type scratchRun struct {
 // the checkout at root with the variables and tools given, and reads its report.
 func runGeneratorCommand(t *testing.T, command string, root string, variables map[string]string, tools ToolRunner, generators ...Generator) scratchRun {
 	t.Helper()
-	project := Project{
+	return runVerifyStep(t, command, root, variables, tools, Project{
 		Name: "example",
 		Generate: &Command{Steps: []Step{{Name: "Generators", Phase: report.PhaseBuild, Run: func(stepContext *Context) error {
 			return RunGenerators(stepContext, generators)
@@ -69,7 +69,13 @@ func runGeneratorCommand(t *testing.T, command string, root string, variables ma
 		Verify: &Command{Steps: []Step{{Name: "Generated", Phase: report.PhaseCheck, Run: func(stepContext *Context) error {
 			return CheckGenerators(stepContext, generators)
 		}}}},
-	}
+	})
+}
+
+// runVerifyStep runs command of project in the checkout at root with the variables and tools given, and reads its
+// report as runGeneratorCommand does.
+func runVerifyStep(t *testing.T, command string, root string, variables map[string]string, tools ToolRunner, project Project) scratchRun {
+	t.Helper()
 	var standardOutput, standardError bytes.Buffer
 	var ticks atomic.Int64
 	start := time.Date(2026, time.December, 5, 12, 0, 0, 0, time.UTC)
@@ -488,5 +494,134 @@ func TestInPlaceGeneratorWithoutCheckGeneratesInPlace(t *testing.T) {
 	}
 	if content, failure := os.ReadFile(filepath.Join(root, "tables", "table.txt")); failure != nil || string(content) != "new\n" {
 		t.Errorf("tables/table.txt holds %q, %v, want what the tool wrote", content, failure)
+	}
+}
+
+// throughHook is tablesInScratch with a RunTool that notes each call and runs the tool through the Context's RunTool,
+// as a generator's own hook does, then answers what does says of the result.
+func throughHook(calls *atomic.Int64, does func(result ToolResult, failure error) (ToolResult, error)) Generator {
+	generator := tablesInScratch()
+	generator.RunTool = func(stepContext *Context, tool Tool) (ToolResult, error) {
+		calls.Add(1)
+		result, failure := stepContext.RunTool(tool)
+		return does(result, failure)
+	}
+	return generator
+}
+
+// TestInPlaceGeneratorInScratchRunsThroughItsHook judges an InPlace generator with no Check and a RunTool in scratch
+// through its RunTool: the hook is called, the Context's RunTool it calls runs in the scratch tree rather than the
+// judged one, and the judged tree is left byte for byte as it was.
+func TestInPlaceGeneratorInScratchRunsThroughItsHook(t *testing.T) {
+	t.Parallel()
+	root, candidate := scratchCheckout(t, candidateFiles, candidateFiles)
+	before := diskState(t, root)
+	calls := &atomic.Int64{}
+	fake := &scratchTool{does: func(directory string) int {
+		writeQuietly(directory, "tables/table.txt", "new\n")
+		return 0
+	}}
+	generator := throughHook(calls, func(result ToolResult, failure error) (ToolResult, error) { return result, failure })
+	ran := runGeneratorCommand(t, "verify", root, map[string]string{"STEWARD_CANDIDATE": candidate}, fake.runner(), generator)
+	expectScratchRun(t, ran, 1, "Started Generated", "Finding tables/table.txt Generated", "Failure", "Ended Generated Failed", "End Failed")
+	if calls.Load() != 1 {
+		t.Errorf("the hook was called %d times, want once", calls.Load())
+	}
+	expectRanInScratch(t, fake, root)
+	if after := diskState(t, root); !maps.Equal(after, before) {
+		t.Errorf("the judged tree was written:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+// TestInPlaceGeneratorInScratchHookFails fails a generator judged in scratch whose RunTool answers a
+// GeneratorFailure, as a go test that ran no test does, with the hook's words, and with the note that the tree was
+// laid without submodule content when it held one.
+func TestInPlaceGeneratorInScratchHookFails(t *testing.T) {
+	t.Parallel()
+	for _, given := range []struct {
+		name       string
+		submodule  bool
+		saysAlso   string
+		saysNoWord string
+	}{
+		{name: "WithASubmodule", submodule: true, saysAlso: "without submodule content, so vendor/library was an empty directory"},
+		{name: "WithoutASubmodule", saysNoWord: "submodule"},
+	} {
+		t.Run(given.name, func(t *testing.T) {
+			t.Parallel()
+			files := withFiles(candidateFiles, nil)
+			if !given.submodule {
+				delete(files, "vendor/library")
+			}
+			root, candidate := scratchCheckout(t, files, files)
+			calls := &atomic.Int64{}
+			fake := &scratchTool{}
+			generator := throughHook(calls, func(result ToolResult, failure error) (ToolResult, error) {
+				if failure != nil {
+					return result, failure
+				}
+				return result, &GeneratorFailure{Message: "it ran nothing", Lines: []string{"no work to do"}}
+			})
+			ran := runGeneratorCommand(t, "verify", root, map[string]string{"STEWARD_CANDIDATE": candidate}, fake.runner(), generator)
+			expectScratchRun(t, ran, 1, "Started Generated", "Failure", "Ended Generated Failed", "End Failed")
+			if len(ran.failures) != 1 || !strings.HasPrefix(ran.failures[0], "the generator tables failed: it ran nothing") {
+				t.Fatalf("the Failures say %q, want the hook's words", ran.failures)
+			}
+			if given.saysAlso != "" && !strings.Contains(ran.failures[0], given.saysAlso) {
+				t.Errorf("the Failure says %q, want it to say %q", ran.failures[0], given.saysAlso)
+			}
+			if given.saysNoWord != "" && strings.Contains(ran.failures[0], given.saysNoWord) {
+				t.Errorf("the Failure says %q, want nothing of %q", ran.failures[0], given.saysNoWord)
+			}
+			expectRanInScratch(t, fake, root)
+		})
+	}
+}
+
+// TestInPlaceGeneratorInScratchGivesTheRootBack runs a tool in the project's root again once a generator was judged
+// in scratch in the same step, after a judge that passed and after one whose hook panicked, so the scratch root is
+// never left to the step's later tools.
+func TestInPlaceGeneratorInScratchGivesTheRootBack(t *testing.T) {
+	t.Parallel()
+	for _, given := range []struct {
+		name   string
+		panics bool
+	}{
+		{name: "AfterAPass"},
+		{name: "AfterAPanic", panics: true},
+	} {
+		t.Run(given.name, func(t *testing.T) {
+			t.Parallel()
+			root, candidate := scratchCheckout(t, candidateFiles, candidateFiles)
+			calls := &atomic.Int64{}
+			generator := throughHook(calls, func(result ToolResult, failure error) (ToolResult, error) {
+				if given.panics {
+					panic("the hook broke")
+				}
+				return result, failure
+			})
+			fake := &scratchTool{}
+			project := Project{Name: "example", Verify: &Command{Steps: []Step{{Name: "Generated", Phase: report.PhaseCheck, Run: func(stepContext *Context) error {
+				judged := func() (failure error) {
+					defer func() {
+						if recovered := recover(); recovered != nil {
+							failure = fmt.Errorf("recovered: %v", recovered)
+						}
+					}()
+					return CheckGenerators(stepContext, []Generator{generator})
+				}()
+				if given.panics != (judged != nil) {
+					return fmt.Errorf("the judge answered %v", judged)
+				}
+				_, failure := stepContext.RunTool(Tool{Name: "after"})
+				return failure
+			}}}}}
+			ran := runVerifyStep(t, "verify", root, map[string]string{"STEWARD_CANDIDATE": candidate}, fake.runner(), project)
+			expectScratchRun(t, ran, 0, "Started Generated", "Ended Generated Passed", "End Passed")
+			directories := fake.ran()
+			if len(directories) != 2 || directories[0] == root || directories[1] != root {
+				t.Errorf("the tools ran in %q, want the scratch tree and then the root %s", directories, root)
+			}
+		})
 	}
 }

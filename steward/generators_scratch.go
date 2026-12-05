@@ -48,7 +48,8 @@ func judgeInScratch(stepContext *Context, generator Generator) (bool, error) {
 	note := laid.note()
 	made, failure := runInPlaceTool(stepContext, generator, tree)
 	if failure != nil {
-		return generatorFailed(stepContext, generator, scratch, failure, note)
+		// The tree the tool ran in is the scratch a person would name, so its path is the one said in words.
+		return generatorFailed(stepContext, generator, tree, failure, note)
 	}
 	return compareGenerated(stepContext, generator, tree, made, candidate, note)
 }

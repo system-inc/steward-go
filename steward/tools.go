@@ -182,14 +182,11 @@ func (result ToolResult) Lines() []string {
 // program it left running may hold that output open without end. Past the bound it stops reading, keeps what
 // was said, and the result's HeldOutput says so. It never signals what the program left running: the runner
 // stops only the program it started, and only when the deadline passes.
+//
+// While a generator with no Check is judged in a scratch tree laid from the candidate, the tool runs under that
+// tree in place of the project's root, whoever asks, the generator's own RunTool among them, and the tree's path is
+// taken out of what it says as the root's is, so its words name paths relative to the tree it ran in.
 func (stepContext *Context) RunTool(tool Tool) (ToolResult, error) {
-	return stepContext.runToolIn(stepContext.WorkingDirectory, tool)
-}
-
-// runToolIn is RunTool with the tool's Directory read under root rather than the project's root, as for a generator
-// judged in a scratch tree laid from the candidate. Root is taken out of what the tool says as the project's root
-// is, so its words name paths relative to the tree it ran in.
-func (stepContext *Context) runToolIn(root string, tool Tool) (ToolResult, error) {
 	run := stepContext.run
 	if run.environment.Tools.Find == nil || run.environment.Tools.Run == nil {
 		return ToolResult{}, Refuse(fmt.Sprintf("this steward was handed no way to run outside tools, so it can't run %s", tool.Name))
@@ -205,13 +202,14 @@ func (stepContext *Context) runToolIn(root string, tool Tool) (ToolResult, error
 	if failure != nil {
 		return ToolResult{}, Refuse(fmt.Sprintf("%s isn't on the path, and this steward needs it", tool.Name))
 	}
-	directory := root
+	directory := stepContext.WorkingDirectory
+	roots := run.roots
+	if root := stepContext.toolsRootNow(); root != "" {
+		directory = root
+		roots = append(rootsOf(root), run.roots...)
+	}
 	if tool.Directory != "" {
 		directory = filepath.Join(directory, filepath.FromSlash(tool.Directory))
-	}
-	roots := run.roots
-	if root != stepContext.WorkingDirectory {
-		roots = append(rootsOf(root), run.roots...)
 	}
 
 	kept := &tailBuffer{limit: ToolOutputKept}

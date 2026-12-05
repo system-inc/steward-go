@@ -39,6 +39,11 @@ type Generator struct {
 	Check *Tool
 	// Rerun is the command a person runs to see the generator fail alone, empty when it has none.
 	Rerun string
+	// RunTool, when set, runs InPlace and Check in place of Context.RunTool, for a tool whose exit alone can't say
+	// whether it did its work, such as a go test that exits 0 having run no test. It runs the tool through the
+	// Context's RunTool and answers its result, whose Output it may put in words a person reads, with RunTool's own
+	// error; or a GeneratorFailure, when the tool exited 0 without doing its work, which fails the generator.
+	RunTool func(stepContext *Context, tool Tool) (ToolResult, error)
 }
 
 // GeneratorFailure is what a generator's Write answers when the generator itself failed, such as a tool that
@@ -103,20 +108,21 @@ func RunGenerators(stepContext *Context, generators []Generator) error {
 // checked even after one fails, and the step then answers ErrStepFailed. A list that isn't declared as a Generator
 // says is refused before any runs.
 //
-// An InPlace generator with no Check is judged in a scratch tree, since running it in the tree it judges would
-// write that tree, and even a tree put back afterwards is left changed by a run stopped mid-write. The candidate's
-// tree is laid into a scratch directory from git's objects, as History's doc says, reading each object Tree lists
-// once and writing each file once, with the files under Owns laid a second time beside it as the candidate holds
-// them. The tool runs in that tree as its root. What it leaves under Owns is then compared against the candidate's,
-// never the disk's, so a working tree that differs from the candidate reads as no drift: each file that changed,
-// appeared or vanished is a Finding with rule Generated, and the generator a Failure. What it writes outside Owns
-// is the scratch's own, and is never read. The candidate is `STEWARD_CANDIDATE` or the checkout's `HEAD`, read from the
-// run's History; neither found, or a history that doesn't read whole, is a refusal. A symlink whose target leads
-// outside the scratch tree, directly or through another link, fails the generator before the tool runs, so nothing
-// ever follows it out, and so does an owned path the candidate records as anything but a file, since a generator
-// makes only regular files. A submodule's commit is another repository's, so each gitlink is laid as an empty
-// directory, and a Failure of the generator then says so. The scratch is removed whatever happens. Laying a large
-// tree is real work, so a project whose tool has a cheap Check declares it.
+// An InPlace generator with no Check is judged in a scratch tree, since running it in the tree it judges would write
+// that tree, and even a tree put back afterwards is left changed by a run stopped mid-write. The candidate's tree is
+// laid into a scratch directory from git's objects, as History's doc says, reading each object Tree lists once and
+// writing each file once, with the files under Owns laid a second time beside it as the candidate holds them. The tool
+// runs in that tree as its root, through the generator's RunTool when it has one, and every tool the Context runs
+// meanwhile runs there too, so a RunTool that calls the Context's RunTool never runs in the judged tree. What it leaves
+// under Owns is then compared against the candidate's, never the disk's, so a working tree that differs from the
+// candidate reads as no drift: each file that changed, appeared or vanished is a Finding with rule Generated, and the
+// generator a Failure. What it writes outside Owns is the scratch's own, and is never read. The candidate is
+// `STEWARD_CANDIDATE` or the checkout's `HEAD`, read from the run's History; neither found, or a history that doesn't
+// read whole, is a refusal. A symlink whose target leads outside the scratch tree, directly or through another link,
+// fails the generator before the tool runs, so nothing ever follows it out, and so does an owned path the candidate
+// records as anything but a file, since a generator makes only regular files. A submodule's commit is another
+// repository's, so each gitlink is laid as an empty directory, and a Failure of the generator then says so. The scratch
+// is removed whatever happens. Laying a large tree is real work, so a project whose tool has a cheap Check declares it.
 func CheckGenerators(stepContext *Context, generators []Generator) error {
 	if problem := checkGeneratorsDeclared(generators); problem != nil {
 		return Refuse(problem.Error())
@@ -147,7 +153,8 @@ func CheckGenerators(stepContext *Context, generators []Generator) error {
 }
 
 // checkGeneratorsDeclared holds a list of generators to what a Generator says: each named once, owning at least
-// one path relative to the root and none another owns, with Write or InPlace and not both.
+// one path relative to the root and none another owns, with Write or InPlace and not both, and RunTool only beside
+// InPlace.
 func checkGeneratorsDeclared(generators []Generator) error {
 	names := map[string]bool{}
 	type ownedBy struct {
@@ -167,6 +174,8 @@ func checkGeneratorsDeclared(generators []Generator) error {
 			return fmt.Errorf("the generator %s has neither a Write nor an InPlace tool, so nothing makes its files", generator.Name)
 		case generator.Write != nil && generator.InPlace != nil:
 			return fmt.Errorf("the generator %s has both a Write and an InPlace tool, and makes its files one way", generator.Name)
+		case generator.RunTool != nil && generator.InPlace == nil:
+			return fmt.Errorf("the generator %s has a RunTool and no InPlace tool, so nothing would run through it", generator.Name)
 		}
 		names[generator.Name] = true
 		for _, path := range generator.Owns {
@@ -288,19 +297,38 @@ func generatorFailed(stepContext *Context, generator Generator, output string, w
 }
 
 // runGeneratorCheck runs a generator's own Check, which writes nothing, and records a Failure naming the
-// generator when it exits other than 0.
+// generator, with its rerun, when it exits other than 0 or its RunTool says it did no work.
 func runGeneratorCheck(stepContext *Context, generator Generator) (bool, error) {
-	result, failure := stepContext.RunTool(*generator.Check)
-	if failure != nil {
+	result, failure := runGeneratorTool(stepContext, generator, *generator.Check)
+	var generatorFailure *GeneratorFailure
+	checkFailure := report.Failure{}
+	switch {
+	case failure != nil && stepContext.Err() != nil:
+		// A check the deadline ended judged nothing, whatever its RunTool made of it.
 		return false, failure
-	}
-	if !result.Failed() {
+	case errors.As(failure, &generatorFailure):
+		checkFailure.Message = fmt.Sprintf("the check of the generator %s failed: %s", generator.Name, generatorFailure.Message)
+		checkFailure.Lines = generatorFailure.Lines
+	case failure != nil:
+		return false, failure
+	case !result.Failed():
 		return false, nil
+	default:
+		checkFailure.Message = fmt.Sprintf("the check of the generator %s exited %d, so the tree isn't what it makes; run generate to write its files again", generator.Name, result.ExitCode)
+		checkFailure.Lines = result.Lines()
 	}
-	return true, stepContext.Failure(report.Failure{
-		Message: fmt.Sprintf("the check of the generator %s exited %d, so the tree isn't what it makes; run generate to write its files again", generator.Name, result.ExitCode),
-		Lines:   result.Lines(),
-	})
+	if generator.Rerun != "" {
+		checkFailure.Rerun = new(generator.Rerun)
+	}
+	return true, stepContext.Failure(checkFailure)
+}
+
+// runGeneratorTool runs one of a generator's tools, through the generator's own RunTool when it has one.
+func runGeneratorTool(stepContext *Context, generator Generator, tool Tool) (ToolResult, error) {
+	if generator.RunTool != nil {
+		return generator.RunTool(stepContext, tool)
+	}
+	return stepContext.RunTool(tool)
 }
 
 // compareGenerated compares what a generator made in output against the files under its Owns in tree, writing
@@ -464,12 +492,18 @@ func writeInPlace(stepContext *Context, generator Generator, output string) (wri
 	return nil
 }
 
-// runInPlaceTool runs a generator's InPlace tool with root as its root, the project's or a scratch tree's, and
-// answers the files it left under Owns, relative to root with forward slashes, in lexical order. A tool that exits
-// other than 0 answers a GeneratorFailure with its last lines, and one that leaves anything under Owns that isn't a
-// regular file or a directory answers an error naming it, since a generator makes only regular files.
+// runInPlaceTool runs a generator's InPlace tool, through its RunTool when it has one, with root as its root, the
+// project's or a scratch tree's, and answers the files it left under Owns, relative to root with forward slashes, in
+// lexical order. Under a scratch tree every tool the Context runs meanwhile runs there, so a RunTool that calls the
+// Context's RunTool, as each does, never runs in the tree being judged. A tool that exits other than 0 answers a
+// GeneratorFailure with its last lines, as does a RunTool that says its tool did no work, and one that leaves
+// anything under Owns that isn't a regular file or a directory answers an error naming it, since a generator makes
+// only regular files.
 func runInPlaceTool(stepContext *Context, generator Generator, root string) ([]string, error) {
-	result, failure := stepContext.runToolIn(root, *generator.InPlace)
+	if root != stepContext.WorkingDirectory {
+		defer stepContext.runToolsIn(root)()
+	}
+	result, failure := runGeneratorTool(stepContext, generator, *generator.InPlace)
 	if failure != nil {
 		return nil, failure
 	}
