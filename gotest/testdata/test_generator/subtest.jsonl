@@ -1,0 +1,9 @@
+{"Time":"2026-12-05T13:15:31.288776-07:00","Action":"start","Package":"example.com/fixture/parser"}
+{"Time":"2026-12-05T13:15:31.357541-07:00","Action":"run","Package":"example.com/fixture/parser","Test":"TestCases"}
+{"Time":"2026-12-05T13:15:31.357606-07:00","Action":"output","Package":"example.com/fixture/parser","Test":"TestCases","Output":"=== RUN   TestCases\n","OutputType":"frame"}
+{"Time":"2026-12-05T13:15:31.357652-07:00","Action":"output","Package":"example.com/fixture/parser","Test":"TestCases","Output":"--- PASS: TestCases (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-05T13:15:31.357669-07:00","Action":"pass","Package":"example.com/fixture/parser","Test":"TestCases","Elapsed":0}
+{"Time":"2026-12-05T13:15:31.35768-07:00","Action":"output","Package":"example.com/fixture/parser","Output":"testing: warning: no tests to run\n"}
+{"Time":"2026-12-05T13:15:31.35769-07:00","Action":"output","Package":"example.com/fixture/parser","Output":"PASS\n","OutputType":"frame"}
+{"Time":"2026-12-05T13:15:31.357932-07:00","Action":"output","Package":"example.com/fixture/parser","Output":"ok  \texample.com/fixture/parser\t0.069s [no tests to run]\n"}
+{"Time":"2026-12-05T13:15:31.357948-07:00","Action":"pass","Package":"example.com/fixture/parser","Elapsed":0.069}

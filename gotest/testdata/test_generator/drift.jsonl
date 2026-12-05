@@ -1,0 +1,9 @@
+{"Time":"2026-12-05T13:15:30.248058-07:00","Action":"start","Package":"example.com/fixture/parser"}
+{"Time":"2026-12-05T13:15:30.362081-07:00","Action":"run","Package":"example.com/fixture/parser","Test":"TestGolden"}
+{"Time":"2026-12-05T13:15:30.362148-07:00","Action":"output","Package":"example.com/fixture/parser","Test":"TestGolden","Output":"=== RUN   TestGolden\n","OutputType":"frame"}
+{"Time":"2026-12-05T13:15:30.362206-07:00","Action":"output","Package":"example.com/fixture/parser","Test":"TestGolden","Output":"    golden_test.go:21: testdata/golden/case.golden holds \"old\\n\", want \"new\\n\"\n","OutputType":"error"}
+{"Time":"2026-12-05T13:15:30.362226-07:00","Action":"output","Package":"example.com/fixture/parser","Test":"TestGolden","Output":"--- FAIL: TestGolden (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-05T13:15:30.362241-07:00","Action":"fail","Package":"example.com/fixture/parser","Test":"TestGolden","Elapsed":0}
+{"Time":"2026-12-05T13:15:30.362256-07:00","Action":"output","Package":"example.com/fixture/parser","Output":"FAIL\n","OutputType":"frame"}
+{"Time":"2026-12-05T13:15:30.362636-07:00","Action":"output","Package":"example.com/fixture/parser","Output":"FAIL\texample.com/fixture/parser\t0.114s\n","OutputType":"frame"}
+{"Time":"2026-12-05T13:15:30.362667-07:00","Action":"fail","Package":"example.com/fixture/parser","Elapsed":0.115}

@@ -1,0 +1,5 @@
+{"Time":"2026-12-05T13:15:31.08569-07:00","Action":"start","Package":"example.com/fixture/parser"}
+{"Time":"2026-12-05T13:15:31.154112-07:00","Action":"output","Package":"example.com/fixture/parser","Output":"testing: warning: no tests to run\n"}
+{"Time":"2026-12-05T13:15:31.154235-07:00","Action":"output","Package":"example.com/fixture/parser","Output":"PASS\n","OutputType":"frame"}
+{"Time":"2026-12-05T13:15:31.1545-07:00","Action":"output","Package":"example.com/fixture/parser","Output":"ok  \texample.com/fixture/parser\t0.068s [no tests to run]\n"}
+{"Time":"2026-12-05T13:15:31.154523-07:00","Action":"pass","Package":"example.com/fixture/parser","Elapsed":0.069}
