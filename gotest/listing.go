@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 )
@@ -18,8 +19,23 @@ type Go func(directory string, arguments ...string) (string, error)
 // standard output. A run that fails, or exits with another code than 0, is an error naming the command and carrying
 // what it wrote on standard error.
 func RunGo(directory string, arguments ...string) (string, error) {
+	return RunGoWithVariables(directory, nil, arguments...)
+}
+
+// GoWithVariables runs the go command as Go does, with variables, each `NAME=value`, set over the environment it would
+// otherwise run under, and nothing else of that environment changed. RunGoWithVariables is the go on the path; a test
+// hands a fake that answers by the variables it was given.
+type GoWithVariables func(directory string, variables []string, arguments ...string) (string, error)
+
+// RunGoWithVariables is RunGo with variables set over this process's environment, a variable set in both taking the
+// value in variables.
+func RunGoWithVariables(directory string, variables []string, arguments ...string) (string, error) {
 	command := exec.Command("go", arguments...)
 	command.Dir = directory
+	if len(variables) > 0 {
+		// exec takes the last value of a name it is given twice, so each of variables wins over the environment's.
+		command.Env = append(os.Environ(), variables...)
+	}
 	output, outputError := command.Output()
 	if outputError != nil {
 		standardError := ""
@@ -54,9 +70,11 @@ var listedFields = []string{
 	"Module",
 }
 
-// buildPackage is what RecordBuildInputs reads of one object of go list's -json output: the package's directory,
-// whether it is the standard library's, the lists of files a build of it reads, and its module's go.mod. A field whose
-// name this library spells apart from go list's is tagged with go list's.
+// buildPackage is what RecordBuildInputs and ListAcrossPlatforms read of one object of go list's -json output: the
+// package's directory, whether it is the standard library's, the lists of files a build of it reads, and its module's
+// go.mod, then, for ListAcrossPlatforms alone (platformListedFields), its import path and name, the package it is a
+// test variant of, its test files and what they embed, and the errors go list -e reports in it. A field whose name
+// this library spells apart from go list's is tagged with go list's.
 type buildPackage struct {
 	Directory         string `json:"Dir"`
 	Standard          bool
@@ -75,6 +93,30 @@ type buildPackage struct {
 	IgnoredOtherFiles []string
 	EmbedFiles        []string
 	Module            *buildModule
+	ImportPath        string
+	Name              string
+	ForTest           string
+	TestGoFiles       []string
+	XTestGoFiles      []string
+	TestEmbedFiles    []string
+	XTestEmbedFiles   []string
+	Error             *listedError
+	DepsErrors        []*listedError
+}
+
+// listedError is one error go list -e reports in a package, its own or one of an import's: where it is, empty when go
+// names no place, and what it says.
+type listedError struct {
+	Pos string
+	Err string
+}
+
+// String is the error as go list prints it without -e: its place, then what it says.
+func (listed listedError) String() string {
+	if listed.Pos == "" {
+		return listed.Err
+	}
+	return listed.Pos + ": " + listed.Err
 }
 
 // buildModule is what RecordBuildInputs reads of a listed package's module: the go.mod go resolved it through, a main

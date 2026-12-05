@@ -162,9 +162,13 @@ func layListingModule(t *testing.T) (string, string) {
 }
 
 // fakeGo is a Go that starts nothing: it answers `list` with listing and `env` with workspace, or failure for either
-// when set, and notes every call.
+// when set, and notes every call. As a GoWithVariables (runWithVariables) it answers `list` with listings by the
+// variables it was handed, joined by spaces, and `tool dist list` with pairs, and fails a call whose variables or
+// subcommand failures holds.
 type fakeGo struct {
 	listing   string
+	listings  map[string]string
+	pairs     string
 	workspace string
 	failures  map[string]error
 	mutex     sync.Mutex
@@ -182,6 +186,27 @@ func (fake *fakeGo) run(directory string, arguments ...string) (string, error) {
 		return fake.workspace + "\n", nil
 	}
 	return fake.listing, nil
+}
+
+func (fake *fakeGo) runWithVariables(directory string, variables []string, arguments ...string) (string, error) {
+	fake.mutex.Lock()
+	defer fake.mutex.Unlock()
+	set := strings.Join(variables, " ")
+	fake.calls = append(fake.calls, filepath.ToSlash(directory)+": "+strings.Join(slices.Concat(variables, arguments), " "))
+	if failure := fake.failures[set]; failure != nil {
+		return "", failure
+	}
+	if failure := fake.failures[arguments[0]]; failure != nil {
+		return "", failure
+	}
+	if arguments[0] == "tool" {
+		return fake.pairs, nil
+	}
+	listing, listed := fake.listings[set]
+	if !listed {
+		return "", fmt.Errorf("the fake holds no listing under %q", set)
+	}
+	return listing, nil
 }
 
 // recordingReads are fileReads that read as the os does and note each read as the test log would write it, `stat` or
