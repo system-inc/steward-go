@@ -171,7 +171,7 @@ func TestRunGeneratorsRefusesAFileOutsideWhatItOwns(t *testing.T) {
 }
 
 // TestGeneratorsDeclared refuses a list of generators a Generator doesn't allow before any runs, on generate and
-// verify alike: an in-place generator with no Check above all, since verify could judge it only by rewriting the tree.
+// verify alike. An in-place generator with no Check is allowed, since verify judges it in a scratch tree.
 func TestGeneratorsDeclared(t *testing.T) {
 	t.Parallel()
 	inPlace := &steward.Tool{Name: "generate"}
@@ -181,7 +181,6 @@ func TestGeneratorsDeclared(t *testing.T) {
 		generators []steward.Generator
 		says       string
 	}{
-		{"InPlaceWithoutCheck", []steward.Generator{{Name: "tables", Owns: []string{"tables"}, InPlace: inPlace}}, "writes only in place and has no Check"},
 		{"Unnamed", []steward.Generator{{Owns: []string{"tables"}, Write: write}}, "the generator 1 has no name"},
 		{"NamedTwice", []steward.Generator{{Name: "tables", Owns: []string{"a"}, Write: write}, {Name: "tables", Owns: []string{"b"}, Write: write}}, "two generators are named"},
 		{"OwnsNothing", []steward.Generator{{Name: "tables", Write: write}}, "owns nothing"},
