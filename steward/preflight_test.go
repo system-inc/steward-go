@@ -441,3 +441,32 @@ func TestTheKitRunsBesideFirstParent(t *testing.T) {
 		"Started FirstParent", "Ended FirstParent Passed", "Started Held", "Ended Held Passed", "Started Pinned", "Ended Pinned Passed",
 		"Started Subjects", "Ended Subjects Passed", "Started Tests", "Ended Tests Passed", "End Passed")
 }
+
+// TestTheKitRunsAsChecksInOneStep runs the kit's three as checks of one step through RunChecks, and a candidate that
+// records a submodule as a symlink and brings a subject the rule refuses fails that step with both Failures in one run.
+func TestTheKitRunsAsChecksInOneStep(t *testing.T) {
+	t.Parallel()
+	root, gitDirectory := laidCheckout(t, "")
+	link := writeLoose(t, gitDirectory, objectBlob, []byte("../elsewhere/tools"))
+	tree := writeLoose(t, gitDirectory, objectTree, treeText(withGitmodules(t, gitDirectory, twoSubmodules,
+		gitTreeEntry{mode: "120000", name: "tools", object: link},
+		directoryOf(t, gitDirectory, "libraries", gitTreeEntry{mode: gitlinkMode, name: "structure", object: exampleGitlink}),
+	)...))
+	base := writeLoose(t, gitDirectory, objectCommit, commitOn(exampleTree, "The first commit"))
+	candidate := writeLoose(t, gitDirectory, objectCommit, commitOn(tree, "a subject the rule refuses", base))
+	checks := []Check{NotHeldByBase("Held").Check(), SubmodulesPinned("Pinned").Check(), SubjectsFit("Subjects", areaRule).Check()}
+	ran := runPreflight(t, root, askAbout(candidate, base), Step{Name: "Kit", Phase: report.PhasePreflight, Run: func(stepContext *Context) error {
+		return RunChecks(stepContext, checks)
+	}})
+	expectObjects(t, ran, "Started Kit", "Failure Kit", "Failure Kit", "Ended Kit Failed", "Ended Tests Skipped", "End Failed")
+	if ran.exit != 1 || len(ran.failures) != 2 {
+		t.Fatalf("exit %d with Failures %q, want 1 with two Failures", ran.exit, ran.failures)
+	}
+	for index, words := range [][]string{{"tools: recorded as a symlink, mode 120000"}, {candidate, "no `area: ` before what changed"}} {
+		for _, word := range words {
+			if !strings.Contains(ran.failures[index], word) {
+				t.Errorf("Failure %d says %q, want it to say %q", index, ran.failures[index], word)
+			}
+		}
+	}
+}
