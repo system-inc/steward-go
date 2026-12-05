@@ -16,10 +16,12 @@ import (
 // checkout, index or ref moves: the author's worktree is never touched. The merge's first parent is what it was laid
 // onto, as the runner's merge has it.
 //
-// A squash is its own merge: one commit, the head's tree, whose parent is that same newest base, so the kit judges
-// the squash itself, laying nothing. It too is written by commit-tree alone, and only when the head is up to date
-// with the base, its tree being the one merging it onto the base gives, so the squash drops none of the base's
-// changes.
+// A squash is one commit of the head's tree whose parent is the base itself, the branch the pull request targets as
+// the fetch left it in BaseRef, never a group of the queue: it is pushed and lands, and a group's commits are other
+// pull requests' work. It too is written by commit-tree alone, and only when merging the head onto the base gives
+// the head's own tree. That is a check of trees, not of ancestry: a head that took the base's changes by any road
+// passes, and one missing any of them is refused, so a squash never drops a change of the base's. The squash is then
+// the head the pull request carries, and the preflight lays its merge onto the newest base as it lays a head's.
 //
 // The kit then runs as a runner runs it, through steward.Run on a Land, the merge the candidate and what it was laid
 // onto the base: the library's own FirstParent, then NotHeldByBase, SubmodulesPinned, and SubjectsFit when the project
@@ -36,12 +38,8 @@ var preflightIdentity = map[string]string{
 	"GIT_COMMITTER_EMAIL": "preflight@submit.invalid",
 }
 
-// preflightSaid and preflightSquashSaid name the preflight on its verdict line by what it checks, of a merge and of a
-// squash.
-const (
-	preflightSaid       = "the preflight: the merge onto the queue held to the library's preflight kit, its first parent, that it changes something, its submodules pinned and its subjects"
-	preflightSquashSaid = "the preflight: the squash onto the queue held to the library's preflight kit, its first parent, that it changes something, its submodules pinned and its subject"
-)
+// preflightSaid names the preflight on its verdict line by what it checks.
+const preflightSaid = "the preflight: the merge onto the queue held to the library's preflight kit, its first parent, that it changes something, its submodules pinned and its subjects"
 
 // squashListMost is the most subjects a squash's message lists of the head's commits, the rest said as a count, so a
 // branch of hundreds of commits lands with a message a person reads.
@@ -54,33 +52,36 @@ const (
 	subjectsStepName = "SubjectsFit"
 )
 
-// merged is the commit the preflight judges: onto, its first parent, and ontoRef, the ref it was read from; head, the
-// worktree's; and merge itself, the merge of head onto onto, or its squash. commits, for a squash, is how many of
-// head's commits it squashes, and zero for a merge.
+// merged is the merge the preflight judges: onto, its first parent, and ontoRef, the ref it was read from; head, the
+// pull request's, its second; and merge itself.
 type merged struct {
 	onto    string
 	ontoRef string
 	head    string
 	merge   string
+}
+
+// squashed is the squash submit made of the worktree's head: the commit, its parent onto, the base read from
+// ontoRef, and how many of the head's commits it squashes.
+type squashed struct {
+	commit  string
+	onto    string
+	ontoRef string
 	commits int
 }
 
-// preflightCheck is the preflight as submit's first check, said as said, on what lay lays: the merge of the head onto
-// the queue, or the squash submit made of it.
-func preflightCheck(session *session, declaration Declaration, environment steward.Environment, said string, lay func() (merged, string, error)) Check {
-	return Check{Said: said, Run: func(checking *Checking) (string, error) {
-		laid, refusal, failure := lay()
+// preflightCheck is the preflight as submit's first check, on the merge of head, the worktree's or its squash, to be
+// pushed to branch and titled title, onto the newest of the bases fetch left.
+func preflightCheck(session *session, declaration Declaration, environment steward.Environment, fetch Fetch, head string, branch string, title string) Check {
+	return Check{Said: preflightSaid, Run: func(checking *Checking) (string, error) {
+		laid, refusal, failure := layMerge(session, fetch, head, branch, title)
 		if failure != nil {
 			return "", failure
 		}
 		if refusal != "" {
 			return "", errors.New(refusal)
 		}
-		if laid.commits > 0 {
-			fmt.Fprintf(checking.StandardError, "submit: the preflight judges the squash %s, its own merge onto %s at %s since that is its parent\n", short(laid.merge), laid.ontoRef, short(laid.onto))
-		} else {
-			fmt.Fprintf(checking.StandardError, "submit: the preflight merged %s onto %s at %s as %s, as a merge group is laid\n", short(laid.head), laid.ontoRef, short(laid.onto), short(laid.merge))
-		}
+		fmt.Fprintf(checking.StandardError, "submit: the preflight merged %s onto %s at %s as %s, as a merge group is laid\n", short(laid.head), laid.ontoRef, short(laid.onto), short(laid.merge))
 		note := "onto " + short(laid.onto) + " (" + laid.ontoRef + ")"
 		if declaration.Subjects == nil {
 			note += ", subjects unchecked: the project declares no rule"
@@ -178,48 +179,54 @@ func layMerge(session *session, fetch Fetch, head string, branch string, title s
 	return merged{onto: onto, ontoRef: ontoRef, head: head, merge: strings.TrimSpace(merge)}, "", nil
 }
 
-// laySquash makes the squash of head onto the newest of the bases the fetch left: one commit, head's tree, whose
-// parent is that base, its message squashMessage's of the title, the branch the head is kept on, and the subjects of
-// the commits head brings. It says why it can't: no base fetched; a head that conflicts with the base, naming the
-// paths; a head that isn't up to date with the base, whose tree isn't the one merging it onto the base gives, since a
-// squash of its tree would undo the base's later changes; or a head that brings no commit. Its author and committer
-// are the worktree's, as git writes them for a commit made there, from its configuration or the process's GIT_AUTHOR_
-// and GIT_COMMITTER_ variables, and it is signed when the configuration signs commits, since it is what lands. It is
-// an object alone until it is pushed: no ref holds it.
-func laySquash(session *session, fetch Fetch, head string, title string, kept string) (merged, string, error) {
-	onto, ontoRef, refusal, failure := newestBase(session, fetch)
-	if failure != nil || refusal != "" {
-		return merged{}, refusal, failure
+// laySquash makes the squash of head onto the base, BaseRef as the fetch left it, never a group of the queue, since
+// the squash is pushed and lands with the base as its parent: one commit, head's tree, its message squashMessage's of
+// the title, the branch the head is kept on, and the subjects of the commits head brings. It says why it can't: no
+// base fetched; a head that conflicts with the base, naming the paths; a head whose tree isn't the one merging it onto
+// the base gives, a check of trees and not of ancestry, failing closed, since a squash of that tree would undo the
+// base's changes it lacks; or a head that brings no commit. Its author and committer are the worktree's, as git
+// writes them for a commit made there, from its configuration or the process's GIT_AUTHOR_ and GIT_COMMITTER_
+// variables, and it is signed when the configuration signs commits, since it is what lands. It is an object alone
+// until it is pushed: no ref holds it.
+func laySquash(session *session, fetch Fetch, head string, title string, kept string) (squashed, string, error) {
+	ontoRef := strings.TrimPrefix(fetch.BaseRef, "refs/remotes/")
+	read, failure := session.run(runAsked{name: "git", arguments: []string{"rev-parse", "--verify", "--quiet", fetch.BaseRef + "^{commit}"}})
+	if failure != nil {
+		return squashed{}, "", failure
 	}
+	if read.code != 0 {
+		return squashed{}, fmt.Sprintf("nothing was fetched into %s, so there is no base to squash onto", fetch.BaseRef), nil
+	}
+	onto := strings.TrimSpace(read.output)
 	headTree, failure := session.git("rev-parse", "--verify", head+"^{tree}")
 	if failure != nil {
-		return merged{}, "", fmt.Errorf("reading the tree of %s: %w", short(head), failure)
+		return squashed{}, "", fmt.Errorf("reading the tree of %s: %w", short(head), failure)
 	}
 	headTree = strings.TrimSpace(headTree)
 	tree, conflicts, failure := mergedTree(session, onto, head)
 	if failure != nil {
-		return merged{}, "", failure
+		return squashed{}, "", failure
 	}
 	if len(conflicts) > 0 {
-		return merged{}, fmt.Sprintf("%s doesn't merge onto %s at %s, so there is no squash to make: it conflicts in %s", short(head), ontoRef, short(onto), strings.Join(conflicts, ", ")), nil
+		return squashed{}, fmt.Sprintf("%s doesn't merge onto %s at %s, so there is no squash to make: it conflicts in %s", short(head), ontoRef, short(onto), strings.Join(conflicts, ", ")), nil
 	}
 	if tree != headTree {
-		return merged{}, fmt.Sprintf("%s isn't up to date with %s at %s: merging it onto the base gives another tree than its own, so a squash of it would undo the base's changes since, and the branch must take the base first, by a merge or a rebase onto it", short(head), ontoRef, short(onto)), nil
+		return squashed{}, fmt.Sprintf("%s hasn't taken %s at %s: merging it onto the base gives another tree than its own, so a squash of its tree would undo the base's changes it lacks, and the branch must take the base first, by a merge or a rebase onto it", short(head), ontoRef, short(onto)), nil
 	}
 	// rev-list is plumbing, so no configuration of the account's changes what it prints, and %s is one line.
 	listed, failure := session.git("rev-list", "--reverse", "--no-commit-header", "--format=%s", onto+".."+head)
 	if failure != nil {
-		return merged{}, "", fmt.Errorf("reading the commits %s brings: %w", short(head), failure)
+		return squashed{}, "", fmt.Errorf("reading the commits %s brings: %w", short(head), failure)
 	}
 	if listed == "" {
-		return merged{}, fmt.Sprintf("%s brings no commit onto %s at %s, so there is nothing to squash", short(head), ontoRef, short(onto)), nil
+		return squashed{}, fmt.Sprintf("%s brings no commit onto %s at %s, so there is nothing to squash", short(head), ontoRef, short(onto)), nil
 	}
 	subjects := strings.Split(strings.TrimSuffix(listed, "\n"), "\n")
 	squash, failure := session.git("commit-tree", "-p", onto, "-m", squashMessage(title, kept, subjects), headTree)
 	if failure != nil {
-		return merged{}, "", fmt.Errorf("making the squash: %w", failure)
+		return squashed{}, "", fmt.Errorf("making the squash: %w", failure)
 	}
-	return merged{onto: onto, ontoRef: ontoRef, head: head, merge: strings.TrimSpace(squash), commits: len(subjects)}, "", nil
+	return squashed{commit: strings.TrimSpace(squash), onto: onto, ontoRef: ontoRef, commits: len(subjects)}, "", nil
 }
 
 // squashMessage is a squash's message: the title, which the project's rule for subjects holds as any commit's, a blank

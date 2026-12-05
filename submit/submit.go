@@ -20,7 +20,8 @@
 //  3. Checks, cheapest first, stopping at the first that fails, each said on a line of its own with its seconds, and
 //     the whole run's seconds last; one that failed exits 1 with nothing pushed. The preflight runs first, on the
 //     merge submit lays of the head onto the queue (preflight.go), then the project's own. A squash is made before
-//     them, one commit of the head's tree on the base, and they all read it in the head's place.
+//     them, one commit of the head's tree on the base itself, never a group of the queue, and they all read it in
+//     the head's place.
 //  4. Green: the head the checks read is pushed to the branch on origin, never forced, and the pull request opened
 //     onto the base with gh, or the landing opened by the project's own tool, its body each check's line, so its
 //     reviewer reads what was checked. A squash keeps the head on origin first, as it is. Its address is the last
@@ -54,15 +55,15 @@ type Declaration struct {
 	// as one whose rule is that nothing of it runs on the author's machine does.
 	Checks []Check
 	// Subjects is the project's rule for its commits' subjects, which the preflight holds every commit the merge brings
-	// to, the merge itself among them (steward.SubjectsFit), or a squash alone, whose subject is the title. Nil leaves
-	// the subjects unchecked, and the preflight's verdict says so.
+	// to, the merge itself among them (steward.SubjectsFit); of a squash's merge, those are the merge and the squash,
+	// whose subject is the title. Nil leaves the subjects unchecked, and the preflight's verdict says so.
 	Subjects steward.SubjectRule
 	// Preflight are the project's own steps of the merge's preflight, its own scans of the merge such as of its
-	// messages or a go vet of its tree, run in the kit's Land of the merge after the kit's steps. They read the merge,
-	// or a squash, as the candidate (Inputs.Candidate) and what it was laid onto as the base (Inputs.Base), with the
-	// worktree's root as the project's root, and run their programs through RunTool; the run declares no inputs of the
-	// project's own, so a step reads no variable through Context.Variable. A step named as one of the kit's steps or
-	// FirstParent is refused.
+	// messages or a go vet of its tree, run in the kit's Land of the merge after the kit's steps. They read the merge
+	// as the candidate (Inputs.Candidate) and what it was laid onto as the base (Inputs.Base), with the worktree's root
+	// as the project's root, and run their programs through RunTool; the run declares no inputs of the project's own,
+	// so a step reads no variable through Context.Variable. A step named as one of the kit's steps or FirstParent is
+	// refused.
 	Preflight []steward.Step
 	// Squash makes every submit a squash unless --no-squash is given: the head's commits are landed as one commit on
 	// the base, and the branch they were made on is kept on origin under KeptBranchPrefix. False squashes only when
@@ -81,10 +82,10 @@ type Declaration struct {
 }
 
 // Opener is a tool that opens a landing. It runs at the worktree's root as Program, its Arguments, then
-// `--commit <the commit pushed> --branch <the branch it was pushed to> --title <title> --body <body>`, each value one
-// argument. It exits 0 once the landing is open, its last line on standard output being the landing's address or
-// name, which submit says as its own last line; any other exit is a landing that didn't open, said in the tool's own
-// words from its standard error.
+// `--commit=<the commit pushed> --branch=<the branch it was pushed to> --title=<title> --body=<body>`, each one
+// argument with its value joined by `=`, so a title that opens with a dash is never read as a flag. It exits 0 once
+// the landing is open, its last line on standard output being the landing's address or name, which submit says as its
+// own last line; any other exit is a landing that didn't open, said in the tool's own words from its standard error.
 type Opener struct {
 	// Program is the tool's name, found on the path as every program submit runs is.
 	Program string
@@ -100,7 +101,8 @@ type Fetch struct {
 	// `+refs/heads/main:refs/remotes/origin/main`.
 	Refspecs []string
 	// BaseRef is the ref one of Refspecs fetches the base into, in full, such as `refs/remotes/origin/main`. It is
-	// a base, and a check's ForkPoint is where the head leaves it.
+	// a base, a squash's parent, and where a check's ForkPoint is read against. A BaseRef no refspec fetches into is
+	// refused, since it would hold whatever an earlier fetch left.
 	BaseRef string
 	// GroupRefs name further bases among what Refspecs fetch into, such as the groups a merge queue lays on the
 	// base, each as git for-each-ref reads a pattern: a full ref, a prefix ending in a slash, or a glob. Empty
@@ -260,6 +262,9 @@ func checkDeclaration(declaration Declaration) error {
 		if !strings.HasPrefix(fetch.BaseRef, "refs/") {
 			return fmt.Errorf("the project's fetch declares its BaseRef as %q, and it names the ref the base is fetched into in full, such as refs/remotes/origin/main", fetch.BaseRef)
 		}
+		if !slices.ContainsFunc(fetch.Refspecs, func(refspec string) bool { return fetchesInto(refspec, fetch.BaseRef) }) {
+			return fmt.Errorf("the project's fetch declares its BaseRef as %s, and none of its refspecs fetches into it, so the base read there would be whatever an earlier fetch left", fetch.BaseRef)
+		}
 		if slices.Contains(fetch.GroupRefs, "") {
 			return errors.New("the project's fetch names an empty pattern among its GroupRefs")
 		}
@@ -280,6 +285,21 @@ func checkDeclaration(declaration Declaration) error {
 		taken = append(taken, step.Name)
 	}
 	return nil
+}
+
+// fetchesInto says whether refspec fetches into ref: its destination, after the colon, is ref, or a pattern whose one
+// `*` ref matches, as git matches it, across slashes. A refspec with no destination, or a negative one, opening `^`,
+// fetches into no ref of its own.
+func fetchesInto(refspec string, ref string) bool {
+	_, destination, found := strings.Cut(strings.TrimPrefix(refspec, "+"), ":")
+	if !found || strings.HasPrefix(refspec, "^") {
+		return false
+	}
+	before, after, glob := strings.Cut(destination, "*")
+	if !glob {
+		return destination == ref
+	}
+	return len(ref) >= len(before)+len(after) && strings.HasPrefix(ref, before) && strings.HasSuffix(ref, after)
 }
 
 // keptMissing refuses a squash with nowhere to keep the head it squashes.
@@ -359,9 +379,6 @@ func Command(arguments []string, declaration Declaration, environment steward.En
 	if formatted.code != 0 {
 		return refuse(2, "%q is no branch's name git takes, so nothing ran: name another with --branch <name>", branch)
 	}
-	// pushedTo are the branches pushed, in order, each read absent on origin before any check runs. A squash keeps the
-	// head first, so a landing is never on origin without its record.
-	pushedTo := []string{branch}
 	kept := ""
 	if squash {
 		kept = declaration.KeptBranchPrefix + branch
@@ -372,7 +389,6 @@ func Command(arguments []string, declaration Declaration, environment steward.En
 		if formatted.code != 0 {
 			return refuse(2, "%q, the branch the squash would keep the head on, the project's KeptBranchPrefix then the branch, is no branch's name git takes, so nothing ran", kept)
 		}
-		pushedTo = []string{kept, branch}
 	}
 
 	root, failure := session.git("rev-parse", "--show-toplevel")
@@ -401,32 +417,43 @@ func Command(arguments []string, declaration Declaration, environment steward.En
 	if _, failure := session.git(fetching...); failure != nil {
 		return refuse(1, "the fetch failed, so no check ran: %v", failure)
 	}
-	for _, name := range pushedTo {
-		held, failure := session.git("ls-remote", "--heads", "origin", "refs/heads/"+name)
+	// A squash keeps the head first, so a landing is never on origin without its record. A kept branch origin already
+	// holds at this same head is a record an earlier run kept before its push of the squash failed, so it is taken as
+	// kept and never pushed again; one at any other commit is another record, and submit never overwrites one.
+	keptAlready := false
+	if squash {
+		held, failure := session.git("ls-remote", "--heads", "origin", "refs/heads/"+kept)
 		if failure != nil {
-			return refuse(1, "reading whether origin has %s: %v", name, failure)
+			return refuse(1, "reading whether origin has %s: %v", kept, failure)
 		}
-		if fields := strings.Fields(held); len(fields) > 0 {
-			return refuse(1, "origin already has the branch %s, at %s, and submit never overwrites one, so no check ran: name another with --branch <name>", name, short(fields[0]))
+		if fields := strings.Fields(held); len(fields) > 0 && fields[0] != head {
+			return refuse(1, "origin already has the branch %s, at %s, and the head it would keep is %s, and submit never overwrites one, so no check ran: name another with --branch <name>", kept, short(fields[0]), short(head))
+		} else if len(fields) > 0 {
+			keptAlready = true
+			fmt.Fprintf(standardError, "submit: origin's %s already holds %s, kept by an earlier submit\n", kept, short(head))
 		}
 	}
+	held, failure := session.git("ls-remote", "--heads", "origin", "refs/heads/"+branch)
+	if failure != nil {
+		return refuse(1, "reading whether origin has %s: %v", branch, failure)
+	}
+	if fields := strings.Fields(held); len(fields) > 0 {
+		return refuse(1, "origin already has the branch %s, at %s, and submit never overwrites one, so no check ran: name another with --branch <name>", branch, short(fields[0]))
+	}
 
-	// The candidate is the commit the checks read and the landing carries: the head, or the squash of it.
+	// The candidate is the commit the checks read and the landing carries: the head, or the squash of it, which the
+	// preflight then merges onto the newest base as it would the head.
 	candidate := head
-	lay := func() (merged, string, error) { return layMerge(session, fetch, head, branch, title) }
-	said := preflightSaid
 	if squash {
-		squashed, refusal, failure := laySquash(session, fetch, head, title, kept)
+		made, refusal, failure := laySquash(session, fetch, head, title, kept)
 		if failure != nil {
 			return refuse(1, "%v", failure)
 		}
 		if refusal != "" {
 			return refuse(1, "%s, so no check ran", refusal)
 		}
-		fmt.Fprintf(standardError, "submit: squashed the %d commits %s brings onto %s at %s as %s\n", squashed.commits, short(head), squashed.ontoRef, short(squashed.onto), short(squashed.merge))
-		candidate = squashed.merge
-		lay = func() (merged, string, error) { return squashed, "", nil }
-		said = preflightSquashSaid
+		fmt.Fprintf(standardError, "submit: squashed the %d commits %s brings onto %s at %s as %s\n", made.commits, short(head), made.ontoRef, short(made.onto), short(made.commit))
+		candidate = made.commit
 	}
 	forkPoint, changed, failure := session.changedFiles(fetch.BaseRef, candidate)
 	if failure != nil {
@@ -434,7 +461,7 @@ func Command(arguments []string, declaration Declaration, environment steward.En
 	}
 
 	checking := &Checking{Context: session.cancel, Root: session.root, Head: candidate, ForkPoint: forkPoint, Changed: changed, StandardError: standardError, session: session}
-	checks := append([]Check{preflightCheck(session, declaration, environment, said, lay)}, declaration.Checks...)
+	checks := append([]Check{preflightCheck(session, declaration, environment, fetch, candidate, branch, title)}, declaration.Checks...)
 	started := environment.Now()
 	verdicts, failed := runChecks(checking, checks, environment.Now, standardOutput)
 	fmt.Fprintf(standardOutput, "submit: the checks took %s\n", seconds(environment.Now().Sub(started)))
@@ -447,7 +474,9 @@ func Command(arguments []string, declaration Declaration, environment steward.En
 			opens = "hand it to " + declaration.Opener.Program + " to open"
 		}
 		pushing := "push " + short(head)
-		if squash {
+		if squash && keptAlready {
+			pushing = "find " + short(head) + " kept as origin's " + kept + " already, push its squash " + short(candidate)
+		} else if squash {
 			pushing = "keep " + short(head) + " as origin's " + kept + ", push its squash " + short(candidate)
 		}
 		fmt.Fprintf(standardOutput, "submit: a dry run, so nothing pushed: it would %s to origin's %s and %s titled %q\n", pushing, branch, opens, title)
@@ -455,7 +484,7 @@ func Command(arguments []string, declaration Declaration, environment steward.En
 	}
 	// Never forced: each branch was read absent on origin above, and a push that meets one made since is refused by
 	// git rather than moving it. The head is kept as it is, so its record is never rewritten.
-	if squash {
+	if squash && !keptAlready {
 		if _, failure := session.git("push", "origin", head+":refs/heads/"+kept); failure != nil {
 			return refuse(1, "every check passed, and keeping %s as origin's %s failed, so nothing landed: %v", short(head), kept, failure)
 		}
@@ -468,7 +497,7 @@ func Command(arguments []string, declaration Declaration, environment steward.En
 	body := bodyOf(candidate, verdicts)
 	opening, openerSaid, landing := runAsked{name: "gh", arguments: []string{"pr", "create", "--repo", declaration.Repository, "--base", declaration.Base, "--head", branch, "--title", title, "--body", body}}, "gh pr create", "pull request"
 	if declaration.Opener != nil {
-		opening = runAsked{name: declaration.Opener.Program, arguments: append(slices.Clone(declaration.Opener.Arguments), "--commit", candidate, "--branch", branch, "--title", title, "--body", body)}
+		opening = runAsked{name: declaration.Opener.Program, arguments: append(slices.Clone(declaration.Opener.Arguments), "--commit="+candidate, "--branch="+branch, "--title="+title, "--body="+body)}
 		openerSaid, landing = declaration.Opener.Program, "landing"
 	}
 	opened, failure := session.run(opening)
