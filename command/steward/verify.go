@@ -58,7 +58,7 @@ func checkFormat(stepContext *steward.Context) error {
 		}
 		for _, file := range listed {
 			unformatted = append(unformatted, file)
-			if failure := stepContext.Finding(record.Finding{File: file, Rule: "Gofmt", Message: "isn't laid out as gofmt lays it out"}); failure != nil {
+			if failure := stepContext.Finding(record.Finding{File: new(file), Rule: "Gofmt", Message: "isn't laid out as gofmt lays it out"}); failure != nil {
 				return failure
 			}
 		}
@@ -114,7 +114,7 @@ func checkDashes(stepContext *steward.Context) error {
 		for _, match := range matchLines(content, dashPattern) {
 			found = append(found, fmt.Sprintf("%s:%d", file, match.line))
 			if failure := stepContext.Finding(record.Finding{
-				File:    file,
+				File:    new(file),
 				Line:    new(match.line),
 				Column:  new(match.column),
 				Rule:    "Dash",
@@ -157,7 +157,7 @@ func checkNames(stepContext *steward.Context) error {
 		for _, match := range matchLines(content, projectWordsPattern) {
 			found = append(found, fmt.Sprintf("%s:%d %s", file, match.line, match.text))
 			if failure := stepContext.Finding(record.Finding{
-				File:    file,
+				File:    new(file),
 				Line:    new(match.line),
 				Column:  new(match.column),
 				Rule:    "ProjectName",

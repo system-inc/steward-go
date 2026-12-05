@@ -225,16 +225,21 @@ type Metric struct {
 	Measured Measurement
 }
 
-// Finding is something a check reported about the project's own files.
+// Finding is something a check reported about the project's own files, or a measurement that failed on a verify,
+// which is reported and never fails the run.
 type Finding struct {
 	Step string
-	// File is a path relative to the project's root.
-	File string
-	// Line and Column count from 1.
-	Line    *uint64
-	Column  *uint64
+	// File is a path relative to the project's root. Nil when the finding is about no file, as a measurement that
+	// failed is.
+	File *string
+	// Line and Column count from 1. Line is there only with File, and Column only with Line.
+	Line   *uint64
+	Column *uint64
+	// Rule is the check's own word for it, MeasurementFailed for a measurement that failed.
 	Rule    string
 	Message string
+	// Lines are the tool's own last lines about it, kept by the writer to a Failure's bounds.
+	Lines []string
 }
 
 // Failure says why a step failed, in the steward's words or the tool's.
@@ -352,12 +357,23 @@ type DeclaredField struct {
 	Type FieldType
 }
 
-// Landing is, on a Verify run of a Land event whose every step passed, the tree to land in place of the
-// candidate and its message.
+// Landing is, on a Verify run of a Land event whose every step that judges the change passed, the tree to land in
+// place of the candidate and its message.
 type Landing struct {
 	// Tree is 40 lowercase hex digits.
 	Tree    string
 	Message string
+	// MeasureSkipped names each step of the Measure phase that ended Skipped, in the order they ended, with its
+	// reason, since a measurement never holds back a verify and a runner sees what it lands without. Nil when none
+	// did; a non-nil empty list is outside the field's set.
+	MeasureSkipped []MeasureSkip
+}
+
+// MeasureSkip is one Measure step a Landing was printed without, and why it skipped.
+type MeasureSkip struct {
+	Step string
+	// Reason is the step's StepEnded reason, one line.
+	Reason string
 }
 
 // End is the last object of a record, and appears only there.

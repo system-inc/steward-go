@@ -57,6 +57,8 @@ type kind struct {
 	form kindForm
 	// bound is a text's characters, an array's items or a map's members; zero means none.
 	bound int
+	// least is an array's fewest items; fewer is outside its set.
+	least int
 	// minimum is a count's least value.
 	minimum uint64
 	// valid holds a text to its grammar, such as a relative path's.
@@ -221,11 +223,12 @@ var objectShapes = map[ObjectType]*kind{
 	),
 	TypeFinding: shapeKind(
 		field{name: "step", kind: plainText},
-		field{name: "file", kind: relativePathKind},
-		field{name: "line", kind: countFromOneKind, presence: optional},
-		field{name: "column", kind: countFromOneKind, presence: optional},
+		field{name: "file", kind: relativePathKind, presence: optional, after: findingPlaceAsFile},
+		field{name: "line", kind: countFromOneKind, presence: dependent},
+		field{name: "column", kind: countFromOneKind, presence: dependent},
 		field{name: "rule", kind: plainText},
 		field{name: "message", kind: messageText},
+		field{name: "lines", kind: arrayKind(plainText, linesBound), presence: optional},
 	),
 	TypeFailure: shapeKind(
 		field{name: "step", kind: plainText},
@@ -278,6 +281,15 @@ var objectShapes = map[ObjectType]*kind{
 	TypeLanding: shapeKind(
 		field{name: "tree", kind: commitKind},
 		field{name: "message", kind: messageText},
+		// Present only when a Measure step skipped, so an empty list is outside its set.
+		field{name: "measureSkipped", presence: optional, kind: &kind{
+			form: formArray,
+			item: shapeKind(
+				field{name: "step", kind: plainText},
+				field{name: "reason", kind: lineKind},
+			),
+			least: 1,
+		}},
 	),
 	TypeEnd: shapeKind(
 		field{name: "outcome", kind: enumerationKind("Passed", "Failed", "Refused", "NotNow", "TimedOut"), after: endReasonAsOutcome},
@@ -440,6 +452,9 @@ func checkValue(expected *kind, value *jsonValue, path string) *finding {
 		if value.kind != jsonArray {
 			return fieldFinding(ReasonFieldWrongType, path)
 		}
+		if len(value.items) < expected.least {
+			return fieldFinding(ReasonValueNotInSet, path)
+		}
 		if expected.bound > 0 && len(value.items) > expected.bound {
 			return fieldFinding(ReasonFieldPastBound, path)
 		}
@@ -511,6 +526,25 @@ func metricValueAsMeasured(object *jsonValue, path string) *finding {
 		return fieldFinding(ReasonFieldMissing, valuePath)
 	}
 	return checkValue(&kind{form: formFiniteNumber}, value, valuePath)
+}
+
+// findingPlaceAsFile checks a Finding's line and then its column right after `file`, since a line is there only with
+// a file and a column only with a line: a finding about no file, such as a measurement that failed, names no place.
+func findingPlaceAsFile(object *jsonValue, path string) *finding {
+	for _, place := range []struct{ name, dependsOn string }{{"line", "file"}, {"column", "line"}} {
+		placePath := joinPath(path, place.name)
+		value := object.member(place.name)
+		if value == nil {
+			continue
+		}
+		if object.member(place.dependsOn) == nil {
+			return fieldFinding(ReasonFieldUnknown, placePath)
+		}
+		if failed := checkValue(countFromOneKind, value, placePath); failed != nil {
+			return failed
+		}
+	}
+	return nil
 }
 
 // endReasonAsOutcome checks an End's reason right after `outcome`, which decides whether it is there: a run that

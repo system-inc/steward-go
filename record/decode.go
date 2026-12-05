@@ -75,14 +75,18 @@ func decodeObject(objectType ObjectType, object *jsonValue, text []byte) Object 
 			Measured: Measurement(object.member("measured").text),
 		}
 	case TypeFinding:
-		return Finding{
+		finding := Finding{
 			Step:    object.member("step").text,
-			File:    object.member("file").text,
+			File:    optionalText(object.member("file")),
 			Line:    optionalCount(object.member("line")),
 			Column:  optionalCount(object.member("column")),
 			Rule:    object.member("rule").text,
 			Message: object.member("message").text,
 		}
+		if lines := object.member("lines"); lines != nil {
+			finding.Lines = texts(lines)
+		}
+		return finding
 	case TypeFailure:
 		failure := Failure{
 			Step:    object.member("step").text,
@@ -118,7 +122,17 @@ func decodeObject(objectType ObjectType, object *jsonValue, text []byte) Object 
 	case TypeDeclaration:
 		return decodeDeclaration(object)
 	case TypeLanding:
-		return Landing{Tree: object.member("tree").text, Message: object.member("message").text}
+		landing := Landing{Tree: object.member("tree").text, Message: object.member("message").text}
+		if measureSkipped := object.member("measureSkipped"); measureSkipped != nil {
+			landing.MeasureSkipped = make([]MeasureSkip, 0, len(measureSkipped.items))
+			for _, skipped := range measureSkipped.items {
+				landing.MeasureSkipped = append(landing.MeasureSkipped, MeasureSkip{
+					Step:   skipped.member("step").text,
+					Reason: skipped.member("reason").text,
+				})
+			}
+		}
+		return landing
 	case TypeEnd:
 		end := End{Outcome: Outcome(object.member("outcome").text), Seconds: object.member("seconds").float()}
 		if reason := object.member("reason"); reason != nil {

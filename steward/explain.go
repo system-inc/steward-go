@@ -312,14 +312,22 @@ func describeRead(words *strings.Builder, result record.Result) {
 		fmt.Fprintf(words, "\nFindings:\n")
 	}
 	for _, finding := range findings {
-		place := plain(finding.File)
-		if finding.Line != nil {
-			place += fmt.Sprintf(":%d", *finding.Line)
-			if finding.Column != nil {
-				place += fmt.Sprintf(":%d", *finding.Column)
+		// A finding about no file, such as a measurement that failed, is said by its rule alone.
+		place := ""
+		if finding.File != nil {
+			place = plain(*finding.File)
+			if finding.Line != nil {
+				place += fmt.Sprintf(":%d", *finding.Line)
+				if finding.Column != nil {
+					place += fmt.Sprintf(":%d", *finding.Column)
+				}
 			}
+			place += " "
 		}
-		fmt.Fprintf(words, "  %s %s: %s (%s)\n", place, plain(finding.Rule), plain(finding.Message), plain(finding.Step))
+		fmt.Fprintf(words, "  %s%s: %s (%s)\n", place, plain(finding.Rule), plain(finding.Message), plain(finding.Step))
+		for _, line := range finding.Lines {
+			fmt.Fprintf(words, "    | %s\n", plain(line))
+		}
 	}
 
 	if len(metrics) > 0 {
@@ -345,6 +353,9 @@ func describeRead(words *strings.Builder, result record.Result) {
 	}
 	if landing != nil {
 		fmt.Fprintf(words, "\nIt lands the tree %s: %s\n", landing.Tree, plain(landing.Message))
+		for _, skipped := range landing.MeasureSkipped {
+			fmt.Fprintf(words, "  %s measured nothing: %s\n", plain(skipped.Step), plain(skipped.Reason))
+		}
 	}
 
 	if len(result.Notes) > 0 {

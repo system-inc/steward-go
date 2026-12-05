@@ -147,7 +147,7 @@ func positionsIn(module string, output string) []record.Finding {
 		}
 		lineNumber, _ := strconv.ParseUint(parts[2], 10, 64)
 		columnNumber, _ := strconv.ParseUint(parts[3], 10, 64)
-		findings = append(findings, record.Finding{File: file, Line: new(lineNumber), Column: new(columnNumber), Message: parts[4]})
+		findings = append(findings, record.Finding{File: new(file), Line: new(lineNumber), Column: new(columnNumber), Message: parts[4]})
 	}
 	return findings
 }

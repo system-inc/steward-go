@@ -28,7 +28,7 @@ func TestGreenRun(t *testing.T) {
 			return stepContext.Count("packages", 3)
 		}),
 		step(kept, "Tests", record.PhaseTest, func(stepContext *steward.Context) error {
-			return stepContext.Finding(record.Finding{File: "source/reader.go", Rule: "Unused", Message: "a value is never read"})
+			return stepContext.Finding(record.Finding{File: new("source/reader.go"), Rule: "Unused", Message: "a value is never read"})
 		}),
 	)
 	result := runVerb(t, project, setup{arguments: []string{"verify"}})
