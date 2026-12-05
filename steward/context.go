@@ -41,6 +41,8 @@ type Context struct {
 	// measurementFailure is the first message a Measure step on a verify recorded as its failure, nil while it has
 	// recorded none.
 	measurementFailure *string
+	// check names the check RunChecks is running, empty outside one, and is the Where of a Failure written with none.
+	check string
 }
 
 // ErrStepEnded is answered by a Context whose step has already ended, since an object written then
@@ -91,6 +93,21 @@ func (stepContext *Context) end() (failed bool, measurementFailure *string) {
 	return stepContext.failed, stepContext.measurementFailure
 }
 
+// hasFailed says whether the step has recorded why it failed.
+func (stepContext *Context) hasFailed() bool {
+	stepContext.mutex.Lock()
+	defer stepContext.mutex.Unlock()
+	return stepContext.failed
+}
+
+// enterCheck names the check whose Failures are written next, empty for none, answering the one named before.
+func (stepContext *Context) enterCheck(name string) (before string) {
+	stepContext.mutex.Lock()
+	defer stepContext.mutex.Unlock()
+	before, stepContext.check = stepContext.check, name
+	return before
+}
+
 // Unit records one unit of the step's work finished: a package's tests, a target's build. Its Step is
 // filled in with this step's name. A Replayed unit is refused when STEWARD_REPLAY is None, since that run reads
 // nothing kept and every unit runs.
@@ -134,9 +151,14 @@ func (stepContext *Context) Fail(failure report.Failure) error {
 // a pass. A step that fails once, or a helper that fails for its caller, uses Fail instead, whose answer
 // stops the caller. On a verify a Measure step's failure is a measurement that failed, which is reported and
 // fails nothing, so it is written as a MeasurementFailed Finding in place of the Failure, and the step ends
-// Skipped.
+// Skipped. Within RunChecks a Failure with no Where is written with the running check's name as its Where.
 func (stepContext *Context) Failure(failure report.Failure) error {
 	failure.Step = stepContext.step.Name
+	stepContext.mutex.Lock()
+	if failure.Where == nil && stepContext.check != "" {
+		failure.Where = new(stepContext.check)
+	}
+	stepContext.mutex.Unlock()
 	if stepContext.run.measuresOnVerify(stepContext.step.Phase) {
 		return stepContext.measurementFailed(failure)
 	}
