@@ -26,9 +26,12 @@ import (
 // written as git writes loose objects. git and gh are fakes answering through the ToolRunner, and the fake git's
 // commit-tree writes the merge it is asked for into that .git, so the kit reads the merge submit laid.
 
-// The address the fake gh answers, and the branch the tests' title makes under the tests' prefix.
+// The address the fake gh answers, the landing the project's opener names, the branch the tests' title makes under
+// the tests' prefix, and the branch a squash keeps it on.
 const (
 	fakeAddress = "https://github.com/example/project/pull/7"
+	fakeLanding = "landing 41"
+	testKept    = "kept/" + testBranch
 	testTask    = "abc123"
 	testTitle   = "Measure the module and gate it"
 	testBranch  = "change/abc123-measure-the-module-and"
@@ -91,8 +94,25 @@ type world struct {
 	conflicts []string
 	codes     map[string]int
 
+	// refs are origin's remote-tracking refs as the fetch left them, which for-each-ref picks the newest of among
+	// the patterns it is asked; mergedTree, when set, is the tree merge-tree writes in place of the head's; and
+	// subjects are the head's commits' subjects, oldest first, as rev-list says them.
+	refs       map[string]fetched
+	mergedTree string
+	subjects   []string
+
 	mutex sync.Mutex
 	asked []string
+	// opened are the arguments the project's opener, land, was handed, each one apart, and squashed the squash
+	// commit-tree wrote.
+	opened   [][]string
+	squashed string
+}
+
+// fetched is a remote-tracking ref: the commit it holds and that commit's committer date, in seconds.
+type fetched struct {
+	commit string
+	date   int64
 }
 
 // newWorld is a clean worktree whose head, subject headSubject, sits on origin's base, onto, and changes a.txt.
@@ -113,6 +133,8 @@ func newWorld(t *testing.T, headSubject string) *world {
 	created.tree = write("tree", treeContent(strings.Repeat("b2", 20)))
 	created.onto = write("commit", commitContent(ontoTree, "The base", 1764763200))
 	created.head = write("commit", commitContent(created.tree, headSubject, 1764763300, created.onto))
+	created.refs = map[string]fetched{"refs/remotes/origin/main": {commit: created.onto, date: 1764763200}}
+	created.subjects = []string{headSubject}
 	return created
 }
 
@@ -147,6 +169,14 @@ func (world *world) answer(command steward.ToolCommand) (int, string, string) {
 	switch name := path.Base(command.Path); {
 	case name == "gh":
 		return 0, "Creating pull request\n" + fakeAddress + "\n", ""
+	case name == "land":
+		world.mutex.Lock()
+		world.opened = append(world.opened, slices.Clone(arguments))
+		world.mutex.Unlock()
+		if world.codes[name] != 0 {
+			return world.codes[name], "", "the queue is closed\n"
+		}
+		return 0, "landing queued\n" + fakeLanding + "\n", ""
 	case name != "git":
 		return world.codes[name], name + " checked the head\n", ""
 	case strings.HasPrefix(joined, "check-ref-format --branch "):
@@ -168,20 +198,41 @@ func (world *world) answer(command steward.ToolCommand) (int, string, string) {
 		}
 		return 0, "", ""
 	case arguments[0] == "ls-remote":
-		return 0, world.held, ""
+		held := ""
+		for _, line := range strings.SplitAfter(world.held, "\n") {
+			if fields := strings.Fields(line); len(fields) == 2 && fields[1] == arguments[len(arguments)-1] {
+				held += line
+			}
+		}
+		return 0, held, ""
 	case arguments[0] == "merge-base":
 		return 0, world.onto + "\n", ""
 	case arguments[0] == "diff":
 		return 0, "a.txt\x00", ""
 	case arguments[0] == "for-each-ref":
-		return 0, "refs/remotes/origin/main\torigin/main\n", ""
-	case joined == "rev-parse --verify --quiet refs/remotes/origin/main^{commit}":
-		return 0, world.onto + "\n", ""
-	case arguments[0] == "merge-tree":
-		if len(world.conflicts) > 0 {
-			return 1, world.tree + "\x00" + strings.Join(world.conflicts, "\x00") + "\x00", ""
+		return 0, world.newest(arguments[1:]), ""
+	case len(arguments) == 4 && joined == "rev-parse --verify --quiet "+arguments[3] && strings.HasSuffix(arguments[3], "^{commit}"):
+		held, found := world.refs[strings.TrimSuffix(arguments[3], "^{commit}")]
+		if !found {
+			return 1, "", ""
 		}
-		return 0, world.tree + "\x00", ""
+		return 0, held.commit + "\n", ""
+	case joined == "rev-parse --verify "+world.head+"^{tree}":
+		return 0, world.tree + "\n", ""
+	case joined == "rev-list --reverse --no-commit-header --format=%s "+world.onto+".."+world.head:
+		if len(world.subjects) == 0 {
+			return 0, "", ""
+		}
+		return 0, strings.Join(world.subjects, "\n") + "\n", ""
+	case arguments[0] == "merge-tree":
+		tree := world.tree
+		if world.mergedTree != "" {
+			tree = world.mergedTree
+		}
+		if len(world.conflicts) > 0 {
+			return 1, tree + "\x00" + strings.Join(world.conflicts, "\x00") + "\x00", ""
+		}
+		return 0, tree + "\x00", ""
 	case arguments[0] == "commit-tree":
 		return world.commitTree(command)
 	case arguments[0] == "push":
@@ -207,14 +258,72 @@ func (world *world) commitTree(command steward.ToolCommand) (int, string, string
 			tree = argument
 		}
 	}
-	if !slices.Contains(command.Variables, "GIT_COMMITTER_NAME=submit preflight") {
+	// The preflight's merge is made by the preflight's identity, and a squash, which lands, by the worktree's own,
+	// so it is handed none.
+	handed := slices.ContainsFunc(command.Variables, func(variable string) bool {
+		return strings.HasPrefix(variable, "GIT_COMMITTER_") || strings.HasPrefix(variable, "GIT_AUTHOR_")
+	})
+	if len(parents) > 1 && !slices.Contains(command.Variables, "GIT_COMMITTER_NAME=submit preflight") {
 		return 128, "", "commit-tree was handed no identity\n"
+	}
+	if len(parents) == 1 && handed {
+		return 128, "", "a squash was handed an identity in place of the worktree's\n"
 	}
 	name, failure := writeObject(world.gitDir, "commit", commitContent(tree, message, 1764763400, parents...))
 	if failure != nil {
 		return 128, "", failure.Error() + "\n"
 	}
+	if len(parents) == 1 {
+		world.mutex.Lock()
+		world.squashed = name
+		world.mutex.Unlock()
+	}
 	return 0, name + "\n", ""
+}
+
+// newest is what for-each-ref says of the refs its patterns match, newest by committer date first, ties by refname
+// descending, as `--sort=-refname --sort=-committerdate --count=1 --format=%(refname)%09%(refname:short)` asks. A
+// pattern matches a ref in full, up to a slash, or as a glob, as git reads one.
+func (world *world) newest(arguments []string) string {
+	patterns := slices.DeleteFunc(slices.Clone(arguments), func(argument string) bool { return strings.HasPrefix(argument, "--") })
+	matched := []string{}
+	for ref := range world.refs {
+		if slices.ContainsFunc(patterns, func(pattern string) bool {
+			globbed, _ := path.Match(pattern, ref)
+			return ref == pattern || strings.HasPrefix(ref, strings.TrimSuffix(pattern, "/")+"/") || globbed
+		}) {
+			matched = append(matched, ref)
+		}
+	}
+	if len(matched) == 0 {
+		return ""
+	}
+	slices.SortFunc(matched, func(first string, second string) int {
+		if world.refs[first].date != world.refs[second].date {
+			return int(world.refs[second].date - world.refs[first].date)
+		}
+		return strings.Compare(second, first)
+	})
+	return matched[0] + "\t" + strings.TrimPrefix(matched[0], "refs/remotes/") + "\n"
+}
+
+// readCommit is a commit the world's .git holds, as git writes it, after its header.
+func (world *world) readCommit(name string) string {
+	world.t.Helper()
+	compressed, failure := os.ReadFile(filepath.Join(world.gitDir, "objects", name[:2], name[2:]))
+	if failure != nil {
+		world.t.Fatal(failure)
+	}
+	reading, failure := zlib.NewReader(bytes.NewReader(compressed))
+	if failure != nil {
+		world.t.Fatal(failure)
+	}
+	var inflated bytes.Buffer
+	if _, failure := inflated.ReadFrom(reading); failure != nil {
+		world.t.Fatal(failure)
+	}
+	_, content, _ := strings.Cut(inflated.String(), "\x00")
+	return content
 }
 
 // askedAny says whether a command starting with prefix was asked.
@@ -533,6 +642,12 @@ func TestSubmitRefusesWhatItCantRun(t *testing.T) {
 		{"a check with nothing to run", declared(Check{Said: "the tests"}), standardArguments, "the project's check 1 needs"},
 		{"a preflight step named as the kit's", withPreflight(declared(), steward.Step{Name: notHeldStepName, Phase: report.PhasePreflight, Run: func(*steward.Context) error { return nil }}), standardArguments, `step "NotHeldByBase" takes a name`},
 		{"a preflight step named FirstParent", withPreflight(declared(), steward.Step{Name: steward.FirstParentStepName, Phase: report.PhasePreflight, Run: func(*steward.Context) error { return nil }}), standardArguments, `step "FirstParent" takes a name`},
+		{"both --squash and --no-squash", squashDeclared(), append(slices.Clone(standardArguments), "--squash", "--no-squash"), "was given both"},
+		{"a squash asked with no kept branch declared", declared(), append(slices.Clone(standardArguments), "--squash"), "declares no KeptBranchPrefix"},
+		{"a squash declared with no kept branch", withSquash(declared()), standardArguments, "declares no KeptBranchPrefix"},
+		{"an opener with no program", withOpener(declared(), &Opener{Arguments: []string{"open"}}), standardArguments, "opener names no program"},
+		{"a fetch with no refspecs", withFetch(declared(), &Fetch{BaseRef: "refs/remotes/origin/main"}), standardArguments, "fetch names no refspec"},
+		{"a fetch with no base ref", withFetch(declared(), &Fetch{Refspecs: []string{"+refs/heads/main:refs/remotes/origin/main"}}), standardArguments, "BaseRef"},
 	} {
 		t.Run(refused.name, func(t *testing.T) {
 			t.Parallel()
@@ -614,4 +729,318 @@ func TestSubmitsPreflightRunsTheProjectsOwnStepsOnTheMerge(t *testing.T) {
 		t.Errorf("the project's checks ran after its preflight step failed:\n%s", ran.output)
 	}
 	expectNothingPushed(t, world)
+}
+
+// squashDeclared is the tests' declaration, with checks, keeping a squash's head under kept/.
+func squashDeclared(checks ...Check) Declaration {
+	declaration := declared(checks...)
+	declaration.KeptBranchPrefix = "kept/"
+	return declaration
+}
+
+// withSquash is declaration squashing every submit unless --no-squash is given.
+func withSquash(declaration Declaration) Declaration {
+	declaration.Squash = true
+	return declaration
+}
+
+// withOpener is declaration opening its landings with opener.
+func withOpener(declaration Declaration, opener *Opener) Declaration {
+	declaration.Opener = opener
+	return declaration
+}
+
+// withFetch is declaration fetching what fetch declares.
+func withFetch(declaration Declaration, fetch *Fetch) Declaration {
+	declaration.Fetch = fetch
+	return declaration
+}
+
+// squashArguments are the task and title every squash submits with, and --squash.
+var squashArguments = append(slices.Clone(standardArguments), "--squash")
+
+// squash is the squash commit-tree wrote, the commit it was asked for with a single parent, or empty when none was.
+func (world *world) squash() string {
+	world.mutex.Lock()
+	defer world.mutex.Unlock()
+	return world.squashed
+}
+
+// commitTrees counts the commits asked of commit-tree: the squashes, of a single parent, and the merges.
+func (world *world) commitTrees() (squashes int, merges int) {
+	world.mutex.Lock()
+	defer world.mutex.Unlock()
+	for _, asked := range world.asked {
+		if strings.HasPrefix(asked, "git commit-tree ") {
+			if strings.Count(asked, " -p ") == 1 {
+				squashes++
+			} else {
+				merges++
+			}
+		}
+	}
+	return squashes, merges
+}
+
+// A squash is one commit: the head's tree, on the base the preflight merges onto, its message the title, a blank
+// line and the head's commits' subjects, oldest first, made by the worktree's own identity and signing. The head is
+// kept on origin under the declared prefix, pushed as it is and never forced, before the squash is pushed to the
+// branch and opened. The preflight and the checks run on the squash, whose own subject is the title, so a head whose
+// commits the rule refuses lands as one it accepts.
+func TestSubmitSquashesTheHeadIntoOneCommitOnTheBase(t *testing.T) {
+	t.Parallel()
+	world := newWorld(t, "measure the module")
+	world.subjects = []string{"measure the module", "Gate it", "Fix the gate"}
+	var checked string
+	var candidate, base string
+	scan := steward.Step{Name: "MessageScan", Phase: report.PhasePreflight, Run: func(stepContext *steward.Context) error {
+		candidate, base = *stepContext.Inputs.Candidate, *stepContext.Inputs.Base
+		return nil
+	}}
+	declaration := withPreflight(squashDeclared(Check{Said: "the head", Run: func(checking *Checking) (string, error) {
+		checked = checking.Head
+		return "", nil
+	}}), scan)
+	ran := world.submit(declaration, squashArguments...)
+	if ran.exit != 0 {
+		t.Fatalf("a squash exited %d\n%s\n%s", ran.exit, ran.output, ran.errors)
+	}
+	squash := world.squash()
+	if squash == "" || squash == world.head {
+		t.Fatalf("no squash was said:\n%s", ran.errors)
+	}
+	wantMessage := testTitle + " (#" + testTask + ")\n\nThe 3 commits it squashes, oldest first, kept on origin as " + testKept + ":\n\n- measure the module\n- Gate it\n- Fix the gate\n"
+	content := world.readCommit(squash)
+	header, message, _ := strings.Cut(content, "\n\n")
+	if !strings.HasPrefix(header, "tree "+world.tree+"\nparent "+world.onto+"\nauthor ") || strings.Count(header, "parent ") != 1 || message != wantMessage {
+		t.Errorf("the squash is\n%s\nwant the head's tree on %s, its message\n%s", content, world.onto, wantMessage)
+	}
+	if world.askedAny("git commit-tree --no-gpg-sign -p " + world.onto + " -m") {
+		t.Errorf("the squash wasn't left to the worktree's signing:\n%s", strings.Join(world.asked, "\n"))
+	}
+	if squashes, merges := world.commitTrees(); squashes != 1 || merges != 0 {
+		t.Errorf("commit-tree made %d squashes and %d merges, want the one squash", squashes, merges)
+	}
+	if checked != squash || candidate != squash || base != world.onto {
+		t.Errorf("the check read %s, and the preflight the candidate %s on %s, want the squash %s on %s", checked, candidate, base, squash, world.onto)
+	}
+	if !strings.Contains(ran.errors, subjectsStepName+" Passed") || !strings.Contains(ran.errors, notHeldStepName+" Passed") {
+		t.Errorf("the preflight kit didn't pass the squash:\n%s", ran.errors)
+	}
+	kept := slices.Index(world.asked, "git push origin "+world.head+":refs/heads/"+testKept)
+	pushed := slices.Index(world.asked, "git push origin "+squash+":refs/heads/"+testBranch)
+	if kept < 0 || pushed < 0 || kept > pushed {
+		t.Errorf("the head wasn't kept as %s before the squash was pushed to %s:\n%s", testKept, testBranch, strings.Join(world.asked, "\n"))
+	}
+	if slices.ContainsFunc(world.asked, func(asked string) bool {
+		return strings.HasPrefix(asked, "git push") && (strings.Contains(asked, "--force") || strings.Contains(asked, " +"))
+	}) {
+		t.Errorf("a push was forced:\n%s", strings.Join(world.asked, "\n"))
+	}
+	if !world.askedAny("gh pr create --repo example/project --base main --head "+testBranch+" --title "+testTitle+" (#"+testTask+") --body Opened by `submit`, which ran each check below on "+short(squash)) ||
+		!strings.HasSuffix(ran.output, fakeAddress+"\n") {
+		t.Errorf("the squash's pull request wasn't opened:\n%s\n%s", strings.Join(world.asked, "\n"), ran.output)
+	}
+}
+
+// A squash's message lists the first 50 of the head's commits' subjects, and says how many more there are.
+func TestSubmitsSquashListsAtMostFiftySubjects(t *testing.T) {
+	t.Parallel()
+	world := newWorld(t, "Measure the module")
+	world.subjects = []string{}
+	for index := 1; index <= 53; index++ {
+		world.subjects = append(world.subjects, fmt.Sprintf("Commit %d", index))
+	}
+	ran := world.submit(squashDeclared(), squashArguments...)
+	squash := world.squash()
+	if ran.exit != 0 || squash == "" {
+		t.Fatalf("a squash exited %d\n%s\n%s", ran.exit, ran.output, ran.errors)
+	}
+	_, message, _ := strings.Cut(world.readCommit(squash), "\n\n")
+	if !strings.Contains(message, "\nThe 53 commits it squashes, oldest first,") || !strings.Contains(message, "\n- Commit 1\n") ||
+		!strings.HasSuffix(message, "\n- Commit 50\n- and 3 more\n") || strings.Contains(message, "Commit 51") {
+		t.Errorf("the squash's message is\n%s", message)
+	}
+}
+
+// A head the base has moved past is refused, naming that it must take the base first, since a squash of it would
+// drop the base's later changes; nothing is made, checked or pushed.
+func TestSubmitsSquashRefusesAHeadBehindTheBase(t *testing.T) {
+	t.Parallel()
+	world := newWorld(t, "Measure the module")
+	tree, failure := writeObject(world.gitDir, "tree", treeContent(strings.Repeat("c3", 20)))
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	world.mergedTree = tree
+	ran := world.submit(squashDeclared(Program("the tests", "tests")), squashArguments...)
+	if ran.exit != 1 || !strings.Contains(ran.errors, "isn't up to date with origin/main") || !strings.Contains(ran.errors, "take the base first") {
+		t.Errorf("a head behind the base exited %d, saying\n%s", ran.exit, ran.errors)
+	}
+	if squashes, _ := world.commitTrees(); squashes != 0 || world.askedAny("tests") {
+		t.Errorf("a head behind the base was squashed or checked:\n%s", strings.Join(world.asked, "\n"))
+	}
+	expectNothingPushed(t, world)
+}
+
+// A head that conflicts with the base is refused naming the paths, as a merge that conflicts is.
+func TestSubmitsSquashRefusesAConflict(t *testing.T) {
+	t.Parallel()
+	world := newWorld(t, "Measure the module")
+	world.conflicts = []string{"a.txt"}
+	ran := world.submit(squashDeclared(), squashArguments...)
+	if ran.exit != 1 || !strings.Contains(ran.errors, "doesn't merge onto origin/main at "+short(world.onto)) || !strings.Contains(ran.errors, "it conflicts in a.txt") {
+		t.Errorf("a conflict exited %d, saying\n%s", ran.exit, ran.errors)
+	}
+	if squashes, _ := world.commitTrees(); squashes != 0 {
+		t.Errorf("a conflict was squashed:\n%s", strings.Join(world.asked, "\n"))
+	}
+	expectNothingPushed(t, world)
+}
+
+// A kept branch origin already has is refused naming it, before any check runs, since the record is never rewritten.
+func TestSubmitsSquashRefusesAKeptBranchOriginHas(t *testing.T) {
+	t.Parallel()
+	world := newWorld(t, "Measure the module")
+	world.held = strings.Repeat("d4", 20) + "\trefs/heads/" + testKept + "\n"
+	ran := world.submit(squashDeclared(Program("the tests", "tests")), squashArguments...)
+	if ran.exit != 1 || !strings.Contains(ran.errors, "origin already has the branch "+testKept+", at d4d4d4d4d4d4") {
+		t.Errorf("a kept branch origin has exited %d, saying\n%s", ran.exit, ran.errors)
+	}
+	if world.askedAny("tests") || world.askedAny("git commit-tree") {
+		t.Errorf("a check ran or a squash was made:\n%s", strings.Join(world.asked, "\n"))
+	}
+	expectNothingPushed(t, world)
+}
+
+// A squash writes its commit as an object alone: every git submit asks reads, fetches, writes objects or pushes, and
+// none moves the worktree, the index or a local branch.
+func TestSubmitsSquashMovesNothingLocal(t *testing.T) {
+	t.Parallel()
+	world := newWorld(t, "Measure the module")
+	ran := world.submit(squashDeclared(), squashArguments...)
+	if ran.exit != 0 {
+		t.Fatalf("a squash exited %d\n%s\n%s", ran.exit, ran.output, ran.errors)
+	}
+	if squashes, _ := world.commitTrees(); squashes != 1 {
+		t.Errorf("no squash was made:\n%s", strings.Join(world.asked, "\n"))
+	}
+	objectsOnly := []string{"check-ref-format", "rev-parse", "status", "diff-index", "fetch", "ls-remote", "merge-base", "diff", "for-each-ref", "merge-tree", "rev-list", "commit-tree", "push"}
+	for _, asked := range world.asked {
+		if verb, isGit := strings.CutPrefix(asked, "git "); isGit && !slices.Contains(objectsOnly, strings.Fields(verb)[0]) {
+			t.Errorf("a squash asked git to %s", verb)
+		}
+	}
+}
+
+// A squash's dry run makes the squash and runs every check on it, says what it would keep, push and open, and pushes
+// and opens nothing.
+func TestSubmitsSquashDryRunPushesNothing(t *testing.T) {
+	t.Parallel()
+	world := newWorld(t, "Measure the module")
+	ran := world.submit(squashDeclared(Program("the tests", "tests")), append(slices.Clone(squashArguments), "--dry-run")...)
+	squash := world.squash()
+	want := "a dry run, so nothing pushed: it would keep " + short(world.head) + " as origin's " + testKept + ", push its squash " + short(squash) + " to origin's " + testBranch + " and open a pull request onto main"
+	if ran.exit != 0 || squash == "" || !strings.Contains(ran.output, want) {
+		t.Errorf("a squash's dry run exited %d, saying\n%s\n%s\nwant %q", ran.exit, ran.output, ran.errors, want)
+	}
+	if !world.askedAny("tests") {
+		t.Errorf("a dry run didn't run the checks")
+	}
+	expectNothingPushed(t, world)
+}
+
+// The command line wins over the declaration: a project that squashes every submit opens one as it is with
+// --no-squash, and squashes with neither given.
+func TestSubmitsCommandLineWinsOverTheDeclaredSquash(t *testing.T) {
+	t.Parallel()
+	unsquashed := newWorld(t, "Measure the module")
+	ran := unsquashed.submit(withSquash(squashDeclared()), append(slices.Clone(standardArguments), "--no-squash")...)
+	if squashes, merges := unsquashed.commitTrees(); ran.exit != 0 || squashes != 0 || merges != 1 || !unsquashed.askedAny("git push origin "+unsquashed.head+":refs/heads/"+testBranch) {
+		t.Errorf("--no-squash exited %d, making %d squashes and %d merges:\n%s", ran.exit, squashes, merges, strings.Join(unsquashed.asked, "\n"))
+	}
+	squashed := newWorld(t, "Measure the module")
+	ran = squashed.submit(withSquash(squashDeclared()), standardArguments...)
+	if squashes, merges := squashed.commitTrees(); ran.exit != 0 || squashes != 1 || merges != 0 {
+		t.Errorf("a declared squash exited %d, making %d squashes and %d merges:\n%s", ran.exit, squashes, merges, strings.Join(squashed.asked, "\n"))
+	}
+}
+
+// A declared opener is handed the commit pushed, the branch, the title and the body, each one argument after its
+// own, in place of gh, which is never asked; its last line is said last. A project with an opener declares no
+// repository on GitHub.
+func TestSubmitHandsTheDeclaredOpenerTheLanding(t *testing.T) {
+	t.Parallel()
+	world := newWorld(t, "Measure the module")
+	declaration := withOpener(declared(Program("the tests", "tests")), &Opener{Program: "land", Arguments: []string{"open"}})
+	declaration.Repository = ""
+	ran := world.submit(declaration, standardArguments...)
+	if ran.exit != 0 || !strings.HasSuffix(ran.output, "\n"+fakeLanding+"\n") {
+		t.Fatalf("a declared opener exited %d, saying\n%s\n%s", ran.exit, ran.output, ran.errors)
+	}
+	if len(world.opened) != 1 {
+		t.Fatalf("the opener was asked %d times", len(world.opened))
+	}
+	handed := world.opened[0]
+	want := []string{"open", "--commit", world.head, "--branch", testBranch, "--title", testTitle + " (#" + testTask + ")", "--body"}
+	if len(handed) != len(want)+1 || !slices.Equal(handed[:len(want)], want) || !strings.HasPrefix(handed[len(want)], "Opened by `submit`") || !strings.Contains(handed[len(want)], "- the tests: passed in") {
+		t.Errorf("the opener was handed %q", handed)
+	}
+	if world.askedAny("gh ") {
+		t.Errorf("gh was asked with an opener declared:\n%s", strings.Join(world.asked, "\n"))
+	}
+}
+
+// A declared opener that fails is said in its own words, the commit pushed and the landing not open.
+func TestSubmitSaysADeclaredOpenerThatFailed(t *testing.T) {
+	t.Parallel()
+	world := newWorld(t, "Measure the module")
+	world.codes["land"] = 3
+	ran := world.submit(withOpener(declared(), &Opener{Program: "land"}), standardArguments...)
+	if ran.exit != 1 || !strings.Contains(ran.errors, "is pushed to origin's "+testBranch+", and its landing didn't open: land exited 3: the queue is closed") {
+		t.Errorf("a failed opener exited %d, saying\n%s", ran.exit, ran.errors)
+	}
+}
+
+// A declared fetch fetches its refspecs in place of the base and the queue's groups, and the preflight merges onto
+// the newest of the bases it names, never a ref it doesn't name however new; a check's fork point is read against its
+// BaseRef.
+func TestSubmitFetchesTheDeclaredRefspecsAndMergesOntoTheNewestBase(t *testing.T) {
+	t.Parallel()
+	world := newWorld(t, "Measure the module")
+	groupTree, failure := writeObject(world.gitDir, "tree", treeContent(strings.Repeat("c3", 20)))
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	group, failure := writeObject(world.gitDir, "commit", commitContent(groupTree, "Land another change", 1764763350, world.onto))
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	world.refs = map[string]fetched{
+		"refs/remotes/origin/trunk":                        {commit: world.onto, date: 1764763200},
+		"refs/remotes/origin/landing/trunk/7":              {commit: group, date: 1764763350},
+		"refs/remotes/origin/gh-readonly-queue/trunk/pr-9": {commit: strings.Repeat("e5", 20), date: 1764763390},
+	}
+	declaration := withFetch(declared(), &Fetch{
+		Refspecs:  []string{"+refs/heads/trunk:refs/remotes/origin/trunk", "+refs/heads/landing/trunk/*:refs/remotes/origin/landing/trunk/*"},
+		BaseRef:   "refs/remotes/origin/trunk",
+		GroupRefs: []string{"refs/remotes/origin/landing/trunk/"},
+	})
+	declaration.Base = "trunk"
+	ran := world.submit(declaration, standardArguments...)
+	if ran.exit != 0 {
+		t.Fatalf("a declared fetch exited %d\n%s\n%s", ran.exit, ran.output, ran.errors)
+	}
+	if !slices.Contains(world.asked, "git fetch --no-recurse-submodules --prune origin +refs/heads/trunk:refs/remotes/origin/trunk +refs/heads/landing/trunk/*:refs/remotes/origin/landing/trunk/*") {
+		t.Errorf("the declared refspecs weren't fetched, alone:\n%s", strings.Join(world.asked, "\n"))
+	}
+	if !strings.Contains(ran.output, "onto "+short(group)+" (origin/landing/trunk/7)") {
+		t.Errorf("the preflight didn't merge onto the newest declared base:\n%s", ran.output)
+	}
+	if !world.askedAny("git merge-base refs/remotes/origin/trunk " + world.head) {
+		t.Errorf("the fork point wasn't read against the declared base ref:\n%s", strings.Join(world.asked, "\n"))
+	}
+	if !world.askedAny("gh pr create --repo example/project --base trunk ") {
+		t.Errorf("the pull request didn't open onto the base:\n%s", strings.Join(world.asked, "\n"))
+	}
 }
