@@ -62,7 +62,8 @@ type ToolCommand struct {
 	// Path is the program, as Find answered it.
 	Path      string
 	Arguments []string
-	// Directory is where it runs, an absolute path under the project's root.
+	// Directory is where it runs, an absolute path under the project's root, or under the scratch tree a generator
+	// with no Check is judged in.
 	Directory string
 	// Variables are every variable the program runs with, as name=value, sorted by name and each name once:
 	// the run's own Environment.Variables with the Tool's set over them and its unset taken out. A runner
@@ -182,6 +183,13 @@ func (result ToolResult) Lines() []string {
 // was said, and the result's HeldOutput says so. It never signals what the program left running: the runner
 // stops only the program it started, and only when the deadline passes.
 func (stepContext *Context) RunTool(tool Tool) (ToolResult, error) {
+	return stepContext.runToolIn(stepContext.WorkingDirectory, tool)
+}
+
+// runToolIn is RunTool with the tool's Directory read under root rather than the project's root, as for a generator
+// judged in a scratch tree laid from the candidate. Root is taken out of what the tool says as the project's root
+// is, so its words name paths relative to the tree it ran in.
+func (stepContext *Context) runToolIn(root string, tool Tool) (ToolResult, error) {
 	run := stepContext.run
 	if run.environment.Tools.Find == nil || run.environment.Tools.Run == nil {
 		return ToolResult{}, Refuse(fmt.Sprintf("this steward was handed no way to run outside tools, so it can't run %s", tool.Name))
@@ -197,13 +205,17 @@ func (stepContext *Context) RunTool(tool Tool) (ToolResult, error) {
 	if failure != nil {
 		return ToolResult{}, Refuse(fmt.Sprintf("%s isn't on the path, and this steward needs it", tool.Name))
 	}
-	directory := stepContext.WorkingDirectory
+	directory := root
 	if tool.Directory != "" {
 		directory = filepath.Join(directory, filepath.FromSlash(tool.Directory))
 	}
+	roots := run.roots
+	if root != stepContext.WorkingDirectory {
+		roots = append(rootsOf(root), run.roots...)
+	}
 
 	kept := &tailBuffer{limit: ToolOutputKept}
-	said := &rootLines{roots: run.roots, kept: kept, person: stepContext.StandardError}
+	said := &rootLines{roots: roots, kept: kept, person: stepContext.StandardError}
 	command := ToolCommand{
 		Path:           program,
 		Arguments:      slices.Clone(tool.Arguments),
