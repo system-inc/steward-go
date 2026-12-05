@@ -245,10 +245,7 @@ func (run *verbRun) runSteps() record.Outcome {
 	// The FirstParent step exists only on Land with a base: on any other run there is no merge to hold the
 	// candidate to.
 	steps := orderedSteps(run.held, run.inputs.Event == EventLand && run.inputs.Base != nil)
-	verbContext, cancel := context.WithCancel(context.Background())
-	if run.held.Deadline > 0 {
-		verbContext, cancel = context.WithTimeout(context.Background(), run.held.Deadline)
-	}
+	verbContext, cancel := run.startDeadline()
 	defer cancel()
 	run.writeMachine(verbContext)
 
@@ -305,6 +302,19 @@ func (run *verbRun) runSteps() record.Outcome {
 		}
 	}
 	return outcome
+}
+
+// startDeadline is the context every step runs under: done once the verb's deadline passes, its cause then
+// context.DeadlineExceeded, through the Environment's Deadline when it hands one and the clock otherwise, and never
+// done before the run ends for a verb with no deadline.
+func (run *verbRun) startDeadline() (context.Context, context.CancelFunc) {
+	switch {
+	case run.held.Deadline <= 0:
+		return context.WithCancel(context.Background())
+	case run.environment.Deadline != nil:
+		return run.environment.Deadline(context.Background(), run.held.Deadline)
+	}
+	return context.WithTimeout(context.Background(), run.held.Deadline)
 }
 
 // writeMachine waits for the machine read as the run began and writes it, before any step's object. Each read
@@ -368,7 +378,7 @@ func (run *verbRun) runStep(verbContext context.Context, step Step) record.Outco
 	select {
 	case failure = <-returned:
 		// A step that gave up because the deadline cancelled its context timed out, whatever it returned.
-		timedOut = failure != nil && errors.Is(verbContext.Err(), context.DeadlineExceeded)
+		timedOut = failure != nil && errors.Is(context.Cause(verbContext), context.DeadlineExceeded)
 	case <-verbContext.Done():
 		timedOut = true
 	}

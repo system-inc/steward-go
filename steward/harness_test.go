@@ -2,6 +2,7 @@ package steward_test
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -20,14 +21,49 @@ const (
 )
 
 // setup is how one test runs a verb: its arguments, the variables a runner hands it, whether standard
-// output is a terminal, the project's root, a fresh temporary directory when empty, and the fake that runs
-// its outside tools, none when zero.
+// output is a terminal, the project's root, a fresh temporary directory when empty, the fake that runs
+// its outside tools, none when zero, and the verb's deadline, the clock's when nil.
 type setup struct {
 	arguments []string
 	variables map[string]string
 	terminal  bool
 	directory string
 	tools     steward.ToolRunner
+	deadline  *testDeadline
+}
+
+// testDeadline is a verb's deadline that passes when the test calls pass, never on the clock, so a busy machine
+// can't end the verb before or after the moment the test means.
+type testDeadline struct {
+	mutex  sync.Mutex
+	cancel context.CancelCauseFunc
+	length time.Duration
+	// passedAtStart passes the deadline as it starts, as a deadline spent before the first step would be.
+	passedAtStart bool
+}
+
+// start is the Environment's Deadline: a context the test ends with pass, its cause then the deadline's.
+func (deadline *testDeadline) start(parent context.Context, length time.Duration) (context.Context, context.CancelFunc) {
+	verbContext, cancel := context.WithCancelCause(parent)
+	deadline.mutex.Lock()
+	deadline.cancel, deadline.length = cancel, length
+	deadline.mutex.Unlock()
+	if deadline.passedAtStart {
+		deadline.pass()
+	}
+	return verbContext, func() { cancel(context.Canceled) }
+}
+
+// pass ends the verb's deadline as the clock would once its length had passed, answering the length the verb
+// asked for, or zero when no deadline was started.
+func (deadline *testDeadline) pass() time.Duration {
+	deadline.mutex.Lock()
+	defer deadline.mutex.Unlock()
+	if deadline.cancel == nil {
+		return 0
+	}
+	deadline.cancel(context.DeadlineExceeded)
+	return deadline.length
 }
 
 // ran is what one run left: its exit code, both streams, and its root.
@@ -65,8 +101,17 @@ func runVerb(t *testing.T, project steward.Project, given setup) ran {
 		StandardOutputIsTerminal: given.terminal,
 		Now:                      fakeClock(),
 		Tools:                    given.tools,
+		Deadline:                 deadlineOf(given.deadline),
 	})
 	return ran{exit: exit, stdout: stdout.String(), stderr: stderr.String(), directory: given.directory}
+}
+
+// deadlineOf is the Environment's Deadline for a test's deadline, nil for none, so the clock keeps it.
+func deadlineOf(deadline *testDeadline) func(context.Context, time.Duration) (context.Context, context.CancelFunc) {
+	if deadline == nil {
+		return nil
+	}
+	return deadline.start
 }
 
 // readLog reads the record framed on a run's standard output, failing unless it reads whole.

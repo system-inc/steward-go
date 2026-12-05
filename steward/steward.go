@@ -105,6 +105,10 @@ type Environment struct {
 	// Tools runs the outside programs a step runs through Context.RunTool. Its zero value runs nothing, and a
 	// step that asks is refused, so a test's Environment never starts a real program unless it hands a fake.
 	Tools ToolRunner
+	// Deadline starts a verb's deadline of length on parent: a context done once the deadline has passed, whose
+	// cause is then context.DeadlineExceeded. Nil is context.WithTimeout's clock, as a real run's is. A test hands
+	// one it ends itself, so the deadline passes when the test says, never when a busy machine's clock does.
+	Deadline func(parent context.Context, length time.Duration) (context.Context, context.CancelFunc)
 }
 
 // FromProcess reads the Environment of the running process. It is the only place this package reads the
