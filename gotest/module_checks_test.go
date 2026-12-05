@@ -1,0 +1,353 @@
+package gotest
+
+import (
+	"bytes"
+	"context"
+	"embed"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/steward"
+)
+
+// recordedChecks are what go vet and go build print for a small workspace, example.com/fixture at the root with
+// example.com/fixture/tools beside it, a file each: vet_<module>.txt of go vet ./... and build_<module>.txt of
+// go build ./... in that module's directory. They are written by hand to match go 1.27.4's format, read from its
+// output for a module of the same shape: go vet's findings bare, go build's under a `# package` header, a type error's
+// detail and a redeclaration's other place indented beneath it, a file of a workspace sibling or outside the root
+// reached by `..`, and a dependency's in the module cache by its absolute path.
+//
+//go:embed testdata/module_checks
+var recordedChecks embed.FS
+
+// checkAnswer is what the fake go says and how it exits, for one verb in one module.
+type checkAnswer struct {
+	recording string
+	exit      int
+}
+
+// fakeModulesGo is a ToolRunner that starts nothing: go is found under /fake/bin, and each go answers what answers
+// holds for its verb and the module it runs in, relative to root, noting each command it was handed.
+type fakeModulesGo struct {
+	root    string
+	answers map[string]checkAnswer
+	mutex   sync.Mutex
+	asked   []steward.ToolCommand
+}
+
+func (fake *fakeModulesGo) runner(t *testing.T) steward.ToolRunner {
+	return steward.ToolRunner{
+		Find: func(name string) (string, error) { return "/fake/bin/" + name, nil },
+		Run: func(cancel context.Context, command steward.ToolCommand) (steward.ToolExit, error) {
+			fake.mutex.Lock()
+			fake.asked = append(fake.asked, command)
+			fake.mutex.Unlock()
+			module, failure := filepath.Rel(fake.root, command.Directory)
+			if failure != nil {
+				return steward.ToolExit{Code: -1}, failure
+			}
+			answer, known := fake.answers[command.Arguments[0]+" "+filepath.ToSlash(module)]
+			if !known {
+				return steward.ToolExit{}, nil
+			}
+			contents, failure := recordedChecks.ReadFile("testdata/module_checks/" + answer.recording)
+			if failure != nil {
+				t.Errorf("reading the recorded %s: %v", answer.recording, failure)
+				return steward.ToolExit{Code: -1}, failure
+			}
+			_, _ = command.StandardError.Write(contents)
+			return steward.ToolExit{Code: answer.exit}, nil
+		},
+	}
+}
+
+// commands are the go commands the fake was handed, each its directory relative to root and its arguments.
+func (fake *fakeModulesGo) commands() []string {
+	fake.mutex.Lock()
+	defer fake.mutex.Unlock()
+	commands := []string{}
+	for _, command := range fake.asked {
+		module, _ := filepath.Rel(fake.root, command.Directory)
+		commands = append(commands, filepath.ToSlash(module)+": go "+strings.Join(command.Arguments, " "))
+	}
+	return commands
+}
+
+// fixtureWorkspace writes a root with a go.mod of its own and a go.work using it, tools and clean, and answers it.
+func fixtureWorkspace(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.com/fixture\n\ngo 1.27\n")
+	writeFixture(t, root, "go.work", "go 1.27\n\nuse (\n\t.\n\t./tools\n\t./clean\n)\n")
+	return root
+}
+
+// writeFixture writes one file under root, its directories made first.
+func writeFixture(t *testing.T, root string, name string, contents string) {
+	t.Helper()
+	file := filepath.Join(root, filepath.FromSlash(name))
+	if failure := os.MkdirAll(filepath.Dir(file), 0o755); failure != nil {
+		t.Fatal(failure)
+	}
+	if failure := os.WriteFile(file, []byte(contents), 0o644); failure != nil {
+		t.Fatal(failure)
+	}
+}
+
+// checksRan is what one verify of a single step left: its exit, its record, and what the step's function answered.
+type checksRan struct {
+	exit     int
+	record   record.Result
+	answered error
+}
+
+// runChecksStep runs check as the one step of a verify in root, its go through fake, and reads the record it wrote.
+func runChecksStep(t *testing.T, root string, fake *fakeModulesGo, check func(*steward.Context) error) checksRan {
+	t.Helper()
+	result := checksRan{}
+	project := steward.Project{Name: "fixture", Verify: &steward.Verb{Steps: []steward.Step{{
+		Name:  "Check",
+		Phase: record.PhaseCheck,
+		Run: func(stepContext *steward.Context) error {
+			result.answered = check(stepContext)
+			return result.answered
+		},
+	}}}}
+	var ticks atomic.Int64
+	start := time.Date(2026, time.December, 4, 12, 0, 0, 0, time.UTC)
+	var standardOutput, standardError bytes.Buffer
+	result.exit = steward.Run(project, []string{"verify"}, steward.Environment{
+		StandardOutput:   &standardOutput,
+		StandardError:    &standardError,
+		Variables:        map[string]string{},
+		WorkingDirectory: root,
+		Now:              func() time.Time { return start.Add(time.Duration(ticks.Add(1)) * time.Millisecond) },
+		Tools:            fake.runner(t),
+	})
+	read, failure := record.ReadLog(&standardOutput, record.ReadOptions{Exit: new(result.exit)})
+	if failure != nil || read.Answer != record.AnswerRead {
+		t.Fatalf("the record doesn't read: %v %v", failure, read.Refusal)
+	}
+	result.record = read
+	return result
+}
+
+// units are the record's units, each its name and its outcome, in the order written.
+func (result checksRan) units() []string {
+	units := []string{}
+	for _, read := range result.record.Objects {
+		if unit, isUnit := read.Object.(record.UnitEnded); isUnit {
+			units = append(units, unit.Name+" "+string(unit.Outcome))
+		}
+	}
+	return units
+}
+
+// findings are the record's Findings, each its file, line, column, rule and message, in the order written.
+func (result checksRan) findings() []string {
+	findings := []string{}
+	for _, read := range result.record.Objects {
+		if finding, isFinding := read.Object.(record.Finding); isFinding {
+			findings = append(findings, fmt.Sprintf("%s:%d:%d %s %s", finding.File, *finding.Line, *finding.Column,
+				finding.Rule, finding.Message))
+		}
+	}
+	return findings
+}
+
+// failures are the record's Failures, each said in a line, in the order written.
+func (result checksRan) failures() []record.Failure {
+	failures := []record.Failure{}
+	for _, read := range result.record.Objects {
+		if failure, isFailure := read.Object.(record.Failure); isFailure {
+			failures = append(failures, failure)
+		}
+	}
+	return failures
+}
+
+// TestModulesAreTheRootThenEachWorkspaceUse lists the root's own module first, then each go.work use in lexical
+// order, each once, read from a use on its own line, a block, quoted paths and comments, and leaves out a use outside
+// the root.
+func TestModulesAreTheRootThenEachWorkspaceUse(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.com/fixture\n")
+	writeFixture(t, root, "go.work", strings.Join([]string{
+		"// The workspace.",
+		"go 1.27",
+		"",
+		"use ./zeta // the last, by name",
+		"use (",
+		"\t.",
+		"\t./tools",
+		"\t\"./with space\"",
+		"\t./tools/",
+		"\t../elsewhere",
+		"\t" + filepath.Join(root, "absolute"),
+		")",
+		"use ( ./alpha ./beta )",
+	}, "\n"))
+	modules, failure := Modules(root)
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	expectEqual(t, "the modules", modules, []string{".", "absolute", "alpha", "beta", "tools", "with space", "zeta"})
+}
+
+// TestModulesStartAtTheRootsOwnGoMod lists the root first for its own go.mod, with no go.work at all and with one
+// that doesn't use the root.
+func TestModulesStartAtTheRootsOwnGoMod(t *testing.T) {
+	t.Parallel()
+	alone := t.TempDir()
+	writeFixture(t, alone, "go.mod", "module example.com/fixture\n")
+	beside := t.TempDir()
+	writeFixture(t, beside, "go.mod", "module example.com/fixture\n")
+	writeFixture(t, beside, "go.work", "go 1.27\n\nuse ./tools\n")
+	for _, row := range []struct {
+		root string
+		want []string
+	}{{alone, []string{"."}}, {beside, []string{".", "tools"}}} {
+		modules, failure := Modules(row.root)
+		if failure != nil {
+			t.Fatal(failure)
+		}
+		expectEqual(t, "the modules", modules, row.want)
+	}
+}
+
+// TestModulesWithoutARootModule lists a workspace's uses alone when the root holds no go.mod, and refuses a root with
+// neither a go.mod nor a go.work.
+func TestModulesWithoutARootModule(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeFixture(t, root, "go.work", "go 1.27\n\nuse (\n\t./go\n\t./command/steward\n)\n")
+	modules, failure := Modules(root)
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	expectEqual(t, "the modules", modules, []string{"command/steward", "go"})
+	if _, failure := Modules(t.TempDir()); failure == nil {
+		t.Error("an empty root listed modules, and has none to judge")
+	}
+}
+
+// TestVetRecordsEveryModuleAndGoesOnAfterAFailure vets each of the workspace's modules with the plan's flags, the
+// root's and tools' failing and clean's passing: every module is vetted though the first fails, each finding is a
+// Finding named from the root, and each failed module has a Failure with the command that reruns it. The step fails,
+// and VetModules answers ErrStepFailed so a caller stops.
+func TestVetRecordsEveryModuleAndGoesOnAfterAFailure(t *testing.T) {
+	t.Parallel()
+	root := fixtureWorkspace(t)
+	fake := &fakeModulesGo{root: root, answers: map[string]checkAnswer{
+		"vet .":     {recording: "vet_root.txt", exit: 1},
+		"vet tools": {recording: "vet_tools.txt", exit: 1},
+	}}
+	result := runChecksStep(t, root, fake, func(stepContext *steward.Context) error {
+		return VetModules(stepContext, ModulesPlan{Flags: []string{"-tags", "integration"}})
+	})
+	expectEqual(t, "the go commands", fake.commands(), []string{
+		".: go vet -tags integration ./...",
+		"clean: go vet -tags integration ./...",
+		"tools: go vet -tags integration ./...",
+	})
+	expectEqual(t, "the units", result.units(), []string{". Failed", "clean Passed", "tools Failed"})
+	expectEqual(t, "the findings", result.findings(), []string{
+		"root.go:6:14 Vet fmt.Printf format %s has arg count of wrong type int",
+		"lib/vetted.go:6:14 Vet fmt.Printf format %d has arg name of wrong type string",
+		"tools/linter/linter.go:7:19 Vet Copy passes lock by value: example.com/fixture/tools/linter.Guarded contains sync.Mutex",
+		"tools/linter/linter.go:7:45 Vet return copies lock value: example.com/fixture/tools/linter.Guarded contains sync.Mutex",
+	})
+	saidFailures := []string{}
+	for _, failure := range result.failures() {
+		saidFailures = append(saidFailures, said(failure))
+	}
+	expectEqual(t, "the Failures", saidFailures, []string{
+		". | - | go vet found problems in . | go vet -tags integration ./...",
+		"tools | - | go vet found problems in tools | go -C tools vet -tags integration ./...",
+	})
+	if failures := result.failures(); len(failures) == 2 && !slices.Contains(failures[1].Lines,
+		"linter/linter.go:7:19: Copy passes lock by value: example.com/fixture/tools/linter.Guarded contains sync.Mutex") {
+		t.Errorf("tools' Failure doesn't carry go vet's own lines: %q", failures[1].Lines)
+	}
+	if result.exit != 1 || !errors.Is(result.answered, steward.ErrStepFailed) {
+		t.Errorf("the run exited %d and VetModules answered %v, want 1 and ErrStepFailed", result.exit, result.answered)
+	}
+}
+
+// TestBuildRecordsCompileErrorsAndWritesNothing builds each of the plan's modules with -o naming the null device, so
+// no executable is written into the tree, with the plan's flags and variables. Only lines that name a place become
+// Findings: never a `# package` header or an error's indented detail, though it names a place, nor a file outside the root or in the module
+// cache, while a workspace sibling's file reached by `..` is named from the root. Each module that didn't build has a
+// Failure whose rerun runs it as the step did.
+func TestBuildRecordsCompileErrorsAndWritesNothing(t *testing.T) {
+	t.Parallel()
+	root := fixtureWorkspace(t)
+	fake := &fakeModulesGo{root: root, answers: map[string]checkAnswer{
+		"build .":     {recording: "build_root.txt", exit: 1},
+		"build tools": {recording: "build_tools.txt", exit: 1},
+	}}
+	plan := ModulesPlan{
+		Modules:   []string{".", "tools", "clean"},
+		Flags:     []string{"-tags", "integration"},
+		Variables: map[string]string{"CGO_ENABLED": "0", "GOFLAGS": "-mod=mod -trimpath"},
+		Unset:     []string{"GOOS"},
+	}
+	result := runChecksStep(t, root, fake, func(stepContext *steward.Context) error {
+		return BuildModules(stepContext, plan)
+	})
+	built := "go build -o " + os.DevNull + " -tags integration ./..."
+	expectEqual(t, "the go commands", fake.commands(), []string{".: " + built, "tools: " + built, "clean: " + built})
+	for _, command := range fake.asked {
+		if !slices.Contains(command.Variables, "CGO_ENABLED=0") || !slices.Contains(command.Variables, "GOFLAGS=-mod=mod -trimpath") {
+			t.Errorf("a go build ran without the plan's variables: %q", command.Variables)
+		}
+	}
+	expectEqual(t, "the units", result.units(), []string{". Failed", "tools Failed", "clean Passed"})
+	typeError := "cannot use Square{} (value of struct type Square) as Shape value in variable declaration: " +
+		"Square does not implement Shape (wrong type for method Area)"
+	expectEqual(t, "the findings", result.findings(), []string{
+		"root.go:7:2 Build undefined: undefinedHere",
+		"root.go:11:6 Build Root redeclared in this block",
+		"lib/types.go:9:15 Build " + typeError,
+		"lib/types.go:9:15 Build " + typeError,
+		"tools/linter/linter.go:9:42 Build cannot use len(items) (value of type int) as string value in return statement",
+	})
+	rerun := "env -u GOOS CGO_ENABLED=0 GOFLAGS='-mod=mod -trimpath' go "
+	saidFailures := []string{}
+	for _, failure := range result.failures() {
+		saidFailures = append(saidFailures, said(failure))
+	}
+	expectEqual(t, "the Failures", saidFailures, []string{
+		". | - | go build failed in . | " + rerun + "build -o " + os.DevNull + " -tags integration ./...",
+		"tools | - | go build failed in tools | " + rerun + "-C tools build -o " + os.DevNull + " -tags integration ./...",
+	})
+	if result.exit != 1 || !errors.Is(result.answered, steward.ErrStepFailed) {
+		t.Errorf("the run exited %d and BuildModules answered %v, want 1 and ErrStepFailed", result.exit, result.answered)
+	}
+}
+
+// TestModulesThatPassRecordNothingElse builds every module of the workspace cleanly: a Passed unit each, no Finding
+// and no Failure, and the step passes.
+func TestModulesThatPassRecordNothingElse(t *testing.T) {
+	t.Parallel()
+	root := fixtureWorkspace(t)
+	fake := &fakeModulesGo{root: root, answers: map[string]checkAnswer{}}
+	result := runChecksStep(t, root, fake, func(stepContext *steward.Context) error {
+		return BuildModules(stepContext, ModulesPlan{})
+	})
+	expectEqual(t, "the units", result.units(), []string{". Passed", "clean Passed", "tools Passed"})
+	if result.exit != 0 || result.answered != nil || len(result.findings()) != 0 || len(result.failures()) != 0 {
+		t.Errorf("the run exited %d, answered %v, with %d findings and %d Failures, want 0, nil, none and none",
+			result.exit, result.answered, len(result.findings()), len(result.failures()))
+	}
+}

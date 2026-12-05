@@ -10,12 +10,21 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/system-inc/steward/go/record"
-	"github.com/system-inc/steward/go/steward"
+	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/steward"
 )
 
-// testedModule is the module whose tests verify runs: the library itself.
-const testedModule = "go"
+// testedModule is the module whose tests verify runs: the library itself, at the repository's root.
+const testedModule = "."
+
+// testedDirectory is testedModule as a tool's directory, which names the root by naming none.
+const testedDirectory = ""
+
+// goInTestedModule is a go command a person runs from the root to rerun part of the tests, the root being the
+// tested module, so it needs no -C.
+func goInTestedModule(arguments ...string) string {
+	return shellCommand(append([]string{"go"}, arguments...)...)
+}
 
 // testEvent is one line of go test -json (go doc test2json), with the fields this steward reads.
 type testEvent struct {
@@ -57,7 +66,7 @@ func runTests(stepContext *steward.Context) error {
 	if stepContext.Inputs.Replay == steward.ReplayNone {
 		arguments = append(arguments, "-count=1")
 	}
-	result, failure := stepContext.RunTool(steward.Tool{Name: "go", Arguments: append(arguments, "./..."), Directory: testedModule, StandardOutput: &events})
+	result, failure := stepContext.RunTool(steward.Tool{Name: "go", Arguments: append(arguments, "./..."), Directory: testedDirectory, StandardOutput: &events})
 	if failure != nil {
 		return failure
 	}
@@ -133,7 +142,7 @@ func runTests(stepContext *steward.Context) error {
 			Test:    new(failed.test),
 			Message: failed.test + " failed",
 			Lines:   testOutput[failed],
-			Rerun:   new(shellCommand("go", "-C", testedModule, "test", "-race", "-run", runPattern(failed.test), packageArgument(modulePath, failed.importPath))),
+			Rerun:   new(goInTestedModule("test", "-race", "-run", runPattern(failed.test), packageArgument(modulePath, failed.importPath))),
 		}); failure != nil {
 			return failure
 		}
@@ -148,7 +157,7 @@ func runTests(stepContext *steward.Context) error {
 			Where:   new(rootRelative(modulePath, tested.name)),
 			Message: rootRelative(modulePath, tested.name) + " failed outside any test, in its build or its process",
 			Lines:   packageOutput[tested.name],
-			Rerun:   new(shellCommand("go", "-C", testedModule, "test", "-race", packageArgument(modulePath, tested.name))),
+			Rerun:   new(goInTestedModule("test", "-race", packageArgument(modulePath, tested.name))),
 		}); failure != nil {
 			return failure
 		}
@@ -158,7 +167,7 @@ func runTests(stepContext *steward.Context) error {
 		return stepContext.Fail(record.Failure{
 			Message: "go test failed without naming a package or a test that did",
 			Lines:   result.Lines(),
-			Rerun:   new(shellCommand("go", "-C", testedModule, "test", "-race", "./...")),
+			Rerun:   new(goInTestedModule("test", "-race", "./...")),
 		})
 	}
 	return nil
@@ -179,7 +188,7 @@ func modulePathOf(root string, module string) (string, error) {
 	return "", fmt.Errorf("%s/go.mod declares no module path", module)
 }
 
-// rootRelative is a package's directory relative to the project's root, such as go/steward.
+// rootRelative is a package's directory relative to the project's root, such as steward or release.
 func rootRelative(modulePath string, importPath string) string {
 	if importPath == modulePath {
 		return testedModule

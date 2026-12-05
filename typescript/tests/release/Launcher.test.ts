@@ -1,8 +1,8 @@
-// Holds go/release's npm launcher to its two rules by running it under this suite's node on an install laid out in a
-// temporary directory: a binary that differs from the sums the dispatcher was released with is never run, and a missing
-// binary or platform package exits other than 0 naming it. It also holds a binary's arguments, exit code and a signal
-// that stopped it to be passed through as a shell says them. The platform binary is a node script, so nothing starts
-// but this node.
+// Holds the release package's npm launcher to its two rules by running it under this suite's node on an install laid
+// out in a temporary directory: a binary that differs from the sums the dispatcher was released with is never run,
+// and a missing binary or platform package exits other than 0 naming it. It also holds a binary's arguments, exit
+// code and a signal that stopped it to be passed through as a shell says them. The platform binary is a node script,
+// so nothing starts but this node.
 
 import * as NodeChildProcess from 'node:child_process';
 import * as NodeCrypto from 'node:crypto';
@@ -19,25 +19,25 @@ afterAll(function () {
     scratch.remove();
 });
 
-// The launcher's source, found by walking up from this file to the repository that holds go/release, so the test
-// finds it wherever the repository sits.
+// The launcher's source, found by walking up from this file to the repository that holds release/launcher.cjs, so
+// the test finds it wherever the repository sits.
 function launcherSource(): string {
     let directory = import.meta.dirname;
     for(;;) {
-        const source = NodePath.join(directory, 'go', 'release', 'launcher.cjs');
+        const source = NodePath.join(directory, 'release', 'launcher.cjs');
         if(NodeFileSystem.existsSync(source)) {
             return NodeFileSystem.readFileSync(source, 'utf8');
         }
         const parent = NodePath.dirname(directory);
         if(parent === directory) {
-            throw new Error('no go/release/launcher.cjs above ' + import.meta.dirname);
+            throw new Error('no release/launcher.cjs above ' + import.meta.dirname);
         }
         directory = parent;
     }
 }
 
-// The launcher with its placeholders filled as go/release's Launcher fills them, for a package @example/tool whose
-// binary is tool.
+// The launcher with its placeholders filled as the release package's Launcher fills them, for a package
+// @example/tool whose binary is tool.
 function filledLauncher(): string {
     return launcherSource()
         .replaceAll('__NAME__', 'tool')

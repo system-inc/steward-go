@@ -3,7 +3,7 @@ package main
 import (
 	"path/filepath"
 
-	"github.com/system-inc/steward/go/steward"
+	"github.com/system-inc/steward-go/steward"
 )
 
 // conformanceDirectory holds the fixtures, relative to the project's root.
