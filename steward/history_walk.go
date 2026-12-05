@@ -65,7 +65,7 @@ type paintedHistory struct {
 // it can prove its answer: the base's paint reaching the candidate proves it held, and the candidate's walk reaching
 // the base proves it isn't, since a commit that descends from the base is none of its ancestors. Otherwise, as for a
 // candidate that forked from the base's line, it reads the base's whole history, and wholeHistory says so.
-func (read history) holds(base string, candidate string) (held bool, wholeHistory bool, failure error) {
+func (read commitWalk) holds(base string, candidate string) (held bool, wholeHistory bool, failure error) {
 	painted, failure := read.paint(candidate, base)
 	if failure != nil {
 		return false, false, failure
@@ -84,7 +84,7 @@ func (read history) holds(base string, candidate string) (held bool, wholeHistor
 // exactBrought are the commits reachable from candidate and not from base, by the whole history's walk: every commit
 // the base reaches, then the candidate's walk stopping there, in the order it meets them, the candidate first. It
 // reads the base's whole history, so it answers only what the walk in time order can't prove.
-func (read history) exactBrought(candidate string, base string) ([]BroughtCommit, error) {
+func (read commitWalk) exactBrought(candidate string, base string) ([]BroughtCommit, error) {
 	reachedFromBase := map[string]bool{}
 	failure := read.walkWhole(base, nil, func(name string, _ commitObject) bool {
 		reachedFromBase[name] = true
@@ -113,7 +113,7 @@ func broughtOf(name string, commit commitObject) BroughtCommit {
 // walked past, and a shallow history's edge is walked to and not past. Any commit it can't read whole, a parent a
 // history that isn't shallow there doesn't hold included, ends the walk with an error, never a shorter walk. It
 // trusts no clock, and costs one read for each commit it reaches: from a long history's base, every commit it holds.
-func (read history) walkWhole(start string, stop map[string]bool, visit func(name string, commit commitObject) bool) error {
+func (read commitWalk) walkWhole(start string, stop map[string]bool, visit func(name string, commit commitObject) bool) error {
 	if stop[start] {
 		return nil
 	}
@@ -167,7 +167,7 @@ func (read history) walkWhole(start string, stop map[string]bool, visit func(nam
 // A commit it can't read whole, a parent a history that isn't shallow there doesn't hold included, and a commit
 // with no committer time to order it by, end the walk with an error, never a shorter walk. A shallow history's edge
 // is walked to and not past.
-func (read history) paint(candidate string, base string) (paintedHistory, error) {
+func (read commitWalk) paint(candidate string, base string) (paintedHistory, error) {
 	painted := map[string]*paintedCommit{}
 	queue := &paintQueue{}
 	// candidateOnly counts the queued commits painted from the candidate's side alone.
