@@ -416,7 +416,7 @@ func buildAction(name string, fields json.RawMessage, variables map[string]strin
 		return func(stepContext *steward.Context) error { return stepContext.Count(given.Name, given.Value) }, decodeFields(fields, &given)
 	case "Finding":
 		var given struct {
-			File    string  `json:"file"`
+			File    *string `json:"file"`
 			Line    *uint64 `json:"line"`
 			Column  *uint64 `json:"column"`
 			Rule    string  `json:"rule"`

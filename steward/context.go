@@ -38,6 +38,9 @@ type Context struct {
 	mutex  sync.Mutex
 	ended  bool
 	failed bool
+	// measurementFailure is the first message a Measure step on a verify recorded as its failure, nil while it has
+	// recorded none.
+	measurementFailure *string
 }
 
 // ErrStepEnded is answered by a Context whose step has already ended, since an object written then
@@ -79,12 +82,13 @@ func (stepContext *Context) isEnded() bool {
 	return stepContext.ended
 }
 
-// end closes the Context to writing, once its step is over.
-func (stepContext *Context) end() (failed bool) {
+// end closes the Context to writing, once its step is over, answering whether the step recorded why it failed and,
+// for a measurement on a verify, the first message it recorded.
+func (stepContext *Context) end() (failed bool, measurementFailure *string) {
 	stepContext.mutex.Lock()
 	defer stepContext.mutex.Unlock()
 	stepContext.ended = true
-	return stepContext.failed
+	return stepContext.failed, stepContext.measurementFailure
 }
 
 // Unit records one unit of the step's work finished: a package's tests, a target's build. Its Step is
@@ -128,9 +132,14 @@ func (stepContext *Context) Fail(failure record.Failure) error {
 // as every failing test, records them all before it returns. Its Step is filled in. A step that records a
 // Failure ends Failed even when it returns nil, since a record that says why a step failed is never read as
 // a pass. A step that fails once, or a helper that fails for its caller, uses Fail instead, whose answer
-// stops the caller.
+// stops the caller. On a verify a Measure step's failure is a measurement that failed, which is reported and
+// fails nothing, so it is written as a MeasurementFailed Finding in place of the Failure, and the step ends
+// Skipped.
 func (stepContext *Context) Failure(failure record.Failure) error {
 	failure.Step = stepContext.step.Name
+	if stepContext.run.measuresOnVerify(stepContext.step.Phase) {
+		return stepContext.measurementFailed(failure)
+	}
 	if written := stepContext.write(failure); written != nil {
 		return written
 	}
@@ -138,6 +147,24 @@ func (stepContext *Context) Failure(failure record.Failure) error {
 	stepContext.failed = true
 	stepContext.mutex.Unlock()
 	stepContext.run.tellFailure(failure)
+	return nil
+}
+
+// measurementFailed writes a Measure step's Failure on a verify as what it is there, a measurement that failed: a
+// Finding with rule MeasurementFailed, about no file, holding the Failure's message and lines. The first such
+// message is kept as the step's reason, and the step ends Skipped rather than Failed.
+func (stepContext *Context) measurementFailed(failure record.Failure) error {
+	finding := record.Finding{Step: failure.Step, Rule: ruleMeasurementFailed, Message: failure.Message, Lines: failure.Lines}
+	if written := stepContext.write(finding); written != nil {
+		return written
+	}
+	stepContext.mutex.Lock()
+	stepContext.failed = true
+	if stepContext.measurementFailure == nil {
+		stepContext.measurementFailure = new(failure.Message)
+	}
+	stepContext.mutex.Unlock()
+	stepContext.run.tellMeasurementFailed(finding)
 	return nil
 }
 
@@ -249,7 +276,7 @@ func (stepContext *Context) Generated(path string, content []byte) error {
 	run.mutex.Unlock()
 	return stepContext.write(record.Finding{
 		Step:    stepContext.step.Name,
-		File:    path,
+		File:    new(path),
 		Rule:    "Generated",
 		Message: "generated again, and its bytes changed: commit it",
 	})
@@ -297,7 +324,7 @@ func (stepContext *Context) RemoveGenerated(path string) error {
 	run.mutex.Unlock()
 	return stepContext.write(record.Finding{
 		Step:    stepContext.step.Name,
-		File:    path,
+		File:    new(path),
 		Rule:    "Generated",
 		Message: "no generator makes it any more, so it was removed: commit its removal",
 	})

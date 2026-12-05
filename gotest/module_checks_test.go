@@ -157,7 +157,7 @@ func (result checksRan) findings() []string {
 	findings := []string{}
 	for _, read := range result.record.Objects {
 		if finding, isFinding := read.Object.(record.Finding); isFinding {
-			findings = append(findings, fmt.Sprintf("%s:%d:%d %s %s", finding.File, *finding.Line, *finding.Column,
+			findings = append(findings, fmt.Sprintf("%s:%d:%d %s %s", *finding.File, *finding.Line, *finding.Column,
 				finding.Rule, finding.Message))
 		}
 	}

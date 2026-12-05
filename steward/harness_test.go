@@ -145,7 +145,12 @@ func describe(result record.Result) []string {
 		case record.Count:
 			lines = append(lines, fmt.Sprintf("Count %s %d", object.Name, object.Value))
 		case record.Finding:
-			lines = append(lines, "Finding "+object.Step+" "+object.File+" "+object.Rule)
+			// A finding about no file, such as a measurement that failed, is said by its rule alone.
+			place := ""
+			if object.File != nil {
+				place = *object.File + " "
+			}
+			lines = append(lines, "Finding "+object.Step+" "+place+object.Rule)
 		case record.Failure:
 			lines = append(lines, "Failure "+object.Step+": "+object.Message)
 		case record.Metric:

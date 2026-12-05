@@ -151,6 +151,19 @@ func (builder *objectBuilder) objects(name string, length int, item func(index i
 	builder.buffer = append(builder.buffer, ']')
 }
 
+// toolLines writes a tool's own last lines held to a Failure's bounds, when there are any to write. The roots come
+// out of each line before the lines are cut, so a cut never leaves half a root.
+func (builder *objectBuilder) toolLines(name string, lines []string) {
+	if lines == nil {
+		return
+	}
+	relative := make([]string, len(lines))
+	for index, line := range lines {
+		relative[index] = RelativeToRoots(line, builder.encoder.roots...)
+	}
+	builder.texts(name, FailureLines(relative), textBound)
+}
+
 func (builder *objectBuilder) texts(name string, values []string, bound int) {
 	builder.key(name)
 	builder.buffer = append(builder.buffer, '[')
@@ -325,11 +338,12 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 		builder.exact("measured", string(value.Measured))
 	case Finding:
 		builder.text("step", value.Step, textBound)
-		builder.exact("file", value.File)
+		builder.optionalExact("file", value.File)
 		builder.optionalCount("line", value.Line)
 		builder.optionalCount("column", value.Column)
 		builder.text("rule", value.Rule, textBound)
 		builder.text("message", value.Message, messageBound)
+		builder.toolLines("lines", value.Lines)
 	case Failure:
 		builder.text("step", value.Step, textBound)
 		builder.optionalText("where", value.Where, textBound)
@@ -337,14 +351,7 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 		builder.optionalExact("file", value.File)
 		builder.optionalCount("line", value.Line)
 		builder.text("message", value.Message, messageBound)
-		if value.Lines != nil {
-			// The roots come out of each line before the lines are cut, so a cut never leaves half a root.
-			relative := make([]string, len(value.Lines))
-			for index, line := range value.Lines {
-				relative[index] = RelativeToRoots(line, encoder.roots...)
-			}
-			builder.texts("lines", FailureLines(relative), textBound)
-		}
+		builder.toolLines("lines", value.Lines)
 		builder.optionalText("rerun", value.Rerun, textBound)
 	case Artifact:
 		builder.text("step", value.Step, textBound)
@@ -414,6 +421,13 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 	case Landing:
 		builder.exact("tree", value.Tree)
 		builder.text("message", value.Message, messageBound)
+		if value.MeasureSkipped != nil {
+			builder.objects("measureSkipped", len(value.MeasureSkipped), func(index int, skipped *objectBuilder) {
+				skipped.text("step", value.MeasureSkipped[index].Step, textBound)
+				// Written as a StepEnded's reason is, so the same reason reads the same in both.
+				skipped.optionalLine("reason", &value.MeasureSkipped[index].Reason)
+			})
+		}
 	case End:
 		builder.exact("outcome", string(value.Outcome))
 		builder.number("seconds", value.Seconds)

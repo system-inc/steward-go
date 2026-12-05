@@ -9,22 +9,24 @@ import (
 // to give the answer once the record ends. The writer keeps one too and admits each object through it,
 // so a record it writes reads back as Read by construction.
 type recordState struct {
-	declaration    *EventDeclaration
-	objectCount    int
-	verb           string
-	typeCounts     map[ObjectType]int
-	openStep       *stepKey
-	started        map[string]bool
-	endedOutcomes  map[string]StepOutcome
-	stepOrder      []string
-	notedSteps     map[string]bool
-	anyStep        bool
-	endedNotPassed bool
-	seenMachine    bool
-	seenBaseline   bool
-	seenLanding    bool
-	endOutcome     *Outcome
-	failureSteps   map[string]bool
+	declaration   *EventDeclaration
+	objectCount   int
+	verb          string
+	typeCounts    map[ObjectType]int
+	openStep      *stepKey
+	started       map[string]bool
+	endedOutcomes map[string]StepOutcome
+	stepOrder     []string
+	notedSteps    map[string]bool
+	anyStep       bool
+	// landingHeld is true once a step ended Failed, or Skipped in a phase other than Measure, since a Landing may
+	// follow neither: a measurement never holds back a verify, and every other skip does.
+	landingHeld  bool
+	seenMachine  bool
+	seenBaseline bool
+	seenLanding  bool
+	endOutcome   *Outcome
+	failureSteps map[string]bool
 	// recordHash is the sha256 of every object's text, each followed by a newline, as the end line checks.
 	recordHash hash.Hash
 }
@@ -79,7 +81,7 @@ func (state *recordState) checkPlace(object *jsonValue, objectType ObjectType) *
 		(objectType == TypeBaseline && state.seenBaseline) ||
 		(isExplainSecond && objectType != TypeDeclaration) ||
 		(objectType == TypeDeclaration && !isExplainSecond) ||
-		(objectType == TypeLanding && (state.seenLanding || state.verb != string(VerbVerify) || state.openStep != nil || state.endedNotPassed))
+		(objectType == TypeLanding && (state.seenLanding || state.verb != string(VerbVerify) || state.openStep != nil || state.landingHeld))
 	if misplaced {
 		return &finding{reason: ReasonObjectMisplaced}
 	}
@@ -208,8 +210,8 @@ func (state *recordState) accept(object *jsonValue, objectType ObjectType, text 
 			state.openStep = nil
 		}
 		state.endedOutcomes[name] = outcome
-		if outcome == StepFailed || outcome == StepSkipped {
-			state.endedNotPassed = true
+		if outcome == StepFailed || (outcome == StepSkipped && object.member("phase").text != string(PhaseMeasure)) {
+			state.landingHeld = true
 		}
 		state.noteStep(name)
 	case TypeFailure:

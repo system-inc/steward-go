@@ -107,7 +107,7 @@ func checkTypes(stepContext *steward.Context) error {
 		lineNumber, _ := strconv.ParseUint(parts[2], 10, 64)
 		columnNumber, _ := strconv.ParseUint(parts[3], 10, 64)
 		if failure := stepContext.Finding(record.Finding{
-			File: typescriptPackage + "/" + parts[1], Line: new(lineNumber), Column: new(columnNumber), Rule: "Types", Message: parts[4],
+			File: new(typescriptPackage + "/" + parts[1]), Line: new(lineNumber), Column: new(columnNumber), Rule: "Types", Message: parts[4],
 		}); failure != nil {
 			return failure
 		}

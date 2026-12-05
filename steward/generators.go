@@ -294,7 +294,7 @@ func compareGenerated(stepContext *Context, generator Generator, output string, 
 	var drifted []string
 	drift := func(file string, message string) error {
 		drifted = append(drifted, file)
-		return stepContext.Finding(record.Finding{File: file, Rule: "Generated", Message: message})
+		return stepContext.Finding(record.Finding{File: new(file), Rule: "Generated", Message: message})
 	}
 	for _, file := range made {
 		want, failure := os.ReadFile(filepath.Join(output, filepath.FromSlash(file)))

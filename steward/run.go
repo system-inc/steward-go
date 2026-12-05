@@ -42,6 +42,9 @@ var exitCodes = map[record.Outcome]int{
 	record.OutcomeTimedOut: 124,
 }
 
+// ruleMeasurementFailed is the rule of the Finding a measurement that failed on a verify is written as.
+const ruleMeasurementFailed = "MeasurementFailed"
+
 // verbRun is one run of one verb: what it was asked, where its record goes, and what its steps left for
 // after the last of them.
 type verbRun struct {
@@ -67,11 +70,16 @@ type verbRun struct {
 	// endReason is why a run that judged nothing ended: the first refusal, hold or deadline, written as End's
 	// reason, since such a run has no Failure to say it.
 	endReason string
-	// judged is true once a step of the project's own passed or replayed. A run in which none did judged nothing,
-	// and is refused rather than passed. Only the run's own goroutine reads or writes it, as it does every StepEnded.
+	// judged is true once a step of the project's own that judges passed or replayed. A run in which none did judged
+	// nothing, and is refused rather than passed. Only the run's own goroutine reads or writes it, as it does every
+	// StepEnded.
 	judged bool
-	// firstSkipped names the first step that ended Skipped, whatever skipped it, empty while none has.
+	// firstSkipped names the first step that ended Skipped, whatever skipped it, empty while none has. A
+	// measurement on a verify that skipped holds nothing back, so it is never this step.
 	firstSkipped string
+	// measureSkipped are the measurements on a verify that ended Skipped, in the order they ended, each with its
+	// reason, for the Landing to name.
+	measureSkipped []record.MeasureSkip
 	// machineRead delivers the machine read as the run began, nil when nothing was read, and stopMachineRead
 	// stops what is still being read. Both are nil for a run that reads no machine.
 	machineRead     <-chan *record.Machine
@@ -270,7 +278,7 @@ func (run *verbRun) runSteps() record.Outcome {
 
 	// A skip judged nothing, so a run whose every step of the project's own was skipped never reads green.
 	if outcome == record.OutcomePassed && !run.judged {
-		reason := "every step was skipped, so the run judged nothing"
+		reason := "no step that judges the change passed or replayed, so the run judged nothing"
 		if len(run.held.Steps) == 0 {
 			reason = "the verb holds no step, so the run judged nothing"
 		}
@@ -290,12 +298,17 @@ func (run *verbRun) runSteps() record.Outcome {
 		outcome = record.OutcomeFailed
 	}
 	if landing != nil && outcome == record.OutcomePassed && run.firstSkipped != "" {
-		// A landing is printed only once every step passed, and the runner would otherwise land the candidate without
-		// the tree its project asked for, so the run fails.
+		// A landing is printed only once every step that judges the change passed, and the runner would otherwise land
+		// the candidate without the tree its project asked for, so the run fails. A measurement that skipped holds
+		// nothing back.
 		fmt.Fprintf(run.environment.StandardError, "steward %s: a step asked for a landing, and %s was skipped, so nothing can land\n", run.invocation.word, plain(run.firstSkipped))
 		return record.OutcomeFailed
 	}
 	if landing != nil && outcome == record.OutcomePassed {
+		// The landing names each measurement that skipped, so a runner sees what it lands without.
+		if len(run.measureSkipped) > 0 {
+			landing.MeasureSkipped = run.measureSkipped
+		}
 		if failure := run.writer.Write(*landing); failure != nil {
 			fmt.Fprintf(run.environment.StandardError, "steward %s: the landing can't be recorded: %v\n", run.invocation.word, failure)
 			outcome = record.OutcomeFailed
@@ -383,7 +396,7 @@ func (run *verbRun) runStep(verbContext context.Context, step Step) record.Outco
 		timedOut = true
 	}
 	// A step cut off by the deadline may still be running; from here it writes nothing more.
-	stepRecordedFailure := stepContext.end()
+	stepRecordedFailure, measurementFailure := stepContext.end()
 	seconds := run.secondsSince(began)
 
 	var refused *refusal
@@ -407,6 +420,9 @@ func (run *verbRun) runStep(verbContext context.Context, step Step) record.Outco
 		fmt.Fprintf(run.environment.StandardError, "steward %s: not now, said %s: %s\n", run.invocation.word, plain(step.Name), run.relative(held.reason))
 		run.because(fmt.Sprintf("not now, said %s: %s", step.Name, held.reason))
 		return record.OutcomeNotNow
+	case stepRecordedFailure && measurementFailure != nil:
+		// The step's Failures were written as MeasurementFailed Findings as they came, so its first says why.
+		return run.endMeasurementFailed(step, seconds, *measurementFailure)
 	case stepRecordedFailure:
 		run.endStep(step, record.StepFailed, seconds, "")
 		return record.OutcomeFailed
@@ -425,9 +441,7 @@ func (run *verbRun) runStep(verbContext context.Context, step Step) record.Outco
 	case errors.Is(failure, errorReplayed) && run.inputs.Replay == ReplayNone:
 		// A run that reads nothing kept has no verdict to replay, so a step that says it replayed one judged
 		// nothing this run can trust, and fails closed.
-		run.writeFailure(step, fmt.Sprintf("the step says its verdict was replayed, and %s is None, so nothing kept may be replayed", VariableReplay))
-		run.endStep(step, record.StepFailed, seconds, "")
-		return record.OutcomeFailed
+		return run.failStep(step, seconds, fmt.Sprintf("the step says its verdict was replayed, and %s is None, so nothing kept may be replayed", VariableReplay))
 	case errors.Is(failure, errorReplayed):
 		run.endStep(step, record.StepReplayed, seconds, "")
 		return record.OutcomePassed
@@ -437,9 +451,45 @@ func (run *verbRun) runStep(verbContext context.Context, step Step) record.Outco
 	if strings.TrimSpace(message) == "" {
 		message = "the step failed and gave no reason"
 	}
+	return run.failStep(step, seconds, message)
+}
+
+// failStep ends a step that failed for message, answering what it leaves the verb's outcome as. On a verify a
+// measurement that failed is a MeasurementFailed Finding and a Skipped step, and fails nothing, since performance
+// is awareness and never a gate; any other step's failure is its Failure, and fails the run.
+func (run *verbRun) failStep(step Step, seconds float64, message string) record.Outcome {
+	if run.measuresOnVerify(step.Phase) {
+		finding := record.Finding{Step: step.Name, Rule: ruleMeasurementFailed, Message: message}
+		run.write(finding)
+		run.tellMeasurementFailed(finding)
+		return run.endMeasurementFailed(step, seconds, message)
+	}
 	run.writeFailure(step, message)
 	run.endStep(step, record.StepFailed, seconds, "")
 	return record.OutcomeFailed
+}
+
+// endMeasurementFailed ends a measurement on a verify that failed for message Skipped, its reason saying so as one
+// line, and lets the run go on.
+func (run *verbRun) endMeasurementFailed(step Step, seconds float64, message string) record.Outcome {
+	if strings.TrimSpace(message) == "" {
+		message = "the step failed and gave no reason"
+	}
+	reason := record.OneLine("measurement failed: " + message)
+	run.endStepWith(record.StepEnded{Name: step.Name, Phase: step.Phase, Outcome: record.StepSkipped, Seconds: seconds, Reason: &reason}, run.relative(reason))
+	return record.OutcomePassed
+}
+
+// measuresOnVerify says whether a step of phase measures on a verify, where a measurement never holds back the
+// verdict or the landing.
+func (run *verbRun) measuresOnVerify(phase record.Phase) bool {
+	return run.verb == record.VerbVerify && phase == record.PhaseMeasure
+}
+
+// tellMeasurementFailed says a measurement that failed on standard error, since a person's terminal keeps the
+// record back, and says it fails nothing.
+func (run *verbRun) tellMeasurementFailed(finding record.Finding) {
+	fmt.Fprintf(run.environment.StandardError, "steward %s: the measurement %s failed, which fails nothing: %s\n", run.invocation.word, plain(finding.Step), run.relative(finding.Message))
 }
 
 func (run *verbRun) writeFailure(step Step, message string) {
@@ -464,14 +514,23 @@ func (run *verbRun) endStep(step Step, outcome record.StepOutcome, seconds float
 }
 
 // endStepWith writes a step's end as given and its line on standard output, and keeps what the run's outcome reads
-// from it: whether a step of the project's own judged, and the first step skipped.
+// from it: whether a step of the project's own judged, the first step skipped, and each measurement on a verify that
+// skipped.
 func (run *verbRun) endStepWith(ended record.StepEnded, reason string) {
 	run.write(ended)
+	measures := run.measuresOnVerify(ended.Phase)
 	switch {
+	case ended.Outcome == record.StepSkipped && measures:
+		skippedReason := reason
+		if ended.Reason != nil {
+			skippedReason = *ended.Reason
+		}
+		run.measureSkipped = append(run.measureSkipped, record.MeasureSkip{Step: ended.Name, Reason: skippedReason})
 	case ended.Outcome == record.StepSkipped && run.firstSkipped == "":
 		run.firstSkipped = ended.Name
-	case (ended.Outcome == record.StepPassed || ended.Outcome == record.StepReplayed) && ended.Name != FirstParentStepName:
-		// The steward's own FirstParent step judges where the candidate sits, never the project.
+	case (ended.Outcome == record.StepPassed || ended.Outcome == record.StepReplayed) && ended.Name != FirstParentStepName && !measures:
+		// The steward's own FirstParent step judges where the candidate sits, never the project, and on a verify a
+		// measurement is awareness and never a gate, so neither counts as judging.
 		run.judged = true
 	}
 	if reason != "" {
