@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 )
 
 // Floor is how far a metric's median must move, beside its range leaving the old one, for it to read moved: past the
@@ -65,9 +65,9 @@ func Moved(before Spread, after Spread, floor Floor) Direction {
 }
 
 // worse says whether a move in direction is the wrong way for a metric that is better.
-func worse(direction Direction, better record.Better) bool {
-	return (direction == DirectionHigher && better == record.BetterLower) ||
-		(direction == DirectionLower && better == record.BetterHigher)
+func worse(direction Direction, better report.Better) bool {
+	return (direction == DirectionHigher && better == report.BetterLower) ||
+		(direction == DirectionLower && better == report.BetterHigher)
 }
 
 // past is a metric's move past its bound: the metric, its numbers before and after, the commit it is read against,

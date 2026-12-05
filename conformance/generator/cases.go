@@ -10,7 +10,7 @@ import (
 
 // The objects most cases are built from, each one JSON text as a steward prints it.
 const (
-	beginVerify      = `{"type":"Begin","format":"StewardRecord","version":1,"verb":"Verify","project":"example","commit":"0123456789abcdef0123456789abcdef01234567"}`
+	beginVerify      = `{"type":"Begin","format":"StewardReport","version":1,"command":"Verify","project":"example","commit":"0123456789abcdef0123456789abcdef01234567"}`
 	machine          = `{"type":"Machine","model":"Mac16,9","chip":"Apple M4 Max","cores":16,"memoryBytes":68719476736,"os":"macOS","osVersion":"27.2","load":2.4,"toolchains":{"go":"1.27.4"}}`
 	buildStarted     = `{"type":"StepStarted","name":"Build","phase":"Build"}`
 	buildPassed      = `{"type":"StepEnded","name":"Build","phase":"Build","outcome":"Passed","seconds":41.2}`
@@ -29,16 +29,16 @@ const (
 	blockBuiltEvent  = `{"type":"Event","name":"BlockBuilt","fields":{"block":"stage3","units":120,"replayed":118,"vouched":true}}`
 	measureStarted   = `{"type":"StepStarted","name":"Measure","phase":"Measure"}`
 	measurePassed    = `{"type":"StepEnded","name":"Measure","phase":"Measure","outcome":"Passed","seconds":202.6}`
-	beginMeasure     = `{"type":"Begin","format":"StewardRecord","version":1,"verb":"Measure","project":"example"}`
-	beginExplain     = `{"type":"Begin","format":"StewardRecord","version":1,"verb":"Explain","project":"example"}`
-	explainDeclared  = `{"type":"Declaration","verbs":{"Verify":{"steps":[{"name":"Build","phase":"Build"},{"name":"Tests","phase":"Test"}]}},"toolchains":{"go":"1.27.4"},"inputs":["STEWARD_EVENT","STEWARD_CACHE"],"metrics":[{"name":"warm root","unit":"s","better":"Lower"}],"events":{"BlockBuilt":{"block":"String","units":"Number","replayed":"Number","vouched":"Boolean"}}}`
+	beginMeasure     = `{"type":"Begin","format":"StewardReport","version":1,"command":"Measure","project":"example"}`
+	beginExplain     = `{"type":"Begin","format":"StewardReport","version":1,"command":"Explain","project":"example"}`
+	explainDeclared  = `{"type":"Declaration","commands":{"Verify":{"steps":[{"name":"Build","phase":"Build"},{"name":"Tests","phase":"Test"}]}},"toolchains":{"go":"1.27.4"},"inputs":["STEWARD_EVENT","STEWARD_CACHE"],"metrics":[{"name":"warm root","unit":"s","better":"Lower"}],"events":{"BlockBuilt":{"block":"String","units":"Number","replayed":"Number","vouched":"Boolean"}}}`
 	endExplainPassed = `{"type":"End","outcome":"Passed","seconds":0.2}`
 )
 
-// greenVerify is a whole green verify record: what most refusals are cut from.
+// greenVerify is a whole green verify report: what most refusals are cut from.
 var greenVerify = []string{beginVerify, machine, buildStarted, buildPassed, testsStarted, testsPassed, endPassed}
 
-// redVerify is a verify record whose tests failed and said why.
+// redVerify is a verify report whose tests failed and said why.
 var redVerify = []string{beginVerify, buildStarted, buildPassed, testsStarted, testsFailure, testsFailed, endFailed}
 
 // blockBuiltDeclaration declares the one event the event cases print.
@@ -77,14 +77,14 @@ func failureWithMessage(length int) string {
 	return fmt.Sprintf(`{"type":"Failure","step":"Tests","message":"%s"}`, strings.Repeat("m", length))
 }
 
-// recordCases are every record fixture: each a rule of contract/Record.md, with the answer the contract gives.
-func recordCases() []testCase {
+// reportCases are every report fixture: each a rule of contract/Report.md, with the answer the contract gives.
+func reportCases() []testCase {
 	var cases []testCase
 	add := func(testCase testCase) { cases = append(cases, testCase) }
 
-	// Records that read.
+	// Reports that read.
 	add(testCase{
-		name: "ReadsWholeGreen", description: "A whole green verify record on a log, exit 0.",
+		name: "ReadsWholeGreen", description: "A whole green verify report on a log, exit 0.",
 		lines: framedLog(greenVerify), exit: exitCode(0), expected: read("Passed", greenVerify),
 	})
 	add(testCase{
@@ -92,7 +92,7 @@ func recordCases() []testCase {
 		description: "Lines for people between frames are passed over, and a frame only counts at the start of a line.",
 		lines: func() []string {
 			lines := framedLines(greenVerify)
-			lines = slices.Insert(lines, 3, "Build passed in 41.2s", "  note: steward-record: 9 1/1 e30= is not at a line's start")
+			lines = slices.Insert(lines, 3, "Build passed in 41.2s", "  note: steward-report: 9 1/1 e30= is not at a line's start")
 			lines = slices.Insert(lines, 0, "steward verify")
 			return append(lines, "", endLine(greenVerify))
 		}(),
@@ -116,11 +116,11 @@ func recordCases() []testCase {
 		exit: exitCode(1), expected: read("Failed", with(redVerify, 4, failureWithMessage(4000))),
 	})
 	add(testCase{
-		name: "ReadsWholeRed", description: "A red verify record whose failed step says why, exit 1.",
+		name: "ReadsWholeRed", description: "A red verify report whose failed step says why, exit 1.",
 		lines: framedLog(redVerify), exit: exitCode(1), expected: read("Failed", redVerify),
 	})
 	add(testCase{
-		name: "ReadsAFile", description: "The same green record as plain lines in a file.",
+		name: "ReadsAFile", description: "The same green report as plain lines in a file.",
 		fileObjects: greenVerify, exit: exitCode(0), expected: read("Passed", greenVerify),
 	})
 	add(testCase{
@@ -144,16 +144,16 @@ func recordCases() []testCase {
 	skipped := []string{beginVerify, testsStarted, testsFailure, testsFailed,
 		`{"type":"StepEnded","name":"Measure","phase":"Measure","outcome":"Skipped","seconds":0}`, endFailed}
 	add(testCase{
-		name: "ReadsAStepSkippedAfterAFailure", description: "Fail fast: the step after the failed one is recorded Skipped, standing alone.",
+		name: "ReadsAStepSkippedAfterAFailure", description: "Fail fast: the step after the failed one ends Skipped, standing alone.",
 		lines: framedLog(skipped), exit: exitCode(1), expected: read("Failed", skipped),
 	})
 	explain := []string{beginExplain, explainDeclared, endExplainPassed}
 	add(testCase{
-		name: "ReadsAnExplainRecord", description: "explain's record holds its one Declaration.",
+		name: "ReadsAnExplainReport", description: "explain's report holds its one Declaration.",
 		lines: framedLog(explain), exit: exitCode(0), expected: read("Passed", explain),
 	})
 	artifacts := []string{
-		`{"type":"Begin","format":"StewardRecord","version":1,"verb":"Release","project":"example","commit":"0123456789abcdef0123456789abcdef01234567"}`,
+		`{"type":"Begin","format":"StewardReport","version":1,"command":"Release","project":"example","commit":"0123456789abcdef0123456789abcdef01234567"}`,
 		`{"type":"StepStarted","name":"Package","phase":"Package"}`,
 		`{"type":"Artifact","step":"Package","name":"example-darwin-arm64.tar.gz","bytes":18874368,"sha256":"0000000000000000000000000000000000000000000000000000000000000001"}`,
 		`{"type":"StepEnded","name":"Package","phase":"Package","outcome":"Passed","seconds":12}`,
@@ -163,11 +163,11 @@ func recordCases() []testCase {
 		`{"type":"End","outcome":"Passed","seconds":15.5}`,
 	}
 	add(testCase{
-		name: "ReadsAReleaseRecord", description: "A release packages and publishes an artifact.",
+		name: "ReadsAReleaseReport", description: "A release packages and publishes an artifact.",
 		lines: framedLog(artifacts), exit: exitCode(0), expected: read("Passed", artifacts),
 	})
 
-	// Notes: the record reads, and what it says changes or explains the outcome.
+	// Notes: the report reads, and what it says changes or explains the outcome.
 	noEnd := greenVerify[:len(greenVerify)-1]
 	add(testCase{
 		name: "NotesEndMissing", description: "A file whose steward died before End reads as failed, whatever the exit.",
@@ -188,17 +188,17 @@ func recordCases() []testCase {
 	})
 	saysFailed := with(redVerify, 6, endPassed)
 	add(testCase{
-		name: "NotesRecordSaysFailed", description: "Exit 0, but a step ended Failed: the record makes it worse.",
+		name: "NotesReportSaysFailed", description: "Exit 0, but a step ended Failed: the report makes it worse.",
 		lines: framedLog(saysFailed), exit: exitCode(0),
-		expected: read("Failed", saysFailed, note{Note: "RecordSaysFailed"}),
+		expected: read("Failed", saysFailed, note{Note: "ReportSaysFailed"}),
 	})
 	add(testCase{
-		name: "NotesEndDisagreesWithExit", description: "Exit 1 with a record that passed: the exit wins.",
+		name: "NotesEndDisagreesWithExit", description: "Exit 1 with a report that passed: the exit wins.",
 		lines: framedLog(greenVerify), exit: exitCode(1),
 		expected: read("Failed", greenVerify, note{Note: "EndDisagreesWithExit"}),
 	})
 	add(testCase{
-		name: "NotesGreenRecordUnderFailingExitIsNeverAPass", description: "Exit 75 with a green record reads NotNow.",
+		name: "NotesGreenReportUnderFailingExitIsNeverAPass", description: "Exit 75 with a green report reads NotNow.",
 		lines: framedLog(greenVerify), exit: exitCode(75),
 		expected: read("NotNow", greenVerify, note{Note: "EndDisagreesWithExit"}),
 	})
@@ -309,18 +309,18 @@ func recordCases() []testCase {
 		expected: refusedAtLine("CountDisagrees", 8, 7),
 	})
 	add(testCase{
-		name: "RefusesAHashThatDisagrees", description: "The end line's sha256 is of another record.",
+		name: "RefusesAHashThatDisagrees", description: "The end line's sha256 is of another report.",
 		lines: with(green, 7, endLine(redVerify)), exit: exitCode(0),
 		expected: refusedAtLine("HashDisagrees", 8, 7),
 	})
 	add(testCase{
-		name:        "RefusesAnEarlyFailureWhoseRecordNeverReads",
-		description: "A Failure in object 5 is read early, then the end line's sha256 disagrees: there is no record, and a notice the Failure drove must be revised.",
+		name:        "RefusesAnEarlyFailureWhoseReportNeverReads",
+		description: "A Failure in object 5 is read early, then the end line's sha256 disagrees: there is no report, and a notice the Failure drove must be revised.",
 		lines:       with(framedLog(redVerify), 7, endLine(greenVerify)), exit: exitCode(1),
 		expected: refusedAtLine("HashDisagrees", 8, 7),
 	})
 
-	// Refusals about objects, each cut from the green record.
+	// Refusals about objects, each cut from the green report.
 	objectRefusal := func(name, description string, index int, text, reason, field string) {
 		objects := with(greenVerify, index, text)
 		add(testCase{name: name, description: description, lines: framedLog(objects), exit: exitCode(0),
@@ -335,25 +335,25 @@ func recordCases() []testCase {
 	objectRefusal("RefusesAPhaseNotInTheSet", "A phase outside the closed set.", 2, `{"type":"StepStarted","name":"Build","phase":"Compile"}`, "ValueNotInSet", "phase")
 	objectRefusal("RefusesANestedFieldOfTheWrongType", "A part whose seconds is a string.", 5, `{"type":"StepEnded","name":"Tests","phase":"Test","outcome":"Passed","seconds":778.3,"parts":[{"name":"plain","seconds":"512"}]}`, "FieldWrongType", "parts.0.seconds")
 	objectRefusal("RefusesNegativeSeconds", "Seconds below zero.", 3, `{"type":"StepEnded","name":"Build","phase":"Build","outcome":"Passed","seconds":-1}`, "ValueNotInSet", "seconds")
-	objectRefusal("RefusesACommitThatIsNotWhole", "A commit of 7 hex digits.", 0, `{"type":"Begin","format":"StewardRecord","version":1,"verb":"Verify","project":"example","commit":"0123456"}`, "ValueNotInSet", "commit")
-	objectRefusal("RefusesAVersionUnknown", "Version 2, which a version 1 reader doesn't know.", 0, `{"type":"Begin","format":"StewardRecord","version":2,"verb":"Verify","project":"example"}`, "VersionUnknown", "version")
-	objectRefusal("RefusesAFormatUnknown", "Another format's word.", 0, `{"type":"Begin","format":"OtherRecord","version":1,"verb":"Verify","project":"example"}`, "VersionUnknown", "format")
-	objectRefusal("RefusesAFirstObjectThatIsNotBegin", "The record opens with Machine.", 0, machine, "FirstNotBegin", "")
+	objectRefusal("RefusesACommitThatIsNotWhole", "A commit of 7 hex digits.", 0, `{"type":"Begin","format":"StewardReport","version":1,"command":"Verify","project":"example","commit":"0123456"}`, "ValueNotInSet", "commit")
+	objectRefusal("RefusesAVersionUnknown", "Version 2, which a version 1 reader doesn't know.", 0, `{"type":"Begin","format":"StewardReport","version":2,"command":"Verify","project":"example"}`, "VersionUnknown", "version")
+	objectRefusal("RefusesAFormatUnknown", "Another format's word.", 0, `{"type":"Begin","format":"OtherReport","version":1,"command":"Verify","project":"example"}`, "VersionUnknown", "format")
+	objectRefusal("RefusesAFirstObjectThatIsNotBegin", "The report opens with Machine.", 0, machine, "FirstNotBegin", "")
 	objectRefusal("RefusesASecondBegin", "A forged Begin in the middle.", 4, beginVerify, "FirstNotBegin", "")
 	objectRefusal("RefusesAMachineAfterAStep", "Machine after the first step.", 4, machine, "ObjectMisplaced", "")
-	objectRefusal("RefusesADeclarationOutsideExplain", "A Declaration in a verify record.", 1, explainDeclared, "ObjectMisplaced", "")
+	objectRefusal("RefusesADeclarationOutsideExplain", "A Declaration in a verify report.", 1, explainDeclared, "ObjectMisplaced", "")
 	add(testCase{
 		name: "RefusesAnObjectAfterEnd", description: "A Count after End.",
 		lines: framedLog(append(slices.Clone(greenVerify), countReplayed)), exit: exitCode(0),
 		expected: refusedAtObject("ObjectMisplaced", 8, ""),
 	})
 	add(testCase{
-		name: "RefusesALandingAfterAFailure", description: "A Landing in a verify record whose tests failed.",
+		name: "RefusesALandingAfterAFailure", description: "A Landing in a verify report whose tests failed.",
 		lines: framedLog(inserted(redVerify, 6, verifyLanding)), exit: exitCode(1),
 		expected: refusedAtObject("ObjectMisplaced", 7, ""),
 	})
 	add(testCase{
-		name: "RefusesALandingOutsideVerify", description: "A Landing in a measure record.",
+		name: "RefusesALandingOutsideVerify", description: "A Landing in a measure report.",
 		lines: framedLog([]string{beginMeasure, measureStarted, measurePassed, verifyLanding, endPassed}), exit: exitCode(0),
 		expected: refusedAtObject("ObjectMisplaced", 4, ""),
 	})
@@ -433,15 +433,15 @@ func recordCases() []testCase {
 	})
 	add(testCase{
 		name: "ReadsAFileWithoutItsLastNewline", description: "A file's last line without its newline reads as if it had one.",
-		fileText: strings.TrimSuffix(wholeRecord(greenVerify), "\n"), exit: exitCode(0), expected: read("Passed", greenVerify),
+		fileText: strings.TrimSuffix(wholeReport(greenVerify), "\n"), exit: exitCode(0), expected: read("Passed", greenVerify),
 	})
 	add(testCase{
 		name: "RefusesABlankLineInAFile", description: "A blank line in a file isn't an object.",
-		fileText: strings.Replace(wholeRecord(greenVerify), "\n", "\n\n", 1), exit: exitCode(0),
+		fileText: strings.Replace(wholeReport(greenVerify), "\n", "\n\n", 1), exit: exitCode(0),
 		expected: refusedAtObject("NotJson", 2, ""),
 	})
 	add(testCase{
-		name: "RefusesAnExplainRecordWithoutADeclaration", description: "An Explain record whose second object isn't its Declaration.",
+		name: "RefusesAnExplainReportWithoutADeclaration", description: "An Explain report whose second object isn't its Declaration.",
 		lines: framedLog([]string{beginExplain, endExplainPassed}), exit: exitCode(0),
 		expected: refusedAtObject("ObjectMisplaced", 2, ""),
 	})
@@ -478,12 +478,12 @@ func recordCases() []testCase {
 		expected: refusedAtObject("StepRepeated", 5, "name"),
 	})
 	add(testCase{
-		name: "NotesRecordSaysFailedWithoutAnExit", description: "Handed no exit, a failed step under an End that says Passed still reads failed.",
-		fileObjects: saysFailed, expected: read("Failed", saysFailed, note{Note: "RecordSaysFailed"}),
+		name: "NotesReportSaysFailedWithoutAnExit", description: "Handed no exit, a failed step under an End that says Passed still reads failed.",
+		fileObjects: saysFailed, expected: read("Failed", saysFailed, note{Note: "ReportSaysFailed"}),
 	})
 	notNowNeverEnded := []string{beginVerify, testsStarted, `{"type":"End","outcome":"NotNow","seconds":0.1,"reason":"not now, said Tests: the machine isn't quiet"}`}
 	add(testCase{
-		name: "NotesLeaveNotNowAsItIs", description: "A note that fails a record leaves an exit's NotNow as it is.",
+		name: "NotesLeaveNotNowAsItIs", description: "A note that fails a report leaves an exit's NotNow as it is.",
 		lines: framedLog(notNowNeverEnded), exit: exitCode(75),
 		expected: read("NotNow", notNowNeverEnded, note{Note: "StepNeverEnded", Step: "Tests"}),
 	})
@@ -532,9 +532,9 @@ func recordCases() []testCase {
 		lines: framedLog(refusedRun), exit: exitCode(2), expected: read("Refused", refusedRun),
 	})
 	objectRefusal("RefusesAnEndThatJudgedNothingWithoutAReason", "A TimedOut End with no reason.", 6, `{"type":"End","outcome":"TimedOut","seconds":90}`, "FieldMissing", "reason")
-	objectRefusal("RefusesAReasonOnAnEndThatJudged", "A Passed End has its record to speak for it, and no reason.", 6, `{"type":"End","outcome":"Passed","seconds":830.1,"reason":"all good"}`, "FieldUnknown", "reason")
+	objectRefusal("RefusesAReasonOnAnEndThatJudged", "A Passed End has its report to speak for it, and no reason.", 6, `{"type":"End","outcome":"Passed","seconds":830.1,"reason":"all good"}`, "FieldUnknown", "reason")
 	// A step's description, for --help and explain.
-	describedDeclaration := `{"type":"Declaration","verbs":{"Verify":{"steps":[{"name":"Build","phase":"Build","description":"compiles every package"},{"name":"Tests","phase":"Test"}]}},"toolchains":{},"inputs":[],"metrics":[],"events":{}}`
+	describedDeclaration := `{"type":"Declaration","commands":{"Verify":{"steps":[{"name":"Build","phase":"Build","description":"compiles every package"},{"name":"Tests","phase":"Test"}]}},"toolchains":{},"inputs":[],"metrics":[],"events":{}}`
 	described := []string{beginExplain, describedDeclaration, endExplainPassed}
 	add(testCase{
 		name: "ReadsStepDescriptions", description: "A Declaration's steps may each say in words what they do, and a step may say nothing.",
@@ -543,7 +543,7 @@ func recordCases() []testCase {
 	add(testCase{
 		name: "RefusesAStepDescriptionPastItsBound", description: "A step's description is text, at most 400 characters.",
 		lines: framedLog([]string{beginExplain, strings.Replace(describedDeclaration, "compiles every package", strings.Repeat("d", 401), 1), endExplainPassed}), exit: exitCode(0),
-		expected: refusedAtObject("FieldPastBound", 2, "verbs.Verify.steps.0.description"),
+		expected: refusedAtObject("FieldPastBound", 2, "commands.Verify.steps.0.description"),
 	})
 	objectRefusal("RefusesAReasonBeforeTheSecondsItFollows", "reason is checked right after outcome, so a missing reason is met before missing seconds.", 6, `{"type":"End","outcome":"NotNow"}`, "FieldMissing", "reason")
 
@@ -572,6 +572,26 @@ func recordCases() []testCase {
 	reasonRefusal("RefusesAReasonWithAFormatCharacter", "A reason holds no format character, such as a right-to-left override.", assembleSkippedBecause("this run's stage is \u202ebuild"), "ValueNotInSet", "reason")
 	reasonRefusal("RefusesAReasonWithALineSeparator", "A reason holds no line separator, U+2028.", assembleSkippedBecause("this run's stage\u2028is build"), "ValueNotInSet", "reason")
 	reasonRefusal("RefusesAReasonPastItsBound", "A reason of 401 characters is past its bound.", assembleSkippedBecause(strings.Repeat("r", 401)), "FieldPastBound", "reason")
+
+	// The names a steward outside this contract writes in this one's place, each refused by name: the reason the
+	// contract gives it, where it was found, and words naming it that no fixture holds an implementation to.
+	add(testCase{
+		name: "RefusesAFrameUnderTheRecordPrefix", description: "A frame under steward-record: is FrameMalformed at its line, never passed over as ordinary output.",
+		lines: with(green, 0, strings.Replace(green[0], framePrefix, "steward-record: ", 1)), exit: exitCode(0),
+		expected: refusedAtLine("FrameMalformed", 1, 0),
+	})
+	add(testCase{
+		name: "RefusesAnEndLineUnderTheRecordPrefix", description: "An end line under steward-record-end: is FrameMalformed at its line, never read as a log whose end line never came.",
+		lines: with(green, 7, strings.Replace(green[7], endPrefix, "steward-record-end: ", 1)), exit: exitCode(0),
+		expected: refusedAtLine("FrameMalformed", 8, 7),
+	})
+	objectRefusal("RefusesTheFormatStewardRecord", "Begin's format StewardRecord is VersionUnknown, as any other format's word is.", 0, `{"type":"Begin","format":"StewardRecord","version":1,"command":"Verify","project":"example"}`, "VersionUnknown", "format")
+	objectRefusal("RefusesABeginCarryingVerb", "A Begin naming its command under verb is FieldUnknown at verb, checked right before command, so it hears verb rather than command missing.", 0, `{"type":"Begin","format":"StewardReport","version":1,"verb":"Verify","project":"example"}`, "FieldUnknown", "verb")
+	add(testCase{
+		name: "RefusesADeclarationCarryingVerbs", description: "A Declaration holding its commands under verbs is FieldUnknown at verbs, checked right before commands, so it hears verbs rather than commands missing.",
+		lines: framedLog([]string{beginExplain, strings.Replace(explainDeclared, `"commands":`, `"verbs":`, 1), endExplainPassed}), exit: exitCode(0),
+		expected: refusedAtObject("FieldUnknown", 2, "verbs"),
+	})
 	return cases
 }
 

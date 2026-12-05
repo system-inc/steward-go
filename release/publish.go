@@ -11,7 +11,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 	"github.com/system-inc/steward-go/steward"
 )
 
@@ -73,7 +73,7 @@ func tagOnGitHub(stepContext *steward.Context, repository string, versioning Ver
 		return false, failure
 	}
 	if result.Failed() {
-		return false, stepContext.Fail(record.Failure{Message: "gh couldn't list " + repository + "'s release tags, so whether " + version + " is free can't be said", Lines: result.Lines()})
+		return false, stepContext.Fail(report.Failure{Message: "gh couldn't list " + repository + "'s release tags, so whether " + version + " is free can't be said", Lines: result.Lines()})
 	}
 	ownTag := false
 	for line := range strings.SplitSeq(answer.String(), "\n") {
@@ -82,7 +82,7 @@ func tagOnGitHub(stepContext *steward.Context, repository string, versioning Ver
 			continue
 		}
 		if len(fields) != 3 {
-			return false, stepContext.Fail(record.Failure{Message: "gh listed " + repository + "'s release tags in a line that isn't a ref, its object's type and its object, so whether " + version + " is free can't be said", Lines: []string{line}})
+			return false, stepContext.Fail(report.Failure{Message: "gh listed " + repository + "'s release tags in a line that isn't a ref, its object's type and its object, so whether " + version + " is free can't be said", Lines: []string{line}})
 		}
 		tag, isTag := strings.CutPrefix(fields[0], "refs/tags/")
 		if !isTag {
@@ -126,7 +126,7 @@ func peelOnGitHub(stepContext *steward.Context, repository string, tag string, k
 			return object, nil
 		case "tag":
 		default:
-			return "", stepContext.Fail(record.Failure{Where: new(tag), Message: fmt.Sprintf("the tag %s on GitHub names a %s, which is no commit, so whether it is this release's can't be said", tag, kind)})
+			return "", stepContext.Fail(report.Failure{Where: new(tag), Message: fmt.Sprintf("the tag %s on GitHub names a %s, which is no commit, so whether it is this release's can't be said", tag, kind)})
 		}
 		var answer bytes.Buffer
 		result, failure := stepContext.RunTool(steward.Tool{
@@ -139,11 +139,11 @@ func peelOnGitHub(stepContext *steward.Context, repository string, tag string, k
 		}
 		fields := strings.Fields(answer.String())
 		if result.Failed() || len(fields) != 2 {
-			return "", stepContext.Fail(record.Failure{Where: new(tag), Message: "gh couldn't read what the annotated tag " + tag + " names on GitHub, so whether it is this release's can't be said", Lines: result.Lines()})
+			return "", stepContext.Fail(report.Failure{Where: new(tag), Message: "gh couldn't read what the annotated tag " + tag + " names on GitHub, so whether it is this release's can't be said", Lines: result.Lines()})
 		}
 		kind, object = fields[0], fields[1]
 	}
-	return "", stepContext.Fail(record.Failure{Where: new(tag), Message: fmt.Sprintf("the tag %s on GitHub is a tag of a tag more than %d deep, so whether it is this release's can't be said", tag, peelLimit)})
+	return "", stepContext.Fail(report.Failure{Where: new(tag), Message: fmt.Sprintf("the tag %s on GitHub is a tag of a tag more than %d deep, so whether it is this release's can't be said", tag, peelLimit)})
 }
 
 // PublishNpm publishes each staged package's tarball to npm, platforms first and the dispatcher last, with
@@ -177,7 +177,7 @@ func PublishNpm(stepContext *steward.Context, repository string, versioning Vers
 			return failure
 		}
 		if served != packed {
-			return stepContext.Fail(record.Failure{
+			return stepContext.Fail(report.Failure{
 				Where: new(staged.Name),
 				Message: staged.Name + "@" + packages.Version + " is on npm already with other bytes than this run packed, so nothing is published. " +
 					"A signed build is signed anew on each run, so a signed release that stopped partway is finished by releasing a new version",
@@ -190,7 +190,7 @@ func PublishNpm(stepContext *steward.Context, repository string, versioning Vers
 		where := "https://www.npmjs.com/package/" + staged.Name + "/v/" + packages.Version
 		if servedAlready[staged.Name] {
 			_, _ = fmt.Fprintf(stepContext.StandardOutput, "%s@%s is on npm already with these bytes, so it isn't published again\n", staged.Name, packages.Version)
-			if failure := recordFile(stepContext, staged.Tarball, &where); failure != nil {
+			if failure := writeArtifact(stepContext, staged.Tarball, &where); failure != nil {
 				return failure
 			}
 			continue
@@ -200,9 +200,9 @@ func PublishNpm(stepContext *steward.Context, repository string, versioning Vers
 			return failure
 		}
 		if result.Failed() {
-			return stepContext.Fail(record.Failure{Where: new(staged.Name), Message: "npm couldn't publish " + staged.Name + "@" + packages.Version + "; running the release again publishes what is missing", Lines: result.Lines()})
+			return stepContext.Fail(report.Failure{Where: new(staged.Name), Message: "npm couldn't publish " + staged.Name + "@" + packages.Version + "; running the release again publishes what is missing", Lines: result.Lines()})
 		}
-		if failure := recordFile(stepContext, staged.Tarball, &where); failure != nil {
+		if failure := writeArtifact(stepContext, staged.Tarball, &where); failure != nil {
 			return failure
 		}
 	}
@@ -222,11 +222,11 @@ func onNpm(stepContext *steward.Context, name string, version string) (string, e
 		if bytes.Contains(result.Output, []byte("E404")) {
 			return "", nil
 		}
-		return "", stepContext.Fail(record.Failure{Where: new(name), Message: "npm couldn't say whether " + name + "@" + version + " is published", Lines: result.Lines()})
+		return "", stepContext.Fail(report.Failure{Where: new(name), Message: "npm couldn't say whether " + name + "@" + version + " is published", Lines: result.Lines()})
 	}
 	served := strings.TrimSpace(answer.String())
 	if served != "" && !integrityPattern.MatchString(served) {
-		return "", stepContext.Fail(record.Failure{Where: new(name), Message: "npm serves " + name + "@" + version + " with an integrity that isn't one sha512, so whether it is this run's can't be said", Lines: []string{served}})
+		return "", stepContext.Fail(report.Failure{Where: new(name), Message: "npm serves " + name + "@" + version + " with an integrity that isn't one sha512, so whether it is this run's can't be said", Lines: []string{served}})
 	}
 	return served, nil
 }
@@ -299,9 +299,9 @@ func PublishPage(stepContext *steward.Context, page Page, versioning Versioning,
 		return failure
 	}
 	if result.Failed() {
-		return stepContext.Fail(record.Failure{Where: new(tag), Message: "gh couldn't make the release " + tag + "; running the step again finds what was made", Lines: result.Lines()})
+		return stepContext.Fail(report.Failure{Where: new(tag), Message: "gh couldn't make the release " + tag + "; running the step again finds what was made", Lines: result.Lines()})
 	}
-	return recordFile(stepContext, sums, &where)
+	return writeArtifact(stepContext, sums, &where)
 }
 
 // samePage checks a page already made has the sums at sums, local, which is all a run made again needs; any other
@@ -318,19 +318,19 @@ func samePage(stepContext *steward.Context, page Page, tag string, where string,
 		return failure
 	}
 	if result.Failed() {
-		return stepContext.Fail(record.Failure{Where: new(tag), Message: "the release " + tag + " is made, and its " + SumsFileName + " couldn't be read", Lines: result.Lines()})
+		return stepContext.Fail(report.Failure{Where: new(tag), Message: "the release " + tag + " is made, and its " + SumsFileName + " couldn't be read", Lines: result.Lines()})
 	}
 	remote, failure := os.ReadFile(downloaded)
 	if failure != nil {
 		return fmt.Errorf("reading the page's %s: %w", SumsFileName, unwrapPath(failure))
 	}
 	if differing := SumsDiffer(remote, local); differing != nil {
-		return stepContext.Fail(record.Failure{
+		return stepContext.Fail(report.Failure{
 			Where:   new(tag),
 			Message: "the release " + tag + " is made already with other sums, so it is left as it is",
-			Lines:   record.FailureLines(differing),
+			Lines:   report.FailureLines(differing),
 		})
 	}
 	_, _ = fmt.Fprintf(stepContext.StandardOutput, "the release %s is made already with these sums\n", tag)
-	return recordFile(stepContext, sums, &where)
+	return writeArtifact(stepContext, sums, &where)
 }

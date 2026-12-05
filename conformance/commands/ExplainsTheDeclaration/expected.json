@@ -1,0 +1,97 @@
+{
+    "exit": 0,
+    "report": {
+        "answer": "Read",
+        "outcome": "Passed",
+        "notes": [],
+        "objects": [
+            {
+                "type": "Begin",
+                "format": "StewardReport",
+                "version": 1,
+                "command": "Explain",
+                "project": "example"
+            },
+            {
+                "type": "Declaration",
+                "commands": {
+                    "Verify": {
+                        "steps": [
+                            {
+                                "name": "FirstParent",
+                                "phase": "Preflight",
+                                "description": "<any>"
+                            },
+                            {
+                                "name": "Format",
+                                "phase": "Preflight"
+                            },
+                            {
+                                "name": "Compile",
+                                "phase": "Build"
+                            },
+                            {
+                                "name": "Tests",
+                                "phase": "Test"
+                            },
+                            {
+                                "name": "Speed",
+                                "phase": "Measure"
+                            }
+                        ]
+                    },
+                    "Measure": {
+                        "steps": [
+                            {
+                                "name": "FirstParent",
+                                "phase": "Preflight",
+                                "description": "<any>"
+                            },
+                            {
+                                "name": "Quiet",
+                                "phase": "Preflight"
+                            },
+                            {
+                                "name": "Speed",
+                                "phase": "Measure"
+                            }
+                        ]
+                    }
+                },
+                "toolchains": {
+                    "go": "1.27.4"
+                },
+                "inputs": [
+                    "STEWARD_EVENT",
+                    "STEWARD_CANDIDATE",
+                    "STEWARD_BASE",
+                    "STEWARD_HISTORY",
+                    "STEWARD_TASK",
+                    "STEWARD_BASELINE",
+                    "STEWARD_CACHE",
+                    "STEWARD_REPLAY",
+                    "EXAMPLE_ROOT"
+                ],
+                "metrics": [
+                    {
+                        "name": "warm root",
+                        "unit": "s",
+                        "better": "Lower"
+                    }
+                ],
+                "events": {
+                    "BlockBuilt": {
+                        "block": "String",
+                        "units": "Number",
+                        "vouched": "Boolean"
+                    }
+                }
+            },
+            {
+                "type": "End",
+                "outcome": "Passed"
+            }
+        ]
+    },
+    "framesOnStandardOutput": true
+}

@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 	"github.com/system-inc/steward-go/steward"
 )
 
@@ -219,15 +219,15 @@ func CrossBuild(stepContext *steward.Context, build Build, version string, commi
 		if failure != nil {
 			return Built{}, failure
 		}
-		outcome := record.StepPassed
+		outcome := report.StepPassed
 		if result.Failed() {
-			outcome = record.StepFailed
+			outcome = report.StepFailed
 		}
-		if failure := stepContext.Unit(record.UnitEnded{Name: binary.Name, Outcome: outcome, Seconds: result.Seconds}); failure != nil {
+		if failure := stepContext.Unit(report.UnitEnded{Name: binary.Name, Outcome: outcome, Seconds: result.Seconds}); failure != nil {
 			return Built{}, failure
 		}
 		if result.Failed() {
-			return Built{}, stepContext.Fail(record.Failure{
+			return Built{}, stepContext.Fail(report.Failure{
 				Where:   new(binary.Name),
 				Message: "go build of " + build.Command + " for " + target.String() + " failed",
 				Lines:   result.Lines(),
@@ -266,7 +266,7 @@ func readBackVersion(stepContext *steward.Context, build Build, built Built) err
 	first, _, _ := strings.Cut(said.String(), "\n")
 	want := build.versionLine(built.Version, built.Commit)
 	if result.Failed() || first != want {
-		return stepContext.Fail(record.Failure{
+		return stepContext.Fail(report.Failure{
 			Where:   new(binary.Name),
 			Message: fmt.Sprintf("%s --version says %q, and its stamps make %q, so the version wasn't stamped", binary.Name, first, want),
 			Lines:   result.Lines(),

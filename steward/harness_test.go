@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 	"github.com/system-inc/steward-go/steward"
 )
 
@@ -20,9 +20,9 @@ const (
 	exampleBase   = "fedcba9876543210fedcba9876543210fedcba98"
 )
 
-// setup is how one test runs a verb: its arguments, the variables a runner hands it, whether standard
+// setup is how one test runs a command: its arguments, the variables a runner hands it, whether standard
 // output is a terminal, the project's root, a fresh temporary directory when empty, the fake that runs
-// its outside tools, none when zero, and the verb's deadline, the clock's when nil.
+// its outside tools, none when zero, and the command's deadline, the clock's when nil.
 type setup struct {
 	arguments []string
 	variables map[string]string
@@ -32,8 +32,8 @@ type setup struct {
 	deadline  *testDeadline
 }
 
-// testDeadline is a verb's deadline that passes when the test calls pass, never on the clock, so a busy machine
-// can't end the verb before or after the moment the test means.
+// testDeadline is a command's deadline that passes when the test calls pass, never on the clock, so a busy machine
+// can't end the command before or after the moment the test means.
 type testDeadline struct {
 	mutex  sync.Mutex
 	cancel context.CancelCauseFunc
@@ -44,17 +44,17 @@ type testDeadline struct {
 
 // start is the Environment's Deadline: a context the test ends with pass, its cause then the deadline's.
 func (deadline *testDeadline) start(parent context.Context, length time.Duration) (context.Context, context.CancelFunc) {
-	verbContext, cancel := context.WithCancelCause(parent)
+	commandContext, cancel := context.WithCancelCause(parent)
 	deadline.mutex.Lock()
 	deadline.cancel, deadline.length = cancel, length
 	deadline.mutex.Unlock()
 	if deadline.passedAtStart {
 		deadline.pass()
 	}
-	return verbContext, func() { cancel(context.Canceled) }
+	return commandContext, func() { cancel(context.Canceled) }
 }
 
-// pass ends the verb's deadline as the clock would once its length had passed, answering the length the verb
+// pass ends the command's deadline as the clock would once its length had passed, answering the length the command
 // asked for, or zero when no deadline was started.
 func (deadline *testDeadline) pass() time.Duration {
 	deadline.mutex.Lock()
@@ -83,8 +83,8 @@ func fakeClock() func() time.Time {
 	}
 }
 
-// runVerb runs a project through Run with an Environment built by hand, never the real process's.
-func runVerb(t *testing.T, project steward.Project, given setup) ran {
+// runCommand runs a project through Run with an Environment built by hand, never the real process's.
+func runCommand(t *testing.T, project steward.Project, given setup) ran {
 	t.Helper()
 	if given.directory == "" {
 		given.directory = t.TempDir()
@@ -114,56 +114,56 @@ func deadlineOf(deadline *testDeadline) func(context.Context, time.Duration) (co
 	return deadline.start
 }
 
-// readLog reads the record framed on a run's standard output, failing unless it reads whole.
-func readLog(t *testing.T, result ran) record.Result {
+// readLog reads the report framed on a run's standard output, failing unless it reads whole.
+func readLog(t *testing.T, result ran) report.Result {
 	t.Helper()
-	read, failure := record.ReadLog(strings.NewReader(result.stdout), record.ReadOptions{Exit: new(result.exit)})
+	read, failure := report.ReadLog(strings.NewReader(result.stdout), report.ReadOptions{Exit: new(result.exit)})
 	if failure != nil {
 		t.Fatalf("reading the log: %v", failure)
 	}
-	if read.Answer != record.AnswerRead {
-		t.Fatalf("the record on standard output doesn't read: %v\nstdout:\n%s", read.Refusal, result.stdout)
+	if read.Answer != report.AnswerRead {
+		t.Fatalf("the report on standard output doesn't read: %v\nstdout:\n%s", read.Refusal, result.stdout)
 	}
 	return read
 }
 
-// describe says each object in a word or two, so a test compares a whole record at a glance.
-func describe(result record.Result) []string {
+// describe says each object in a word or two, so a test compares a whole report at a glance.
+func describe(result report.Result) []string {
 	lines := []string{}
 	for _, read := range result.Objects {
 		switch object := read.Object.(type) {
-		case record.Begin:
-			lines = append(lines, "Begin "+string(object.Verb))
-		case record.Declaration:
+		case report.Begin:
+			lines = append(lines, "Begin "+string(object.Command))
+		case report.Declaration:
 			lines = append(lines, "Declaration")
-		case record.StepStarted:
+		case report.StepStarted:
 			lines = append(lines, "Started "+object.Name)
-		case record.StepEnded:
+		case report.StepEnded:
 			lines = append(lines, "Ended "+object.Name+" "+string(object.Outcome))
-		case record.UnitEnded:
+		case report.UnitEnded:
 			lines = append(lines, "Unit "+object.Step+" "+object.Name)
-		case record.Count:
+		case report.Count:
 			lines = append(lines, fmt.Sprintf("Count %s %d", object.Name, object.Value))
-		case record.Finding:
+		case report.Finding:
 			// A finding about no file, such as a measurement that failed, is said by its rule alone.
 			place := ""
 			if object.File != nil {
 				place = *object.File + " "
 			}
 			lines = append(lines, "Finding "+object.Step+" "+place+object.Rule)
-		case record.Failure:
+		case report.Failure:
 			lines = append(lines, "Failure "+object.Step+": "+object.Message)
-		case record.Metric:
+		case report.Metric:
 			lines = append(lines, "Metric "+object.Name)
-		case record.Event:
+		case report.Event:
 			lines = append(lines, "Event "+object.Name)
-		case record.Artifact:
+		case report.Artifact:
 			lines = append(lines, "Artifact "+object.Step+" "+object.Name)
-		case record.Baseline:
+		case report.Baseline:
 			lines = append(lines, "Baseline "+string(object.Value))
-		case record.Landing:
+		case report.Landing:
 			lines = append(lines, "Landing "+object.Tree)
-		case record.End:
+		case report.End:
 			lines = append(lines, "End "+string(object.Outcome))
 		default:
 			lines = append(lines, string(read.Object.Type()))
@@ -172,11 +172,11 @@ func describe(result record.Result) []string {
 	return lines
 }
 
-func expectRecord(t *testing.T, result record.Result, want ...string) {
+func expectReport(t *testing.T, result report.Result, want ...string) {
 	t.Helper()
 	got := describe(result)
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Errorf("record differs\n got:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+		t.Errorf("report differs\n got:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
 	}
 }
 
@@ -206,7 +206,7 @@ func (kept *journal) list() []string {
 }
 
 // step is a scripted step: it notes that it ran, then does what it's given.
-func step(kept *journal, name string, phase record.Phase, run func(*steward.Context) error) steward.Step {
+func step(kept *journal, name string, phase report.Phase, run func(*steward.Context) error) steward.Step {
 	return steward.Step{Name: name, Phase: phase, Run: func(stepContext *steward.Context) error {
 		kept.add(name)
 		if run == nil {
@@ -216,7 +216,7 @@ func step(kept *journal, name string, phase record.Phase, run func(*steward.Cont
 	}}
 }
 
-// verifyProject holds one verb, verify, with the steps given.
+// verifyProject holds one command, verify, with the steps given.
 func verifyProject(steps ...steward.Step) steward.Project {
-	return steward.Project{Name: "example", Verify: &steward.Verb{Steps: steps}}
+	return steward.Project{Name: "example", Verify: &steward.Command{Steps: steps}}
 }

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 	"github.com/system-inc/steward-go/steward"
 )
 
@@ -24,9 +24,9 @@ func inSigningStep(t *testing.T, root string, tools *fakeTools, variables map[st
 	project := steward.Project{
 		Name:    "fixture",
 		Inputs:  signingInputs.variables(),
-		Release: &steward.Verb{Steps: []steward.Step{{Name: "Work", Phase: record.PhaseBuild, Run: work}}},
+		Release: &steward.Command{Steps: []steward.Step{{Name: "Work", Phase: report.PhaseBuild, Run: work}}},
 	}
-	return runVerb(t, project, root, tools, variables, "release", "--version", "1.2.3")
+	return runCommand(t, project, root, tools, variables, "release", "--version", "1.2.3")
 }
 
 // codesignWorld answers codesign, ditto and notarytool as a Mac would, each part of it changeable by a test.

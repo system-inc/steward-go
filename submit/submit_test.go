@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 	"github.com/system-inc/steward-go/steward"
 )
 
@@ -531,8 +531,8 @@ func TestSubmitRefusesWhatItCantRun(t *testing.T) {
 		{"a branch git refuses", declared(), append(slices.Clone(standardArguments), "--branch", "a..b"), `"a..b" is no branch's name git takes`},
 		{"no repository", Declaration{Base: "main"}, standardArguments, "gh names one as owner/name"},
 		{"a check with nothing to run", declared(Check{Said: "the tests"}), standardArguments, "the project's check 1 needs"},
-		{"a preflight step named as the kit's", withPreflight(declared(), steward.Step{Name: notHeldStepName, Phase: record.PhasePreflight, Run: func(*steward.Context) error { return nil }}), standardArguments, `step "NotHeldByBase" takes a name`},
-		{"a preflight step named FirstParent", withPreflight(declared(), steward.Step{Name: steward.FirstParentStepName, Phase: record.PhasePreflight, Run: func(*steward.Context) error { return nil }}), standardArguments, `step "FirstParent" takes a name`},
+		{"a preflight step named as the kit's", withPreflight(declared(), steward.Step{Name: notHeldStepName, Phase: report.PhasePreflight, Run: func(*steward.Context) error { return nil }}), standardArguments, `step "NotHeldByBase" takes a name`},
+		{"a preflight step named FirstParent", withPreflight(declared(), steward.Step{Name: steward.FirstParentStepName, Phase: report.PhasePreflight, Run: func(*steward.Context) error { return nil }}), standardArguments, `step "FirstParent" takes a name`},
 	} {
 		t.Run(refused.name, func(t *testing.T) {
 			t.Parallel()
@@ -596,9 +596,9 @@ func TestSubmitsPreflightRunsTheProjectsOwnStepsOnTheMerge(t *testing.T) {
 	t.Parallel()
 	world := newWorld(t, "Measure the module")
 	var candidate, base string
-	scan := steward.Step{Name: "MessageScan", Phase: record.PhasePreflight, Run: func(stepContext *steward.Context) error {
+	scan := steward.Step{Name: "MessageScan", Phase: report.PhasePreflight, Run: func(stepContext *steward.Context) error {
 		candidate, base = *stepContext.Inputs.Candidate, *stepContext.Inputs.Base
-		return stepContext.Fail(record.Failure{Message: "the merge's message holds a word the scan refuses"})
+		return stepContext.Fail(report.Failure{Message: "the merge's message holds a word the scan refuses"})
 	}}
 	ran := world.submit(withPreflight(declared(Program("the tests", "tests")), scan), standardArguments...)
 	if ran.exit != 1 || !strings.Contains(ran.errors, "steward verify: MessageScan failed: the merge's message holds a word the scan refuses\n") {

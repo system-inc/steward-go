@@ -1,0 +1,39 @@
+{
+    "description": "With neither set, the step is handed no base, and the replay Kept.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": [
+                            {
+                                "ExpectBase": {
+                                    "value": null
+                                }
+                            },
+                            {
+                                "ExpectReplay": {
+                                    "value": "Kept"
+                                }
+                            }
+                        ]
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

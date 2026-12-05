@@ -1,0 +1,68 @@
+{
+    "exit": 0,
+    "report": {
+        "answer": "Read",
+        "outcome": "Passed",
+        "notes": [],
+        "objects": [
+            {
+                "type": "Begin",
+                "format": "StewardReport",
+                "version": 1,
+                "command": "Release",
+                "project": "example"
+            },
+            {
+                "type": "StepStarted",
+                "name": "Version",
+                "phase": "Preflight"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Version",
+                "phase": "Preflight",
+                "outcome": "Passed"
+            },
+            {
+                "type": "StepStarted",
+                "name": "Compile",
+                "phase": "Build"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Compile",
+                "phase": "Build",
+                "outcome": "Passed"
+            },
+            {
+                "type": "StepStarted",
+                "name": "Package",
+                "phase": "Package"
+            },
+            {
+                "type": "Artifact",
+                "step": "Package",
+                "name": "example-darwin-arm64.tar.gz",
+                "bytes": 18874368,
+                "sha256": "0000000000000000000000000000000000000000000000000000000000000001"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Package",
+                "phase": "Package",
+                "outcome": "Passed"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Publish",
+                "phase": "Publish",
+                "outcome": "Skipped"
+            },
+            {
+                "type": "End",
+                "outcome": "Passed"
+            }
+        ]
+    },
+    "framesOnStandardOutput": true
+}

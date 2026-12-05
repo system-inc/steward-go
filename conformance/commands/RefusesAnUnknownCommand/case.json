@@ -1,0 +1,28 @@
+{
+    "description": "A command no steward has writes no report, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "deploy"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

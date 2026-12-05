@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 	"github.com/system-inc/steward-go/steward"
 )
 
@@ -233,7 +233,7 @@ func shardRunPattern(tests []string) string {
 // once, and its slowest top-level test so far, the first of the slowest when several tie.
 type shardEnd struct {
 	ends    int
-	slowest *record.Slowest
+	slowest *report.Slowest
 }
 
 // shardedPackage is one sharded job's package, under -race or not, and what its shards have said. Its fields past row
@@ -269,20 +269,20 @@ func (sharded *shardedPackage) shardName(index int) string {
 // readEnd takes an end event of the package said by the shard at index, from 1, into what its shards said, and
 // answers the shard's unit when the event was its test binary ending: the shard as which it ran, its own outcome and
 // seconds, and its slowest top-level test.
-func (sharded *shardedPackage) readEnd(event testEvent, index int, report *packageReport) (record.UnitEnded, bool) {
+func (sharded *shardedPackage) readEnd(event testEvent, index int, account *packageAccount) (report.UnitEnded, bool) {
 	end := &sharded.ends[index-1]
 	if event.Test != "" {
 		// A subtest stays with its parent, which ended in the same shard.
 		if !strings.Contains(event.Test, "/") {
 			sharded.testEnds[event.Test] = append(sharded.testEnds[event.Test], index)
 			if end.slowest == nil || event.Elapsed > end.slowest.Seconds {
-				end.slowest = &record.Slowest{Name: event.Test, Seconds: event.Elapsed}
+				end.slowest = &report.Slowest{Name: event.Test, Seconds: event.Elapsed}
 			}
 		}
-		return record.UnitEnded{}, false
+		return report.UnitEnded{}, false
 	}
 	end.ends++
-	unit := record.UnitEnded{
+	unit := report.UnitEnded{
 		Name:    sharded.unitName(),
 		Seconds: event.Elapsed,
 		Shard:   sharded.shard(index),
@@ -290,20 +290,20 @@ func (sharded *shardedPackage) readEnd(event testEvent, index int, report *packa
 	}
 	switch {
 	case event.Action == "fail":
-		unit.Outcome = record.StepFailed
+		unit.Outcome = report.StepFailed
 	case event.Action == "skip":
-		unit.Outcome = record.StepSkipped
-	case report.replayed:
-		unit.Outcome = record.StepReplayed
+		unit.Outcome = report.StepSkipped
+	case account.replayed:
+		unit.Outcome = report.StepReplayed
 	default:
-		unit.Outcome = record.StepPassed
+		unit.Outcome = report.StepPassed
 	}
 	return unit, true
 }
 
 // shard is the shard at index, from 1, as a unit says it ran as one.
-func (sharded *shardedPackage) shard(index int) *record.Shard {
-	return &record.Shard{Index: uint64(index), Of: uint64(len(sharded.dealt))}
+func (sharded *shardedPackage) shard(index int) *report.Shard {
+	return &report.Shard{Index: uint64(index), Of: uint64(len(sharded.dealt))}
 }
 
 // holdSkipped holds every unit of the package no shard reported as Skipped, never judged: each shard's, or the
@@ -316,11 +316,11 @@ func (runner *testsRunner) holdSkipped(sharded *shardedPackage) {
 		if len(sharded.invocations) > 0 {
 			invocation = &sharded.invocations[0]
 		}
-		runner.holdUnit(record.UnitEnded{Name: sharded.unitName(), Outcome: record.StepSkipped}, importPath, invocation)
+		runner.holdUnit(report.UnitEnded{Name: sharded.unitName(), Outcome: report.StepSkipped}, importPath, invocation)
 		return
 	}
 	for index := range sharded.dealt {
-		runner.holdUnit(record.UnitEnded{Name: sharded.unitName(), Outcome: record.StepSkipped,
+		runner.holdUnit(report.UnitEnded{Name: sharded.unitName(), Outcome: report.StepSkipped,
 			Shard: sharded.shard(index + 1)}, importPath, &sharded.invocations[index])
 	}
 }
@@ -387,7 +387,7 @@ func shardIndexes(indexes []int) string {
 	return strings.Join(said[:len(said)-1], ", ") + " and " + said[len(said)-1]
 }
 
-// planFlags are the flags every go test of the plan gets after its verb: its timeout, its count, and its own.
+// planFlags are the flags every go test of the plan gets after its subcommand: its timeout, its count, and its own.
 func planFlags(plan Plan) []string {
 	flags := []string{}
 	if plan.Timeout > 0 {
@@ -490,7 +490,7 @@ func (runner *testsRunner) runShardedJob(job testJob) {
 			message = fmt.Sprintf("the plan pins %s to %s twice", strings.Join(deal.pinnedTwice, ", "),
 				sharded.row.Package)
 		}
-		runner.writeFailure(record.Failure{
+		runner.writeFailure(report.Failure{
 			Where:   new(sharded.unitName()),
 			Message: message,
 			Lines:   result.Lines(),
@@ -554,11 +554,11 @@ func (runner *testsRunner) finishSharded(sharded *shardedPackage) {
 	if len(gaps) == 0 {
 		return
 	}
-	unit := record.UnitEnded{Name: sharded.unitName()}
+	unit := report.UnitEnded{Name: sharded.unitName()}
 	said := []string{}
 	for _, gap := range gaps[:min(len(gaps), failedTestsShown)] {
 		said = append(said, gap.message)
-		failure := record.Failure{
+		failure := report.Failure{
 			Where:   new(unit.Name),
 			Message: gap.message + ", so its shards didn't run each listed test exactly once",
 			Rerun:   new(runner.shardRerun(sharded, gap)),
@@ -569,7 +569,7 @@ func (runner *testsRunner) finishSharded(sharded *shardedPackage) {
 		runner.writeFailure(failure)
 	}
 	if rest := len(gaps) - failedTestsShown; rest > 0 {
-		runner.writeFailure(record.Failure{
+		runner.writeFailure(report.Failure{
 			Where:   new(unit.Name),
 			Message: fmt.Sprintf("and %d more ways %s's shards didn't run each listed test exactly once", rest, unit.Name),
 		})

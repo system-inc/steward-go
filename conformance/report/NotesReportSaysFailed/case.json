@@ -1,0 +1,5 @@
+{
+    "description": "Exit 0, but a step ended Failed: the report makes it worse.",
+    "form": "Log",
+    "exit": 0
+}

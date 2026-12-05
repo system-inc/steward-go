@@ -23,11 +23,11 @@ var declaration = release.Declaration{
 	Page: &release.Page{Repository: "example/tool", NotesFile: "dist/notes.md"},
 }
 
-project.Release = declaration.Verb()
+project.Release = declaration.Command()
 project.Inputs = append(project.Inputs, declaration.Inputs()...)
 ```
 
-`Build.Output` and `Npm.Output` sit under a directory git ignores, such as `dist/`, since Version refuses a working tree that holds anything HEAD doesn't, and a release run before leaves its output there. `Npm`, `Page` and `Signing` are each left out by a project that doesn't publish there or doesn't sign. Each step is also an exported function taking the step's `Context`, so a project with a step of its own between them composes its own verb from the same parts.
+`Build.Output` and `Npm.Output` sit under a directory git ignores, such as `dist/`, since Version refuses a working tree that holds anything HEAD doesn't, and a release run before leaves its output there. `Npm`, `Page` and `Signing` are each left out by a project that doesn't publish there or doesn't sign. Each step is also an exported function taking the step's `Context`, so a project with a step of its own between them composes its own release command from the same parts.
 
 ## What a release does
 
@@ -50,11 +50,11 @@ A release that stopped after its tag was made, before its page, is finished the 
 
 Run one release at a time, with none cancelled partway: `npm publish` moves npm's `latest`, so two releases overlapping can leave `latest` on the lower version. That is the runner's to hold, with a concurrency group for the release job.
 
-The launcher is `launcher.cjs`, embedded in the package. Its checks are tested by running it under the pinned node in the TypeScript package's tests, `typescript/tests/release/Launcher.test.ts`; the Go tests hold its text and its staging.
+The launcher is `launcher.cjs`, embedded in the package. Its checks are tested by running it under the pinned node with node's own test runner, `node --test release/launcher_test.cjs`, which needs no package; the Go tests hold its text and its staging.
 
 ## Before release: the plan
 
-Release needs `--version` before it runs, since publishing can't be taken back, so a runner first asks what a release of the checkout would be. That is the project's own command beside the five verbs:
+Release needs `--version` before it runs, since publishing can't be taken back, so a runner first asks what a release of the checkout would be. That is the project's own command beside the five standard commands:
 
 ```go
 if len(os.Args) > 1 && os.Args[1] == "release-plan" {

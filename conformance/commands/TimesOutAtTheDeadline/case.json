@@ -1,0 +1,38 @@
+{
+    "description": "The step running when the command's deadline passes is Failed with a Failure naming the deadline, later steps Skipped, and the run ends TimedOut with a reason, exit 124.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": [
+                            {
+                                "WaitForDeadline": {}
+                            }
+                        ]
+                    },
+                    {
+                        "name": "Speed",
+                        "phase": "Measure",
+                        "does": []
+                    }
+                ],
+                "flags": [],
+                "deadlineMilliseconds": 50
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

@@ -1,0 +1,57 @@
+{
+    "description": "Inputs absent as the run begins stay absent: a step that sets their variables later hands a later step no base and the replay Kept.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Toolchain",
+                        "phase": "Prepare",
+                        "does": [
+                            {
+                                "SetVariable": {
+                                    "name": "STEWARD_BASE",
+                                    "value": "fedcba9876543210fedcba9876543210fedcba98"
+                                }
+                            },
+                            {
+                                "SetVariable": {
+                                    "name": "STEWARD_REPLAY",
+                                    "value": "None"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": [
+                            {
+                                "ExpectBase": {
+                                    "value": null
+                                }
+                            },
+                            {
+                                "ExpectReplay": {
+                                    "value": "Kept"
+                                }
+                            }
+                        ]
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

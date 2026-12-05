@@ -1,0 +1,63 @@
+{
+    "description": "release --dry-run, its version named, does every step but Publish, which ends Skipped, and passes with the artifacts it packaged.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "release": {
+                "steps": [
+                    {
+                        "name": "Publish",
+                        "phase": "Publish",
+                        "does": [
+                            {
+                                "Artifact": {
+                                    "bytes": 18874368,
+                                    "name": "example-darwin-arm64.tar.gz",
+                                    "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+                                    "where": "https://example.com/releases/1.2.0/example-darwin-arm64.tar.gz"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "name": "Package",
+                        "phase": "Package",
+                        "does": [
+                            {
+                                "Artifact": {
+                                    "bytes": 18874368,
+                                    "name": "example-darwin-arm64.tar.gz",
+                                    "sha256": "0000000000000000000000000000000000000000000000000000000000000001"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "name": "Compile",
+                        "phase": "Build",
+                        "does": []
+                    },
+                    {
+                        "name": "Version",
+                        "phase": "Preflight",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "release",
+        "--version",
+        "1.2.0",
+        "--dry-run"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

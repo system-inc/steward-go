@@ -1,0 +1,42 @@
+{
+    "description": "A project's own flags, a switch and one with its value, are taken.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": [
+                    {
+                        "name": "quick",
+                        "takesValue": false,
+                        "help": "the quick tier"
+                    },
+                    {
+                        "name": "shard",
+                        "takesValue": true,
+                        "help": "which shard to run"
+                    }
+                ]
+            }
+        }
+    },
+    "arguments": [
+        "verify",
+        "--quick",
+        "--shard",
+        "2"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

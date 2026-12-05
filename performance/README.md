@@ -1,6 +1,6 @@
 # performance
 
-A project's `steward measure` over the record's `Metric` and `Baseline`. The project says what it measures, in groups, and takes the numbers; the package waits for a quiet machine, judges it, turns the rounds into a median and a range, compares them with the last run's, carries what wasn't taken, and writes the record.
+A project's `steward measure` over the report's `Metric` and `Baseline`. The project says what it measures, in groups, and takes the numbers; the package waits for a quiet machine, judges it, turns the rounds into a median and a range, compares them with the last run's, carries what wasn't taken, and writes the report.
 
 ## Declaring a measurement
 
@@ -9,15 +9,15 @@ var measured = performance.Declaration{
 	Reference: "bench",
 	Groups: []performance.GroupDeclaration{
 		{Name: "build", Metrics: []performance.MetricDeclaration{
-			{DeclaredMetric: record.DeclaredMetric{Name: "build.cold", Unit: "ms", Better: record.BetterLower},
+			{DeclaredMetric: report.DeclaredMetric{Name: "build.cold", Unit: "ms", Better: report.BetterLower},
 				Bound: &performance.Bound{Relative: 0.25}},
-			{DeclaredMetric: record.DeclaredMetric{Name: "build.warm", Unit: "ms", Better: record.BetterLower}},
+			{DeclaredMetric: report.DeclaredMetric{Name: "build.warm", Unit: "ms", Better: report.BetterLower}},
 		}},
 	},
 }
 
 project.Metrics = append(project.Metrics, measured.Metrics()...)
-project.Measure = &steward.Verb{Steps: []steward.Step{{Name: "Measure", Phase: record.PhaseMeasure,
+project.Measure = &steward.Command{Steps: []steward.Step{{Name: "Measure", Phase: report.PhaseMeasure,
 	Run: func(stepContext *steward.Context) error {
 		return measured.Measure(stepContext, performance.Measurement{
 			Commit:  commit,
@@ -37,10 +37,10 @@ project.Measure = &steward.Verb{Steps: []steward.Step{{Name: "Measure", Phase: r
 | Moved | a metric moved only when its new range is wholly above or below the old one and its median moved past its floor: the larger of `Relative`, a share of the old median (2% unless set), and `Absolute`, in the metric's unit (0 unless set). Both at zero is the ranges alone. An end shared is level |
 | Groups | every group carries its own keys: the machine, `With` and its rounds. A difference in any leaves its metrics measured and not compared, and the note says which keys differ. Numbers from another machine are compared with none of this run's. A baseline of another schema is compared with nothing |
 | Bound | a metric that moved the wrong way past its bound, the larger of its share and its amount, fails the step with a `Failure` naming the metric and both numbers. A bound is read only of a metric that moved, so a number that reads level never fails |
-| Carry | a group not taken this run keeps its last numbers in the Baseline, with the commit, machine, keys and rounds they were taken with, marked `carried` NotQuiet or Unchanged, and the next run compares against them. The record never reports a carried number as this run's: its `Metric` says NotQuiet or Unchanged, with no value |
+| Carry | a group not taken this run keeps its last numbers in the Baseline, with the commit, machine, keys and rounds they were taken with, marked `carried` NotQuiet or Unchanged, and the next run compares against them. The report never says a carried number is as this run's: its `Metric` says NotQuiet or Unchanged, with no value |
 | Quiet | before anything is taken the run waits, three minutes at most, for the machine's busy cores to settle at or under a quarter of its cores, and it samples them across the runs. A machine that never settles, or whose other processes kept more than the share busy while the runs ran (the busy core-seconds sampled less the runs' own), is NotQuiet: nothing taken is kept, and the run ends NotNow, exit 75. A machine nothing was read of is never quiet, since holding it is a claim and not a reading. A read that fails waits five seconds before the next |
 | Reference | a declaration that names its machine refuses a run on any other, exit 2 |
-| Storage | the Baseline alone, JSON, kept by the runner and handed back in `STEWARD_BASELINE`. No file is written to the tree, and no comment is read: a Baseline is JSON as Record.md holds it |
+| Storage | the Baseline alone, JSON, kept by the runner and handed back in `STEWARD_BASELINE`. No file is written to the tree, and no comment is read: a Baseline is JSON as Report.md holds it |
 
 The note, how the run compared, is printed on the step's output and kept in the Baseline beside the numbers.
 

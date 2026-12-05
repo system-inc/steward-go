@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 )
 
 // manyPackage is the fixture's package of six top-level tests, TestAlpha to TestEcho and ExampleTwice, listed in that
@@ -67,12 +67,12 @@ func shardFake(t *testing.T, files map[string]string, answers map[string]fakeAns
 	}}
 }
 
-// shardUnits are the record's units of the name that ran as a shard, each its shard, outcome, seconds and slowest
+// shardUnits are the report's units of the name that ran as a shard, each its shard, outcome, seconds and slowest
 // test, in shard order.
 func (result planRan) shardUnits(name string) []string {
 	units := []string{}
-	for _, read := range result.record.Objects {
-		if unit, isUnit := read.Object.(record.UnitEnded); isUnit && unit.Name == name && unit.Shard != nil {
+	for _, read := range result.report.Objects {
+		if unit, isUnit := read.Object.(report.UnitEnded); isUnit && unit.Name == name && unit.Shard != nil {
 			slowest := "-"
 			if unit.Slowest != nil {
 				slowest = fmt.Sprintf("%s %gs", unit.Slowest.Name, unit.Slowest.Seconds)
@@ -94,7 +94,7 @@ func manyShards(name string, outcomes ...string) []string {
 	return units
 }
 
-// saidFailures are the record's Failures, each said in a line.
+// saidFailures are the report's Failures, each said in a line.
 func (result planRan) saidFailures() []string {
 	saidFailures := []string{}
 	for _, failure := range result.failures() {
@@ -183,8 +183,8 @@ func TestEachShardSaysItsOwnReplay(t *testing.T) {
 }
 
 // TestEachShardGetsTheWhyOfItsOwnRun writes the units of manyPackage's three shards, beside alpha's plain run, with
-// a report naming every package as rerun in every run: each shard's unit gets the Why of the run that printed its own
-// tests, never a sibling's.
+// a RerunReport naming every package as rerun in every run: each shard's unit gets the Why of the run that printed its
+// own tests, never a sibling's.
 func TestEachShardGetsTheWhyOfItsOwnRun(t *testing.T) {
 	t.Parallel()
 	fake := shardFake(t, map[string]string{pinnedRun: "pinned.jsonl", secondRun: "second.jsonl", thirdRun: "third.jsonl"},
@@ -208,8 +208,8 @@ func TestEachShardGetsTheWhyOfItsOwnRun(t *testing.T) {
 }
 
 // TestAReplayedOrSkippedUnitGetsNoWhy writes the units of empty, which has no test files, and of manyPackage's shards,
-// the second of which ran and the others replayed, with a report naming every package as rerun in every run: only
-// the shard that ran gets a Why.
+// the second of which ran and the others replayed, with a RerunReport naming every package as rerun in every run:
+// only the shard that ran gets a Why.
 func TestAReplayedOrSkippedUnitGetsNoWhy(t *testing.T) {
 	t.Parallel()
 	fake := shardFake(t, map[string]string{pinnedRun: "cached-1.jsonl", secondRun: "second.jsonl",
@@ -276,7 +276,7 @@ func TestARedShardStopsItsSiblingsAndEveryOtherJob(t *testing.T) {
 	expectEqual(t, "the Failures", result.saidFailures(), []string{
 		manyPackage + " | TestCharlie | TestCharlie failed in " + manyPackage + " | go test -run '^TestCharlie$' ./many",
 	})
-	if result.exit != 1 || result.stepOutcome() != record.StepFailed {
+	if result.exit != 1 || result.stepOutcome() != report.StepFailed {
 		t.Errorf("the run exited %d with its step %s, want 1 and Failed", result.exit, result.stepOutcome())
 	}
 }
@@ -334,7 +334,7 @@ func TestShardsThatMissATestOrRunItTwiceFail(t *testing.T) {
 				second = "Failed"
 			}
 			expectEqual(t, "the units", result.units(), manyShards(manyPackage, "Passed", second, "Passed"))
-			if result.exit != 1 || result.stepOutcome() != record.StepFailed {
+			if result.exit != 1 || result.stepOutcome() != report.StepFailed {
 				t.Errorf("the run exited %d with its step %s, want 1 and Failed", result.exit, result.stepOutcome())
 			}
 		})

@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 	"github.com/system-inc/steward-go/steward"
 )
 
@@ -85,7 +85,7 @@ func runTests(stepContext *steward.Context) error {
 		if json.Unmarshal(scanner.Bytes(), &event) != nil {
 			continue
 		}
-		// The record's writer takes the project's root out of each line, as it does of every text.
+		// The report's writer takes the project's root out of each line, as it does of every text.
 		output := strings.TrimRight(event.Output, "\n")
 		switch {
 		case event.Action == "build-output":
@@ -108,18 +108,18 @@ func runTests(stepContext *steward.Context) error {
 	}
 
 	for _, tested := range packages {
-		outcome := record.StepPassed
+		outcome := report.StepPassed
 		switch {
 		case tested.action == "fail":
-			outcome = record.StepFailed
+			outcome = report.StepFailed
 		case tested.action == "skip":
 			// A package with no test files is skipped: it ran nothing, and says so.
-			outcome = record.StepSkipped
+			outcome = report.StepSkipped
 		case slices.ContainsFunc(packageOutput[tested.name], func(line string) bool { return strings.Contains(line, "(cached)") }):
 			// go's test cache replays a verdict only when every input it depends on is the same.
-			outcome = record.StepReplayed
+			outcome = report.StepReplayed
 		}
-		unit := record.UnitEnded{Name: rootRelative(modulePath, tested.name), Outcome: outcome, Seconds: tested.seconds}
+		unit := report.UnitEnded{Name: rootRelative(modulePath, tested.name), Outcome: outcome, Seconds: tested.seconds}
 		if failure := stepContext.Unit(unit); failure != nil {
 			return failure
 		}
@@ -137,7 +137,7 @@ func runTests(stepContext *steward.Context) error {
 			continue
 		}
 		recorded = true
-		if failure := stepContext.Failure(record.Failure{
+		if failure := stepContext.Failure(report.Failure{
 			Where:   new(rootRelative(modulePath, failed.importPath)),
 			Test:    new(failed.test),
 			Message: failed.test + " failed",
@@ -153,7 +153,7 @@ func runTests(stepContext *steward.Context) error {
 			continue
 		}
 		recorded = true
-		if failure := stepContext.Failure(record.Failure{
+		if failure := stepContext.Failure(report.Failure{
 			Where:   new(rootRelative(modulePath, tested.name)),
 			Message: rootRelative(modulePath, tested.name) + " failed outside any test, in its build or its process",
 			Lines:   packageOutput[tested.name],
@@ -164,7 +164,7 @@ func runTests(stepContext *steward.Context) error {
 	}
 	// go test failed and named nothing that did, so its own words are all there is.
 	if result.Failed() && !recorded {
-		return stepContext.Fail(record.Failure{
+		return stepContext.Fail(report.Failure{
 			Message: "go test failed without naming a package or a test that did",
 			Lines:   result.Lines(),
 			Rerun:   new(goInTestedModule("test", "-race", "./...")),

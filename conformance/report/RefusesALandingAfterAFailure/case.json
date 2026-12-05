@@ -1,0 +1,5 @@
+{
+    "description": "A Landing in a verify report whose tests failed.",
+    "form": "Log",
+    "exit": 1
+}

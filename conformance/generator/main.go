@@ -1,13 +1,13 @@
-// Command generator writes the conformance suite's fixtures: the record's from the cases in cases.go, so that the
-// frames' base64 and every end line's sha256 are computed rather than typed, and the verbs' from the cases in
-// verbcases.go, each a scripted project run with a command line. Each case states its expected answer by hand,
+// Command generator writes the conformance suite's fixtures: the report's from the cases in cases.go, so that the
+// frames' base64 and every end line's sha256 are computed rather than typed, and the commands' from the cases in
+// commandcases.go, each a scripted project run with a command line. Each case states its expected answer by hand,
 // never by running a reader or a steward, so an implementation's mistake can't confirm itself.
 //
-//	go run . -write   writes every case under ../record and ../verbs
-//	go run .          reads every case under ../record and ../verbs and fails on any byte that differs, or any case
+//	go run . -write   writes every case under ../report and ../commands
+//	go run .          reads every case under ../report and ../commands and fails on any byte that differs, or any case
 //	                  missing or extra
 //
-// -output <directory> names the directory holding record and verbs in place of `..`, the conformance directory
+// -output <directory> names the directory holding report and commands in place of `..`, the conformance directory
 // beside this program, so a steward can write every case into a scratch directory and compare them itself.
 package main
 
@@ -29,13 +29,13 @@ import (
 // -output names another.
 const (
 	defaultOutput   = ".."
-	recordDirectory = "record"
+	reportDirectory = "report"
 )
 
-// framePrefix and endPrefix open a frame line and the end line (contract/Record.md, On a log: frames).
+// framePrefix and endPrefix open a frame line and the end line (contract/Report.md, On a log: frames).
 const (
-	framePrefix = "steward-record: "
-	endPrefix   = "steward-record-end: "
+	framePrefix = "steward-report: "
+	endPrefix   = "steward-report-end: "
 )
 
 // pieceBytesMost is how many of an object's bytes one frame carries when a case doesn't choose: base64 of it, with
@@ -70,7 +70,7 @@ type caseFile struct {
 	Declaration map[string]map[string]string `json:"declaration,omitempty"`
 }
 
-// readAnswer is a reader's answer when the record reads (contract/Record.md, Reading).
+// readAnswer is a reader's answer when the report reads (contract/Report.md, Reading).
 type readAnswer struct {
 	Answer  string            `json:"answer"`
 	Outcome string            `json:"outcome"`
@@ -78,13 +78,13 @@ type readAnswer struct {
 	Objects []json.RawMessage `json:"objects"`
 }
 
-// note is one note of a read record, with the step it names when it names one.
+// note is one note of a read report, with the step it names when it names one.
 type note struct {
 	Note string `json:"note"`
 	Step string `json:"step,omitempty"`
 }
 
-// refusedAnswer is a reader's answer when there is no record: the reason, where it was found, and how many objects
+// refusedAnswer is a reader's answer when there is no report: the reason, where it was found, and how many objects
 // were read before it.
 type refusedAnswer struct {
 	Answer string `json:"answer"`
@@ -95,7 +95,7 @@ type refusedAnswer struct {
 	Early  int    `json:"early"`
 }
 
-// read is the answer for a record that reads, its objects the case's own texts.
+// read is the answer for a report that reads, its objects the case's own texts.
 func read(outcome string, objects []string, notes ...note) readAnswer {
 	raw := make([]json.RawMessage, len(objects))
 	for index, text := range objects {
@@ -136,8 +136,8 @@ func frames(object int, text string, pieceBytes int) []string {
 	return lines
 }
 
-// wholeRecord is every object's text, each followed by a newline: what the end line's sha256 is of.
-func wholeRecord(objects []string) string {
+// wholeReport is every object's text, each followed by a newline: what the end line's sha256 is of.
+func wholeReport(objects []string) string {
 	var builder strings.Builder
 	for _, text := range objects {
 		builder.WriteString(text)
@@ -146,9 +146,9 @@ func wholeRecord(objects []string) string {
 	return builder.String()
 }
 
-// endLine closes objects with their count and the sha256 of the whole record.
+// endLine closes objects with their count and the sha256 of the whole report.
 func endLine(objects []string) string {
-	sum := sha256.Sum256([]byte(wholeRecord(objects)))
+	sum := sha256.Sum256([]byte(wholeReport(objects)))
 	return fmt.Sprintf("%s%d %s", endPrefix, len(objects), hex.EncodeToString(sum[:]))
 }
 
@@ -173,7 +173,7 @@ func render(testCase testCase) (map[string][]byte, error) {
 	switch {
 	case testCase.fileObjects != nil:
 		form = "File"
-		files["input.jsonl"] = []byte(wholeRecord(testCase.fileObjects))
+		files["input.jsonl"] = []byte(wholeReport(testCase.fileObjects))
 	case testCase.fileText != "":
 		form = "File"
 		files["input.jsonl"] = []byte(testCase.fileText)
@@ -210,7 +210,7 @@ func indentedJson(value any) ([]byte, error) {
 
 func main() {
 	write := flag.Bool("write", false, "write every case rather than check them")
-	output := flag.String("output", defaultOutput, "the `directory` holding record and verbs, read from where this program runs")
+	output := flag.String("output", defaultOutput, "the `directory` holding report and commands, read from where this program runs")
 	flag.Parse()
 	// The program writes into one directory and reads nothing else, so an argument beside its flags is a
 	// mistake to say, never one to pass over.
@@ -237,31 +237,31 @@ type renderedCase struct {
 // run writes or checks every case of both suites under output, and returns what differed.
 func run(output string, write bool) error {
 	var rendered []renderedCase
-	for _, testCase := range recordCases() {
+	for _, testCase := range reportCases() {
 		files, renderError := render(testCase)
 		if renderError != nil {
 			return fmt.Errorf("case %s: %w", testCase.name, renderError)
 		}
 		rendered = append(rendered, renderedCase{name: testCase.name, files: files})
 	}
-	drifted, recordError := writeOrCheck(filepath.Join(output, recordDirectory), rendered, write)
-	if recordError != nil {
-		return recordError
+	drifted, reportError := writeOrCheck(filepath.Join(output, reportDirectory), rendered, write)
+	if reportError != nil {
+		return reportError
 	}
 
 	rendered = nil
-	for _, testCase := range verbCases() {
-		files, renderError := renderVerbCase(testCase)
+	for _, testCase := range commandCases() {
+		files, renderError := renderCommandCase(testCase)
 		if renderError != nil {
 			return fmt.Errorf("case %s: %w", testCase.name, renderError)
 		}
 		rendered = append(rendered, renderedCase{name: testCase.name, files: files})
 	}
-	verbsDrifted, verbsError := writeOrCheck(filepath.Join(output, verbsDirectory), rendered, write)
-	if verbsError != nil {
-		return verbsError
+	commandsDrifted, commandsError := writeOrCheck(filepath.Join(output, commandsDirectory), rendered, write)
+	if commandsError != nil {
+		return commandsError
 	}
-	drifted = append(drifted, verbsDrifted...)
+	drifted = append(drifted, commandsDrifted...)
 
 	if len(drifted) > 0 {
 		slices.Sort(drifted)

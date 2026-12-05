@@ -1,0 +1,58 @@
+{
+    "description": "Steps run in the contract's phase order whatever order they were declared in, the declared order kept within a phase, and Measure after every step that judges the change.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Speed",
+                        "phase": "Measure",
+                        "does": []
+                    },
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    },
+                    {
+                        "name": "Vet",
+                        "phase": "Check",
+                        "does": []
+                    },
+                    {
+                        "name": "Compile",
+                        "phase": "Build",
+                        "does": []
+                    },
+                    {
+                        "name": "Lint",
+                        "phase": "Check",
+                        "does": []
+                    },
+                    {
+                        "name": "Format",
+                        "phase": "Preflight",
+                        "does": []
+                    },
+                    {
+                        "name": "Toolchain",
+                        "phase": "Prepare",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

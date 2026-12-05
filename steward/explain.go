@@ -10,69 +10,69 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 )
 
-// declarationOf is what the project checks and needs, as explain's record holds it. Its inputs name every
+// declarationOf is what the project checks and needs, as explain's report holds it. Its inputs name every
 // STEWARD_ variable, since Run reads each of them strictly before any step, and then the project's own. Each
-// verb's steps hold the library's FirstParent, since any verb that runs steps may run on Land with a base, and a
-// record that shows a step the declaration never named would leave a person asking where it came from; its
+// command's steps hold the library's FirstParent, since any command that runs steps may run on Land with a base, and
+// a report that shows a step the declaration never named would leave a person asking where it came from; its
 // description says it is the library's and when it runs.
-func declarationOf(project Project) record.Declaration {
-	declaration := record.Declaration{
+func declarationOf(project Project) report.Declaration {
+	declaration := report.Declaration{
 		Toolchains: project.Toolchains,
 		Inputs:     append(slices.Clone(stewardVariables), project.Inputs...),
 		Metrics:    project.Metrics,
 		Events:     project.Events,
 	}
-	for _, known := range verbWords {
-		held := heldVerb(project, known.verb)
+	for _, known := range commandWords {
+		held := heldCommand(project, known.command)
 		if held == nil {
 			continue
 		}
 		steps := orderedSteps(held, true)
-		declared := record.DeclaredVerb{Verb: known.verb, Steps: []record.DeclaredStep{}}
+		declared := report.DeclaredCommand{Command: known.command, Steps: []report.DeclaredStep{}}
 		for _, step := range steps {
-			declaredStep := record.DeclaredStep{Name: step.Name, Phase: step.Phase}
+			declaredStep := report.DeclaredStep{Name: step.Name, Phase: step.Phase}
 			if step.Description != "" {
 				declaredStep.Description = new(step.Description)
 			}
 			declared.Steps = append(declared.Steps, declaredStep)
 		}
-		declaration.Verbs = append(declaration.Verbs, declared)
+		declaration.Commands = append(declaration.Commands, declared)
 	}
 	return declaration
 }
 
-// explain says the project's declaration in plain words, or, given a record, says that record in plain
-// words. Its own record holds the declaration either way, as every Explain record does; it is Refused
-// when the record it was given doesn't read.
-func (run *verbRun) explain() record.Outcome {
+// explain says the project's declaration in plain words, or, given a report, says that report in plain
+// words. Its own report holds the declaration either way, as every Explain report does; it is Refused
+// when the report it was given doesn't read.
+func (run *commandRun) explain() report.Outcome {
 	var words strings.Builder
 	if run.invocation.path == "" {
 		describeDeclaration(&words, run.project.Name, declarationOf(run.project))
 		run.say("%s", strings.TrimSuffix(words.String(), "\n"))
-		return record.OutcomePassed
+		return report.OutcomePassed
 	}
-	readable := describeRecordAt(&words, run.invocation.path, run.environment.WorkingDirectory)
+	readable := describeReportAt(&words, run.invocation.path, run.environment.WorkingDirectory)
 	run.say("%s", strings.TrimSuffix(words.String(), "\n"))
 	if !readable {
-		run.because("the record named didn't read as a record")
-		return record.OutcomeRefused
+		run.because("the report named didn't read as a report")
+		return report.OutcomeRefused
 	}
-	return record.OutcomePassed
+	return report.OutcomePassed
 }
 
 // describeDeclaration says a declaration in plain words.
-func describeDeclaration(words *strings.Builder, project string, declaration record.Declaration) {
+func describeDeclaration(words *strings.Builder, project string, declaration report.Declaration) {
 	held := []string{}
-	for _, declared := range declaration.Verbs {
-		held = append(held, strings.ToLower(string(declared.Verb)))
+	for _, declared := range declaration.Commands {
+		held = append(held, strings.ToLower(string(declared.Command)))
 	}
 	held = append(held, "explain")
 	fmt.Fprintf(words, "%s holds %s.\n", plain(project), strings.Join(held, ", "))
-	for _, declared := range declaration.Verbs {
-		fmt.Fprintf(words, "\n%s runs, in order:\n", strings.ToLower(string(declared.Verb)))
+	for _, declared := range declaration.Commands {
+		fmt.Fprintf(words, "\n%s runs, in order:\n", strings.ToLower(string(declared.Command)))
 		if len(declared.Steps) == 0 {
 			fmt.Fprintf(words, "  no steps\n")
 		}
@@ -111,7 +111,7 @@ func describeDeclaration(words *strings.Builder, project string, declaration rec
 
 // describeSteps says each step in the order it runs, its phase, its name and, where the project gives one,
 // what it does, the descriptions lined up after the longest name.
-func describeSteps(words *strings.Builder, steps []record.DeclaredStep) {
+func describeSteps(words *strings.Builder, steps []report.DeclaredStep) {
 	nameWidth := 0
 	for _, step := range steps {
 		nameWidth = max(nameWidth, utf8.RuneCountInString(plain(step.Name)))
@@ -125,27 +125,27 @@ func describeSteps(words *strings.Builder, steps []record.DeclaredStep) {
 	}
 }
 
-// describeRecordAt reads the record at path, a file of plain lines or a log holding frames, and says it in
-// plain words. It answers false when the record doesn't read, having said why. It is handed no exit
-// code, so the outcome is the record's own End, and no event declaration, since it says what a record
+// describeReportAt reads the report at path, a file of plain lines or a log holding frames, and says it in
+// plain words. It answers false when the report doesn't read, having said why. It is handed no exit
+// code, so the outcome is the report's own End, and no event declaration, since it says what a report
 // holds rather than judging it for a runner.
-func describeRecordAt(words *strings.Builder, path string, workingDirectory string) bool {
+func describeReportAt(words *strings.Builder, path string, workingDirectory string) bool {
 	full := path
 	if !filepath.IsAbs(full) {
 		full = filepath.Join(workingDirectory, full)
 	}
 	text, failure := os.ReadFile(full)
 	if failure != nil {
-		fmt.Fprintf(words, "The record %q can't be read: %v.\n", path, unwrapPath(failure))
+		fmt.Fprintf(words, "The report %q can't be read: %v.\n", path, unwrapPath(failure))
 		return false
 	}
-	read := record.ReadFile
+	read := report.ReadFile
 	if isLog(text) {
-		read = record.ReadLog
+		read = report.ReadLog
 	}
-	// Reading from memory can't fail; a record that doesn't read is an answer, not an error.
-	result, _ := read(bytes.NewReader(text), record.ReadOptions{})
-	if result.Answer == record.AnswerRefused {
+	// Reading from memory can't fail; a report that doesn't read is an answer, not an error.
+	result, _ := read(bytes.NewReader(text), report.ReadOptions{})
+	if result.Answer == report.AnswerRefused {
 		describeRefusal(words, path, result.Refusal)
 		return false
 	}
@@ -156,44 +156,44 @@ func describeRecordAt(words *strings.Builder, path string, workingDirectory stri
 // isLog tells a log from a file: a log holds frame lines, and a file's every line is a JSON object.
 func isLog(text []byte) bool {
 	for line := range bytes.SplitSeq(text, []byte{'\n'}) {
-		if bytes.HasPrefix(line, []byte("steward-record:")) || bytes.HasPrefix(line, []byte("steward-record-end:")) {
+		if bytes.HasPrefix(line, []byte("steward-report:")) || bytes.HasPrefix(line, []byte("steward-report-end:")) {
 			return true
 		}
 	}
 	return false
 }
 
-// refusalWords say each reason a record is refused for in words, so a person learns why without the
+// refusalWords say each reason a report is refused for in words, so a person learns why without the
 // contract open beside them.
-var refusalWords = map[record.Reason]string{
-	record.ReasonLineTooLong:     "a frame line is longer than any runner keeps",
-	record.ReasonFrameMalformed:  "a frame line doesn't parse",
-	record.ReasonPieceMissing:    "an object's pieces stopped before its last",
-	record.ReasonPieceOutOfOrder: "a frame came out of order",
-	record.ReasonEndLineRepeated: "the record ended twice",
-	record.ReasonObjectTooLarge:  "an object is cut into more pieces than a record allows",
-	record.ReasonEndLineMissing:  "the log ended with no end line, so the record was cut off",
-	record.ReasonCountDisagrees:  "the end line counts another number of objects than arrived",
-	record.ReasonHashDisagrees:   "the end line's sha256 isn't the record's",
-	record.ReasonNotJson:         "an object isn't JSON",
-	record.ReasonTypeUnknown:     "an object's type isn't one the contract knows",
-	record.ReasonVersionUnknown:  "the record is of a format or version this reader doesn't know",
-	record.ReasonFieldMissing:    "an object lacks a field it needs",
-	record.ReasonFieldWrongType:  "a field holds another type than it takes",
-	record.ReasonValueNotInSet:   "a field holds a value outside its set",
-	record.ReasonFieldPastBound:  "a field, or a type's objects, is past its bound",
-	record.ReasonFieldUnknown:    "an object holds a field its type doesn't list",
-	record.ReasonFirstNotBegin:   "the record doesn't start with Begin, or starts twice",
-	record.ReasonObjectMisplaced: "an object is where its type may not be",
-	record.ReasonStepOverlaps:    "a step started while another was open",
-	record.ReasonStepNotStarted:  "a step ended that never started",
-	record.ReasonStepRepeated:    "a step started or ended twice",
-	record.ReasonStepUnknown:     "an object names a step the record never started",
-	record.ReasonEventUndeclared: "an event doesn't match its declaration",
+var refusalWords = map[report.Reason]string{
+	report.ReasonLineTooLong:     "a frame line is longer than any runner keeps",
+	report.ReasonFrameMalformed:  "a frame line doesn't parse",
+	report.ReasonPieceMissing:    "an object's pieces stopped before its last",
+	report.ReasonPieceOutOfOrder: "a frame came out of order",
+	report.ReasonEndLineRepeated: "the report ended twice",
+	report.ReasonObjectTooLarge:  "an object is cut into more pieces than a report allows",
+	report.ReasonEndLineMissing:  "the log ended with no end line, so the report was cut off",
+	report.ReasonCountDisagrees:  "the end line counts another number of objects than arrived",
+	report.ReasonHashDisagrees:   "the end line's sha256 isn't the report's",
+	report.ReasonNotJson:         "an object isn't JSON",
+	report.ReasonTypeUnknown:     "an object's type isn't one the contract knows",
+	report.ReasonVersionUnknown:  "the report is of a format or version this reader doesn't know",
+	report.ReasonFieldMissing:    "an object lacks a field it needs",
+	report.ReasonFieldWrongType:  "a field holds another type than it takes",
+	report.ReasonValueNotInSet:   "a field holds a value outside its set",
+	report.ReasonFieldPastBound:  "a field, or a type's objects, is past its bound",
+	report.ReasonFieldUnknown:    "an object holds a field its type doesn't list",
+	report.ReasonFirstNotBegin:   "the report doesn't start with Begin, or starts twice",
+	report.ReasonObjectMisplaced: "an object is where its type may not be",
+	report.ReasonStepOverlaps:    "a step started while another was open",
+	report.ReasonStepNotStarted:  "a step ended that never started",
+	report.ReasonStepRepeated:    "a step started or ended twice",
+	report.ReasonStepUnknown:     "an object names a step the report never started",
+	report.ReasonEventUndeclared: "an event doesn't match its declaration",
 }
 
-func describeRefusal(words *strings.Builder, path string, refusal *record.Refusal) {
-	fmt.Fprintf(words, "The record %q doesn't read, so it is no record: %s (%s", path, refusalWords[refusal.Reason], refusal.Reason)
+func describeRefusal(words *strings.Builder, path string, refusal *report.Refusal) {
+	fmt.Fprintf(words, "The report %q doesn't read, so it is no report: %s (%s", path, refusalWords[refusal.Reason], refusal.Reason)
 	if refusal.Line > 0 {
 		fmt.Fprintf(words, ", line %d", refusal.Line)
 	}
@@ -204,58 +204,61 @@ func describeRefusal(words *strings.Builder, path string, refusal *record.Refusa
 		fmt.Fprintf(words, ", field %s", plain(*refusal.Field))
 	}
 	fmt.Fprintf(words, "). %d objects read before it.\n", refusal.Early)
+	if refusal.Words != "" {
+		fmt.Fprintf(words, "It holds what this contract refuses by name: %s.\n", refusal.Words)
+	}
 }
 
 // noteWords say each note a reader adds, in words.
-var noteWords = map[record.NoteKind]string{
-	record.NoteEndMissing:           "the record has no End, so the steward stopped before it finished",
-	record.NoteStepNeverEnded:       "a step started and never ended",
-	record.NoteFailureNotSaid:       "a step failed and no Failure says why",
-	record.NoteExitUnknown:          "the exit code is outside the contract's table",
-	record.NoteRecordSaysFailed:     "the record says it failed, whatever the exit said",
-	record.NoteEndDisagreesWithExit: "the record's End names another outcome than the exit",
+var noteWords = map[report.NoteKind]string{
+	report.NoteEndMissing:           "the report has no End, so the steward stopped before it finished",
+	report.NoteStepNeverEnded:       "a step started and never ended",
+	report.NoteFailureNotSaid:       "a step failed and no Failure says why",
+	report.NoteExitUnknown:          "the exit code is outside the contract's table",
+	report.NoteReportSaysFailed:     "the report says it failed, whatever the exit said",
+	report.NoteEndDisagreesWithExit: "the report's End names another outcome than the exit",
 }
 
-// describeRead says a record that read: what ran, what failed and why, what was measured.
-func describeRead(words *strings.Builder, result record.Result) {
-	var begin record.Begin
-	var end *record.End
-	var failures []record.Failure
-	var findings []record.Finding
-	var metrics []record.Metric
-	var artifacts []record.Artifact
-	var landing *record.Landing
-	started := map[string]record.Phase{}
+// describeRead says a report that read: what ran, what failed and why, what was measured.
+func describeRead(words *strings.Builder, result report.Result) {
+	var begin report.Begin
+	var end *report.End
+	var failures []report.Failure
+	var findings []report.Finding
+	var metrics []report.Metric
+	var artifacts []report.Artifact
+	var landing *report.Landing
+	started := map[string]report.Phase{}
 	stepOrder := []string{}
-	ended := map[string]record.StepEnded{}
+	ended := map[string]report.StepEnded{}
 	for _, read := range result.Objects {
 		switch object := read.Object.(type) {
-		case record.Begin:
+		case report.Begin:
 			begin = object
-		case record.End:
+		case report.End:
 			end = &object
-		case record.StepStarted:
+		case report.StepStarted:
 			started[object.Name] = object.Phase
 			stepOrder = append(stepOrder, object.Name)
-		case record.StepEnded:
+		case report.StepEnded:
 			if _, wasStarted := started[object.Name]; !wasStarted {
 				stepOrder = append(stepOrder, object.Name)
 			}
 			ended[object.Name] = object
-		case record.Failure:
+		case report.Failure:
 			failures = append(failures, object)
-		case record.Finding:
+		case report.Finding:
 			findings = append(findings, object)
-		case record.Metric:
+		case report.Metric:
 			metrics = append(metrics, object)
-		case record.Artifact:
+		case report.Artifact:
 			artifacts = append(artifacts, object)
-		case record.Landing:
+		case report.Landing:
 			landing = &object
 		}
 	}
 
-	fmt.Fprintf(words, "%s of %s", begin.Verb, plain(begin.Project))
+	fmt.Fprintf(words, "%s of %s", begin.Command, plain(begin.Project))
 	if begin.Commit != nil {
 		fmt.Fprintf(words, " at %s", *begin.Commit)
 	}
@@ -273,9 +276,9 @@ func describeRead(words *strings.Builder, result record.Result) {
 		switch {
 		case !didEnd:
 			fmt.Fprintf(words, "  %s (%s): started, never ended\n", plain(name), started[name])
-		case stepEnded.Outcome == record.StepSkipped && stepEnded.Reason != nil:
+		case stepEnded.Outcome == report.StepSkipped && stepEnded.Reason != nil:
 			fmt.Fprintf(words, "  %s (%s): Skipped, not judged: %s\n", plain(name), stepEnded.Phase, plain(*stepEnded.Reason))
-		case stepEnded.Outcome == record.StepSkipped:
+		case stepEnded.Outcome == report.StepSkipped:
 			fmt.Fprintf(words, "  %s (%s): Skipped, not judged\n", plain(name), stepEnded.Phase)
 		default:
 			fmt.Fprintf(words, "  %s (%s): %s in %.1fs\n", plain(name), stepEnded.Phase, stepEnded.Outcome, stepEnded.Seconds)

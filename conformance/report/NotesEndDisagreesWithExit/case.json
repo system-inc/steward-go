@@ -1,0 +1,5 @@
+{
+    "description": "Exit 1 with a report that passed: the exit wins.",
+    "form": "Log",
+    "exit": 1
+}

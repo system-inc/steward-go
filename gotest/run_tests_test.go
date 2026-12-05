@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 	"github.com/system-inc/steward-go/steward"
 )
 
@@ -147,14 +147,14 @@ func (fake *fakeTestGo) runner() steward.ToolRunner {
 	}
 }
 
-// planRan is what one RunTests left: the run's exit, its record, and what RunTests answered.
+// planRan is what one RunTests left: the run's exit, its report, and what RunTests answered.
 type planRan struct {
 	exit   int
-	record record.Result
+	report report.Result
 	ran    TestsRan
 	err    error
 	stderr string
-	// output is the run's standard output whole: the record's frames and the step's own lines.
+	// output is the run's standard output whole: the report's frames and the step's own lines.
 	output string
 	// beforeUnits is the run's standard output as RunTests answered, before WriteUnits wrote a unit.
 	beforeUnits string
@@ -180,24 +180,24 @@ func (locked *lockedBuffer) String() string {
 	return locked.buffer.String()
 }
 
-// planOptions are what runPlanWith runs a plan with beyond runPlan: explain answers the report its units are written
-// with, nil writing them with none, output takes its standard output, so a fake can read it as the run goes, and
-// variables are what the runner hands the steward, none when nil.
+// planOptions are what runPlanWith runs a plan with beyond runPlan: explain answers the RerunReport its units are
+// written with, nil writing them with none, output takes its standard output, so a fake can read it as the run goes,
+// and variables are what the runner hands the steward, none when nil.
 type planOptions struct {
 	explain   func(ran TestsRan) *RerunReport
 	output    *lockedBuffer
 	variables map[string]string
 }
 
-// runPlan runs plan as the one Test step of a verify, its go tests through fake, writes its units with no report, and
-// reads the record it wrote.
+// runPlan runs plan as the one Test step of a verify, its go tests through fake, writes its units with no RerunReport,
+// and reads the report it wrote.
 func runPlan(t *testing.T, plan Plan, fake *fakeTestGo) planRan {
 	t.Helper()
 	return runPlanWith(t, plan, fake, planOptions{})
 }
 
-// runPlanWith is runPlan with options: the step writes the units RunTests held with the report options.explain
-// answers, then asks to write them again, and reads the record it wrote.
+// runPlanWith is runPlan with options: the step writes the units RunTests held with the RerunReport
+// options.explain answers, then asks to write them again, and reads the report it wrote.
 func runPlanWith(t *testing.T, plan Plan, fake *fakeTestGo, options planOptions) planRan {
 	t.Helper()
 	result := planRan{}
@@ -205,18 +205,18 @@ func runPlanWith(t *testing.T, plan Plan, fake *fakeTestGo, options planOptions)
 	if standardOutput == nil {
 		standardOutput = &lockedBuffer{}
 	}
-	project := steward.Project{Name: "fixture", Verify: &steward.Verb{Steps: []steward.Step{{
+	project := steward.Project{Name: "fixture", Verify: &steward.Command{Steps: []steward.Step{{
 		Name:  "Tests",
-		Phase: record.PhaseTest,
+		Phase: report.PhaseTest,
 		Run: func(stepContext *steward.Context) error {
 			result.ran, result.err = RunTests(stepContext, plan)
 			result.beforeUnits = standardOutput.String()
-			var report *RerunReport
+			var rerunReport *RerunReport
 			if options.explain != nil {
-				report = options.explain(result.ran)
+				rerunReport = options.explain(result.ran)
 			}
-			written := result.ran.WriteUnits(stepContext, report)
-			result.writtenAgain = result.ran.WriteUnits(stepContext, report)
+			written := result.ran.WriteUnits(stepContext, rerunReport)
+			result.writtenAgain = result.ran.WriteUnits(stepContext, rerunReport)
 			return errors.Join(result.err, written)
 		},
 	}}}}
@@ -236,26 +236,26 @@ func runPlanWith(t *testing.T, plan Plan, fake *fakeTestGo, options planOptions)
 		Tools:            fake.runner(),
 	})
 	result.output = standardOutput.String()
-	read, readError := record.ReadLog(strings.NewReader(result.output), record.ReadOptions{Exit: new(result.exit)})
-	if readError != nil || read.Answer != record.AnswerRead {
-		t.Fatalf("the record doesn't read: %v %v\n%s", readError, read.Refusal, result.output)
+	read, readError := report.ReadLog(strings.NewReader(result.output), report.ReadOptions{Exit: new(result.exit)})
+	if readError != nil || read.Answer != report.AnswerRead {
+		t.Fatalf("the report doesn't read: %v %v\n%s", readError, read.Refusal, result.output)
 	}
-	result.record = read
+	result.report = read
 	result.stderr = standardError.String()
 	return result
 }
 
-// everyRunExplained is a report that names every package of ran's units as rerun in every one of its runs, each
+// everyRunExplained is a RerunReport that names every package of ran's units as rerun in every one of its runs, each
 // cause saying its run and package, so a unit's Why says which Rerun it was matched to.
 func everyRunExplained(ran TestsRan) *RerunReport {
-	report := &RerunReport{}
+	rerunReport := &RerunReport{}
 	for index := range ran.Runs {
 		for _, unit := range ran.Units {
-			report.Reruns = append(report.Reruns, Rerun{Run: index, Work: ran.Runs[index].Work, Package: unit.Package,
+			rerunReport.Reruns = append(rerunReport.Reruns, Rerun{Run: index, Work: ran.Runs[index].Work, Package: unit.Package,
 				Cause: fmt.Sprintf("run %d of %s", index, unit.Package)})
 		}
 	}
-	return report
+	return rerunReport
 }
 
 // runHolding is the index of the run whose stream holds text, which a test names its run by from what it printed.
@@ -263,12 +263,12 @@ func (result planRan) runHolding(text string) int {
 	return slices.IndexFunc(result.ran.Runs, func(run TestRun) bool { return strings.Contains(string(run.Stream), text) })
 }
 
-// whys are the record's units, each its name, the shard it ran as, its outcome and its Why, `-` for none, in name
+// whys are the report's units, each its name, the shard it ran as, its outcome and its Why, `-` for none, in name
 // order.
 func (result planRan) whys() []string {
 	whys := []string{}
-	for _, read := range result.record.Objects {
-		if unit, isUnit := read.Object.(record.UnitEnded); isUnit {
+	for _, read := range result.report.Objects {
+		if unit, isUnit := read.Object.(report.UnitEnded); isUnit {
 			why := "-"
 			if unit.Why != nil {
 				why = *unit.Why
@@ -280,12 +280,12 @@ func (result planRan) whys() []string {
 	return whys
 }
 
-// units are the record's units, each its name, the shard it ran as when it ran as one, and its outcome, in name
+// units are the report's units, each its name, the shard it ran as when it ran as one, and its outcome, in name
 // order, since jobs side by side report in any.
 func (result planRan) units() []string {
 	units := []string{}
-	for _, read := range result.record.Objects {
-		if unit, isUnit := read.Object.(record.UnitEnded); isUnit {
+	for _, read := range result.report.Objects {
+		if unit, isUnit := read.Object.(report.UnitEnded); isUnit {
 			units = append(units, unit.Name+shardSaid(unit)+" "+string(unit.Outcome))
 		}
 	}
@@ -293,11 +293,11 @@ func (result planRan) units() []string {
 	return units
 }
 
-// failures are the record's Failures, in the order written, each read whole.
-func (result planRan) failures() []record.Failure {
-	failures := []record.Failure{}
-	for _, read := range result.record.Objects {
-		if failure, isFailure := read.Object.(record.Failure); isFailure {
+// failures are the report's Failures, in the order written, each read whole.
+func (result planRan) failures() []report.Failure {
+	failures := []report.Failure{}
+	for _, read := range result.report.Objects {
+		if failure, isFailure := read.Object.(report.Failure); isFailure {
 			failures = append(failures, failure)
 		}
 	}
@@ -305,7 +305,7 @@ func (result planRan) failures() []record.Failure {
 }
 
 // said is one Failure in a line: where, its test, its message and its rerun.
-func said(failure record.Failure) string {
+func said(failure report.Failure) string {
 	text := func(value *string) string {
 		if value == nil {
 			return "-"
@@ -323,10 +323,10 @@ func expectEqual(t *testing.T, what string, got []string, want []string) {
 	}
 }
 
-// stepOutcome is how the record says the Tests step ended.
-func (result planRan) stepOutcome() record.StepOutcome {
-	for _, read := range result.record.Objects {
-		if ended, isEnded := read.Object.(record.StepEnded); isEnded && ended.Name == "Tests" {
+// stepOutcome is how the report says the Tests step ended.
+func (result planRan) stepOutcome() report.StepOutcome {
+	for _, read := range result.report.Objects {
+		if ended, isEnded := read.Object.(report.StepEnded); isEnded && ended.Name == "Tests" {
 			return ended.Outcome
 		}
 	}
@@ -360,7 +360,7 @@ func TestARedStopsASlowSiblingAndAloneFailsTheStep(t *testing.T) {
 		Races:    []RaceToken{{Package: racyPackage}},
 		Beside:   true,
 	}, fake)
-	if result.exit != 1 || result.stepOutcome() != record.StepFailed {
+	if result.exit != 1 || result.stepOutcome() != report.StepFailed {
 		t.Errorf("the run exited %d with its step %s, want 1 and Failed", result.exit, result.stepOutcome())
 	}
 	notes := fake.notes()
@@ -629,8 +629,8 @@ func TestAGoTestThatFailsUnsaidIsARed(t *testing.T) {
 }
 
 // TestAUnitGetsTheWhyOfItsOwnRunAndPackage writes the units of a run in series, alpha passing and beta failing in
-// one go test, with a report naming every package as rerun in every run: each unit that ran gets the Why of its own
-// run and package, and racy's race run, which beta's red stopped before it started, is Skipped with none.
+// one go test, with a RerunReport naming every package as rerun in every run: each unit that ran gets the Why of its
+// own run and package, and racy's race run, which beta's red stopped before it started, is Skipped with none.
 func TestAUnitGetsTheWhyOfItsOwnRunAndPackage(t *testing.T) {
 	t.Parallel()
 	fake := &fakeTestGo{answer: func(arguments []string) fakeAnswer {
@@ -661,7 +661,7 @@ func TestAUnitGetsTheWhyOfItsOwnRunAndPackage(t *testing.T) {
 }
 
 // TestAUnitGetsNoWhyFromAnotherGoTest runs alpha, then alpha's race run, each go test naming its work directory, and
-// hands WriteUnits a report whose reruns name the runs in the other order: neither unit takes the other go test's
+// hands WriteUnits a RerunReport whose reruns name the runs in the other order: neither unit takes the other go test's
 // Why. With the runs in their own order each takes its own.
 func TestAUnitGetsNoWhyFromAnotherGoTest(t *testing.T) {
 	t.Parallel()
@@ -675,15 +675,15 @@ func TestAUnitGetsNoWhyFromAnotherGoTest(t *testing.T) {
 	plan := Plan{Module: fixtureModule, Packages: []string{alphaPackage}, Races: []RaceToken{{Package: alphaPackage}}}
 	explained := func(swapped bool) func(ran TestsRan) *RerunReport {
 		return func(ran TestsRan) *RerunReport {
-			report := &RerunReport{}
+			rerunReport := &RerunReport{}
 			for index, run := range ran.Runs {
 				if swapped {
 					run = ran.Runs[len(ran.Runs)-1-index]
 				}
-				report.Reruns = append(report.Reruns, Rerun{Run: index, Work: run.Work, Package: alphaPackage,
+				rerunReport.Reruns = append(rerunReport.Reruns, Rerun{Run: index, Work: run.Work, Package: alphaPackage,
 					Cause: "explained by " + run.Work})
 			}
-			return report
+			return rerunReport
 		}
 	}
 	swapped := runPlanWith(t, plan, fake, planOptions{explain: explained(true)})
@@ -699,9 +699,9 @@ func TestAUnitGetsNoWhyFromAnotherGoTest(t *testing.T) {
 }
 
 // TestUnitsAreWrittenOnceAndOnlyByWriteUnits runs alpha and empty, then alpha's race run, in series. Each package is
-// said on the step's standard output as it reports, before the next go test starts, and no unit is in the record
+// said on the step's standard output as it reports, before the next go test starts, and no unit is in the report
 // until WriteUnits writes them, after RunTests answered. A second WriteUnits writes nothing and says why, and with no
-// report no unit has a Why.
+// RerunReport no unit has a Why.
 func TestUnitsAreWrittenOnceAndOnlyByWriteUnits(t *testing.T) {
 	t.Parallel()
 	output := &lockedBuffer{}
@@ -734,24 +734,24 @@ func TestUnitsAreWrittenOnceAndOnlyByWriteUnits(t *testing.T) {
 	writtenBefore := 0
 	for line := range strings.SplitSeq(result.beforeUnits, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) > 1 && fields[0] == "steward-record:" {
+		if len(fields) > 1 && fields[0] == "steward-report:" {
 			if number, numberError := strconv.Atoi(fields[1]); numberError == nil {
 				writtenBefore = max(writtenBefore, number)
 			}
 		}
 	}
 	units := 0
-	for _, read := range result.record.Objects {
-		if _, isUnit := read.Object.(record.UnitEnded); isUnit {
+	for _, read := range result.report.Objects {
+		if _, isUnit := read.Object.(report.UnitEnded); isUnit {
 			units++
 			if read.Number <= writtenBefore {
-				t.Errorf("unit %d of the record was written before WriteUnits, by the %d objects before it", read.Number,
+				t.Errorf("unit %d of the report was written before WriteUnits, by the %d objects before it", read.Number,
 					writtenBefore)
 			}
 		}
 	}
 	if writtenBefore == 0 || units != len(result.ran.Units) || units != 3 {
-		t.Errorf("the record holds %d units after %d objects, want the 3 RunTests held after at least one", units,
+		t.Errorf("the report holds %d units after %d objects, want the 3 RunTests held after at least one", units,
 			writtenBefore)
 	}
 	if !errors.Is(result.writtenAgain, ErrUnitsWritten) {

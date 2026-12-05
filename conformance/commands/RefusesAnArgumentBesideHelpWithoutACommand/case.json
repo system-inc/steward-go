@@ -1,0 +1,29 @@
+{
+    "description": "--help with no command beside another argument is refused, and with no command writes no report, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "--help",
+        "--fast"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

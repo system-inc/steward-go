@@ -1,0 +1,39 @@
+{
+    "description": "A writer puts one space in place of each run of control and format characters in a reason, and drops a run at either end.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Build",
+                        "phase": "Build",
+                        "does": []
+                    },
+                    {
+                        "name": "Assemble",
+                        "phase": "Package",
+                        "does": [
+                            {
+                                "Skip": {
+                                    "reason": "\nthis run's stage\r\n\tis​build‮"
+                                }
+                            }
+                        ]
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

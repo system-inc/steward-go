@@ -1,0 +1,30 @@
+{
+    "description": "STEWARD_BASE that isn't 40 lowercase hex digits is refused, never read as unset or as a commit to find, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {
+        "STEWARD_BASE": "HEAD^"
+    },
+    "terminal": false,
+    "files": {}
+}

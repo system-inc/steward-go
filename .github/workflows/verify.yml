@@ -29,7 +29,7 @@ jobs:
           persist-credentials: false
 
       # The versions are command/steward/main.go's goVersion and nodeVersion, which the Toolchain step holds the
-      # machine to; a different one here fails that step by name.
+      # machine to; a different one here fails that step by name. Node runs only release's npm launcher's tests.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 1.27.4
@@ -37,21 +37,17 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.14.1
-      # The Packages step lays typescript/'s dependencies with pnpm from its lockfile.
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 11.24.0
 
       - name: steward verify
         env:
           # The go set up above judges, never one go downloads for itself.
           GOTOOLCHAIN: local
-        run: go run ./command/steward verify --record steward-record.jsonl
+        run: go run ./command/steward verify --report steward-report.jsonl
 
-      # The record is kept whether verify passed or not, since a red run's record is the one a person reads.
+      # The report is kept whether verify passed or not, since a red run's report is the one a person reads.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: steward-record
-          path: steward-record.jsonl
+          name: steward-report
+          path: steward-report.jsonl
           if-no-files-found: warn

@@ -1,0 +1,31 @@
+{
+    "description": "FirstParent runs only on Land with a base: on Push with STEWARD_BASE set there is no such step, though the candidate couldn't be read.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {
+        "STEWARD_BASE": "fedcba9876543210fedcba9876543210fedcba98",
+        "STEWARD_EVENT": "Push"
+    },
+    "terminal": false,
+    "files": {}
+}

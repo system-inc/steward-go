@@ -29,9 +29,9 @@ const (
 	raceReportRule  = "=================="
 )
 
-// packageReport is what one package has said in a stream so far, kept until it reports, for the Failures of a
+// packageAccount is what one package has said in a stream so far, kept until it reports, for the Failures of a
 // package that failed.
-type packageReport struct {
+type packageAccount struct {
 	// testOutput is each test's own lines, by its whole name, the frames that announce a test left out.
 	testOutput map[string][]string
 	// failedTests are the tests that failed, subtests among them, in the order they failed.
@@ -51,51 +51,51 @@ type packageReport struct {
 	insideRace bool
 }
 
-// read takes one output event of the package into its report.
-func (report *packageReport) read(event testEvent) {
+// read takes one output event of the package into its account.
+func (account *packageAccount) read(event testEvent) {
 	line := strings.TrimRight(event.Output, "\n")
 	text := strings.TrimSpace(line)
 	if slices.Contains(strings.Fields(text), "(cached)") && event.Test == "" {
-		report.replayed = true
+		account.replayed = true
 	}
 	switch {
 	case text == raceReportStart:
-		report.races++
-		report.insideRace = true
-		if report.races == 1 {
-			report.firstRace = []string{raceReportRule, line}
+		account.races++
+		account.insideRace = true
+		if account.races == 1 {
+			account.firstRace = []string{raceReportRule, line}
 		}
-	case report.insideRace && text == raceReportRule:
-		report.insideRace = false
-		if report.races == 1 {
-			report.firstRace = append(report.firstRace, line)
+	case account.insideRace && text == raceReportRule:
+		account.insideRace = false
+		if account.races == 1 {
+			account.firstRace = append(account.firstRace, line)
 		}
-	case report.insideRace && report.races == 1:
-		report.firstRace = append(report.firstRace, line)
+	case account.insideRace && account.races == 1:
+		account.firstRace = append(account.firstRace, line)
 	}
-	if len(report.timeout) > 0 || strings.HasPrefix(text, timeoutPanic) {
-		report.timeout = append(report.timeout, line)
+	if len(account.timeout) > 0 || strings.HasPrefix(text, timeoutPanic) {
+		account.timeout = append(account.timeout, line)
 		return
 	}
 	if strings.HasPrefix(line, "=== ") {
 		return
 	}
 	if event.Test == "" {
-		report.output = append(report.output, line)
+		account.output = append(account.output, line)
 		return
 	}
-	if report.testOutput == nil {
-		report.testOutput = map[string][]string{}
+	if account.testOutput == nil {
+		account.testOutput = map[string][]string{}
 	}
-	report.testOutput[event.Test] = append(report.testOutput[event.Test], line)
+	account.testOutput[event.Test] = append(account.testOutput[event.Test], line)
 }
 
 // failedLeaves are the failed tests none of whose subtests failed, the ones to rerun: a test fails when a subtest of
 // it does, and the subtest is the one that says why.
-func (report *packageReport) failedLeaves() []string {
+func (account *packageAccount) failedLeaves() []string {
 	leaves := []string{}
-	for _, failed := range report.failedTests {
-		if !slices.ContainsFunc(report.failedTests, func(other string) bool {
+	for _, failed := range account.failedTests {
+		if !slices.ContainsFunc(account.failedTests, func(other string) bool {
 			return strings.HasPrefix(other, failed+"/")
 		}) {
 			leaves = append(leaves, failed)

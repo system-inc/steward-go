@@ -5,11 +5,11 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 )
 
 // FirstParentStepName names the steward's own step that holds a Land's candidate to its base. A project's own
-// step may not take it, since a record holds each step name once.
+// step may not take it, since a report holds each step name once.
 const FirstParentStepName = "FirstParent"
 
 // firstParentDescription says what the FirstParent step checks, for --help and explain's declaration, and that
@@ -20,13 +20,13 @@ const firstParentDescription = "the library's own step, run on Land with STEWARD
 // is judged only when the candidate is that merge, so a tree laid on anything but the base fails rather than being
 // judged as though it were the merge.
 func firstParentStep() Step {
-	return Step{Name: FirstParentStepName, Phase: record.PhasePreflight, Description: firstParentDescription, Run: checkFirstParent}
+	return Step{Name: FirstParentStepName, Phase: report.PhasePreflight, Description: firstParentDescription, Run: checkFirstParent}
 }
 
-// orderedSteps are a verb's steps in the order they run: phase order, the project's own order within a phase,
+// orderedSteps are a command's steps in the order they run: phase order, the project's own order within a phase,
 // and the library's FirstParent first in Preflight when withFirstParent says it runs. It still runs after a
 // Prepare step, since steps run in phase order whoever wrote them.
-func orderedSteps(held *Verb, withFirstParent bool) []Step {
+func orderedSteps(held *Command, withFirstParent bool) []Step {
 	steps := slices.Clone(held.Steps)
 	if withFirstParent {
 		steps = slices.Insert(steps, 0, firstParentStep())

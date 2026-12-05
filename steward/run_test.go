@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 	"github.com/system-inc/steward-go/steward"
 )
 
@@ -21,26 +21,26 @@ func TestGreenRun(t *testing.T) {
 	t.Parallel()
 	kept := &journal{}
 	project := verifyProject(
-		step(kept, "Compile", record.PhaseBuild, func(stepContext *steward.Context) error {
-			if failure := stepContext.Unit(record.UnitEnded{Name: "reader", Outcome: record.StepPassed, Seconds: 1}); failure != nil {
+		step(kept, "Compile", report.PhaseBuild, func(stepContext *steward.Context) error {
+			if failure := stepContext.Unit(report.UnitEnded{Name: "reader", Outcome: report.StepPassed, Seconds: 1}); failure != nil {
 				return failure
 			}
 			return stepContext.Count("packages", 3)
 		}),
-		step(kept, "Tests", record.PhaseTest, func(stepContext *steward.Context) error {
-			return stepContext.Finding(record.Finding{File: new("source/reader.go"), Rule: "Unused", Message: "a value is never read"})
+		step(kept, "Tests", report.PhaseTest, func(stepContext *steward.Context) error {
+			return stepContext.Finding(report.Finding{File: new("source/reader.go"), Rule: "Unused", Message: "a value is never read"})
 		}),
 	)
-	result := runVerb(t, project, setup{arguments: []string{"verify"}})
+	result := runCommand(t, project, setup{arguments: []string{"verify"}})
 	expectExit(t, result, 0)
 	read := readLog(t, result)
-	expectRecord(t, read,
+	expectReport(t, read,
 		"Begin Verify",
 		"Started Compile", "Unit Compile reader", "Count packages 3", "Ended Compile Passed",
 		"Started Tests", "Finding Tests source/reader.go Unused", "Ended Tests Passed",
 		"End Passed",
 	)
-	if read.Outcome != record.OutcomePassed || len(read.Notes) != 0 {
+	if read.Outcome != report.OutcomePassed || len(read.Notes) != 0 {
 		t.Errorf("outcome %s with notes %v", read.Outcome, read.Notes)
 	}
 	for _, line := range []string{"Compile Passed 0.5s\n", "Tests Passed 0.5s\n", "verify Passed in "} {
@@ -50,23 +50,23 @@ func TestGreenRun(t *testing.T) {
 	}
 }
 
-// TestFailFast ends the verb at its first failed step, writes the step's error as its Failure with the
+// TestFailFast ends the command at its first failed step, writes the step's error as its Failure with the
 // project's root taken out, and records every later step Skipped without running it.
 func TestFailFast(t *testing.T) {
 	t.Parallel()
 	kept := &journal{}
 	directory := t.TempDir()
 	project := verifyProject(
-		step(kept, "Format", record.PhasePreflight, nil),
-		step(kept, "Compile", record.PhaseBuild, func(*steward.Context) error {
+		step(kept, "Format", report.PhasePreflight, nil),
+		step(kept, "Compile", report.PhaseBuild, func(*steward.Context) error {
 			return fmt.Errorf("%s/source/main.go:3: undefined: reader", directory)
 		}),
-		step(kept, "Tests", record.PhaseTest, nil),
-		step(kept, "Speed", record.PhaseMeasure, nil),
+		step(kept, "Tests", report.PhaseTest, nil),
+		step(kept, "Speed", report.PhaseMeasure, nil),
 	)
-	result := runVerb(t, project, setup{arguments: []string{"verify"}, directory: directory})
+	result := runCommand(t, project, setup{arguments: []string{"verify"}, directory: directory})
 	expectExit(t, result, 1)
-	expectRecord(t, readLog(t, result),
+	expectReport(t, readLog(t, result),
 		"Begin Verify",
 		"Started Format", "Ended Format Passed",
 		"Started Compile", "Failure Compile: source/main.go:3: undefined: reader", "Ended Compile Failed",
@@ -77,7 +77,7 @@ func TestFailFast(t *testing.T) {
 	if got := kept.list(); !slices.Equal(got, []string{"Format", "Compile"}) {
 		t.Errorf("ran %v; nothing after the failed step may run", got)
 	}
-	// A terminal keeps the record back, so the reason is said on standard error too.
+	// A terminal keeps the report back, so the reason is said on standard error too.
 	if !strings.Contains(result.stderr, "Compile failed: source/main.go:3: undefined: reader") {
 		t.Errorf("standard error doesn't say why Compile failed:\n%s", result.stderr)
 	}
@@ -89,14 +89,14 @@ func TestPhaseOrder(t *testing.T) {
 	t.Parallel()
 	kept := &journal{}
 	project := verifyProject(
-		step(kept, "Tests", record.PhaseTest, nil),
-		step(kept, "Vet", record.PhaseCheck, nil),
-		step(kept, "Compile", record.PhaseBuild, nil),
-		step(kept, "Lint", record.PhaseCheck, nil),
-		step(kept, "Format", record.PhasePreflight, nil),
-		step(kept, "Toolchain", record.PhasePrepare, nil),
+		step(kept, "Tests", report.PhaseTest, nil),
+		step(kept, "Vet", report.PhaseCheck, nil),
+		step(kept, "Compile", report.PhaseBuild, nil),
+		step(kept, "Lint", report.PhaseCheck, nil),
+		step(kept, "Format", report.PhasePreflight, nil),
+		step(kept, "Toolchain", report.PhasePrepare, nil),
 	)
-	result := runVerb(t, project, setup{arguments: []string{"verify"}})
+	result := runCommand(t, project, setup{arguments: []string{"verify"}})
 	expectExit(t, result, 0)
 	want := []string{"Toolchain", "Format", "Compile", "Vet", "Lint", "Tests"}
 	if got := kept.list(); !slices.Equal(got, want) {
@@ -109,12 +109,12 @@ func TestMeasureLast(t *testing.T) {
 	t.Parallel()
 	kept := &journal{}
 	project := verifyProject(
-		step(kept, "Speed", record.PhaseMeasure, nil),
-		step(kept, "Tests", record.PhaseTest, nil),
-		step(kept, "Compile", record.PhaseBuild, nil),
-		step(kept, "Lint", record.PhaseCheck, nil),
+		step(kept, "Speed", report.PhaseMeasure, nil),
+		step(kept, "Tests", report.PhaseTest, nil),
+		step(kept, "Compile", report.PhaseBuild, nil),
+		step(kept, "Lint", report.PhaseCheck, nil),
 	)
-	result := runVerb(t, project, setup{arguments: []string{"verify"}})
+	result := runCommand(t, project, setup{arguments: []string{"verify"}})
 	expectExit(t, result, 0)
 	if got := kept.list(); got[len(got)-1] != "Speed" {
 		t.Errorf("ran %v; Speed must be last", got)
@@ -127,19 +127,19 @@ func refusalProject(kept *journal) steward.Project {
 	return steward.Project{
 		Name:   "example",
 		Inputs: []string{"EXAMPLE_ROOT"},
-		Verify: &steward.Verb{
-			Steps: []steward.Step{step(kept, "Tests", record.PhaseTest, nil)},
+		Verify: &steward.Command{
+			Steps: []steward.Step{step(kept, "Tests", report.PhaseTest, nil)},
 			Flags: []steward.Flag{
 				{Name: "quick", Help: "the quick tier"},
 				{Name: "shard", TakesValue: true, Help: "which shard to run"},
 			},
 		},
-		Release: &steward.Verb{Steps: []steward.Step{step(kept, "Package", record.PhasePackage, nil)}},
+		Release: &steward.Command{Steps: []steward.Step{step(kept, "Package", report.PhasePackage, nil)}},
 	}
 }
 
 // TestRefusals refuses, exit 2 and naming the problem, every argument and input it can't read, before
-// any step runs. Where the verb and the record's destination are known, the record says Refused.
+// any step runs. Where the command and the report's destination are known, the report says Refused.
 func TestRefusals(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -148,34 +148,34 @@ func TestRefusals(t *testing.T) {
 		variables map[string]string
 		prepare   func(t *testing.T, directory string)
 		says      string
-		// record is true when the run knows its verb and destination, and so writes a record.
-		record bool
+		// report is true when the run knows its command and destination, and so writes a report.
+		report bool
 	}{
-		{name: "NoVerb", arguments: []string{}, says: "no verb was given"},
-		{name: "UnknownVerb", arguments: []string{"deploy"}, says: `"deploy" is no verb`},
-		{name: "FlagBeforeVerb", arguments: []string{"--record", "Log"}, says: `"--record" is no verb`},
-		{name: "UnheldVerb", arguments: []string{"measure"}, says: "doesn't hold measure", record: true},
-		{name: "UnknownFlag", arguments: []string{"verify", "--fast"}, says: `"--fast"`, record: true},
-		{name: "UnknownArgument", arguments: []string{"verify", "everything"}, says: `"everything"`, record: true},
-		{name: "FlagWithoutItsValue", arguments: []string{"verify", "--shard"}, says: "--shard needs a value", record: true},
-		{name: "SwitchGivenAValue", arguments: []string{"verify", "--quick=yes"}, says: "--quick takes no value", record: true},
-		{name: "FlagTwice", arguments: []string{"verify", "--shard", "1", "--shard=2"}, says: "--shard was given twice", record: true},
-		{name: "RecordWithoutItsValue", arguments: []string{"verify", "--record"}, says: "--record needs a value", record: true},
-		{name: "ReleaseWithoutVersion", arguments: []string{"release"}, says: "release needs --version", record: true},
-		{name: "EventOutsideItsSet", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_EVENT": "Merge"}, says: "STEWARD_EVENT", record: true},
-		{name: "EventEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_EVENT": ""}, says: "STEWARD_EVENT", record: true},
-		{name: "CandidateNotACommit", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_CANDIDATE": "HEAD"}, says: "STEWARD_CANDIDATE", record: true},
-		{name: "CandidateInCapitals", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_CANDIDATE": strings.ToUpper(exampleCommit)}, says: "STEWARD_CANDIDATE", record: true},
-		{name: "BaselineNotBase64", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BASELINE": "not base64!"}, says: "STEWARD_BASELINE", record: true},
-		{name: "BaselineNotJson", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BASELINE": base64.StdEncoding.EncodeToString([]byte("{nope"))}, says: "STEWARD_BASELINE", record: true},
-		{name: "BaseNotACommit", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BASE": "HEAD^"}, says: "STEWARD_BASE", record: true},
-		{name: "BaseEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BASE": ""}, says: "STEWARD_BASE", record: true},
-		{name: "ReplayOutsideItsSet", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_REPLAY": "Sometimes"}, says: "STEWARD_REPLAY", record: true},
-		{name: "ReplayEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_REPLAY": ""}, says: "STEWARD_REPLAY", record: true},
-		{name: "CacheMissing", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_CACHE": "kept"}, says: "STEWARD_CACHE", record: true},
-		{name: "TaskEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_TASK": ""}, says: "STEWARD_TASK", record: true},
+		{name: "NoCommand", arguments: []string{}, says: "no command was given"},
+		{name: "UnknownCommand", arguments: []string{"deploy"}, says: `"deploy" is no command`},
+		{name: "FlagBeforeCommand", arguments: []string{"--report", "Log"}, says: `"--report" is no command`},
+		{name: "UnheldCommand", arguments: []string{"measure"}, says: "doesn't hold measure", report: true},
+		{name: "UnknownFlag", arguments: []string{"verify", "--fast"}, says: `"--fast"`, report: true},
+		{name: "UnknownArgument", arguments: []string{"verify", "everything"}, says: `"everything"`, report: true},
+		{name: "FlagWithoutItsValue", arguments: []string{"verify", "--shard"}, says: "--shard needs a value", report: true},
+		{name: "SwitchGivenAValue", arguments: []string{"verify", "--quick=yes"}, says: "--quick takes no value", report: true},
+		{name: "FlagTwice", arguments: []string{"verify", "--shard", "1", "--shard=2"}, says: "--shard was given twice", report: true},
+		{name: "ReportWithoutItsValue", arguments: []string{"verify", "--report"}, says: "--report needs a value", report: true},
+		{name: "ReleaseWithoutVersion", arguments: []string{"release"}, says: "release needs --version", report: true},
+		{name: "EventOutsideItsSet", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_EVENT": "Merge"}, says: "STEWARD_EVENT", report: true},
+		{name: "EventEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_EVENT": ""}, says: "STEWARD_EVENT", report: true},
+		{name: "CandidateNotACommit", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_CANDIDATE": "HEAD"}, says: "STEWARD_CANDIDATE", report: true},
+		{name: "CandidateInCapitals", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_CANDIDATE": strings.ToUpper(exampleCommit)}, says: "STEWARD_CANDIDATE", report: true},
+		{name: "BaselineNotBase64", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BASELINE": "not base64!"}, says: "STEWARD_BASELINE", report: true},
+		{name: "BaselineNotJson", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BASELINE": base64.StdEncoding.EncodeToString([]byte("{nope"))}, says: "STEWARD_BASELINE", report: true},
+		{name: "BaseNotACommit", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BASE": "HEAD^"}, says: "STEWARD_BASE", report: true},
+		{name: "BaseEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BASE": ""}, says: "STEWARD_BASE", report: true},
+		{name: "ReplayOutsideItsSet", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_REPLAY": "Sometimes"}, says: "STEWARD_REPLAY", report: true},
+		{name: "ReplayEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_REPLAY": ""}, says: "STEWARD_REPLAY", report: true},
+		{name: "CacheMissing", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_CACHE": "kept"}, says: "STEWARD_CACHE", report: true},
+		{name: "TaskEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_TASK": ""}, says: "STEWARD_TASK", report: true},
 		{
-			name: "HistoryAFile", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_HISTORY": "history"}, says: "STEWARD_HISTORY", record: true,
+			name: "HistoryAFile", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_HISTORY": "history"}, says: "STEWARD_HISTORY", report: true,
 			prepare: func(t *testing.T, directory string) {
 				if failure := os.WriteFile(filepath.Join(directory, "history"), []byte("a file"), 0o644); failure != nil {
 					t.Fatal(failure)
@@ -191,7 +191,7 @@ func TestRefusals(t *testing.T) {
 			if refused.prepare != nil {
 				refused.prepare(t, directory)
 			}
-			result := runVerb(t, refusalProject(kept), setup{arguments: refused.arguments, variables: refused.variables, directory: directory})
+			result := runCommand(t, refusalProject(kept), setup{arguments: refused.arguments, variables: refused.variables, directory: directory})
 			expectExit(t, result, 2)
 			if !strings.Contains(result.stderr, refused.says) {
 				t.Errorf("standard error doesn't say %q:\n%s", refused.says, result.stderr)
@@ -199,21 +199,21 @@ func TestRefusals(t *testing.T) {
 			if len(kept.list()) > 0 {
 				t.Errorf("ran %v before refusing", kept.list())
 			}
-			if !refused.record {
-				if strings.Contains(result.stdout, "steward-record") {
-					t.Errorf("wrote a record with no verb or destination to name:\n%s", result.stdout)
+			if !refused.report {
+				if strings.Contains(result.stdout, "steward-report") {
+					t.Errorf("wrote a report with no command or destination to name:\n%s", result.stdout)
 				}
 				return
 			}
 			read := readLog(t, result)
-			if read.Outcome != record.OutcomeRefused || len(read.Objects) != 2 {
-				t.Errorf("record %v, outcome %s; want Begin and End, Refused", describe(read), read.Outcome)
+			if read.Outcome != report.OutcomeRefused || len(read.Objects) != 2 {
+				t.Errorf("report %v, outcome %s; want Begin and End, Refused", describe(read), read.Outcome)
 			}
 		})
 	}
 }
 
-// TestProjectRefusedForItsDeclaration refuses a project whose steps or flags a record or a person
+// TestProjectRefusedForItsDeclaration refuses a project whose steps or flags a report or a person
 // couldn't tell apart, before any step runs.
 func TestProjectRefusedForItsDeclaration(t *testing.T) {
 	t.Parallel()
@@ -223,23 +223,23 @@ func TestProjectRefusedForItsDeclaration(t *testing.T) {
 		project steward.Project
 		says    string
 	}{
-		{name: "StepNamedTwice", project: verifyProject(step(kept, "Tests", record.PhaseTest, nil), step(kept, "Tests", record.PhaseBuild, nil)), says: `two steps "Tests"`},
-		{name: "PhaseUnknown", project: verifyProject(step(kept, "Tests", record.Phase("Lint"), nil)), says: `the phase "Lint"`},
-		{name: "StepNamedAsTheLibrarys", project: verifyProject(step(kept, "FirstParent", record.PhasePreflight, nil)), says: "the library's own step's name"},
-		{name: "StepWithoutRun", project: verifyProject(steward.Step{Name: "Tests", Phase: record.PhaseTest}), says: "nothing to run"},
-		{name: "FlagTakenByEveryVerb", project: steward.Project{Name: "example", Verify: &steward.Verb{
-			Steps: []steward.Step{step(kept, "Tests", record.PhaseTest, nil)},
-			Flags: []steward.Flag{{Name: "record"}},
-		}}, says: "--record is taken"},
-		{name: "FlagMalformed", project: steward.Project{Name: "example", Verify: &steward.Verb{
-			Steps: []steward.Step{step(kept, "Tests", record.PhaseTest, nil)},
+		{name: "StepNamedTwice", project: verifyProject(step(kept, "Tests", report.PhaseTest, nil), step(kept, "Tests", report.PhaseBuild, nil)), says: `two steps "Tests"`},
+		{name: "PhaseUnknown", project: verifyProject(step(kept, "Tests", report.Phase("Lint"), nil)), says: `the phase "Lint"`},
+		{name: "StepNamedAsTheLibrarys", project: verifyProject(step(kept, "FirstParent", report.PhasePreflight, nil)), says: "the library's own step's name"},
+		{name: "StepWithoutRun", project: verifyProject(steward.Step{Name: "Tests", Phase: report.PhaseTest}), says: "nothing to run"},
+		{name: "FlagTakenByEveryCommand", project: steward.Project{Name: "example", Verify: &steward.Command{
+			Steps: []steward.Step{step(kept, "Tests", report.PhaseTest, nil)},
+			Flags: []steward.Flag{{Name: "report"}},
+		}}, says: "--report is taken"},
+		{name: "FlagMalformed", project: steward.Project{Name: "example", Verify: &steward.Command{
+			Steps: []steward.Step{step(kept, "Tests", report.PhaseTest, nil)},
 			Flags: []steward.Flag{{Name: "--Quick"}},
 		}}, says: "isn't a flag's name"},
 	}
 	for _, refused := range cases {
 		t.Run(refused.name, func(t *testing.T) {
 			t.Parallel()
-			result := runVerb(t, refused.project, setup{arguments: []string{"verify"}})
+			result := runCommand(t, refused.project, setup{arguments: []string{"verify"}})
 			expectExit(t, result, 2)
 			if !strings.Contains(result.stderr, refused.says) {
 				t.Errorf("standard error doesn't say %q:\n%s", refused.says, result.stderr)
@@ -251,20 +251,20 @@ func TestProjectRefusedForItsDeclaration(t *testing.T) {
 	}
 }
 
-// TestStepRefuses ends the verb Refused, exit 2, when a step refuses: it and every later step are
+// TestStepRefuses ends the command Refused, exit 2, when a step refuses: it and every later step are
 // Skipped, since none of them judged anything.
 func TestStepRefuses(t *testing.T) {
 	t.Parallel()
 	kept := &journal{}
 	project := verifyProject(
-		step(kept, "Toolchain", record.PhasePrepare, func(*steward.Context) error {
+		step(kept, "Toolchain", report.PhasePrepare, func(*steward.Context) error {
 			return fmt.Errorf("checking: %w", steward.Refuse("go 1.27 isn't installed"))
 		}),
-		step(kept, "Tests", record.PhaseTest, nil),
+		step(kept, "Tests", report.PhaseTest, nil),
 	)
-	result := runVerb(t, project, setup{arguments: []string{"verify"}})
+	result := runCommand(t, project, setup{arguments: []string{"verify"}})
 	expectExit(t, result, 2)
-	expectRecord(t, readLog(t, result),
+	expectReport(t, readLog(t, result),
 		"Begin Verify", "Started Toolchain", "Ended Toolchain Skipped", "Ended Tests Skipped", "End Refused",
 	)
 	if !strings.Contains(result.stderr, "go 1.27 isn't installed") {
@@ -272,17 +272,17 @@ func TestStepRefuses(t *testing.T) {
 	}
 }
 
-// TestStepNotNow ends the verb NotNow, exit 75, when a step says the machine can't run it now.
+// TestStepNotNow ends the command NotNow, exit 75, when a step says the machine can't run it now.
 func TestStepNotNow(t *testing.T) {
 	t.Parallel()
 	kept := &journal{}
-	project := steward.Project{Name: "example", Measure: &steward.Verb{Steps: []steward.Step{
-		step(kept, "Quiet", record.PhasePreflight, func(*steward.Context) error { return steward.NotNow("the machine isn't quiet") }),
-		step(kept, "Speed", record.PhaseMeasure, nil),
+	project := steward.Project{Name: "example", Measure: &steward.Command{Steps: []steward.Step{
+		step(kept, "Quiet", report.PhasePreflight, func(*steward.Context) error { return steward.NotNow("the machine isn't quiet") }),
+		step(kept, "Speed", report.PhaseMeasure, nil),
 	}}}
-	result := runVerb(t, project, setup{arguments: []string{"measure"}})
+	result := runCommand(t, project, setup{arguments: []string{"measure"}})
 	expectExit(t, result, 75)
-	expectRecord(t, readLog(t, result),
+	expectReport(t, readLog(t, result),
 		"Begin Measure", "Started Quiet", "Ended Quiet Skipped", "Ended Speed Skipped", "End NotNow",
 	)
 }
@@ -293,16 +293,16 @@ func TestStepSkips(t *testing.T) {
 	t.Parallel()
 	kept := &journal{}
 	project := verifyProject(
-		step(kept, "Build", record.PhaseBuild, nil),
-		step(kept, "Assemble", record.PhasePackage, func(*steward.Context) error {
+		step(kept, "Build", report.PhaseBuild, nil),
+		step(kept, "Assemble", report.PhasePackage, func(*steward.Context) error {
 			return fmt.Errorf("staging: %w", steward.Skip("this run's stage is build"))
 		}),
-		step(kept, "Upload", record.PhasePublish, nil),
+		step(kept, "Upload", report.PhasePublish, nil),
 	)
-	result := runVerb(t, project, setup{arguments: []string{"verify"}})
+	result := runCommand(t, project, setup{arguments: []string{"verify"}})
 	expectExit(t, result, 0)
 	read := readLog(t, result)
-	expectRecord(t, read,
+	expectReport(t, read,
 		"Begin Verify", "Started Build", "Ended Build Passed", "Started Assemble", "Ended Assemble Skipped",
 		"Started Upload", "Ended Upload Passed", "End Passed",
 	)
@@ -310,7 +310,7 @@ func TestStepSkips(t *testing.T) {
 		t.Errorf("ran %v, want every step", got)
 	}
 	for _, object := range read.Objects {
-		if ended, isEnded := object.Object.(record.StepEnded); isEnded {
+		if ended, isEnded := object.Object.(report.StepEnded); isEnded {
 			switch {
 			case ended.Name == "Assemble" && (ended.Reason == nil || *ended.Reason != "this run's stage is build"):
 				t.Errorf("Assemble's reason is %v, want the step's own", ended.Reason)
@@ -325,7 +325,7 @@ func TestStepSkips(t *testing.T) {
 }
 
 // TestNothingJudgedIsRefused ends a run in which no step of the project's own passed or replayed Refused, exit 2,
-// with a reason, never Passed: every step skipped itself, the verb holds no step, or a skip of the run's own (a
+// with a reason, never Passed: every step skipped itself, the command holds no step, or a skip of the run's own (a
 // fill's Measure) left the rest. A step that recorded a Failure and then skips is Failed, as a Failure always is.
 func TestNothingJudgedIsRefused(t *testing.T) {
 	t.Parallel()
@@ -339,7 +339,7 @@ func TestNothingJudgedIsRefused(t *testing.T) {
 	}{
 		{
 			name:    "EveryStepSkipped",
-			project: verifyProject(step(&journal{}, "Assemble", record.PhasePackage, skipping), step(&journal{}, "Upload", record.PhasePublish, skipping)),
+			project: verifyProject(step(&journal{}, "Assemble", report.PhasePackage, skipping), step(&journal{}, "Upload", report.PhasePublish, skipping)),
 			exit:    2,
 			want:    []string{"Begin Verify", "Started Assemble", "Ended Assemble Skipped", "Started Upload", "Ended Upload Skipped", "End Refused"},
 		},
@@ -351,15 +351,15 @@ func TestNothingJudgedIsRefused(t *testing.T) {
 		},
 		{
 			name:      "SkippedAndAFillsMeasure",
-			project:   verifyProject(step(&journal{}, "Tests", record.PhaseTest, skipping), step(&journal{}, "Speed", record.PhaseMeasure, nil)),
+			project:   verifyProject(step(&journal{}, "Tests", report.PhaseTest, skipping), step(&journal{}, "Speed", report.PhaseMeasure, nil)),
 			variables: map[string]string{steward.VariableEvent: "Fill"},
 			exit:      2,
 			want:      []string{"Begin Verify", "Started Tests", "Ended Tests Skipped", "Ended Speed Skipped", "End Refused"},
 		},
 		{
 			name: "SkippedAfterAFailure",
-			project: verifyProject(step(&journal{}, "Tests", record.PhaseTest, func(stepContext *steward.Context) error {
-				_ = stepContext.Failure(record.Failure{Message: "TestReader failed"})
+			project: verifyProject(step(&journal{}, "Tests", report.PhaseTest, func(stepContext *steward.Context) error {
+				_ = stepContext.Failure(report.Failure{Message: "TestReader failed"})
 				return steward.Skip("this run's stage is build")
 			})),
 			exit: 1,
@@ -369,11 +369,11 @@ func TestNothingJudgedIsRefused(t *testing.T) {
 	for _, judged := range cases {
 		t.Run(judged.name, func(t *testing.T) {
 			t.Parallel()
-			result := runVerb(t, judged.project, setup{arguments: []string{"verify"}, variables: judged.variables})
+			result := runCommand(t, judged.project, setup{arguments: []string{"verify"}, variables: judged.variables})
 			expectExit(t, result, judged.exit)
 			read := readLog(t, result)
-			expectRecord(t, read, judged.want...)
-			end := read.Objects[len(read.Objects)-1].Object.(record.End)
+			expectReport(t, read, judged.want...)
+			end := read.Objects[len(read.Objects)-1].Object.(report.End)
 			if judged.exit == 2 && (end.Reason == nil || !strings.Contains(*end.Reason, "judged nothing")) {
 				t.Errorf("End's reason is %v, want one saying nothing was judged", end.Reason)
 			}
@@ -382,20 +382,20 @@ func TestNothingJudgedIsRefused(t *testing.T) {
 }
 
 // TestLandingNeedsEveryStepPassed fails a Land run that asked for a landing in which a later step skipped itself:
-// the record holds no Landing, and standard error says which step was skipped.
+// the report holds no Landing, and standard error says which step was skipped.
 func TestLandingNeedsEveryStepPassed(t *testing.T) {
 	t.Parallel()
 	project := verifyProject(
-		steward.Step{Name: "Stamp", Phase: record.PhaseBuild, Run: func(stepContext *steward.Context) error {
+		steward.Step{Name: "Stamp", Phase: report.PhaseBuild, Run: func(stepContext *steward.Context) error {
 			return stepContext.Landing(strings.Repeat("ab", 20), "Stamp the version")
 		}},
-		steward.Step{Name: "Tests", Phase: record.PhaseTest, Run: func(*steward.Context) error {
+		steward.Step{Name: "Tests", Phase: report.PhaseTest, Run: func(*steward.Context) error {
 			return steward.Skip("this machine has no display")
 		}},
 	)
-	result := runVerb(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{steward.VariableEvent: "Land"}})
+	result := runCommand(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{steward.VariableEvent: "Land"}})
 	expectExit(t, result, 1)
-	expectRecord(t, readLog(t, result),
+	expectReport(t, readLog(t, result),
 		"Begin Verify", "Started Stamp", "Ended Stamp Passed", "Started Tests", "Ended Tests Skipped", "End Failed",
 	)
 	if !strings.Contains(result.stderr, "Tests was skipped, so nothing can land") {
@@ -403,7 +403,7 @@ func TestLandingNeedsEveryStepPassed(t *testing.T) {
 	}
 }
 
-// TestDeadline ends the verb TimedOut, exit 124, when its deadline passes: a step that waits on its
+// TestDeadline ends the command TimedOut, exit 124, when its deadline passes: a step that waits on its
 // context fails with the deadline's words, and so does one that never listens, which the run doesn't
 // wait for.
 func TestDeadline(t *testing.T) {
@@ -429,45 +429,45 @@ func TestDeadline(t *testing.T) {
 			t.Parallel()
 			kept := &journal{}
 			// The deadline passes only once the step has begun, when the test says, so a busy machine can't spend it
-			// before the step starts and record a different run.
+			// before the step starts and report a different run.
 			deadline := &testDeadline{}
 			started := make(chan struct{})
 			go func() {
 				<-started
 				deadline.pass()
 			}()
-			project := steward.Project{Name: "example", Verify: &steward.Verb{
+			project := steward.Project{Name: "example", Verify: &steward.Command{
 				Deadline: 20 * time.Millisecond,
 				Steps: []steward.Step{
-					step(kept, "Tests", record.PhaseTest, func(stepContext *steward.Context) error {
+					step(kept, "Tests", report.PhaseTest, func(stepContext *steward.Context) error {
 						close(started)
 						return run(stepContext)
 					}),
-					step(kept, "Speed", record.PhaseMeasure, nil),
+					step(kept, "Speed", report.PhaseMeasure, nil),
 				},
 			}}
-			result := runVerb(t, project, setup{arguments: []string{"verify"}, deadline: deadline})
+			result := runCommand(t, project, setup{arguments: []string{"verify"}, deadline: deadline})
 			expectExit(t, result, 124)
-			expectRecord(t, readLog(t, result),
-				"Begin Verify", "Started Tests", "Failure Tests: the verb's deadline of 20ms passed while this step ran",
+			expectReport(t, readLog(t, result),
+				"Begin Verify", "Started Tests", "Failure Tests: the command's deadline of 20ms passed while this step ran",
 				"Ended Tests Failed", "Ended Speed Skipped", "End TimedOut",
 			)
 		})
 	}
 }
 
-// TestDeadlineBeforeAnyStep ends the verb TimedOut with every step Skipped unstarted when the deadline passes
+// TestDeadlineBeforeAnyStep ends the command TimedOut with every step Skipped unstarted when the deadline passes
 // before the first step begins, as a machine too busy to start one would.
 func TestDeadlineBeforeAnyStep(t *testing.T) {
 	t.Parallel()
 	kept := &journal{}
-	project := steward.Project{Name: "example", Verify: &steward.Verb{
+	project := steward.Project{Name: "example", Verify: &steward.Command{
 		Deadline: 20 * time.Millisecond,
-		Steps:    []steward.Step{step(kept, "Tests", record.PhaseTest, nil), step(kept, "Speed", record.PhaseMeasure, nil)},
+		Steps:    []steward.Step{step(kept, "Tests", report.PhaseTest, nil), step(kept, "Speed", report.PhaseMeasure, nil)},
 	}}
-	result := runVerb(t, project, setup{arguments: []string{"verify"}, deadline: &testDeadline{passedAtStart: true}})
+	result := runCommand(t, project, setup{arguments: []string{"verify"}, deadline: &testDeadline{passedAtStart: true}})
 	expectExit(t, result, 124)
-	expectRecord(t, readLog(t, result), "Begin Verify", "Ended Tests Skipped", "Ended Speed Skipped", "End TimedOut")
+	expectReport(t, readLog(t, result), "Begin Verify", "Ended Tests Skipped", "Ended Speed Skipped", "End TimedOut")
 	if ran := kept.list(); len(ran) != 0 {
 		t.Errorf("ran %v, and no step should run once the deadline passed", ran)
 	}
@@ -476,17 +476,17 @@ func TestDeadlineBeforeAnyStep(t *testing.T) {
 	}
 }
 
-// TestPanic records a panicking step as Failed with the panic's words, and still ends the record.
+// TestPanic records a panicking step as Failed with the panic's words, and still ends the report.
 func TestPanic(t *testing.T) {
 	t.Parallel()
 	kept := &journal{}
 	project := verifyProject(
-		step(kept, "Tests", record.PhaseTest, func(*steward.Context) error { panic("an index out of range") }),
-		step(kept, "Speed", record.PhaseMeasure, nil),
+		step(kept, "Tests", report.PhaseTest, func(*steward.Context) error { panic("an index out of range") }),
+		step(kept, "Speed", report.PhaseMeasure, nil),
 	)
-	result := runVerb(t, project, setup{arguments: []string{"verify"}})
+	result := runCommand(t, project, setup{arguments: []string{"verify"}})
 	expectExit(t, result, 1)
-	expectRecord(t, readLog(t, result),
+	expectReport(t, readLog(t, result),
 		"Begin Verify", "Started Tests", "Failure Tests: the step panicked: an index out of range", "Ended Tests Failed",
 		"Ended Speed Skipped", "End Failed",
 	)
@@ -497,12 +497,12 @@ func TestReplayed(t *testing.T) {
 	t.Parallel()
 	kept := &journal{}
 	project := verifyProject(
-		step(kept, "Lint", record.PhaseCheck, func(*steward.Context) error { return steward.Replayed() }),
-		step(kept, "Tests", record.PhaseTest, func(*steward.Context) error { return fmt.Errorf("kept: %w", steward.Replayed()) }),
+		step(kept, "Lint", report.PhaseCheck, func(*steward.Context) error { return steward.Replayed() }),
+		step(kept, "Tests", report.PhaseTest, func(*steward.Context) error { return fmt.Errorf("kept: %w", steward.Replayed()) }),
 	)
-	result := runVerb(t, project, setup{arguments: []string{"verify"}})
+	result := runCommand(t, project, setup{arguments: []string{"verify"}})
 	expectExit(t, result, 0)
-	expectRecord(t, readLog(t, result),
+	expectReport(t, readLog(t, result),
 		"Begin Verify", "Started Lint", "Ended Lint Replayed", "Started Tests", "Ended Tests Replayed", "End Passed",
 	)
 }
@@ -513,28 +513,28 @@ func TestReplayNoneReplaysNothing(t *testing.T) {
 	t.Parallel()
 	unitAnswers := make(chan error, 2)
 	project := verifyProject(
-		step(&journal{}, "Lint", record.PhaseCheck, func(stepContext *steward.Context) error {
-			unitAnswers <- stepContext.Unit(record.UnitEnded{Name: "reader", Outcome: record.StepReplayed})
+		step(&journal{}, "Lint", report.PhaseCheck, func(stepContext *steward.Context) error {
+			unitAnswers <- stepContext.Unit(report.UnitEnded{Name: "reader", Outcome: report.StepReplayed})
 			return nil
 		}),
-		step(&journal{}, "Tests", record.PhaseTest, func(*steward.Context) error { return steward.Replayed() }),
+		step(&journal{}, "Tests", report.PhaseTest, func(*steward.Context) error { return steward.Replayed() }),
 	)
-	none := runVerb(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_REPLAY": "None"}})
+	none := runCommand(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_REPLAY": "None"}})
 	expectExit(t, none, 1)
 	if answer := <-unitAnswers; answer == nil || !strings.Contains(answer.Error(), "STEWARD_REPLAY is None") {
 		t.Errorf("a Replayed unit under None was answered %v", answer)
 	}
-	expectRecord(t, readLog(t, none),
+	expectReport(t, readLog(t, none),
 		"Begin Verify", "Started Lint", "Ended Lint Passed", "Started Tests",
 		"Failure Tests: the step says its verdict was replayed, and STEWARD_REPLAY is None, so nothing kept may be replayed",
 		"Ended Tests Failed", "End Failed",
 	)
-	kept := runVerb(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_REPLAY": "Kept"}})
+	kept := runCommand(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_REPLAY": "Kept"}})
 	expectExit(t, kept, 0)
 	if answer := <-unitAnswers; answer != nil {
 		t.Errorf("a Replayed unit under Kept was answered %v", answer)
 	}
-	expectRecord(t, readLog(t, kept),
+	expectReport(t, readLog(t, kept),
 		"Begin Verify", "Started Lint", "Unit Lint reader", "Ended Lint Passed", "Started Tests", "Ended Tests Replayed", "End Passed",
 	)
 }
@@ -544,12 +544,12 @@ func TestReplayNoneReplaysNothing(t *testing.T) {
 func TestFailureSaidFailsTheStep(t *testing.T) {
 	t.Parallel()
 	kept := &journal{}
-	project := verifyProject(step(kept, "Tests", record.PhaseTest, func(stepContext *steward.Context) error {
-		return stepContext.Failure(record.Failure{Message: "TestReader failed", Rerun: new("go test ./reader -run TestReader")})
+	project := verifyProject(step(kept, "Tests", report.PhaseTest, func(stepContext *steward.Context) error {
+		return stepContext.Failure(report.Failure{Message: "TestReader failed", Rerun: new("go test ./reader -run TestReader")})
 	}))
-	result := runVerb(t, project, setup{arguments: []string{"verify"}})
+	result := runCommand(t, project, setup{arguments: []string{"verify"}})
 	expectExit(t, result, 1)
-	expectRecord(t, readLog(t, result),
+	expectReport(t, readLog(t, result),
 		"Begin Verify", "Started Tests", "Failure Tests: TestReader failed", "Ended Tests Failed", "End Failed",
 	)
 	if !strings.Contains(result.stderr, "rerun it alone: go test ./reader -run TestReader") {
@@ -557,19 +557,19 @@ func TestFailureSaidFailsTheStep(t *testing.T) {
 	}
 }
 
-// TestFailStopsTheCaller has a helper record its Failure through Fail and hand the answer back: the caller
+// TestFailStopsTheCaller has a helper report its Failure through Fail and hand the answer back: the caller
 // stops there, since the answer is ErrStepFailed rather than nil, and the step ends Failed with that one
 // Failure and no second one for the error it returned. Fail on a step that has ended answers ErrStepEnded.
 func TestFailStopsTheCaller(t *testing.T) {
 	t.Parallel()
-	// The step has ended by the time runVerb returns, so reading what it kept here races with nothing.
+	// The step has ended by the time runCommand returns, so reading what it kept here races with nothing.
 	var late *steward.Context
 	var answer error
 	project := verifyProject(
-		step(&journal{}, "Publish", record.PhaseTest, func(stepContext *steward.Context) error {
+		step(&journal{}, "Publish", report.PhaseTest, func(stepContext *steward.Context) error {
 			late = stepContext
 			check := func() error {
-				return stepContext.Fail(record.Failure{Message: "the registry didn't answer", Rerun: new("npm view example")})
+				return stepContext.Fail(report.Failure{Message: "the registry didn't answer", Rerun: new("npm view example")})
 			}
 			answer = check()
 			if answer != nil {
@@ -578,67 +578,67 @@ func TestFailStopsTheCaller(t *testing.T) {
 			return stepContext.Count("published", 1)
 		}),
 	)
-	result := runVerb(t, project, setup{arguments: []string{"verify"}})
+	result := runCommand(t, project, setup{arguments: []string{"verify"}})
 	expectExit(t, result, 1)
-	expectRecord(t, readLog(t, result),
+	expectReport(t, readLog(t, result),
 		"Begin Verify", "Started Publish", "Failure Publish: the registry didn't answer", "Ended Publish Failed", "End Failed",
 	)
 	if !errors.Is(answer, steward.ErrStepFailed) {
 		t.Errorf("Fail answered %v, and the caller would go on", answer)
 	}
-	if answer := late.Fail(record.Failure{Message: "too late"}); !errors.Is(answer, steward.ErrStepEnded) {
+	if answer := late.Fail(report.Failure{Message: "too late"}); !errors.Is(answer, steward.ErrStepEnded) {
 		t.Errorf("Fail on an ended step answered %v", answer)
 	}
 }
 
-// TestRecordDestinations sends the record where --record says, and with none, framed onto anything but a
+// TestReportDestinations sends the report where --report says, and with none, framed onto anything but a
 // terminal and kept back from a terminal.
-func TestRecordDestinations(t *testing.T) {
+func TestReportDestinations(t *testing.T) {
 	t.Parallel()
 	project := func() steward.Project {
-		return verifyProject(step(&journal{}, "Tests", record.PhaseTest, nil))
+		return verifyProject(step(&journal{}, "Tests", report.PhaseTest, nil))
 	}
 	t.Run("LogOnATerminal", func(t *testing.T) {
 		t.Parallel()
-		result := runVerb(t, project(), setup{arguments: []string{"verify", "--record", "Log"}, terminal: true})
+		result := runCommand(t, project(), setup{arguments: []string{"verify", "--report", "Log"}, terminal: true})
 		expectExit(t, result, 0)
-		expectRecord(t, readLog(t, result), "Begin Verify", "Started Tests", "Ended Tests Passed", "End Passed")
+		expectReport(t, readLog(t, result), "Begin Verify", "Started Tests", "Ended Tests Passed", "End Passed")
 	})
 	t.Run("File", func(t *testing.T) {
 		t.Parallel()
-		result := runVerb(t, project(), setup{arguments: []string{"verify", "--record=run.jsonl"}})
+		result := runCommand(t, project(), setup{arguments: []string{"verify", "--report=run.jsonl"}})
 		expectExit(t, result, 0)
-		if strings.Contains(result.stdout, "steward-record") {
-			t.Errorf("a record sent to a file was framed on standard output too:\n%s", result.stdout)
+		if strings.Contains(result.stdout, "steward-report") {
+			t.Errorf("a report sent to a file was framed on standard output too:\n%s", result.stdout)
 		}
 		file, failure := os.Open(filepath.Join(result.directory, "run.jsonl"))
 		if failure != nil {
 			t.Fatal(failure)
 		}
 		defer file.Close()
-		read, failure := record.ReadFile(file, record.ReadOptions{Exit: new(0)})
-		if failure != nil || read.Answer != record.AnswerRead {
+		read, failure := report.ReadFile(file, report.ReadOptions{Exit: new(0)})
+		if failure != nil || read.Answer != report.AnswerRead {
 			t.Fatalf("the file doesn't read: %v %v", failure, read.Refusal)
 		}
-		expectRecord(t, read, "Begin Verify", "Started Tests", "Ended Tests Passed", "End Passed")
+		expectReport(t, read, "Begin Verify", "Started Tests", "Ended Tests Passed", "End Passed")
 	})
 	t.Run("TerminalByDefault", func(t *testing.T) {
 		t.Parallel()
-		result := runVerb(t, project(), setup{arguments: []string{"verify"}, terminal: true})
+		result := runCommand(t, project(), setup{arguments: []string{"verify"}, terminal: true})
 		expectExit(t, result, 0)
-		if strings.Contains(result.stdout, "steward-record") || !strings.Contains(result.stdout, "Tests Passed") {
+		if strings.Contains(result.stdout, "steward-report") || !strings.Contains(result.stdout, "Tests Passed") {
 			t.Errorf("a terminal got frames, or no step line:\n%s", result.stdout)
 		}
 	})
 	t.Run("NotATerminalByDefault", func(t *testing.T) {
 		t.Parallel()
-		result := runVerb(t, project(), setup{arguments: []string{"verify"}})
+		result := runCommand(t, project(), setup{arguments: []string{"verify"}})
 		expectExit(t, result, 0)
-		expectRecord(t, readLog(t, result), "Begin Verify", "Started Tests", "Ended Tests Passed", "End Passed")
+		expectReport(t, readLog(t, result), "Begin Verify", "Started Tests", "Ended Tests Passed", "End Passed")
 	})
 	t.Run("FileThatCantBeWritten", func(t *testing.T) {
 		t.Parallel()
-		result := runVerb(t, project(), setup{arguments: []string{"verify", "--record", "missing/run.jsonl"}})
+		result := runCommand(t, project(), setup{arguments: []string{"verify", "--report", "missing/run.jsonl"}})
 		expectExit(t, result, 2)
 		if !strings.Contains(result.stderr, `"missing/run.jsonl"`) || strings.Contains(result.stderr, result.directory) {
 			t.Errorf("standard error doesn't name the file by the path given:\n%s", result.stderr)
@@ -650,13 +650,13 @@ func TestRecordDestinations(t *testing.T) {
 // frame written after it, since a frame is found only at the start of a line.
 func TestHalfALineDoesNotHideAFrame(t *testing.T) {
 	t.Parallel()
-	project := verifyProject(step(&journal{}, "Tests", record.PhaseTest, func(stepContext *steward.Context) error {
+	project := verifyProject(step(&journal{}, "Tests", report.PhaseTest, func(stepContext *steward.Context) error {
 		fmt.Fprint(stepContext.StandardOutput, "running, no newline yet")
 		return stepContext.Count("tests", 12)
 	}))
-	result := runVerb(t, project, setup{arguments: []string{"verify"}})
+	result := runCommand(t, project, setup{arguments: []string{"verify"}})
 	expectExit(t, result, 0)
-	expectRecord(t, readLog(t, result), "Begin Verify", "Started Tests", "Count tests 12", "Ended Tests Passed", "End Passed")
+	expectReport(t, readLog(t, result), "Begin Verify", "Started Tests", "Count tests 12", "Ended Tests Passed", "End Passed")
 	if !strings.Contains(result.stdout, "running, no newline yet\n") {
 		t.Errorf("the step's text wasn't ended before the next frame:\n%s", result.stdout)
 	}
@@ -666,10 +666,10 @@ func TestHalfALineDoesNotHideAFrame(t *testing.T) {
 func TestFillSkipsMeasure(t *testing.T) {
 	t.Parallel()
 	kept := &journal{}
-	project := verifyProject(step(kept, "Tests", record.PhaseTest, nil), step(kept, "Speed", record.PhaseMeasure, nil))
-	result := runVerb(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_EVENT": "Fill"}})
+	project := verifyProject(step(kept, "Tests", report.PhaseTest, nil), step(kept, "Speed", report.PhaseMeasure, nil))
+	result := runCommand(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_EVENT": "Fill"}})
 	expectExit(t, result, 0)
-	expectRecord(t, readLog(t, result), "Begin Verify", "Started Tests", "Ended Tests Passed", "Ended Speed Skipped", "End Passed")
+	expectReport(t, readLog(t, result), "Begin Verify", "Started Tests", "Ended Tests Passed", "Ended Speed Skipped", "End Passed")
 	if got := kept.list(); !slices.Equal(got, []string{"Tests"}) {
 		t.Errorf("ran %v on a fill", got)
 	}
@@ -681,11 +681,11 @@ func TestLanding(t *testing.T) {
 	tree := strings.Repeat("ab", 20)
 	landingProject := func(answers chan<- error, laterFails bool) steward.Project {
 		return verifyProject(
-			step(&journal{}, "Stamp", record.PhaseBuild, func(stepContext *steward.Context) error {
+			step(&journal{}, "Stamp", report.PhaseBuild, func(stepContext *steward.Context) error {
 				answers <- stepContext.Landing(tree, "Stamp the version")
 				return nil
 			}),
-			step(&journal{}, "Tests", record.PhaseTest, func(*steward.Context) error {
+			step(&journal{}, "Tests", report.PhaseTest, func(*steward.Context) error {
 				if laterFails {
 					return errors.New("a test failed")
 				}
@@ -696,19 +696,19 @@ func TestLanding(t *testing.T) {
 	t.Run("OnLand", func(t *testing.T) {
 		t.Parallel()
 		answers := make(chan error, 1)
-		result := runVerb(t, landingProject(answers, false), setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_EVENT": "Land"}})
+		result := runCommand(t, landingProject(answers, false), setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_EVENT": "Land"}})
 		expectExit(t, result, 0)
 		if failure := <-answers; failure != nil {
 			t.Fatalf("a landing on Land answered %v", failure)
 		}
-		expectRecord(t, readLog(t, result),
+		expectReport(t, readLog(t, result),
 			"Begin Verify", "Started Stamp", "Ended Stamp Passed", "Started Tests", "Ended Tests Passed", "Landing "+tree, "End Passed",
 		)
 	})
 	t.Run("OnLandWithALaterFailure", func(t *testing.T) {
 		t.Parallel()
 		answers := make(chan error, 1)
-		result := runVerb(t, landingProject(answers, true), setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_EVENT": "Land"}})
+		result := runCommand(t, landingProject(answers, true), setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_EVENT": "Land"}})
 		expectExit(t, result, 1)
 		<-answers
 		for _, line := range describe(readLog(t, result)) {
@@ -721,25 +721,25 @@ func TestLanding(t *testing.T) {
 		t.Run("On"+event, func(t *testing.T) {
 			t.Parallel()
 			answers := make(chan error, 1)
-			result := runVerb(t, landingProject(answers, false), setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_EVENT": event}})
+			result := runCommand(t, landingProject(answers, false), setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_EVENT": event}})
 			expectExit(t, result, 0)
 			if failure := <-answers; failure == nil || !strings.Contains(failure.Error(), "only a Land event lands") {
 				t.Errorf("a landing on %s answered %v", event, failure)
 			}
-			expectRecord(t, readLog(t, result), "Begin Verify", "Started Stamp", "Ended Stamp Passed", "Started Tests", "Ended Tests Passed", "End Passed")
+			expectReport(t, readLog(t, result), "Begin Verify", "Started Stamp", "Ended Stamp Passed", "Started Tests", "Ended Tests Passed", "End Passed")
 		})
 	}
 }
 
 // releaseProject builds, packages and publishes, noting the version each step was handed.
 func releaseProject(kept *journal) steward.Project {
-	return steward.Project{Name: "example", Release: &steward.Verb{Steps: []steward.Step{
-		step(kept, "Publish", record.PhasePublish, nil),
-		step(kept, "Package", record.PhasePackage, func(stepContext *steward.Context) error {
+	return steward.Project{Name: "example", Release: &steward.Command{Steps: []steward.Step{
+		step(kept, "Publish", report.PhasePublish, nil),
+		step(kept, "Package", report.PhasePackage, func(stepContext *steward.Context) error {
 			version, _ := stepContext.Flag("version")
-			return stepContext.Artifact(record.Artifact{Name: "example-" + version + ".tar.gz", Bytes: 10, Sha256: strings.Repeat("0f", 32)})
+			return stepContext.Artifact(report.Artifact{Name: "example-" + version + ".tar.gz", Bytes: 10, Sha256: strings.Repeat("0f", 32)})
 		}),
-		step(kept, "Compile", record.PhaseBuild, nil),
+		step(kept, "Compile", report.PhaseBuild, nil),
 	}}}
 }
 
@@ -748,9 +748,9 @@ func releaseProject(kept *journal) steward.Project {
 func TestReleaseDryRun(t *testing.T) {
 	t.Parallel()
 	kept := &journal{}
-	result := runVerb(t, releaseProject(kept), setup{arguments: []string{"release", "--version", "1.2.0", "--dry-run"}})
+	result := runCommand(t, releaseProject(kept), setup{arguments: []string{"release", "--version", "1.2.0", "--dry-run"}})
 	expectExit(t, result, 0)
-	expectRecord(t, readLog(t, result),
+	expectReport(t, readLog(t, result),
 		"Begin Release", "Started Compile", "Ended Compile Passed",
 		"Started Package", "Artifact Package example-1.2.0.tar.gz", "Ended Package Passed",
 		"Ended Publish Skipped", "End Passed",
@@ -760,7 +760,7 @@ func TestReleaseDryRun(t *testing.T) {
 	}
 
 	published := &journal{}
-	result = runVerb(t, releaseProject(published), setup{arguments: []string{"release", "--version=1.2.0"}})
+	result = runCommand(t, releaseProject(published), setup{arguments: []string{"release", "--version=1.2.0"}})
 	expectExit(t, result, 0)
 	if got := published.list(); !slices.Equal(got, []string{"Compile", "Package", "Publish"}) {
 		t.Errorf("a release ran %v", got)
@@ -775,21 +775,21 @@ func TestGenerate(t *testing.T) {
 	if failure := os.WriteFile(filepath.Join(directory, "steady.txt"), []byte("steady\n"), 0o644); failure != nil {
 		t.Fatal(failure)
 	}
-	project := steward.Project{Name: "example", Generate: &steward.Verb{Steps: []steward.Step{
-		step(&journal{}, "Tables", record.PhaseBuild, func(stepContext *steward.Context) error {
+	project := steward.Project{Name: "example", Generate: &steward.Command{Steps: []steward.Step{
+		step(&journal{}, "Tables", report.PhaseBuild, func(stepContext *steward.Context) error {
 			if failure := stepContext.Generated("steady.txt", []byte("steady\n")); failure != nil {
 				return failure
 			}
 			return stepContext.Generated("generated/table.go", []byte("package generated\n"))
 		}),
-		step(&journal{}, "Index", record.PhaseBuild, func(stepContext *steward.Context) error {
+		step(&journal{}, "Index", report.PhaseBuild, func(stepContext *steward.Context) error {
 			return stepContext.Generated("index.txt", []byte("table.go\n"))
 		}),
 	}}}
 
-	drifted := runVerb(t, project, setup{arguments: []string{"generate"}, directory: directory})
+	drifted := runCommand(t, project, setup{arguments: []string{"generate"}, directory: directory})
 	expectExit(t, drifted, 1)
-	expectRecord(t, readLog(t, drifted),
+	expectReport(t, readLog(t, drifted),
 		"Begin Generate",
 		"Started Tables", "Finding Tables generated/table.go Generated", "Ended Tables Passed",
 		"Started Index", "Finding Index index.txt Generated", "Ended Index Passed",
@@ -799,9 +799,9 @@ func TestGenerate(t *testing.T) {
 		t.Errorf("the generated file holds %q, %v", written, failure)
 	}
 
-	steady := runVerb(t, project, setup{arguments: []string{"generate"}, directory: directory})
+	steady := runCommand(t, project, setup{arguments: []string{"generate"}, directory: directory})
 	expectExit(t, steady, 0)
-	expectRecord(t, readLog(t, steady),
+	expectReport(t, readLog(t, steady),
 		"Begin Generate", "Started Tables", "Ended Tables Passed", "Started Index", "Ended Index Passed", "End Passed",
 	)
 }
@@ -822,8 +822,8 @@ func TestRemoveGenerated(t *testing.T) {
 		}
 	}
 	answers := make(chan error, 8)
-	project := steward.Project{Name: "example", Generate: &steward.Verb{Steps: []steward.Step{
-		step(&journal{}, "Tables", record.PhaseBuild, func(stepContext *steward.Context) error {
+	project := steward.Project{Name: "example", Generate: &steward.Command{Steps: []steward.Step{
+		step(&journal{}, "Tables", report.PhaseBuild, func(stepContext *steward.Context) error {
 			for _, path := range []string{"retired/old/table.txt", "kept/a.txt", "absent.txt"} {
 				if failure := stepContext.RemoveGenerated(path); failure != nil {
 					return failure
@@ -836,9 +836,9 @@ func TestRemoveGenerated(t *testing.T) {
 		}),
 	}}}
 
-	drifted := runVerb(t, project, setup{arguments: []string{"generate"}, directory: directory})
+	drifted := runCommand(t, project, setup{arguments: []string{"generate"}, directory: directory})
 	expectExit(t, drifted, 1)
-	expectRecord(t, readLog(t, drifted),
+	expectReport(t, readLog(t, drifted),
 		"Begin Generate", "Started Tables",
 		"Finding Tables retired/old/table.txt Generated", "Finding Tables kept/a.txt Generated",
 		"Ended Tables Passed", "End Failed",
@@ -855,48 +855,48 @@ func TestRemoveGenerated(t *testing.T) {
 		t.Errorf("a file beside the one removed holds %q, %v", content, failure)
 	}
 
-	steady := runVerb(t, project, setup{arguments: []string{"generate"}, directory: directory})
+	steady := runCommand(t, project, setup{arguments: []string{"generate"}, directory: directory})
 	expectExit(t, steady, 0)
-	expectRecord(t, readLog(t, steady), "Begin Generate", "Started Tables", "Ended Tables Passed", "End Passed")
+	expectReport(t, readLog(t, steady), "Begin Generate", "Started Tables", "Ended Tables Passed", "End Passed")
 	for range 2 {
 		<-answers
 	}
 
-	verifying := steward.Project{Name: "example", Verify: &steward.Verb{Steps: []steward.Step{step(&journal{}, "Tests", record.PhaseTest, func(stepContext *steward.Context) error {
+	verifying := steward.Project{Name: "example", Verify: &steward.Command{Steps: []steward.Step{step(&journal{}, "Tests", report.PhaseTest, func(stepContext *steward.Context) error {
 		answers <- stepContext.RemoveGenerated("kept/b.txt")
 		return nil
 	})}}}
-	expectExit(t, runVerb(t, verifying, setup{arguments: []string{"verify"}, directory: directory}), 0)
+	expectExit(t, runCommand(t, verifying, setup{arguments: []string{"verify"}, directory: directory}), 0)
 	if failure := <-answers; failure == nil || !strings.Contains(failure.Error(), "only generate removes") {
 		t.Errorf("verify removing a generated file answered %v", failure)
 	}
 }
 
 // TestStepTextIsRelativeToTheRoot takes the project's root out of every text a step builds itself, in the
-// record and on standard error alike, not only out of an error it returns.
+// report and on standard error alike, not only out of an error it returns.
 func TestStepTextIsRelativeToTheRoot(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
-	project := verifyProject(step(&journal{}, "Tests", record.PhaseTest, func(stepContext *steward.Context) error {
+	project := verifyProject(step(&journal{}, "Tests", report.PhaseTest, func(stepContext *steward.Context) error {
 		root := stepContext.WorkingDirectory
-		if failure := stepContext.Unit(record.UnitEnded{Name: root + "/reader", Outcome: record.StepFailed, Seconds: 1}); failure != nil {
+		if failure := stepContext.Unit(report.UnitEnded{Name: root + "/reader", Outcome: report.StepFailed, Seconds: 1}); failure != nil {
 			return failure
 		}
-		return stepContext.Failure(record.Failure{
+		return stepContext.Failure(report.Failure{
 			Where:   new(root + "/reader"),
 			Message: "TestReader failed in " + root + "/reader/reader_test.go",
 			Lines:   []string{root + "/reader/reader_test.go:40: misread", "cd " + root},
 			Rerun:   new("go -C " + root + "/reader test -run TestReader"),
 		})
 	}))
-	result := runVerb(t, project, setup{arguments: []string{"verify"}, directory: directory})
+	result := runCommand(t, project, setup{arguments: []string{"verify"}, directory: directory})
 	expectExit(t, result, 1)
 	read := readLog(t, result)
-	unit := read.Objects[2].Object.(record.UnitEnded)
-	failure := read.Objects[3].Object.(record.Failure)
+	unit := read.Objects[2].Object.(report.UnitEnded)
+	failure := read.Objects[3].Object.(report.Failure)
 	if unit.Name != "reader" || *failure.Where != "reader" || failure.Message != "TestReader failed in reader/reader_test.go" ||
 		!slices.Equal(failure.Lines, []string{"reader/reader_test.go:40: misread", "cd ."}) || *failure.Rerun != "go -C reader test -run TestReader" {
-		t.Errorf("the record holds %+v and %+v", unit, failure)
+		t.Errorf("the report holds %+v and %+v", unit, failure)
 	}
 	if strings.Contains(result.stderr, directory) || !strings.Contains(result.stderr, "Tests failed: TestReader failed in reader/reader_test.go") {
 		t.Errorf("standard error holds the root, or not the failure:\n%s", result.stderr)
@@ -904,24 +904,24 @@ func TestStepTextIsRelativeToTheRoot(t *testing.T) {
 }
 
 // TestGeneratedStaysUnderTheRoot refuses a generated path that would leave the project's root, and a
-// generated file on any verb but generate.
+// generated file on any command but generate.
 func TestGeneratedStaysUnderTheRoot(t *testing.T) {
 	t.Parallel()
 	answers := make(chan error, 3)
 	project := steward.Project{
 		Name: "example",
-		Generate: &steward.Verb{Steps: []steward.Step{step(&journal{}, "Tables", record.PhaseBuild, func(stepContext *steward.Context) error {
+		Generate: &steward.Command{Steps: []steward.Step{step(&journal{}, "Tables", report.PhaseBuild, func(stepContext *steward.Context) error {
 			answers <- stepContext.Generated("../outside.txt", []byte("x"))
 			answers <- stepContext.Generated("/outside.txt", []byte("x"))
 			return nil
 		})}},
-		Verify: &steward.Verb{Steps: []steward.Step{step(&journal{}, "Tests", record.PhaseTest, func(stepContext *steward.Context) error {
+		Verify: &steward.Command{Steps: []steward.Step{step(&journal{}, "Tests", report.PhaseTest, func(stepContext *steward.Context) error {
 			answers <- stepContext.Generated("inside.txt", []byte("x"))
 			return nil
 		})}},
 	}
-	expectExit(t, runVerb(t, project, setup{arguments: []string{"generate"}}), 0)
-	expectExit(t, runVerb(t, project, setup{arguments: []string{"verify"}}), 0)
+	expectExit(t, runCommand(t, project, setup{arguments: []string{"generate"}}), 0)
+	expectExit(t, runCommand(t, project, setup{arguments: []string{"verify"}}), 0)
 	for range 3 {
 		if failure := <-answers; failure == nil {
 			t.Error("a generated file outside the root, or on verify, was written")
@@ -929,7 +929,7 @@ func TestGeneratedStaysUnderTheRoot(t *testing.T) {
 	}
 }
 
-// TestFlagsAndVariables hands a step its verb's flags and the variables the project declares, and fails a
+// TestFlagsAndVariables hands a step its command's flags and the variables the project declares, and fails a
 // step that reads a variable the project doesn't declare.
 func TestFlagsAndVariables(t *testing.T) {
 	t.Parallel()
@@ -937,19 +937,19 @@ func TestFlagsAndVariables(t *testing.T) {
 	kept := &journal{}
 	project := refusalProject(kept)
 	project.Verify.Steps = []steward.Step{
-		step(kept, "Tests", record.PhaseTest, func(stepContext *steward.Context) error {
+		step(kept, "Tests", report.PhaseTest, func(stepContext *steward.Context) error {
 			shard, _ := stepContext.Flag("shard")
 			_, quick := stepContext.Flag("quick")
 			root, _ := stepContext.Variable("EXAMPLE_ROOT")
 			seen <- fmt.Sprintf("shard %s, quick %t, root %s", shard, quick, root)
 			return nil
 		}),
-		step(kept, "Undeclared", record.PhaseTest, func(stepContext *steward.Context) error {
+		step(kept, "Undeclared", report.PhaseTest, func(stepContext *steward.Context) error {
 			stepContext.Variable("HOME")
 			return nil
 		}),
 	}
-	result := runVerb(t, project, setup{
+	result := runCommand(t, project, setup{
 		arguments: []string{"verify", "--shard", "3", "--quick"},
 		variables: map[string]string{"EXAMPLE_ROOT": "toolchains/example", "HOME": "elsewhere"},
 	})
@@ -957,7 +957,7 @@ func TestFlagsAndVariables(t *testing.T) {
 	if got := <-seen; got != "shard 3, quick true, root toolchains/example" {
 		t.Errorf("the step saw %s", got)
 	}
-	expectRecord(t, readLog(t, result),
+	expectReport(t, readLog(t, result),
 		"Begin Verify", "Started Tests", "Ended Tests Passed",
 		"Started Undeclared", "Failure Undeclared: the step panicked: the step reads the variable HOME, which the project doesn't declare in its inputs",
 		"Ended Undeclared Failed", "End Failed",
@@ -973,11 +973,11 @@ func TestInputsReachTheStep(t *testing.T) {
 		t.Fatal(failure)
 	}
 	seen := make(chan steward.Inputs, 1)
-	project := verifyProject(step(&journal{}, "Tests", record.PhaseTest, func(stepContext *steward.Context) error {
+	project := verifyProject(step(&journal{}, "Tests", report.PhaseTest, func(stepContext *steward.Context) error {
 		seen <- stepContext.Inputs
 		return stepContext.Baseline(map[string]float64{"build": 40.5})
 	}))
-	result := runVerb(t, project, setup{arguments: []string{"verify"}, directory: directory, variables: map[string]string{
+	result := runCommand(t, project, setup{arguments: []string{"verify"}, directory: directory, variables: map[string]string{
 		"STEWARD_EVENT":     "Push",
 		"STEWARD_CANDIDATE": exampleCommit,
 		"STEWARD_TASK":      "finish the reader",
@@ -994,17 +994,17 @@ func TestInputsReachTheStep(t *testing.T) {
 		t.Errorf("the step saw %+v", inputs)
 	}
 	read := readLog(t, result)
-	expectRecord(t, read, "Begin Verify", "Started Tests", `Baseline {"build":40.5}`, "Ended Tests Passed", "End Passed")
-	if begin := read.Objects[0].Object.(record.Begin); begin.Commit == nil || *begin.Commit != exampleCommit {
+	expectReport(t, read, "Begin Verify", "Started Tests", `Baseline {"build":40.5}`, "Ended Tests Passed", "End Passed")
+	if begin := read.Objects[0].Object.(report.Begin); begin.Commit == nil || *begin.Commit != exampleCommit {
 		t.Errorf("Begin names the commit %v", begin.Commit)
 	}
 
 	// With no event given, the event is Ask; an empty baseline is none.
-	project = verifyProject(step(&journal{}, "Tests", record.PhaseTest, func(stepContext *steward.Context) error {
+	project = verifyProject(step(&journal{}, "Tests", report.PhaseTest, func(stepContext *steward.Context) error {
 		seen <- stepContext.Inputs
 		return nil
 	}))
-	expectExit(t, runVerb(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BASELINE": ""}}), 0)
+	expectExit(t, runCommand(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BASELINE": ""}}), 0)
 	if inputs := <-seen; inputs.Event != steward.EventAsk || inputs.Baseline != nil || inputs.Candidate != nil ||
 		inputs.Base != nil || inputs.Replay != steward.ReplayKept {
 		t.Errorf("with nothing given the step saw %+v", inputs)
@@ -1018,18 +1018,18 @@ func TestInputsAreReadOnce(t *testing.T) {
 	seen := make(chan steward.Inputs, 1)
 	variables := map[string]string{"STEWARD_BASE": exampleBase}
 	project := verifyProject(
-		step(&journal{}, "Toolchain", record.PhasePrepare, func(*steward.Context) error {
+		step(&journal{}, "Toolchain", report.PhasePrepare, func(*steward.Context) error {
 			variables["STEWARD_BASE"] = "HEAD^"
 			variables["STEWARD_REPLAY"] = "None"
 			variables["STEWARD_EVENT"] = "Land"
 			return nil
 		}),
-		step(&journal{}, "Tests", record.PhaseTest, func(stepContext *steward.Context) error {
+		step(&journal{}, "Tests", report.PhaseTest, func(stepContext *steward.Context) error {
 			seen <- stepContext.Inputs
 			return nil
 		}),
 	)
-	result := runVerb(t, project, setup{arguments: []string{"verify"}, variables: variables})
+	result := runCommand(t, project, setup{arguments: []string{"verify"}, variables: variables})
 	expectExit(t, result, 0)
 	if inputs := <-seen; inputs.Base == nil || *inputs.Base != exampleBase || inputs.Replay != steward.ReplayKept || inputs.Event != steward.EventAsk {
 		t.Errorf("a later step saw %+v, want the base, the replay and the event as the run began", inputs)
@@ -1042,35 +1042,35 @@ func TestMetricsAndEventsMatchTheirDeclaration(t *testing.T) {
 	answers := make(chan error, 6)
 	project := steward.Project{
 		Name:    "example",
-		Metrics: []record.DeclaredMetric{{Name: "build", Unit: "s", Better: record.BetterLower}},
-		Events:  []record.DeclaredEvent{{Name: "BlockBuilt", Fields: []record.DeclaredField{{Name: "block", Type: record.FieldString}}}},
-		Measure: &steward.Verb{Steps: []steward.Step{step(&journal{}, "Speed", record.PhaseMeasure, func(stepContext *steward.Context) error {
-			answers <- stepContext.Metric(record.Metric{Name: "build", Value: new(41.2), Unit: "s", Better: record.BetterLower, Measured: record.MeasurementMeasured})
-			answers <- stepContext.Metric(record.Metric{Name: "tests", Unit: "s", Better: record.BetterLower, Measured: record.MeasurementUnchanged})
-			answers <- stepContext.Metric(record.Metric{Name: "build", Unit: "ms", Better: record.BetterLower, Measured: record.MeasurementNotQuiet})
-			answers <- stepContext.Event(record.Event{Name: "BlockBuilt", Fields: []record.EventField{{Name: "block", Value: record.EventString("stage3")}}})
-			answers <- stepContext.Event(record.Event{Name: "BlockBuilt", Fields: []record.EventField{{Name: "block", Value: record.EventNumber(3)}}})
-			answers <- stepContext.Event(record.Event{Name: "BlockLost", Fields: []record.EventField{}})
+		Metrics: []report.DeclaredMetric{{Name: "build", Unit: "s", Better: report.BetterLower}},
+		Events:  []report.DeclaredEvent{{Name: "BlockBuilt", Fields: []report.DeclaredField{{Name: "block", Type: report.FieldString}}}},
+		Measure: &steward.Command{Steps: []steward.Step{step(&journal{}, "Speed", report.PhaseMeasure, func(stepContext *steward.Context) error {
+			answers <- stepContext.Metric(report.Metric{Name: "build", Value: new(41.2), Unit: "s", Better: report.BetterLower, Measured: report.MeasurementMeasured})
+			answers <- stepContext.Metric(report.Metric{Name: "tests", Unit: "s", Better: report.BetterLower, Measured: report.MeasurementUnchanged})
+			answers <- stepContext.Metric(report.Metric{Name: "build", Unit: "ms", Better: report.BetterLower, Measured: report.MeasurementNotQuiet})
+			answers <- stepContext.Event(report.Event{Name: "BlockBuilt", Fields: []report.EventField{{Name: "block", Value: report.EventString("stage3")}}})
+			answers <- stepContext.Event(report.Event{Name: "BlockBuilt", Fields: []report.EventField{{Name: "block", Value: report.EventNumber(3)}}})
+			answers <- stepContext.Event(report.Event{Name: "BlockLost", Fields: []report.EventField{}})
 			return nil
 		})}},
 	}
-	result := runVerb(t, project, setup{arguments: []string{"measure"}})
+	result := runCommand(t, project, setup{arguments: []string{"measure"}})
 	expectExit(t, result, 0)
 	for index, wantTaken := range []bool{true, false, false, true, false, false} {
 		if failure := <-answers; (failure == nil) != wantTaken {
 			t.Errorf("answer %d was %v", index+1, failure)
 		}
 	}
-	expectRecord(t, readLog(t, result), "Begin Measure", "Started Speed", "Metric build", "Event BlockBuilt", "Ended Speed Passed", "End Passed")
+	expectReport(t, readLog(t, result), "Begin Measure", "Started Speed", "Metric build", "Event BlockBuilt", "Ended Speed Passed", "End Passed")
 }
 
-// TestHelp says what the steward and each verb take, exits 0 and runs nothing.
+// TestHelp says what the steward and each command take, exits 0 and runs nothing.
 func TestHelp(t *testing.T) {
 	t.Parallel()
 	kept := &journal{}
 	project := refusalProject(kept)
 
-	general := runVerb(t, project, setup{arguments: []string{"--help"}})
+	general := runCommand(t, project, setup{arguments: []string{"--help"}})
 	expectExit(t, general, 0)
 	for _, word := range []string{"verify", "release", "explain"} {
 		if !strings.Contains(general.stdout, word) {
@@ -1078,41 +1078,41 @@ func TestHelp(t *testing.T) {
 		}
 	}
 	if strings.Contains(general.stdout, "measure ") {
-		t.Errorf("--help lists a verb the project doesn't hold:\n%s", general.stdout)
+		t.Errorf("--help lists a command the project doesn't hold:\n%s", general.stdout)
 	}
 
-	verify := runVerb(t, project, setup{arguments: []string{"verify", "--help", "--shard", "2"}})
+	verify := runCommand(t, project, setup{arguments: []string{"verify", "--help", "--shard", "2"}})
 	expectExit(t, verify, 0)
-	for _, line := range []string{"--quick", "the quick tier", "--shard <value>", "--record <destination>", "--help"} {
+	for _, line := range []string{"--quick", "the quick tier", "--shard <value>", "--report <destination>", "--help"} {
 		if !strings.Contains(verify.stdout, line) {
 			t.Errorf("verify --help lacks %q:\n%s", line, verify.stdout)
 		}
 	}
-	release := runVerb(t, project, setup{arguments: []string{"release", "--help"}})
+	release := runCommand(t, project, setup{arguments: []string{"release", "--help"}})
 	expectExit(t, release, 0)
 	if !strings.Contains(release.stdout, "--version <value>") || !strings.Contains(release.stdout, "--dry-run") {
 		t.Errorf("release --help lacks its flags:\n%s", release.stdout)
 	}
 	for _, result := range []ran{general, verify, release} {
-		if strings.Contains(result.stdout, "steward-record") {
-			t.Errorf("--help wrote a record:\n%s", result.stdout)
+		if strings.Contains(result.stdout, "steward-report") {
+			t.Errorf("--help wrote a report:\n%s", result.stdout)
 		}
 	}
-	expectExit(t, runVerb(t, project, setup{arguments: []string{"measure", "--help"}}), 2)
+	expectExit(t, runCommand(t, project, setup{arguments: []string{"measure", "--help"}}), 2)
 	if len(kept.list()) > 0 {
 		t.Errorf("--help ran %v", kept.list())
 	}
 }
 
-// TestBaselineMustBeJSON refuses a baseline encoding/json can't write, leaving the record whole.
+// TestBaselineMustBeJSON refuses a baseline encoding/json can't write, leaving the report whole.
 func TestBaselineMustBeJSON(t *testing.T) {
 	t.Parallel()
 	answers := make(chan error, 1)
-	project := verifyProject(step(&journal{}, "Tests", record.PhaseTest, func(stepContext *steward.Context) error {
+	project := verifyProject(step(&journal{}, "Tests", report.PhaseTest, func(stepContext *steward.Context) error {
 		answers <- stepContext.Baseline(func() {})
 		return nil
 	}))
-	result := runVerb(t, project, setup{arguments: []string{"verify"}})
+	result := runCommand(t, project, setup{arguments: []string{"verify"}})
 	expectExit(t, result, 0)
 	if failure := <-answers; failure == nil {
 		t.Error("a function was taken as a baseline")
@@ -1160,9 +1160,9 @@ func TestBeginNamesTheCommit(t *testing.T) {
 					t.Fatal(failure)
 				}
 			}
-			result := runVerb(t, verifyProject(step(&journal{}, "Tests", record.PhaseTest, nil)), setup{arguments: []string{"verify"}, directory: directory, variables: given.variables})
+			result := runCommand(t, verifyProject(step(&journal{}, "Tests", report.PhaseTest, nil)), setup{arguments: []string{"verify"}, directory: directory, variables: given.variables})
 			expectExit(t, result, 0)
-			begin := readLog(t, result).Objects[0].Object.(record.Begin)
+			begin := readLog(t, result).Objects[0].Object.(report.Begin)
 			if (begin.Commit == nil) != (given.want == nil) || (begin.Commit != nil && *begin.Commit != *given.want) {
 				t.Errorf("Begin names the commit %v, want %v", begin.Commit, given.want)
 			}

@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 	"github.com/system-inc/steward-go/steward"
 )
 
@@ -110,14 +110,14 @@ func Sign(stepContext *steward.Context, signing Signing, name string, path strin
 		return failure
 	}
 	if result.Failed() {
-		return stepContext.Fail(record.Failure{Where: new(name), Message: "codesign couldn't sign " + name, Lines: result.Lines()})
+		return stepContext.Fail(report.Failure{Where: new(name), Message: "codesign couldn't sign " + name, Lines: result.Lines()})
 	}
 	result, failure = stepContext.RunTool(steward.Tool{Name: "codesign", Arguments: []string{"--verify", "--strict", "--verbose=2", path}})
 	if failure != nil {
 		return failure
 	}
 	if result.Failed() {
-		return stepContext.Fail(record.Failure{Where: new(name), Message: "the signature on " + name + " doesn't verify", Lines: result.Lines()})
+		return stepContext.Fail(report.Failure{Where: new(name), Message: "the signature on " + name + " doesn't verify", Lines: result.Lines()})
 	}
 	// codesign --display writes what it reads on standard error, so the whole of what it said is read here.
 	result, failure = stepContext.RunTool(steward.Tool{Name: "codesign", Arguments: []string{"--display", "--verbose=2", path}})
@@ -125,10 +125,10 @@ func Sign(stepContext *steward.Context, signing Signing, name string, path strin
 		return failure
 	}
 	if result.Failed() {
-		return stepContext.Fail(record.Failure{Where: new(name), Message: "the signature on " + name + " can't be read", Lines: result.Lines()})
+		return stepContext.Fail(report.Failure{Where: new(name), Message: "the signature on " + name + " can't be read", Lines: result.Lines()})
 	}
 	if bytes.Contains(result.Output, []byte("Signature=adhoc")) {
-		return stepContext.Fail(record.Failure{Where: new(name), Message: name + " carries only an ad hoc signature, which Gatekeeper doesn't accept, so signing didn't take"})
+		return stepContext.Fail(report.Failure{Where: new(name), Message: name + " carries only an ad hoc signature, which Gatekeeper doesn't accept, so signing didn't take"})
 	}
 	return nil
 }
@@ -153,7 +153,7 @@ func Notarize(stepContext *steward.Context, signing Signing, name string, path s
 		return failure
 	}
 	if result.Failed() {
-		return stepContext.Fail(record.Failure{Where: new(name), Message: "ditto couldn't zip " + name + " for the notary service", Lines: result.Lines()})
+		return stepContext.Fail(report.Failure{Where: new(name), Message: "ditto couldn't zip " + name + " for the notary service", Lines: result.Lines()})
 	}
 	credentials := []string{"--keychain-profile", signing.NotaryProfile}
 	if signing.NotaryKeychain != "" {
@@ -167,7 +167,7 @@ func Notarize(stepContext *steward.Context, signing Signing, name string, path s
 	}
 	var verdict notaryVerdict
 	if result.Failed() || json.Unmarshal(answer.Bytes(), &verdict) != nil || verdict.Status == "" {
-		return stepContext.Fail(record.Failure{Where: new(name), Message: "the notary service gave no verdict on " + name, Lines: result.Lines()})
+		return stepContext.Fail(report.Failure{Where: new(name), Message: "the notary service gave no verdict on " + name, Lines: result.Lines()})
 	}
 	if verdict.Status == "Accepted" {
 		_, _ = fmt.Fprintf(stepContext.StandardOutput, "notarized %s: Accepted, submission %s\n", name, verdict.Identifier)
@@ -182,9 +182,9 @@ func Notarize(stepContext *steward.Context, signing Signing, name string, path s
 	if logResult.Failed() || log.Len() == 0 {
 		lines = logResult.Lines()
 	}
-	return stepContext.Fail(record.Failure{
+	return stepContext.Fail(report.Failure{
 		Where:   new(name),
 		Message: fmt.Sprintf("the notary service answered %s for %s, submission %s", verdict.Status, name, verdict.Identifier),
-		Lines:   record.FailureLines(lines),
+		Lines:   report.FailureLines(lines),
 	})
 }

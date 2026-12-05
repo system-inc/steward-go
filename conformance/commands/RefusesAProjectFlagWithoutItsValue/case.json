@@ -1,0 +1,40 @@
+{
+    "description": "A project's own flag that takes a value, given none, is refused, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": [
+                    {
+                        "name": "quick",
+                        "takesValue": false,
+                        "help": "the quick tier"
+                    },
+                    {
+                        "name": "shard",
+                        "takesValue": true,
+                        "help": "which shard to run"
+                    }
+                ]
+            }
+        }
+    },
+    "arguments": [
+        "verify",
+        "--shard"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

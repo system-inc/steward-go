@@ -1,0 +1,74 @@
+{
+    "description": "explain with no argument writes one Declaration right after Begin: each command held with its steps in the order they run, the steward's own FirstParent first in Preflight, the toolchains, every input read, the metrics and the events.",
+    "project": {
+        "name": "example",
+        "toolchains": {
+            "go": "1.27.4"
+        },
+        "inputs": [
+            "EXAMPLE_ROOT"
+        ],
+        "metrics": [
+            {
+                "name": "warm root",
+                "unit": "s",
+                "better": "Lower"
+            }
+        ],
+        "events": {
+            "BlockBuilt": {
+                "block": "String",
+                "units": "Number",
+                "vouched": "Boolean"
+            }
+        },
+        "commands": {
+            "measure": {
+                "steps": [
+                    {
+                        "name": "Speed",
+                        "phase": "Measure",
+                        "does": []
+                    },
+                    {
+                        "name": "Quiet",
+                        "phase": "Preflight",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            },
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    },
+                    {
+                        "name": "Compile",
+                        "phase": "Build",
+                        "does": []
+                    },
+                    {
+                        "name": "Speed",
+                        "phase": "Measure",
+                        "does": []
+                    },
+                    {
+                        "name": "Format",
+                        "phase": "Preflight",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "explain"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

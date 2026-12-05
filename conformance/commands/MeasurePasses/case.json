@@ -1,0 +1,94 @@
+{
+    "description": "measure hands its step the baseline the runner gave, and writes each metric, taken or not, a declared event and the next baseline.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [
+            {
+                "name": "warm root",
+                "unit": "s",
+                "better": "Lower"
+            },
+            {
+                "name": "cold root",
+                "unit": "s",
+                "better": "Lower"
+            }
+        ],
+        "events": {
+            "BlockBuilt": {
+                "block": "String",
+                "units": "Number",
+                "vouched": "Boolean"
+            }
+        },
+        "commands": {
+            "measure": {
+                "steps": [
+                    {
+                        "name": "Speed",
+                        "phase": "Measure",
+                        "does": [
+                            {
+                                "ExpectBaseline": {
+                                    "value": {
+                                        "warm root": 0.5
+                                    }
+                                }
+                            },
+                            {
+                                "Metric": {
+                                    "better": "Lower",
+                                    "measured": "Measured",
+                                    "name": "warm root",
+                                    "unit": "s",
+                                    "value": 0.42
+                                }
+                            },
+                            {
+                                "Metric": {
+                                    "better": "Lower",
+                                    "measured": "NotQuiet",
+                                    "name": "cold root",
+                                    "unit": "s"
+                                }
+                            },
+                            {
+                                "Event": {
+                                    "fields": {
+                                        "block": "stage3",
+                                        "units": 120,
+                                        "vouched": true
+                                    },
+                                    "name": "BlockBuilt"
+                                }
+                            },
+                            {
+                                "Baseline": {
+                                    "value": {
+                                        "warm root": 0.42
+                                    }
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "name": "Quiet",
+                        "phase": "Preflight",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "measure"
+    ],
+    "variables": {
+        "STEWARD_BASELINE": "eyJ3YXJtIHJvb3QiOjAuNX0="
+    },
+    "terminal": false,
+    "files": {}
+}

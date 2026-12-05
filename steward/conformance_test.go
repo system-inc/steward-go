@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 	"github.com/system-inc/steward-go/steward"
 )
 
@@ -29,13 +29,13 @@ const anyText = "<any>"
 // rather than hanging the suite.
 const deadlineGuard = time.Minute
 
-// TestVerbConformance holds Run to every case under conformance/verbs: a project built from the case's script,
-// run with its command line and environment, must leave the exit, the record, the files and the frames the case
+// TestCommandConformance holds Run to every case under conformance/commands: a project built from the case's script,
+// run with its command line and environment, must leave the exit, the report, the files and the frames the case
 // expects. It also checks that it ran as many cases as there are directories, since a directory it didn't read
 // is a test that passes too easily.
-func TestVerbConformance(t *testing.T) {
+func TestCommandConformance(t *testing.T) {
 	t.Parallel()
-	casesDirectory := findVerbCases(t)
+	casesDirectory := findCommandCases(t)
 	entries, failure := os.ReadDir(casesDirectory)
 	if failure != nil {
 		t.Fatalf("reading %s: %v", casesDirectory, failure)
@@ -57,7 +57,7 @@ func TestVerbConformance(t *testing.T) {
 		for _, caseName := range caseNames {
 			t.Run(caseName, func(t *testing.T) {
 				t.Parallel()
-				if !verbCaseAgrees(t, filepath.Join(casesDirectory, caseName)) {
+				if !commandCaseAgrees(t, filepath.Join(casesDirectory, caseName)) {
 					differingMutex.Lock()
 					differing = append(differing, caseName)
 					differingMutex.Unlock()
@@ -76,31 +76,31 @@ func TestVerbConformance(t *testing.T) {
 	}
 }
 
-// findVerbCases walks up from the package's directory to the repository holding the contract, so the test finds
+// findCommandCases walks up from the package's directory to the repository holding the contract, so the test finds
 // the cases wherever the repository sits.
-func findVerbCases(t *testing.T) string {
+func findCommandCases(t *testing.T) string {
 	t.Helper()
 	directory, failure := os.Getwd()
 	if failure != nil {
 		t.Fatalf("finding the working directory: %v", failure)
 	}
 	for {
-		cases := filepath.Join(directory, "conformance", "verbs")
+		cases := filepath.Join(directory, "conformance", "commands")
 		if information, statFailure := os.Stat(cases); statFailure == nil && information.IsDir() {
-			if _, contractFailure := os.Stat(filepath.Join(directory, "contract", "Verbs.md")); contractFailure == nil {
+			if _, contractFailure := os.Stat(filepath.Join(directory, "contract", "Commands.md")); contractFailure == nil {
 				return cases
 			}
 		}
 		parent := filepath.Dir(directory)
 		if parent == directory {
-			t.Fatal("no conformance/verbs beside contract/Verbs.md above the package's directory")
+			t.Fatal("no conformance/commands beside contract/Commands.md above the package's directory")
 		}
 		directory = parent
 	}
 }
 
-// verbCaseFile is what a case's case.json holds.
-type verbCaseFile struct {
+// commandCaseFile is what a case's case.json holds.
+type commandCaseFile struct {
 	Description string            `json:"description"`
 	Project     scriptedProject   `json:"project"`
 	Arguments   []string          `json:"arguments"`
@@ -109,16 +109,17 @@ type verbCaseFile struct {
 	Files       map[string]string `json:"files"`
 }
 
+// scriptedProject is a case's project.
 type scriptedProject struct {
 	Name       string                       `json:"name"`
 	Toolchains map[string]string            `json:"toolchains"`
 	Inputs     []string                     `json:"inputs"`
-	Metrics    []record.DeclaredMetric      `json:"metrics"`
+	Metrics    []report.DeclaredMetric      `json:"metrics"`
 	Events     map[string]map[string]string `json:"events"`
-	Verbs      map[string]scriptedVerb      `json:"verbs"`
+	Commands   map[string]scriptedCommand   `json:"commands"`
 }
 
-type scriptedVerb struct {
+type scriptedCommand struct {
 	Steps                []scriptedStep `json:"steps"`
 	Flags                []steward.Flag `json:"flags"`
 	DeadlineMilliseconds int            `json:"deadlineMilliseconds"`
@@ -126,29 +127,29 @@ type scriptedVerb struct {
 
 type scriptedStep struct {
 	Name        string                       `json:"name"`
-	Phase       record.Phase                 `json:"phase"`
+	Phase       report.Phase                 `json:"phase"`
 	Description string                       `json:"description"`
 	Does        []map[string]json.RawMessage `json:"does"`
 }
 
-// verbExpected is what a case's expected.json holds. Record and Files are kept as JSON values, compared after
+// commandExpected is what a case's expected.json holds. Report and Files are kept as JSON values, compared after
 // masking; Files is nil when the case doesn't compare the working directory.
-type verbExpected struct {
+type commandExpected struct {
 	Exit                   int             `json:"exit"`
-	Record                 json.RawMessage `json:"record"`
+	Report                 json.RawMessage `json:"report"`
 	Files                  map[string]any  `json:"files"`
 	FramesOnStandardOutput bool            `json:"framesOnStandardOutput"`
 }
 
-// verbCaseAgrees runs one case and reports whether the run left what the case expects, saying each difference.
-func verbCaseAgrees(t *testing.T, caseDirectory string) bool {
+// commandCaseAgrees runs one case and reports whether the run left what the case expects, saying each difference.
+func commandCaseAgrees(t *testing.T, caseDirectory string) bool {
 	t.Helper()
-	var given verbCaseFile
+	var given commandCaseFile
 	if failure := decodeStrictly(filepath.Join(caseDirectory, "case.json"), &given); failure != nil {
 		t.Errorf("reading case.json: %v", failure)
 		return false
 	}
-	var expected verbExpected
+	var expected commandExpected
 	if failure := decodeStrictly(filepath.Join(caseDirectory, "expected.json"), &expected); failure != nil {
 		t.Errorf("reading expected.json: %v", failure)
 		return false
@@ -195,11 +196,11 @@ func verbCaseAgrees(t *testing.T, caseDirectory string) bool {
 	if framed := hasFrames(output); framed != expected.FramesOnStandardOutput {
 		differs("frames on standard output: %t, want %t", framed, expected.FramesOnStandardOutput)
 	}
-	actualRecord, failure := readRunRecord(given.Arguments, workingDirectory, output, exit)
+	actualReport, failure := readRunReport(given.Arguments, workingDirectory, output, exit)
 	if failure != nil {
-		differs("reading the run's record: %v", failure)
-	} else if wantRecord, gotRecord := masked(decodeValue(t, expected.Record)), masked(actualRecord); !matches(wantRecord, gotRecord) {
-		differs("record differs\n got: %s\nwant: %s", encodeForMessage(gotRecord), encodeForMessage(wantRecord))
+		differs("reading the run's report: %v", failure)
+	} else if wantReport, gotReport := masked(decodeValue(t, expected.Report)), masked(actualReport); !matches(wantReport, gotReport) {
+		differs("report differs\n got: %s\nwant: %s", encodeForMessage(gotReport), encodeForMessage(wantReport))
 	}
 	if expected.Files != nil {
 		actualFiles := filesUnder(t, workingDirectory)
@@ -225,12 +226,12 @@ func decodeStrictly(path string, value any) error {
 	return decoder.Decode(value)
 }
 
-// verbsByWord maps each verb a person types to where the project holds it.
-var verbsByWord = map[string]func(*steward.Project) **steward.Verb{
-	"verify":   func(project *steward.Project) **steward.Verb { return &project.Verify },
-	"measure":  func(project *steward.Project) **steward.Verb { return &project.Measure },
-	"release":  func(project *steward.Project) **steward.Verb { return &project.Release },
-	"generate": func(project *steward.Project) **steward.Verb { return &project.Generate },
+// commandsByWord maps each command a person types to where the project holds it.
+var commandsByWord = map[string]func(*steward.Project) **steward.Command{
+	"verify":   func(project *steward.Project) **steward.Command { return &project.Verify },
+	"measure":  func(project *steward.Project) **steward.Command { return &project.Measure },
+	"release":  func(project *steward.Project) **steward.Command { return &project.Release },
+	"generate": func(project *steward.Project) **steward.Command { return &project.Generate },
 }
 
 // buildProject builds the Project a case's script declares, each step doing its actions in order. variables are
@@ -244,24 +245,24 @@ func buildProject(script scriptedProject, variables map[string]string) (steward.
 	}
 	// A declaration's events are kept in order, so the script's map is read in its names' order.
 	for _, name := range slices.Sorted(maps.Keys(script.Events)) {
-		declared := record.DeclaredEvent{Name: name}
+		declared := report.DeclaredEvent{Name: name}
 		for _, fieldName := range slices.Sorted(maps.Keys(script.Events[name])) {
-			declared.Fields = append(declared.Fields, record.DeclaredField{Name: fieldName, Type: record.FieldType(script.Events[name][fieldName])})
+			declared.Fields = append(declared.Fields, report.DeclaredField{Name: fieldName, Type: report.FieldType(script.Events[name][fieldName])})
 		}
 		project.Events = append(project.Events, declared)
 	}
-	for word, scripted := range script.Verbs {
-		place, known := verbsByWord[word]
+	for word, scripted := range script.Commands {
+		place, known := commandsByWord[word]
 		if !known {
-			return steward.Project{}, fmt.Errorf("the script holds %q, which is no verb a project holds", word)
+			return steward.Project{}, fmt.Errorf("the script holds %q, which is no command a project holds", word)
 		}
-		verb := &steward.Verb{Flags: scripted.Flags, Deadline: time.Duration(scripted.DeadlineMilliseconds) * time.Millisecond}
+		command := &steward.Command{Flags: scripted.Flags, Deadline: time.Duration(scripted.DeadlineMilliseconds) * time.Millisecond}
 		for _, scriptedStep := range scripted.Steps {
 			actions, failure := buildActions(scriptedStep.Does, variables)
 			if failure != nil {
 				return steward.Project{}, fmt.Errorf("%s step %s: %w", word, scriptedStep.Name, failure)
 			}
-			verb.Steps = append(verb.Steps, steward.Step{Name: scriptedStep.Name, Phase: scriptedStep.Phase, Description: scriptedStep.Description, Run: func(stepContext *steward.Context) error {
+			command.Steps = append(command.Steps, steward.Step{Name: scriptedStep.Name, Phase: scriptedStep.Phase, Description: scriptedStep.Description, Run: func(stepContext *steward.Context) error {
 				for _, action := range actions {
 					if failure := action(stepContext); failure != nil {
 						return failure
@@ -270,7 +271,7 @@ func buildProject(script scriptedProject, variables map[string]string) (steward.
 				return nil
 			}})
 		}
-		*place(&project) = verb
+		*place(&project) = command
 	}
 	return project, nil
 }
@@ -358,7 +359,7 @@ func buildAction(name string, fields json.RawMessage, variables map[string]strin
 			Rerun   *string  `json:"rerun"`
 		}
 		return func(stepContext *steward.Context) error {
-			return stepContext.Failure(record.Failure{
+			return stepContext.Failure(report.Failure{
 				Where: given.Where, Test: given.Test, File: given.File, Line: given.Line,
 				Message: given.Message, Lines: given.Lines, Rerun: given.Rerun,
 			})
@@ -397,14 +398,14 @@ func buildAction(name string, fields json.RawMessage, variables map[string]strin
 	case "Unit":
 		var given struct {
 			Name    string             `json:"name"`
-			Outcome record.StepOutcome `json:"outcome"`
+			Outcome report.StepOutcome `json:"outcome"`
 			Seconds float64            `json:"seconds"`
 			Why     *string            `json:"why"`
-			Shard   *record.Shard      `json:"shard"`
-			Slowest *record.Slowest    `json:"slowest"`
+			Shard   *report.Shard      `json:"shard"`
+			Slowest *report.Slowest    `json:"slowest"`
 		}
 		return func(stepContext *steward.Context) error {
-			return stepContext.Unit(record.UnitEnded{
+			return stepContext.Unit(report.UnitEnded{
 				Name: given.Name, Outcome: given.Outcome, Seconds: given.Seconds, Why: given.Why, Shard: given.Shard, Slowest: given.Slowest,
 			})
 		}, decodeFields(fields, &given)
@@ -423,18 +424,18 @@ func buildAction(name string, fields json.RawMessage, variables map[string]strin
 			Message string  `json:"message"`
 		}
 		return func(stepContext *steward.Context) error {
-			return stepContext.Finding(record.Finding{File: given.File, Line: given.Line, Column: given.Column, Rule: given.Rule, Message: given.Message})
+			return stepContext.Finding(report.Finding{File: given.File, Line: given.Line, Column: given.Column, Rule: given.Rule, Message: given.Message})
 		}, decodeFields(fields, &given)
 	case "Metric":
 		var given struct {
 			Name     string             `json:"name"`
 			Value    *float64           `json:"value"`
 			Unit     string             `json:"unit"`
-			Better   record.Better      `json:"better"`
-			Measured record.Measurement `json:"measured"`
+			Better   report.Better      `json:"better"`
+			Measured report.Measurement `json:"measured"`
 		}
 		return func(stepContext *steward.Context) error {
-			return stepContext.Metric(record.Metric{Name: given.Name, Value: given.Value, Unit: given.Unit, Better: given.Better, Measured: given.Measured})
+			return stepContext.Metric(report.Metric{Name: given.Name, Value: given.Value, Unit: given.Unit, Better: given.Better, Measured: given.Measured})
 		}, decodeFields(fields, &given)
 	case "Event":
 		var given struct {
@@ -444,20 +445,20 @@ func buildAction(name string, fields json.RawMessage, variables map[string]strin
 		if failure := decodeFields(fields, &given); failure != nil {
 			return nil, failure
 		}
-		event := record.Event{Name: given.Name, Fields: []record.EventField{}}
+		event := report.Event{Name: given.Name, Fields: []report.EventField{}}
 		for _, fieldName := range slices.Sorted(maps.Keys(given.Fields)) {
-			var value record.EventValue
+			var value report.EventValue
 			switch typed := given.Fields[fieldName].(type) {
 			case string:
-				value = record.EventString(typed)
+				value = report.EventString(typed)
 			case float64:
-				value = record.EventNumber(typed)
+				value = report.EventNumber(typed)
 			case bool:
-				value = record.EventBoolean(typed)
+				value = report.EventBoolean(typed)
 			default:
 				return nil, fmt.Errorf("the field %s holds %v, and an event's field is a string, a number or a boolean", fieldName, typed)
 			}
-			event.Fields = append(event.Fields, record.EventField{Name: fieldName, Value: value})
+			event.Fields = append(event.Fields, report.EventField{Name: fieldName, Value: value})
 		}
 		return func(stepContext *steward.Context) error { return stepContext.Event(event) }, nil
 	case "Artifact":
@@ -468,7 +469,7 @@ func buildAction(name string, fields json.RawMessage, variables map[string]strin
 			Where  *string `json:"where"`
 		}
 		return func(stepContext *steward.Context) error {
-			return stepContext.Artifact(record.Artifact{Name: given.Name, Bytes: given.Bytes, Sha256: given.Sha256, Where: given.Where})
+			return stepContext.Artifact(report.Artifact{Name: given.Name, Bytes: given.Bytes, Sha256: given.Sha256, Where: given.Where})
 		}, decodeFields(fields, &given)
 	case "Baseline":
 		var given struct {
@@ -524,12 +525,12 @@ func describedCommit(commit *string) string {
 	return *commit
 }
 
-// readRunRecord reads the record the run wrote, as the reader's answer in expected.json's shape: from the file
-// --record names, or framed on standard output, handed the run's exit. It answers nil when the run wrote none.
-func readRunRecord(arguments []string, workingDirectory string, output string, exit int) (any, error) {
-	var result record.Result
+// readRunReport reads the report the run wrote, as the reader's answer in expected.json's shape: from the file
+// --report names, or framed on standard output, handed the run's exit. It answers nil when the run wrote none.
+func readRunReport(arguments []string, workingDirectory string, output string, exit int) (any, error) {
+	var result report.Result
 	var failure error
-	if path, toFile := recordFile(arguments); toFile {
+	if path, toFile := reportFile(arguments); toFile {
 		text, readFailure := os.ReadFile(filepath.Join(workingDirectory, filepath.FromSlash(path)))
 		if errors.Is(readFailure, fs.ErrNotExist) {
 			return nil, nil
@@ -537,12 +538,12 @@ func readRunRecord(arguments []string, workingDirectory string, output string, e
 		if readFailure != nil {
 			return nil, readFailure
 		}
-		result, failure = record.ReadFile(bytes.NewReader(text), record.ReadOptions{Exit: &exit})
+		result, failure = report.ReadFile(bytes.NewReader(text), report.ReadOptions{Exit: &exit})
 	} else {
 		if !hasFrames(output) {
 			return nil, nil
 		}
-		result, failure = record.ReadLog(strings.NewReader(output), record.ReadOptions{Exit: &exit})
+		result, failure = report.ReadLog(strings.NewReader(output), report.ReadOptions{Exit: &exit})
 	}
 	if failure != nil {
 		return nil, failure
@@ -550,15 +551,15 @@ func readRunRecord(arguments []string, workingDirectory string, output string, e
 	return answerAsValue(result)
 }
 
-// recordFile is the file --record names, when it names one rather than the log.
-func recordFile(arguments []string) (string, bool) {
+// reportFile is the file --report names, when it names one rather than the log.
+func reportFile(arguments []string) (string, bool) {
 	for index, argument := range arguments {
 		destination := ""
 		switch {
-		case argument == "--record" && index+1 < len(arguments):
+		case argument == "--report" && index+1 < len(arguments):
 			destination = arguments[index+1]
-		case strings.HasPrefix(argument, "--record="):
-			destination = strings.TrimPrefix(argument, "--record=")
+		case strings.HasPrefix(argument, "--report="):
+			destination = strings.TrimPrefix(argument, "--report=")
 		}
 		if destination != "" && destination != "Log" {
 			return destination, true
@@ -570,17 +571,17 @@ func recordFile(arguments []string) (string, bool) {
 // hasFrames says whether any line of standard output is a frame or an end line.
 func hasFrames(output string) bool {
 	for line := range strings.SplitSeq(output, "\n") {
-		if strings.HasPrefix(line, "steward-record:") || strings.HasPrefix(line, "steward-record-end:") {
+		if strings.HasPrefix(line, "steward-report:") || strings.HasPrefix(line, "steward-report-end:") {
 			return true
 		}
 	}
 	return false
 }
 
-// answerAsValue gives a reader's result in the record fixtures' expected.json shape, as a JSON value.
-func answerAsValue(result record.Result) (any, error) {
+// answerAsValue gives a reader's result in the report fixtures' expected.json shape, as a JSON value.
+func answerAsValue(result report.Result) (any, error) {
 	answer := map[string]any{"answer": string(result.Answer)}
-	if result.Answer == record.AnswerRefused {
+	if result.Answer == report.AnswerRefused {
 		answer["reason"] = string(result.Refusal.Reason)
 		if result.Refusal.Line > 0 {
 			answer["line"] = result.Refusal.Line

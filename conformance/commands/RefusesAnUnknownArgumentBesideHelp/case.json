@@ -1,0 +1,30 @@
+{
+    "description": "An argument the command doesn't know is refused beside --help too, never ignored, and its report says so, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify",
+        "--help",
+        "--fast"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

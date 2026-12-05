@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 )
 
 // TestASpreadIsTheMedianAndTheRangeOfItsRounds holds a spread to its rounds: an odd count's middle value, an even
@@ -132,7 +132,7 @@ func TestAGroupTakenWithOtherKeysIsMeasuredAndNotCompared(t *testing.T) {
 	if result.exit != 0 {
 		t.Fatalf("the run exited %d: %s", result.exit, result.errors)
 	}
-	if metric := result.metrics()["build.cold"]; metric.Measured != record.MeasurementMeasured || metric.Value == nil || *metric.Value != 205 {
+	if metric := result.metrics()["build.cold"]; metric.Measured != report.MeasurementMeasured || metric.Value == nil || *metric.Value != 205 {
 		t.Errorf("build.cold is written %+v, and was measured at a median of 205", metric)
 	}
 	note := result.baseline(t).Note

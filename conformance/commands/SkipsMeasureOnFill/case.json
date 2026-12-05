@@ -1,0 +1,41 @@
+{
+    "description": "A Fill event judges the base and measures nothing: its Measure step is Skipped unrun, and the run passes.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Speed",
+                        "phase": "Measure",
+                        "does": [
+                            {
+                                "Fail": {
+                                    "message": "a fill measured"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {
+        "STEWARD_EVENT": "Fill"
+    },
+    "terminal": false,
+    "files": {}
+}

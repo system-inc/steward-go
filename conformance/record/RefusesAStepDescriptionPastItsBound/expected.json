@@ -1,7 +1,0 @@
-{
-    "answer": "Refused",
-    "reason": "FieldPastBound",
-    "object": 2,
-    "field": "verbs.Verify.steps.0.description",
-    "early": 1
-}

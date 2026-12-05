@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 )
 
 // Trees the held tests' commits name. Telling the candidate from the base needs only their names, so neither is
@@ -53,43 +53,43 @@ func treeText(entries ...gitTreeEntry) []byte {
 }
 
 // runPreflight runs verify of a project holding steps then a Test step, in the checkout at root with the variables
-// given, and reads its record as runWithFirstParent does.
+// given, and reads its report as runWithFirstParent does.
 func runPreflight(t *testing.T, root string, variables map[string]string, steps ...Step) firstParentRun {
 	t.Helper()
-	held := append(slices.Clone(steps), Step{Name: "Tests", Phase: record.PhaseTest, Run: func(*Context) error { return nil }})
-	project := Project{Name: "example", Verify: &Verb{Steps: held}}
+	held := append(slices.Clone(steps), Step{Name: "Tests", Phase: report.PhaseTest, Run: func(*Context) error { return nil }})
+	project := Project{Name: "example", Verify: &Command{Steps: held}}
 	var standardOutput, standardError bytes.Buffer
 	var ticks atomic.Int64
 	start := time.Date(2026, time.December, 4, 12, 0, 0, 0, time.UTC)
-	exit := Run(project, []string{"verify", "--record", "Log"}, Environment{
+	exit := Run(project, []string{"verify", "--report", "Log"}, Environment{
 		StandardOutput:   &standardOutput,
 		StandardError:    &standardError,
 		Variables:        variables,
 		WorkingDirectory: root,
 		Now:              func() time.Time { return start.Add(time.Duration(ticks.Add(1)) * time.Millisecond) },
 	})
-	read, failure := record.ReadLog(strings.NewReader(standardOutput.String()), record.ReadOptions{Exit: &exit})
-	if failure != nil || read.Answer != record.AnswerRead {
-		t.Fatalf("the record doesn't read: %v %v\n%s", failure, read.Refusal, standardOutput.String())
+	read, failure := report.ReadLog(strings.NewReader(standardOutput.String()), report.ReadOptions{Exit: &exit})
+	if failure != nil || read.Answer != report.AnswerRead {
+		t.Fatalf("the report doesn't read: %v %v\n%s", failure, read.Refusal, standardOutput.String())
 	}
 	ran := firstParentRun{exit: exit, stdout: standardOutput.String(), stderr: standardError.String()}
 	for _, object := range read.Objects {
 		switch typed := object.Object.(type) {
-		case record.StepStarted:
+		case report.StepStarted:
 			ran.objects = append(ran.objects, "Started "+typed.Name)
-		case record.StepEnded:
+		case report.StepEnded:
 			ran.objects = append(ran.objects, "Ended "+typed.Name+" "+string(typed.Outcome))
-		case record.Failure:
+		case report.Failure:
 			ran.objects = append(ran.objects, "Failure "+typed.Step)
 			ran.failures = append(ran.failures, typed.Message)
-		case record.End:
+		case report.End:
 			ran.objects = append(ran.objects, "End "+string(typed.Outcome))
 		}
 	}
 	return ran
 }
 
-// The records a run of one kit step named Check leaves before the project's Test step.
+// The reports a run of one kit step named Check leaves before the project's Test step.
 var (
 	checkPassed  = []string{"Started Check", "Ended Check Passed", "Started Tests", "Ended Tests Passed", "End Passed"}
 	checkFailed  = []string{"Started Check", "Failure Check", "Ended Check Failed", "Ended Tests Skipped", "End Failed"}
@@ -120,7 +120,7 @@ func expectRefusedSaying(t *testing.T, ran firstParentRun, words string) {
 }
 
 // askAbout are the variables of an Ask judging candidate against base, so the library's FirstParent, which runs on
-// Land alone, stays out of the record.
+// Land alone, stays out of the report.
 func askAbout(candidate string, base string) map[string]string {
 	return map[string]string{"STEWARD_CANDIDATE": candidate, "STEWARD_BASE": base}
 }

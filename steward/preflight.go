@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 )
 
 // The preflight kit: steps a project adds to its Preflight phase, beside the library's own FirstParent, so a change
@@ -35,7 +35,7 @@ const (
 // candidate has the base as a parent; by a walk in time order where that walk proves it; and otherwise by reading the
 // base's whole history, which the step's output says. It needs STEWARD_BASE and refuses without it, naming it.
 func NotHeldByBase(name string) Step {
-	return Step{Name: name, Phase: record.PhasePreflight, Description: notHeldDescription, Run: checkNotHeldByBase}
+	return Step{Name: name, Phase: report.PhasePreflight, Description: notHeldDescription, Run: checkNotHeldByBase}
 }
 
 // SubmodulesPinned is a Preflight step, named name, that fails a candidate recording a submodule its .gitmodules
@@ -44,7 +44,7 @@ func NotHeldByBase(name string) Step {
 // holds no submodule there, whatever the disk the change was made on held. It reads the candidate's tree, never the
 // disk, and a candidate with no .gitmodules names no submodule and passes.
 func SubmodulesPinned(name string) Step {
-	return Step{Name: name, Phase: record.PhasePreflight, Description: pinnedDescription, Run: checkSubmodulesPinned}
+	return Step{Name: name, Phase: report.PhasePreflight, Description: pinnedDescription, Run: checkSubmodulesPinned}
 }
 
 // BroughtCommit is one commit a candidate brings to its base, as a SubjectRule reads it.
@@ -72,7 +72,7 @@ type SubjectRule func(commit BroughtCommit) string
 // history, which the step's output says, so only a run about to fail pays for it. It needs STEWARD_BASE and refuses
 // without it, naming it.
 func SubjectsFit(name string, rule SubjectRule) Step {
-	return Step{Name: name, Phase: record.PhasePreflight, Description: subjectsDescription, Run: func(stepContext *Context) error {
+	return Step{Name: name, Phase: report.PhasePreflight, Description: subjectsDescription, Run: func(stepContext *Context) error {
 		return checkSubjectsFit(stepContext, rule)
 	}}
 }
@@ -280,7 +280,7 @@ func checkSubjectsFit(stepContext *Context, rule SubjectRule) error {
 		}
 		broken = true
 		message := fmt.Sprintf("the commit %s, %q, breaks the project's rule for subjects: %s", commit.Name, commit.Subject, why)
-		if written := stepContext.Failure(record.Failure{Message: message}); written != nil {
+		if written := stepContext.Failure(report.Failure{Message: message}); written != nil {
 			return written
 		}
 	}

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 	"github.com/system-inc/steward-go/steward"
 )
 
@@ -149,11 +149,11 @@ func timeDeclaration() Declaration {
 	return Declaration{
 		Groups: []GroupDeclaration{
 			{Name: "build", Metrics: []MetricDeclaration{
-				{DeclaredMetric: record.DeclaredMetric{Name: "build.cold", Unit: "ms", Better: record.BetterLower}},
-				{DeclaredMetric: record.DeclaredMetric{Name: "build.warm", Unit: "ms", Better: record.BetterLower}},
+				{DeclaredMetric: report.DeclaredMetric{Name: "build.cold", Unit: "ms", Better: report.BetterLower}},
+				{DeclaredMetric: report.DeclaredMetric{Name: "build.warm", Unit: "ms", Better: report.BetterLower}},
 			}},
 			{Name: "size", Metrics: []MetricDeclaration{
-				{DeclaredMetric: record.DeclaredMetric{Name: "size.binary", Unit: "bytes", Better: record.BetterLower}},
+				{DeclaredMetric: report.DeclaredMetric{Name: "size.binary", Unit: "bytes", Better: report.BetterLower}},
 			}},
 		},
 	}
@@ -170,16 +170,16 @@ func sizeTaken(bytes float64) GroupTaken {
 		Values: map[string][]float64{"size.binary": {bytes}}}
 }
 
-// ran is a measure run: its exit, its record, and what it said.
+// ran is a measure run: its exit, its report, and what it said.
 type ran struct {
 	exit   int
-	record record.Result
+	report report.Result
 	output string
 	errors string
 }
 
-// runMeasure runs declaration's measure verb once over measurement, the baseline handed back as previous, nil for
-// none, and reads its record.
+// runMeasure runs declaration's measure command once over measurement, the baseline handed back as previous, nil for
+// none, and reads its report.
 func runMeasure(t *testing.T, declaration Declaration, measurement Measurement, previous any) ran {
 	t.Helper()
 	variables := map[string]string{}
@@ -197,7 +197,7 @@ func runMeasure(t *testing.T, declaration Declaration, measurement Measurement, 
 	project := steward.Project{
 		Name:    "fixture",
 		Metrics: declaration.Metrics(),
-		Measure: &steward.Verb{Steps: []steward.Step{{Name: "Measure", Phase: record.PhaseMeasure,
+		Measure: &steward.Command{Steps: []steward.Step{{Name: "Measure", Phase: report.PhaseMeasure,
 			Run: func(stepContext *steward.Context) error { return declaration.Measure(stepContext, measurement) }}}},
 	}
 	var output, errorOutput bytes.Buffer
@@ -210,18 +210,18 @@ func runMeasure(t *testing.T, declaration Declaration, measurement Measurement, 
 		WorkingDirectory: t.TempDir(),
 		Now:              func() time.Time { return start.Add(time.Duration(ticks.Add(1)) * time.Millisecond) },
 	})
-	read, failure := record.ReadLog(strings.NewReader(output.String()), record.ReadOptions{Exit: new(exit)})
-	if failure != nil || read.Answer != record.AnswerRead {
-		t.Fatalf("the record doesn't read: %v %v\n%s", failure, read.Refusal, output.String())
+	read, failure := report.ReadLog(strings.NewReader(output.String()), report.ReadOptions{Exit: new(exit)})
+	if failure != nil || read.Answer != report.AnswerRead {
+		t.Fatalf("the report doesn't read: %v %v\n%s", failure, read.Refusal, output.String())
 	}
-	return ran{exit: exit, record: read, output: output.String(), errors: errorOutput.String()}
+	return ran{exit: exit, report: read, output: output.String(), errors: errorOutput.String()}
 }
 
 // metrics are the run's Metric objects, by name.
-func (result ran) metrics() map[string]record.Metric {
-	metrics := map[string]record.Metric{}
-	for _, read := range result.record.Objects {
-		if metric, isMetric := read.Object.(record.Metric); isMetric {
+func (result ran) metrics() map[string]report.Metric {
+	metrics := map[string]report.Metric{}
+	for _, read := range result.report.Objects {
+		if metric, isMetric := read.Object.(report.Metric); isMetric {
 			metrics[metric.Name] = metric
 		}
 	}
@@ -231,8 +231,8 @@ func (result ran) metrics() map[string]record.Metric {
 // baseline is the run's Baseline, read as the next run reads it.
 func (result ran) baseline(t *testing.T) Baseline {
 	t.Helper()
-	for _, read := range result.record.Objects {
-		if held, isBaseline := read.Object.(record.Baseline); isBaseline {
+	for _, read := range result.report.Objects {
+		if held, isBaseline := read.Object.(report.Baseline); isBaseline {
 			previous := Read(held.Value)
 			if previous.Unread != "" {
 				t.Fatalf("the run's baseline doesn't read back: %s\n%s", previous.Unread, held.Value)
@@ -247,8 +247,8 @@ func (result ran) baseline(t *testing.T) Baseline {
 // failures are the messages of the run's Failure objects.
 func (result ran) failures() []string {
 	messages := []string{}
-	for _, read := range result.record.Objects {
-		if failure, isFailure := read.Object.(record.Failure); isFailure {
+	for _, read := range result.report.Objects {
+		if failure, isFailure := read.Object.(report.Failure); isFailure {
 			messages = append(messages, failure.Message)
 		}
 	}
@@ -257,8 +257,8 @@ func (result ran) failures() []string {
 
 // reason is the run's End's reason, empty when it gave none.
 func (result ran) reason() string {
-	for _, read := range result.record.Objects {
-		if ended, isEnd := read.Object.(record.End); isEnd && ended.Reason != nil {
+	for _, read := range result.report.Objects {
+		if ended, isEnd := read.Object.(report.End); isEnd && ended.Reason != nil {
 			return *ended.Reason
 		}
 	}
@@ -286,14 +286,14 @@ func previousOf(commit string, groups ...Group) Baseline {
 func buildGroup(commit string, machine Machine, cold Spread, warm Spread) Group {
 	return Group{Name: "build", Commit: commit, Machine: machine, With: map[string]string{"go": "go1.27.4"}, Rounds: 3,
 		Metrics: []Metric{
-			{Name: "build.cold", Unit: "ms", Better: record.BetterLower, Spread: cold},
-			{Name: "build.warm", Unit: "ms", Better: record.BetterLower, Spread: warm},
+			{Name: "build.cold", Unit: "ms", Better: report.BetterLower, Spread: cold},
+			{Name: "build.warm", Unit: "ms", Better: report.BetterLower, Spread: warm},
 		}}
 }
 
 func sizeGroup(commit string, machine Machine, bytes float64) Group {
 	return Group{Name: "size", Commit: commit, Machine: machine, With: map[string]string{"go": "go1.27.4"}, Rounds: 1,
-		Metrics: []Metric{{Name: "size.binary", Unit: "bytes", Better: record.BetterLower,
+		Metrics: []Metric{{Name: "size.binary", Unit: "bytes", Better: report.BetterLower,
 			Spread: Spread{Median: bytes, Minimum: bytes, Maximum: bytes}}}}
 }
 

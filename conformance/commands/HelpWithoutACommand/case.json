@@ -1,0 +1,28 @@
+{
+    "description": "--help with no command says the commands the project holds and exits 0, writing no report.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "--help"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

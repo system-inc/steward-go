@@ -11,10 +11,9 @@ import (
 	"strings"
 )
 
-// isSetAside says whether a directory holds what isn't the project's own: git's, and the TypeScript package's
-// dependencies, laid by pnpm from its lockfile, which name and write what their own authors chose.
+// isSetAside says whether a directory holds what isn't the project's own: git's.
 func isSetAside(name string) bool {
-	return name == ".git" || name == "node_modules"
+	return name == ".git"
 }
 
 // projectFiles are every regular file under the project's root but what isSetAside sets aside, relative to the root

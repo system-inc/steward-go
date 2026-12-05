@@ -1,0 +1,52 @@
+{
+    "description": "STEWARD_BASELINE holding a string with a lone surrogate escaped is refused, as Report.md reads JSON, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [
+            {
+                "name": "warm root",
+                "unit": "s",
+                "better": "Lower"
+            },
+            {
+                "name": "cold root",
+                "unit": "s",
+                "better": "Lower"
+            }
+        ],
+        "events": {
+            "BlockBuilt": {
+                "block": "String",
+                "units": "Number",
+                "vouched": "Boolean"
+            }
+        },
+        "commands": {
+            "measure": {
+                "steps": [
+                    {
+                        "name": "Speed",
+                        "phase": "Measure",
+                        "does": []
+                    },
+                    {
+                        "name": "Quiet",
+                        "phase": "Preflight",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "measure"
+    ],
+    "variables": {
+        "STEWARD_BASELINE": "eyJ3YXJtIHJvb3QiOiJcdWQ4MDAifQ=="
+    },
+    "terminal": false,
+    "files": {}
+}

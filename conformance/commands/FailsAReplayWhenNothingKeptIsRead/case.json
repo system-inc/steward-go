@@ -1,0 +1,34 @@
+{
+    "description": "With STEWARD_REPLAY None nothing kept is read, so a step that says its verdict was replayed fails with a Failure, exit 1.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": [
+                            {
+                                "Replay": {}
+                            }
+                        ]
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {
+        "STEWARD_REPLAY": "None"
+    },
+    "terminal": false,
+    "files": {}
+}

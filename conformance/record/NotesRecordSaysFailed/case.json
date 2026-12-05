@@ -1,5 +1,0 @@
-{
-    "description": "Exit 0, but a step ended Failed: the record makes it worse.",
-    "form": "Log",
-    "exit": 0
-}

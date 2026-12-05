@@ -1,0 +1,45 @@
+{
+    "exit": 0,
+    "report": {
+        "answer": "Read",
+        "outcome": "Passed",
+        "notes": [],
+        "objects": [
+            {
+                "type": "Begin",
+                "format": "StewardReport",
+                "version": 1,
+                "command": "Verify",
+                "project": "example"
+            },
+            {
+                "type": "StepStarted",
+                "name": "Build",
+                "phase": "Build"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Build",
+                "phase": "Build",
+                "outcome": "Passed"
+            },
+            {
+                "type": "StepStarted",
+                "name": "Assemble",
+                "phase": "Package"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Assemble",
+                "phase": "Package",
+                "outcome": "Skipped",
+                "reason": "this run's stage is build"
+            },
+            {
+                "type": "End",
+                "outcome": "Passed"
+            }
+        ]
+    },
+    "framesOnStandardOutput": true
+}

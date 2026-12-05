@@ -2,7 +2,7 @@
 // and what that is built from, its targets, and where it publishes. A project's own steward declares these and gets
 // the steps, so its release holds its targets and grammar and nothing else:
 //
-//	project.Release = declaration.Verb()
+//	project.Release = declaration.Command()
 //	project.Inputs = append(project.Inputs, declaration.Inputs()...)
 //
 // Each step is also a function a project may call from steps of its own, through the step's Context and RunTool, so
@@ -17,7 +17,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 	"github.com/system-inc/steward-go/steward"
 )
 
@@ -71,7 +71,7 @@ func (declaration Declaration) Inputs() []string {
 // unsigned list in UnsignedSumsFileName for the other builder to be handed.
 const ExpectSumsFlag = "expect-sums"
 
-// The steps a declaration's verb runs, by name.
+// The steps a declaration's release command runs, by name.
 const (
 	StepVersion  = "Version"
 	StepChanged  = "Changed"
@@ -92,14 +92,14 @@ type releaseRun struct {
 	packed  Packages
 }
 
-// Verb is the release verb for the declaration: it checks the version and that something shipped changed, builds,
-// holds the build to --expect-sums, signs when the declaration does, sums what ships, packages for npm, and publishes.
-// A declaration that can't make a release refuses each run, saying why. One Verb holds one run at a time.
-func (declaration Declaration) Verb() *steward.Verb {
+// Command is the release command for the declaration: it checks the version and that something shipped changed,
+// builds, holds the build to --expect-sums, signs when the declaration does, sums what ships, packages for npm, and
+// publishes. A declaration that can't make a release refuses each run, saying why. One Command holds one run at a time.
+func (declaration Declaration) Command() *steward.Command {
 	run := &releaseRun{}
 	declared := declaration.check()
 	steps := []steward.Step{
-		{Name: StepVersion, Phase: record.PhasePreflight, Description: "the version is the one the checkout names, and higher than every release", Run: func(stepContext *steward.Context) error {
+		{Name: StepVersion, Phase: report.PhasePreflight, Description: "the version is the one the checkout names, and higher than every release", Run: func(stepContext *steward.Context) error {
 			*run = releaseRun{}
 			if declared != nil {
 				return steward.Refuse(declared.Error())
@@ -108,10 +108,10 @@ func (declaration Declaration) Verb() *steward.Verb {
 			run.version, run.commit = version, commit
 			return failure
 		}},
-		{Name: StepChanged, Phase: record.PhasePreflight, Description: "something the release ships changed since the last release", Run: func(stepContext *steward.Context) error {
+		{Name: StepChanged, Phase: report.PhasePreflight, Description: "something the release ships changed since the last release", Run: func(stepContext *steward.Context) error {
 			return CheckChanged(stepContext, declaration.Versioning, declaration.Shipped, run.version)
 		}},
-		{Name: StepBinaries, Phase: record.PhaseBuild, Description: "cross-builds every target with the pinned toolchain", Run: func(stepContext *steward.Context) error {
+		{Name: StepBinaries, Phase: report.PhaseBuild, Description: "cross-builds every target with the pinned toolchain", Run: func(stepContext *steward.Context) error {
 			built, failure := CrossBuild(stepContext, declaration.Build, run.version, run.commit)
 			run.built = built
 			return failure
@@ -120,7 +120,7 @@ func (declaration Declaration) Verb() *steward.Verb {
 	sumsDescription := "writes SHA256SUMS, equal to --expect-sums when given"
 	if declaration.Signing != nil {
 		// The comparison with another builder runs on the bytes as built, before codesign stamps them with its time.
-		steps = append(steps, steward.Step{Name: StepSigning, Phase: record.PhaseBuild, Description: "holds the binaries as built to --expect-sums when given and keeps their sums, then signs and notarizes the Mac binaries", Run: func(stepContext *steward.Context) error {
+		steps = append(steps, steward.Step{Name: StepSigning, Phase: report.PhaseBuild, Description: "holds the binaries as built to --expect-sums when given and keeps their sums, then signs and notarizes the Mac binaries", Run: func(stepContext *steward.Context) error {
 			signing, failure := ReadSigning(stepContext, *declaration.Signing)
 			if failure != nil {
 				return failure
@@ -135,7 +135,7 @@ func (declaration Declaration) Verb() *steward.Verb {
 		}})
 		sumsDescription = "writes SHA256SUMS of the binaries signed, as they ship"
 	}
-	steps = append(steps, steward.Step{Name: StepSums, Phase: record.PhaseBuild, Description: sumsDescription, Run: func(stepContext *steward.Context) error {
+	steps = append(steps, steward.Step{Name: StepSums, Phase: report.PhaseBuild, Description: sumsDescription, Run: func(stepContext *steward.Context) error {
 		sums, failure := WriteSums(stepContext, run.built)
 		if failure != nil {
 			return failure
@@ -153,22 +153,22 @@ func (declaration Declaration) Verb() *steward.Verb {
 	}})
 	if declaration.Npm != nil {
 		steps = append(steps,
-			steward.Step{Name: StepPackages, Phase: record.PhasePackage, Description: "stages and packs a package for each platform and the dispatcher", Run: func(stepContext *steward.Context) error {
+			steward.Step{Name: StepPackages, Phase: report.PhasePackage, Description: "stages and packs a package for each platform and the dispatcher", Run: func(stepContext *steward.Context) error {
 				packed, failure := PackNpm(stepContext, *declaration.Npm, declaration.Build, run.built)
 				run.packed = packed
 				return failure
 			}},
-			steward.Step{Name: StepNpm, Phase: record.PhasePublish, Description: "publishes every package to npm with provenance, the dispatcher last", Run: func(stepContext *steward.Context) error {
+			steward.Step{Name: StepNpm, Phase: report.PhasePublish, Description: "publishes every package to npm with provenance, the dispatcher last", Run: func(stepContext *steward.Context) error {
 				return PublishNpm(stepContext, declaration.Page.Repository, declaration.Versioning, run.packed, run.commit)
 			}},
 		)
 	}
 	if declaration.Page != nil {
-		steps = append(steps, steward.Step{Name: StepPage, Phase: record.PhasePublish, Description: "tags the release and makes its page with SHA256SUMS", Run: func(stepContext *steward.Context) error {
+		steps = append(steps, steward.Step{Name: StepPage, Phase: report.PhasePublish, Description: "tags the release and makes its page with SHA256SUMS", Run: func(stepContext *steward.Context) error {
 			return PublishPage(stepContext, *declaration.Page, declaration.Versioning, run.version, run.commit, run.sums)
 		}})
 	}
-	return &steward.Verb{
+	return &steward.Command{
 		Steps: steps,
 		Flags: []steward.Flag{{Name: ExpectSumsFlag, TakesValue: true, Help: "a SHA256SUMS another builder made of this commit, which this build's must equal"}},
 	}
@@ -201,7 +201,7 @@ func CheckVersion(stepContext *steward.Context, versioning Versioning) (string, 
 			return "", "", failure
 		}
 		if highest != number {
-			return "", "", stepContext.Fail(record.Failure{
+			return "", "", stepContext.Fail(report.Failure{
 				Message: fmt.Sprintf("%s names pull request %d, and the checkout at %s holds %d as its highest merged, so it isn't the commit that version names", version, number, shortCommit(commit), highest),
 			})
 		}
@@ -223,9 +223,9 @@ func CheckVersion(stepContext *steward.Context, versioning Versioning) (string, 
 		return "", "", failure
 	}
 	if len(changes) > 0 {
-		return "", "", stepContext.Fail(record.Failure{
+		return "", "", stepContext.Fail(report.Failure{
 			Message: fmt.Sprintf("the working tree holds what HEAD, %s, doesn't, so what builds wouldn't be the commit %s tags", shortCommit(commit), versioning.Tag(version)),
-			Lines:   record.FailureLines(changes),
+			Lines:   report.FailureLines(changes),
 		})
 	}
 	return version, commit, nil
@@ -282,11 +282,11 @@ func WriteSums(stepContext *steward.Context, built Built) (string, error) {
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		if failure := recordFile(stepContext, built.Output+"/"+name, nil); failure != nil {
+		if failure := writeArtifact(stepContext, built.Output+"/"+name, nil); failure != nil {
 			return "", failure
 		}
 	}
-	if failure := recordFile(stepContext, path, nil); failure != nil {
+	if failure := writeArtifact(stepContext, path, nil); failure != nil {
 		return "", failure
 	}
 	_, _ = stepContext.StandardOutput.Write(sums)
@@ -310,7 +310,7 @@ func WriteUnsignedSums(stepContext *steward.Context, built Built) (string, error
 	if failure := writeFile(filepath.Join(stepContext.WorkingDirectory, filepath.FromSlash(unsignedPath)), sums, 0o644); failure != nil {
 		return "", failure
 	}
-	if failure := recordFile(stepContext, unsignedPath, nil); failure != nil {
+	if failure := writeArtifact(stepContext, unsignedPath, nil); failure != nil {
 		return "", failure
 	}
 	_, _ = fmt.Fprintln(stepContext.StandardOutput, "the binaries as built, before signing, are summed in "+unsignedPath+", the list another signing builder hands --"+ExpectSumsFlag)
@@ -338,9 +338,9 @@ func CheckExpectedSums(stepContext *steward.Context, built Built) error {
 		return steward.Refuse("--" + ExpectSumsFlag + " names a file that can't be read: " + unwrapPath(failure).Error())
 	}
 	if differing := SumsDiffer(expected, sums); differing != nil {
-		return stepContext.Fail(record.Failure{
+		return stepContext.Fail(report.Failure{
 			Message: "the binaries as built differ from the " + SumsFileName + " --" + ExpectSumsFlag + " names, so the two builders didn't build the same bytes",
-			Lines:   record.FailureLines(differing),
+			Lines:   report.FailureLines(differing),
 		})
 	}
 	_, _ = fmt.Fprintln(stepContext.StandardOutput, "the binaries as built sum to the "+SumsFileName+" --"+ExpectSumsFlag+" names, byte for byte")
