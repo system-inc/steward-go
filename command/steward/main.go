@@ -10,9 +10,9 @@ package main
 import (
 	"os"
 
-	"github.com/system-inc/steward/go/gotest"
-	"github.com/system-inc/steward/go/record"
-	"github.com/system-inc/steward/go/steward"
+	"github.com/system-inc/steward-go/gotest"
+	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/steward"
 )
 
 // goVersion is the Go toolchain every module here is judged with, as `go env GOVERSION` reports it without

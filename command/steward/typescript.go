@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/system-inc/steward/go/record"
-	"github.com/system-inc/steward/go/steward"
+	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/steward"
 )
 
 // typescriptPackage is the TypeScript package's directory, relative to the project's root.

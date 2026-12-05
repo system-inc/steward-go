@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/system-inc/steward/go/gotest"
-	"github.com/system-inc/steward/go/record"
-	"github.com/system-inc/steward/go/steward"
+	"github.com/system-inc/steward-go/gotest"
+	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/steward"
 )
 
 // generatorDirectory is the conformance generator's module, relative to the project's root.

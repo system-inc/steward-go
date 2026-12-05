@@ -17,8 +17,9 @@ A steward knows its project and nothing about where it runs. A terminal, a conti
 ```
 contract/        the record format (Record.md) and the verbs' rules (Verbs.md), as a spec
 conformance/     fixtures every implementation must pass: the same records in, the same verdicts and refusals out
-go/              the Go module, github.com/system-inc/steward/go
-command/steward/ this repository's own steward, built on the Go module
+./               the Go module at the root, github.com/system-inc/steward-go: record/, steward/, gotest/, release/,
+                 performance/, submit/ and tree/
+command/steward/ this repository's own steward, a module of its own built on the root module
 typescript/      the npm package, @system-inc/steward
 ```
 
