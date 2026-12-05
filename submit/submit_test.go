@@ -222,8 +222,23 @@ func (world *world) answer(command steward.ToolCommand) (int, string, string) {
 			return 1, "", ""
 		}
 		return 0, held.commit + "\n", ""
-	case joined == "rev-parse --verify "+world.head+"^{tree}":
-		return 0, world.tree + "\n", ""
+	case len(arguments) == 3 && arguments[0] == "rev-parse" && arguments[1] == "--verify" && strings.HasSuffix(arguments[2], "^{tree}"):
+		tree, _, found := world.commitHeader(strings.TrimSuffix(arguments[2], "^{tree}"))
+		if !found {
+			return 128, "", "fatal: no such commit\n"
+		}
+		return 0, tree + "\n", ""
+	case len(arguments) == 3 && joined == "cat-file commit "+arguments[2]:
+		if _, _, found := world.commitHeader(arguments[2]); !found {
+			return 128, "", "fatal: bad object " + arguments[2] + "\n"
+		}
+		return 0, world.readCommit(arguments[2]), ""
+	case len(arguments) == 5 && joined == "rev-list --parents -n 1 "+arguments[4]:
+		_, parents, found := world.commitHeader(arguments[4])
+		if !found {
+			return 128, "", "fatal: bad object " + arguments[4] + "\n"
+		}
+		return 0, strings.Join(append([]string{arguments[4]}, parents...), " ") + "\n", ""
 	case joined == "rev-list --reverse --no-commit-header --format=%s "+world.onto+".."+world.head:
 		if len(world.subjects) == 0 {
 			return 0, "", ""
@@ -310,6 +325,27 @@ func (world *world) newest(arguments []string) string {
 		return strings.Compare(second, first)
 	})
 	return matched[0] + "\t" + strings.TrimPrefix(matched[0], "refs/remotes/") + "\n"
+}
+
+// commitHeader is the tree and the parents of a commit the world's .git holds, and whether it holds it.
+func (world *world) commitHeader(name string) (string, []string, bool) {
+	if !isCommitName(name) {
+		return "", nil, false
+	}
+	if _, failure := os.Stat(filepath.Join(world.gitDir, "objects", name[:2], name[2:])); failure != nil {
+		return "", nil, false
+	}
+	header, _, _ := strings.Cut(world.readCommit(name), "\n\n")
+	tree, parents := "", []string{}
+	for _, line := range strings.Split(header, "\n") {
+		if value, found := strings.CutPrefix(line, "tree "); found {
+			tree = value
+		}
+		if value, found := strings.CutPrefix(line, "parent "); found {
+			parents = append(parents, value)
+		}
+	}
+	return tree, parents, true
 }
 
 // readCommit is a commit the world's .git holds, as git writes it, after its header.
@@ -1131,5 +1167,132 @@ func TestSubmitReadsTheChangedFilesFromTheForkPoint(t *testing.T) {
 	}
 	if !world.askedAny("git merge-base refs/remotes/origin/main "+world.head) || !world.askedAny("git diff --name-only --no-renames -z "+world.forkPoint+" "+world.head) {
 		t.Errorf("the changed files weren't read against the fork point:\n%s", strings.Join(world.asked, "\n"))
+	}
+}
+
+// pushedBefore is a commit an earlier submit titled title pushed to the branch, on tree with parents, its message the
+// squash's of the head's one commit, written in the world's .git as a fetch of the branch would leave it, and origin's
+// branches holding it at the branch and kept at the kept branch.
+func (world *world) pushedBefore(title string, tree string, kept string, parents ...string) string {
+	world.t.Helper()
+	message := title + "\n\nThe commit it squashes, kept on origin as " + testKept + ":\n\n- " + world.subjects[0]
+	pushed, failure := writeObject(world.gitDir, "commit", commitContent(tree, message, 1764763250, parents...))
+	if failure != nil {
+		world.t.Fatal(failure)
+	}
+	world.held = pushed + "\trefs/heads/" + testBranch + "\n" + kept + "\trefs/heads/" + testKept + "\n"
+	return pushed
+}
+
+// A retry of a squash whose earlier run pushed the squash and kept the head, and whose opener then failed, takes the
+// branch as pushed: the commit there has the head's tree, its one parent is the base, and the kept branch holds the
+// head. It makes no squash and pushes nothing, and the preflight, the checks and the opener all read that commit.
+func TestSubmitsSquashRetryOpensTheCommitAnEarlierRunPushed(t *testing.T) {
+	t.Parallel()
+	world := newWorld(t, "Measure the module")
+	pushed := world.pushedBefore(testTitle+" (#"+testTask+")", world.tree, world.head, world.onto)
+	var checked string
+	ran := world.submit(squashDeclared(Check{Said: "the head", Run: func(checking *Checking) (string, error) {
+		checked = checking.Head
+		return "", nil
+	}}), squashArguments...)
+	if ran.exit != 0 || !strings.Contains(ran.errors, "origin's "+testBranch+" already holds "+short(pushed)) {
+		t.Fatalf("a retry exited %d\n%s\n%s", ran.exit, ran.output, ran.errors)
+	}
+	if !world.askedAny("git fetch --no-recurse-submodules --no-write-fetch-head --refmap= origin refs/heads/" + testBranch) {
+		t.Errorf("the branch's commit wasn't fetched as objects alone:\n%s", strings.Join(world.asked, "\n"))
+	}
+	if squashes, merges := world.commitTrees(); squashes != 0 || merges != 1 || world.askedAny("git push") {
+		t.Errorf("a retry made %d squashes and %d merges, or pushed:\n%s", squashes, merges, strings.Join(world.asked, "\n"))
+	}
+	if checked != pushed || !world.askedAny("git commit-tree --no-gpg-sign -p "+world.onto+" -p "+pushed+" ") {
+		t.Errorf("the check read %s and the preflight didn't merge %s:\n%s", checked, pushed, strings.Join(world.asked, "\n"))
+	}
+	if !world.askedAny("gh pr create --repo example/project --base main --head "+testBranch+" ") ||
+		!slices.ContainsFunc(world.asked, func(asked string) bool {
+			return strings.Contains(asked, "which ran each check below on "+short(pushed))
+		}) {
+		t.Errorf("the pull request wasn't opened with %s:\n%s", pushed, strings.Join(world.asked, "\n"))
+	}
+}
+
+// A squash whose branch origin has at a commit of another tree than the head's is no earlier run of this one, and is
+// refused naming both trees, before any check runs.
+func TestSubmitsSquashRetryRefusesABranchOfAnotherTree(t *testing.T) {
+	t.Parallel()
+	world := newWorld(t, "Measure the module")
+	other, failure := writeObject(world.gitDir, "tree", treeContent(strings.Repeat("c3", 20)))
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	pushed := world.pushedBefore(testTitle+" (#"+testTask+")", other, world.head, world.onto)
+	ran := world.submit(squashDeclared(Program("the tests", "tests")), squashArguments...)
+	if ran.exit != 1 || !strings.Contains(ran.errors, "origin already has the branch "+testBranch+", at "+short(pushed)) ||
+		!strings.Contains(ran.errors, "its tree is "+short(other)+", not the head's "+short(world.tree)) {
+		t.Errorf("a branch of another tree exited %d, saying\n%s", ran.exit, ran.errors)
+	}
+	if world.askedAny("tests") {
+		t.Errorf("a check ran:\n%s", strings.Join(world.asked, "\n"))
+	}
+	expectNothingPushed(t, world)
+}
+
+// A squash whose branch origin has at a commit on another parent than the base is refused naming both.
+func TestSubmitsSquashRetryRefusesABranchOnAnotherParent(t *testing.T) {
+	t.Parallel()
+	world := newWorld(t, "Measure the module")
+	pushed := world.pushedBefore(testTitle+" (#"+testTask+")", world.tree, world.head, world.head)
+	ran := world.submit(squashDeclared(Program("the tests", "tests")), squashArguments...)
+	if ran.exit != 1 || !strings.Contains(ran.errors, "origin already has the branch "+testBranch+", at "+short(pushed)) ||
+		!strings.Contains(ran.errors, "its parents are "+short(world.head)+", not origin/main at "+short(world.onto)+" alone") {
+		t.Errorf("a branch on another parent exited %d, saying\n%s", ran.exit, ran.errors)
+	}
+	expectNothingPushed(t, world)
+}
+
+// A squash whose branch origin has, whose kept branch holds another commit than the head, is refused naming the
+// branch's commit, the kept branch's and the head.
+func TestSubmitsSquashRetryRefusesAKeptBranchElsewhere(t *testing.T) {
+	t.Parallel()
+	world := newWorld(t, "Measure the module")
+	pushed := world.pushedBefore(testTitle+" (#"+testTask+")", world.tree, strings.Repeat("d4", 20), world.onto)
+	ran := world.submit(squashDeclared(Program("the tests", "tests")), squashArguments...)
+	if ran.exit != 1 || !strings.Contains(ran.errors, "origin already has the branch "+testBranch+", at "+short(pushed)) ||
+		!strings.Contains(ran.errors, "origin's "+testKept+" is at d4d4d4d4d4d4, not the head "+short(world.head)) {
+		t.Errorf("a kept branch elsewhere exited %d, saying\n%s", ran.exit, ran.errors)
+	}
+	expectNothingPushed(t, world)
+}
+
+// A squash whose branch origin has at a commit whose message isn't the one this run would write, as a retry under
+// another title leaves it, is refused naming the commit's subject and this run's title, so the landing never opens
+// with one title over a commit that says another.
+func TestSubmitsSquashRetryRefusesAnotherMessage(t *testing.T) {
+	t.Parallel()
+	world := newWorld(t, "Measure the module")
+	pushed := world.pushedBefore("Measure the module first (#"+testTask+")", world.tree, world.head, world.onto)
+	ran := world.submit(squashDeclared(Program("the tests", "tests")), squashArguments...)
+	if ran.exit != 1 || !strings.Contains(ran.errors, "origin already has the branch "+testBranch+", at "+short(pushed)) ||
+		!strings.Contains(ran.errors, `its subject is "Measure the module first (#`+testTask+`)", not this run's title "`+testTitle+` (#`+testTask+`)"`) {
+		t.Errorf("a commit of another message exited %d, saying\n%s", ran.exit, ran.errors)
+	}
+	if world.askedAny("tests") || world.askedAny("gh ") {
+		t.Errorf("a check ran or the landing opened:\n%s", strings.Join(world.asked, "\n"))
+	}
+	expectNothingPushed(t, world)
+}
+
+// A plain submit whose branch origin already has at this same head, as an earlier run whose opener failed left it,
+// pushes nothing and opens the pull request on it.
+func TestSubmitRetryOpensTheHeadAnEarlierRunPushed(t *testing.T) {
+	t.Parallel()
+	world := newWorld(t, "Measure the module")
+	world.held = world.head + "\trefs/heads/" + testBranch + "\n"
+	ran := world.submit(declared(Program("the tests", "tests")), standardArguments...)
+	if ran.exit != 0 || !strings.HasSuffix(ran.output, fakeAddress+"\n") {
+		t.Fatalf("a retry exited %d\n%s\n%s", ran.exit, ran.output, ran.errors)
+	}
+	if world.askedAny("git push") || !world.askedAny("gh pr create --repo example/project --base main --head "+testBranch+" ") {
+		t.Errorf("a retry pushed, or opened nothing:\n%s", strings.Join(world.asked, "\n"))
 	}
 }
