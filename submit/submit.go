@@ -16,7 +16,8 @@
 //     working tree: a file left out of the commit would pass here and fail the runner.
 //  2. Fetch: origin's base and the merge queue's groups on it, or the refspecs the project declares, pruned, never
 //     recursing into a submodule, and a fetch git refuses is refused in git's words. Then a branch origin already has
-//     is refused naming it, before any check runs, since a push never overwrites one.
+//     is refused naming it, before any check runs, since a push never overwrites one, unless it is what this run
+//     would push, left by an earlier run whose opener failed: that is taken as pushed, and the landing opened on it.
 //  3. Checks, cheapest first, stopping at the first that fails, each said on a line of its own with its seconds, and
 //     the whole run's seconds last; one that failed exits 1 with nothing pushed. The preflight runs first, on the
 //     merge submit lays of the head onto the queue (preflight.go), then the project's own. A squash is made before
@@ -417,34 +418,62 @@ func Command(arguments []string, declaration Declaration, environment steward.En
 	if _, failure := session.git(fetching...); failure != nil {
 		return refuse(1, "the fetch failed, so no check ran: %v", failure)
 	}
-	// A squash keeps the head first, so a landing is never on origin without its record. A kept branch origin already
-	// holds at this same head is a record an earlier run kept before its push of the squash failed, so it is taken as
-	// kept and never pushed again; one at any other commit is another record, and submit never overwrites one.
-	keptAlready := false
+	// Origin's branches are read before any check runs, since a push never overwrites one. A squash keeps the head
+	// first, so a landing is never on origin without its record. A kept branch already at this same head is the record
+	// an earlier run kept before its push of the squash failed, so it is taken as kept and never pushed again.
+	//
+	// A branch origin already has is taken as pushed only when it is what this run would push, left by an earlier run
+	// whose opener then failed: the head itself, or for a squash a commit of the head's tree whose one parent is the
+	// base and whose message is the one this run would write, with the head kept. It is then what lands, so the checks
+	// read it and the opener is handed it, and nothing is pushed. Anything else there is refused naming it.
+	onOrigin := func(name string) (string, error) {
+		held, failure := session.git("ls-remote", "--heads", "origin", "refs/heads/"+name)
+		if fields := strings.Fields(held); failure == nil && len(fields) > 0 {
+			return fields[0], nil
+		}
+		return "", failure
+	}
+	keptAt := ""
 	if squash {
-		held, failure := session.git("ls-remote", "--heads", "origin", "refs/heads/"+kept)
-		if failure != nil {
+		if keptAt, failure = onOrigin(kept); failure != nil {
 			return refuse(1, "reading whether origin has %s: %v", kept, failure)
 		}
-		if fields := strings.Fields(held); len(fields) > 0 && fields[0] != head {
-			return refuse(1, "origin already has the branch %s, at %s, and the head it would keep is %s, and submit never overwrites one, so no check ran: name another with --branch <name>", kept, short(fields[0]), short(head))
-		} else if len(fields) > 0 {
-			keptAlready = true
-			fmt.Fprintf(standardError, "submit: origin's %s already holds %s, kept by an earlier submit\n", kept, short(head))
-		}
 	}
-	held, failure := session.git("ls-remote", "--heads", "origin", "refs/heads/"+branch)
+	branchAt, failure := onOrigin(branch)
 	if failure != nil {
 		return refuse(1, "reading whether origin has %s: %v", branch, failure)
 	}
-	if fields := strings.Fields(held); len(fields) > 0 {
-		return refuse(1, "origin already has the branch %s, at %s, and submit never overwrites one, so no check ran: name another with --branch <name>", branch, short(fields[0]))
+	keptAlready := squash && keptAt == head
+	pushedAlready := ""
+	switch {
+	case branchAt != "" && !squash && branchAt != head:
+		return refuse(1, "origin already has the branch %s, at %s, and submit never overwrites one, so no check ran: name another with --branch <name>", branch, short(branchAt))
+	case branchAt != "" && !squash:
+		pushedAlready = head
+		fmt.Fprintf(standardError, "submit: origin's %s already holds the head %s, pushed by an earlier submit, so it isn't pushed again\n", branch, short(head))
+	case branchAt != "":
+		reasons, failure := earlierSquash(session, fetch, branch, branchAt, head, title, kept, keptAt)
+		if failure != nil {
+			return refuse(1, "%v", failure)
+		}
+		if len(reasons) > 0 {
+			return refuse(1, "origin already has the branch %s, at %s, and it isn't the squash an earlier submit of %s pushed: %s; and submit never overwrites one, so no check ran: name another with --branch <name>", branch, short(branchAt), short(head), strings.Join(reasons, "; "))
+		}
+		pushedAlready = branchAt
+		fmt.Fprintf(standardError, "submit: origin's %s already holds %s, the squash of %s an earlier submit pushed, with the head kept as origin's %s, so neither is pushed again\n", branch, short(branchAt), short(head), kept)
+	case squash && keptAt != "" && !keptAlready:
+		return refuse(1, "origin already has the branch %s, at %s, and the head it would keep is %s, and submit never overwrites one, so no check ran: name another with --branch <name>", kept, short(keptAt), short(head))
+	case keptAlready:
+		fmt.Fprintf(standardError, "submit: origin's %s already holds %s, kept by an earlier submit\n", kept, short(head))
 	}
 
-	// The candidate is the commit the checks read and the landing carries: the head, or the squash of it, which the
-	// preflight then merges onto the newest base as it would the head.
+	// The candidate is the commit the checks read and the landing carries: the head, the squash of it, or the commit
+	// an earlier run pushed, which the preflight then merges onto the newest base as it would the head.
 	candidate := head
-	if squash {
+	switch {
+	case pushedAlready != "":
+		candidate = pushedAlready
+	case squash:
 		made, refusal, failure := laySquash(session, fetch, head, title, kept)
 		if failure != nil {
 			return refuse(1, "%v", failure)
@@ -473,27 +502,32 @@ func Command(arguments []string, declaration Declaration, environment steward.En
 		if declaration.Opener != nil {
 			opens = "hand it to " + declaration.Opener.Program + " to open"
 		}
-		pushing := "push " + short(head)
-		if squash && keptAlready {
-			pushing = "find " + short(head) + " kept as origin's " + kept + " already, push its squash " + short(candidate)
-		} else if squash {
-			pushing = "keep " + short(head) + " as origin's " + kept + ", push its squash " + short(candidate)
+		pushing := "push " + short(head) + " to origin's " + branch
+		switch {
+		case pushedAlready != "":
+			pushing = "push nothing, origin's " + branch + " holding " + short(candidate) + " already,"
+		case keptAlready:
+			pushing = "find " + short(head) + " kept as origin's " + kept + " already, push its squash " + short(candidate) + " to origin's " + branch
+		case squash:
+			pushing = "keep " + short(head) + " as origin's " + kept + ", push its squash " + short(candidate) + " to origin's " + branch
 		}
-		fmt.Fprintf(standardOutput, "submit: a dry run, so nothing pushed: it would %s to origin's %s and %s titled %q\n", pushing, branch, opens, title)
+		fmt.Fprintf(standardOutput, "submit: a dry run, so nothing pushed: it would %s and %s titled %q\n", pushing, opens, title)
 		return 0
 	}
-	// Never forced: each branch was read absent on origin above, and a push that meets one made since is refused by
-	// git rather than moving it. The head is kept as it is, so its record is never rewritten.
+	// Never forced: each branch pushed was read absent on origin above, and a push that meets one made since is refused
+	// by git rather than moving it. The head is kept as it is, so its record is never rewritten.
 	if squash && !keptAlready {
 		if _, failure := session.git("push", "origin", head+":refs/heads/"+kept); failure != nil {
 			return refuse(1, "every check passed, and keeping %s as origin's %s failed, so nothing landed: %v", short(head), kept, failure)
 		}
 		fmt.Fprintf(standardError, "submit: kept %s as origin's %s\n", short(head), kept)
 	}
-	if _, failure := session.git("push", "origin", candidate+":refs/heads/"+branch); failure != nil {
-		return refuse(1, "every check passed, and the push of %s to origin's %s failed: %v", short(candidate), branch, failure)
+	if pushedAlready == "" {
+		if _, failure := session.git("push", "origin", candidate+":refs/heads/"+branch); failure != nil {
+			return refuse(1, "every check passed, and the push of %s to origin's %s failed: %v", short(candidate), branch, failure)
+		}
+		fmt.Fprintf(standardError, "submit: pushed %s to origin's %s\n", short(candidate), branch)
 	}
-	fmt.Fprintf(standardError, "submit: pushed %s to origin's %s\n", short(candidate), branch)
 	body := bodyOf(candidate, verdicts)
 	opening, openerSaid, landing := runAsked{name: "gh", arguments: []string{"pr", "create", "--repo", declaration.Repository, "--base", declaration.Base, "--head", branch, "--title", title, "--body", body}}, "gh pr create", "pull request"
 	if declaration.Opener != nil {

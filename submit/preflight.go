@@ -179,6 +179,20 @@ func layMerge(session *session, fetch Fetch, head string, branch string, title s
 	return merged{onto: onto, ontoRef: ontoRef, head: head, merge: strings.TrimSpace(merge)}, "", nil
 }
 
+// readBase is the commit the fetch left in BaseRef, the base a squash is laid on, and BaseRef as a line names it, or
+// says there is none.
+func readBase(session *session, fetch Fetch) (onto string, ontoRef string, refusal string, failure error) {
+	ontoRef = strings.TrimPrefix(fetch.BaseRef, "refs/remotes/")
+	read, failure := session.run(runAsked{name: "git", arguments: []string{"rev-parse", "--verify", "--quiet", fetch.BaseRef + "^{commit}"}})
+	if failure != nil {
+		return "", "", "", failure
+	}
+	if read.code != 0 {
+		return "", "", fmt.Sprintf("nothing was fetched into %s, so there is no base to squash onto", fetch.BaseRef), nil
+	}
+	return strings.TrimSpace(read.output), ontoRef, "", nil
+}
+
 // laySquash makes the squash of head onto the base, BaseRef as the fetch left it, never a group of the queue, since
 // the squash is pushed and lands with the base as its parent: one commit, head's tree, its message squashMessage's of
 // the title, the branch the head is kept on, and the subjects of the commits head brings. It says why it can't: no
@@ -189,15 +203,10 @@ func layMerge(session *session, fetch Fetch, head string, branch string, title s
 // variables, and it is signed when the configuration signs commits, since it is what lands. It is an object alone
 // until it is pushed: no ref holds it.
 func laySquash(session *session, fetch Fetch, head string, title string, kept string) (squashed, string, error) {
-	ontoRef := strings.TrimPrefix(fetch.BaseRef, "refs/remotes/")
-	read, failure := session.run(runAsked{name: "git", arguments: []string{"rev-parse", "--verify", "--quiet", fetch.BaseRef + "^{commit}"}})
-	if failure != nil {
-		return squashed{}, "", failure
+	onto, ontoRef, refusal, failure := readBase(session, fetch)
+	if failure != nil || refusal != "" {
+		return squashed{}, refusal, failure
 	}
-	if read.code != 0 {
-		return squashed{}, fmt.Sprintf("nothing was fetched into %s, so there is no base to squash onto", fetch.BaseRef), nil
-	}
-	onto := strings.TrimSpace(read.output)
 	headTree, failure := session.git("rev-parse", "--verify", head+"^{tree}")
 	if failure != nil {
 		return squashed{}, "", fmt.Errorf("reading the tree of %s: %w", short(head), failure)
@@ -213,20 +222,102 @@ func laySquash(session *session, fetch Fetch, head string, title string, kept st
 	if tree != headTree {
 		return squashed{}, fmt.Sprintf("%s hasn't taken %s at %s: merging it onto the base gives another tree than its own, so a squash of its tree would undo the base's changes it lacks, and the branch must take the base first, by a merge or a rebase onto it", short(head), ontoRef, short(onto)), nil
 	}
-	// rev-list is plumbing, so no configuration of the account's changes what it prints, and %s is one line.
-	listed, failure := session.git("rev-list", "--reverse", "--no-commit-header", "--format=%s", onto+".."+head)
+	subjects, failure := subjectsOf(session, onto, head)
 	if failure != nil {
-		return squashed{}, "", fmt.Errorf("reading the commits %s brings: %w", short(head), failure)
+		return squashed{}, "", failure
 	}
-	if listed == "" {
+	if len(subjects) == 0 {
 		return squashed{}, fmt.Sprintf("%s brings no commit onto %s at %s, so there is nothing to squash", short(head), ontoRef, short(onto)), nil
 	}
-	subjects := strings.Split(strings.TrimSuffix(listed, "\n"), "\n")
 	squash, failure := session.git("commit-tree", "-p", onto, "-m", squashMessage(title, kept, subjects), headTree)
 	if failure != nil {
 		return squashed{}, "", fmt.Errorf("making the squash: %w", failure)
 	}
 	return squashed{commit: strings.TrimSpace(squash), onto: onto, ontoRef: ontoRef, commits: len(subjects)}, "", nil
+}
+
+// subjectsOf are the subjects of the commits head brings onto onto, oldest first. rev-list is plumbing, so no
+// configuration of the account's changes what it prints, and %s is one line.
+func subjectsOf(session *session, onto string, head string) ([]string, error) {
+	listed, failure := session.git("rev-list", "--reverse", "--no-commit-header", "--format=%s", onto+".."+head)
+	if failure != nil {
+		return nil, fmt.Errorf("reading the commits %s brings: %w", short(head), failure)
+	}
+	if listed == "" {
+		return nil, nil
+	}
+	return strings.Split(strings.TrimSuffix(listed, "\n"), "\n"), nil
+}
+
+// earlierSquash says why pushed, the commit origin's branch holds, isn't the squash an earlier submit of head pushed
+// there before its opener failed, none when it is: its tree is the head's, its one parent is the base as fetched now,
+// origin's kept branch, at keptAt, holds the head, and its whole message is the one this run would write of title, so
+// a retry under another title never opens over a commit that says another. Its time is no part of it, since a squash
+// made again differs in its time alone. The branch is fetched first as objects alone, with no ref or FETCH_HEAD
+// written, so its commit is read whichever clone pushed it.
+func earlierSquash(session *session, fetch Fetch, branch string, pushed string, head string, title string, kept string, keptAt string) ([]string, error) {
+	if _, failure := session.git("fetch", "--no-recurse-submodules", "--no-write-fetch-head", "--refmap=", "origin", "refs/heads/"+branch); failure != nil {
+		return nil, fmt.Errorf("origin already has the branch %s, at %s, and fetching it to read whether an earlier submit pushed it failed: %w", branch, short(pushed), failure)
+	}
+	reasons := []string{}
+	trees := []string{}
+	for _, commit := range []string{pushed, head} {
+		tree, failure := session.git("rev-parse", "--verify", commit+"^{tree}")
+		if failure != nil {
+			return nil, fmt.Errorf("reading the tree of %s: %w", short(commit), failure)
+		}
+		trees = append(trees, strings.TrimSpace(tree))
+	}
+	if trees[0] != trees[1] {
+		reasons = append(reasons, fmt.Sprintf("its tree is %s, not the head's %s", short(trees[0]), short(trees[1])))
+	}
+	listed, failure := session.git("rev-list", "--parents", "-n", "1", pushed)
+	if failure != nil {
+		return nil, fmt.Errorf("reading the parents of %s: %w", short(pushed), failure)
+	}
+	parents := strings.Fields(listed)[1:]
+	onto, ontoRef, refusal, failure := readBase(session, fetch)
+	switch {
+	case failure != nil:
+		return nil, failure
+	case refusal != "":
+		reasons = append(reasons, refusal)
+	case len(parents) != 1 || parents[0] != onto:
+		named := []string{}
+		for _, parent := range parents {
+			named = append(named, short(parent))
+		}
+		if len(named) == 0 {
+			named = []string{"none"}
+		}
+		reasons = append(reasons, fmt.Sprintf("its parents are %s, not %s at %s alone", strings.Join(named, ", "), ontoRef, short(onto)))
+	}
+	if refusal == "" {
+		// The message follows the header's first blank line; a signature's own blank lines are written as a space, so
+		// none ends the header early. commit-tree ends the message it is handed with a newline.
+		content, failure := session.git("cat-file", "commit", pushed)
+		if failure != nil {
+			return nil, fmt.Errorf("reading the message of %s: %w", short(pushed), failure)
+		}
+		_, message, _ := strings.Cut(content, "\n\n")
+		subjects, failure := subjectsOf(session, onto, head)
+		if failure != nil {
+			return nil, failure
+		}
+		subject, _, _ := strings.Cut(message, "\n")
+		switch {
+		case subject != title:
+			reasons = append(reasons, fmt.Sprintf("its subject is %q, not this run's title %q", subject, title))
+		case message != squashMessage(title, kept, subjects)+"\n":
+			reasons = append(reasons, "its message under the title isn't the one this run would write of the commits "+short(head)+" brings")
+		}
+	}
+	if keptAt == "" {
+		reasons = append(reasons, "origin has no "+kept+" keeping the head "+short(head))
+	} else if keptAt != head {
+		reasons = append(reasons, fmt.Sprintf("origin's %s is at %s, not the head %s", kept, short(keptAt), short(head)))
+	}
+	return reasons, nil
 }
 
 // squashMessage is a squash's message: the title, which the project's rule for subjects holds as any commit's, a blank
