@@ -171,7 +171,7 @@ type GroupTaken struct {
 	Values  map[string][]float64
 }
 
-// Measure is a measure verb's step: it waits for the machine to settle, measures through measurement.Take while it
+// Measure is a measure command's step: it waits for the machine to settle, measures through measurement.Take while it
 // samples the machine, and writes a Metric for every declared metric and one Baseline. A machine that never settles,
 // or that wasn't quiet while the measurement ran, ends the run NotNow, exit 75, with every metric NotQuiet and its
 // last numbers carried in the Baseline. Groups the measurement names unchanged are written Unchanged and carried. The

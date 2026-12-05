@@ -15,8 +15,8 @@ import (
 
 // declarationOf is what the project checks and needs, as explain's record holds it. Its inputs name every
 // STEWARD_ variable, since Run reads each of them strictly before any step, and then the project's own. Each
-// verb's steps hold the library's FirstParent, since any verb that runs steps may run on Land with a base, and a
-// record that shows a step the declaration never named would leave a person asking where it came from; its
+// command's steps hold the library's FirstParent, since any command that runs steps may run on Land with a base, and
+// a record that shows a step the declaration never named would leave a person asking where it came from; its
 // description says it is the library's and when it runs.
 func declarationOf(project Project) record.Declaration {
 	declaration := record.Declaration{
@@ -25,13 +25,13 @@ func declarationOf(project Project) record.Declaration {
 		Metrics:    project.Metrics,
 		Events:     project.Events,
 	}
-	for _, known := range verbWords {
-		held := heldVerb(project, known.verb)
+	for _, known := range commandWords {
+		held := heldCommand(project, known.command)
 		if held == nil {
 			continue
 		}
 		steps := orderedSteps(held, true)
-		declared := record.DeclaredVerb{Verb: known.verb, Steps: []record.DeclaredStep{}}
+		declared := record.DeclaredCommand{Command: known.command, Steps: []record.DeclaredStep{}}
 		for _, step := range steps {
 			declaredStep := record.DeclaredStep{Name: step.Name, Phase: step.Phase}
 			if step.Description != "" {
@@ -39,7 +39,7 @@ func declarationOf(project Project) record.Declaration {
 			}
 			declared.Steps = append(declared.Steps, declaredStep)
 		}
-		declaration.Verbs = append(declaration.Verbs, declared)
+		declaration.Commands = append(declaration.Commands, declared)
 	}
 	return declaration
 }
@@ -47,7 +47,7 @@ func declarationOf(project Project) record.Declaration {
 // explain says the project's declaration in plain words, or, given a record, says that record in plain
 // words. Its own record holds the declaration either way, as every Explain record does; it is Refused
 // when the record it was given doesn't read.
-func (run *verbRun) explain() record.Outcome {
+func (run *commandRun) explain() record.Outcome {
 	var words strings.Builder
 	if run.invocation.path == "" {
 		describeDeclaration(&words, run.project.Name, declarationOf(run.project))
@@ -66,13 +66,13 @@ func (run *verbRun) explain() record.Outcome {
 // describeDeclaration says a declaration in plain words.
 func describeDeclaration(words *strings.Builder, project string, declaration record.Declaration) {
 	held := []string{}
-	for _, declared := range declaration.Verbs {
-		held = append(held, strings.ToLower(string(declared.Verb)))
+	for _, declared := range declaration.Commands {
+		held = append(held, strings.ToLower(string(declared.Command)))
 	}
 	held = append(held, "explain")
 	fmt.Fprintf(words, "%s holds %s.\n", plain(project), strings.Join(held, ", "))
-	for _, declared := range declaration.Verbs {
-		fmt.Fprintf(words, "\n%s runs, in order:\n", strings.ToLower(string(declared.Verb)))
+	for _, declared := range declaration.Commands {
+		fmt.Fprintf(words, "\n%s runs, in order:\n", strings.ToLower(string(declared.Command)))
 		if len(declared.Steps) == 0 {
 			fmt.Fprintf(words, "  no steps\n")
 		}
@@ -255,7 +255,7 @@ func describeRead(words *strings.Builder, result record.Result) {
 		}
 	}
 
-	fmt.Fprintf(words, "%s of %s", begin.Verb, plain(begin.Project))
+	fmt.Fprintf(words, "%s of %s", begin.Command, plain(begin.Project))
 	if begin.Commit != nil {
 		fmt.Fprintf(words, " at %s", *begin.Commit)
 	}

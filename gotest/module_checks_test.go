@@ -29,14 +29,14 @@ import (
 //go:embed testdata/module_checks
 var recordedChecks embed.FS
 
-// checkAnswer is what the fake go says and how it exits, for one verb in one module.
+// checkAnswer is what the fake go says and how it exits, for one subcommand in one module.
 type checkAnswer struct {
 	recording string
 	exit      int
 }
 
 // fakeModulesGo is a ToolRunner that starts nothing: go is found under /fake/bin, and each go answers what answers
-// holds for its verb and the module it runs in, relative to root, noting each command it was handed.
+// holds for its subcommand and the module it runs in, relative to root, noting each command it was handed.
 type fakeModulesGo struct {
 	root    string
 	answers map[string]checkAnswer
@@ -114,7 +114,7 @@ type checksRan struct {
 func runChecksStep(t *testing.T, root string, fake *fakeModulesGo, check func(*steward.Context) error) checksRan {
 	t.Helper()
 	result := checksRan{}
-	project := steward.Project{Name: "fixture", Verify: &steward.Verb{Steps: []steward.Step{{
+	project := steward.Project{Name: "fixture", Verify: &steward.Command{Steps: []steward.Step{{
 		Name:  "Check",
 		Phase: record.PhaseCheck,
 		Run: func(stepContext *steward.Context) error {

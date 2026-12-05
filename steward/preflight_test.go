@@ -57,7 +57,7 @@ func treeText(entries ...gitTreeEntry) []byte {
 func runPreflight(t *testing.T, root string, variables map[string]string, steps ...Step) firstParentRun {
 	t.Helper()
 	held := append(slices.Clone(steps), Step{Name: "Tests", Phase: record.PhaseTest, Run: func(*Context) error { return nil }})
-	project := Project{Name: "example", Verify: &Verb{Steps: held}}
+	project := Project{Name: "example", Verify: &Command{Steps: held}}
 	var standardOutput, standardError bytes.Buffer
 	var ticks atomic.Int64
 	start := time.Date(2026, time.December, 4, 12, 0, 0, 0, time.UTC)

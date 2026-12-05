@@ -27,8 +27,8 @@ type GitResult struct {
 	Lines []string
 }
 
-// GitThrough is a Git that runs git through the step's RunTool, so what git says reaches the step's log and the verb's
-// deadline stops it.
+// GitThrough is a Git that runs git through the step's RunTool, so what git says reaches the step's log and the
+// standard command's deadline stops it.
 func GitThrough(stepContext *steward.Context) Git {
 	return func(input string, arguments ...string) (GitResult, error) {
 		var output bytes.Buffer
@@ -44,8 +44,9 @@ func GitThrough(stepContext *steward.Context) Git {
 	}
 }
 
-// GitIn is a Git that runs the git on the path in directory, for a project's own command outside the five verbs, such
-// as the release plan a runner asks for before it runs release (PlanCommand). It hands git the process's variables.
+// GitIn is a Git that runs the git on the path in directory, for a project's own command outside the five standard
+// commands, such as the release plan a runner asks for before it runs release (PlanCommand). It hands git the
+// process's variables.
 func GitIn(directory string) Git {
 	return func(input string, arguments ...string) (GitResult, error) {
 		command := exec.Command("git", arguments...)

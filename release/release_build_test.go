@@ -58,8 +58,8 @@ func TestReleaseBuildClearsEveryVariableThatChangesGosOutput(t *testing.T) {
 	}
 	world := newReleaseWorld(t, changedHead())
 	tools := world.tools(t)
-	project := steward.Project{Name: "tool", Release: toolDeclaration().Verb()}
-	result := runVerb(t, project, world.root, tools, machine, "release", "--version", "0.2.41", "--dry-run")
+	project := steward.Project{Name: "tool", Release: toolDeclaration().Command()}
+	result := runCommand(t, project, world.root, tools, machine, "release", "--version", "0.2.41", "--dry-run")
 	if result.exit != 0 {
 		t.Fatalf("the release exits %d, want 0: %v", result.exit, result.failures())
 	}
@@ -138,10 +138,10 @@ func TestReleaseHoldsTheUnsignedBuildToAnotherBuildersSumsAndShipsTheSigned(t *t
 
 	declaration := toolDeclaration()
 	declaration.Signing = &SigningInputs{IdentityVariable: "SIGNING_IDENTITY"}
-	project := steward.Project{Name: "tool", Release: declaration.Verb(), Inputs: declaration.Inputs()}
+	project := steward.Project{Name: "tool", Release: declaration.Command(), Inputs: declaration.Inputs()}
 	variables := map[string]string{"SIGNING_IDENTITY": signingIdentity}
 	tools := signingTools(t, world)
-	result := runVerb(t, project, world.root, tools, variables, "release", "--version", "0.2.41", "--dry-run", "--expect-sums", expected)
+	result := runCommand(t, project, world.root, tools, variables, "release", "--version", "0.2.41", "--dry-run", "--expect-sums", expected)
 	if result.exit != 0 {
 		t.Fatalf("a signed build whose unsigned sums equal the expected ones exits %d: %v %v", result.exit, result.steps(), result.failures())
 	}
@@ -182,7 +182,7 @@ func TestReleaseHoldsTheUnsignedBuildToAnotherBuildersSumsAndShipsTheSigned(t *t
 	if failure := os.WriteFile(handed, keptSums, 0o644); failure != nil {
 		t.Fatal(failure)
 	}
-	second := runVerb(t, project, world.root, signingTools(t, world), variables, "release", "--version", "0.2.41", "--dry-run", "--expect-sums", handed)
+	second := runCommand(t, project, world.root, signingTools(t, world), variables, "release", "--version", "0.2.41", "--dry-run", "--expect-sums", handed)
 	if second.exit != 0 {
 		t.Errorf("a second signing builder handed the first's unsigned sums exits %d: %v %v", second.exit, second.steps(), second.failures())
 	}
@@ -194,7 +194,7 @@ func TestReleaseHoldsTheUnsignedBuildToAnotherBuildersSumsAndShipsTheSigned(t *t
 		t.Fatal(failure)
 	}
 	tools = signingTools(t, world)
-	other := runVerb(t, project, world.root, tools, variables, "release", "--version", "0.2.41", "--dry-run", "--expect-sums", expected)
+	other := runCommand(t, project, world.root, tools, variables, "release", "--version", "0.2.41", "--dry-run", "--expect-sums", expected)
 	if other.exit != 1 || !slices.Contains(other.steps(), "Signing Failed") {
 		t.Fatalf("a signed build whose unsigned sums differ exits %d with %v, want 1 with Signing Failed", other.exit, other.steps())
 	}

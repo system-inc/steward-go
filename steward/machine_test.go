@@ -366,7 +366,7 @@ func TestMachineNotReadWhenNothingRuns(t *testing.T) {
 // value, since it reads nothing, even for a project that declares a toolchain go would be asked about.
 func TestMachineZeroReaderWritesNone(t *testing.T) {
 	t.Parallel()
-	result := runVerb(t, passingProject(map[string]string{"go": "1.27.4"}, nil), setup{arguments: []string{"verify"}})
+	result := runCommand(t, passingProject(map[string]string{"go": "1.27.4"}, nil), setup{arguments: []string{"verify"}})
 	expectExit(t, result, 0)
 	expectRecord(t, readLog(t, result), "Begin Verify", "Started Tests", "Ended Tests Passed", "End Passed")
 }
@@ -375,7 +375,7 @@ func TestMachineZeroReaderWritesNone(t *testing.T) {
 func TestToolchainVersionsForAnUndeclaredToolchain(t *testing.T) {
 	t.Parallel()
 	project := passingProject(map[string]string{"go": "1.27.4"}, map[string]steward.VersionCommand{"rust": {Name: "rustc", Arguments: []string{"--version"}}})
-	result := runVerb(t, project, setup{arguments: []string{"verify"}})
+	result := runCommand(t, project, setup{arguments: []string{"verify"}})
 	expectExit(t, result, 2)
 	if !strings.Contains(result.stderr, `"rust"`) {
 		t.Errorf("the refusal doesn't name the toolchain: %s", result.stderr)

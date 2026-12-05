@@ -275,7 +275,7 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 	case Begin:
 		builder.exact("format", stewardRecordFormat)
 		builder.count("version", stewardRecordVersion)
-		builder.exact("verb", string(value.Verb))
+		builder.exact("verb", string(value.Command))
 		builder.text("project", value.Project, textBound)
 		builder.optionalExact("commit", value.Commit)
 	case Machine:
@@ -391,17 +391,17 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 		}
 		builder.nested("fields", fields)
 	case Declaration:
-		verbs := builder.child("verbs")
-		for _, declared := range value.Verbs {
-			verb := verbs.child(string(declared.Verb))
-			verb.objects("steps", len(declared.Steps), func(index int, step *objectBuilder) {
+		commands := builder.child("verbs")
+		for _, declared := range value.Commands {
+			command := commands.child(string(declared.Command))
+			command.objects("steps", len(declared.Steps), func(index int, step *objectBuilder) {
 				step.text("name", declared.Steps[index].Name, textBound)
 				step.exact("phase", string(declared.Steps[index].Phase))
 				step.optionalText("description", declared.Steps[index].Description, textBound)
 			})
-			verbs.nested(string(declared.Verb), verb)
+			commands.nested(string(declared.Command), command)
 		}
-		builder.nested("verbs", verbs)
+		builder.nested("verbs", commands)
 		builder.textMap("toolchains", value.Toolchains)
 		builder.texts("inputs", value.Inputs, textBound)
 		builder.objects("metrics", len(value.Metrics), func(index int, metric *objectBuilder) {

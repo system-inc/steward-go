@@ -205,7 +205,7 @@ func runPlanWith(t *testing.T, plan Plan, fake *fakeTestGo, options planOptions)
 	if standardOutput == nil {
 		standardOutput = &lockedBuffer{}
 	}
-	project := steward.Project{Name: "fixture", Verify: &steward.Verb{Steps: []steward.Step{{
+	project := steward.Project{Name: "fixture", Verify: &steward.Command{Steps: []steward.Step{{
 		Name:  "Tests",
 		Phase: record.PhaseTest,
 		Run: func(stepContext *steward.Context) error {

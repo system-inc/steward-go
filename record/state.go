@@ -11,7 +11,7 @@ import (
 type recordState struct {
 	declaration   *EventDeclaration
 	objectCount   int
-	verb          string
+	command       string
 	typeCounts    map[ObjectType]int
 	openStep      *stepKey
 	started       map[string]bool
@@ -74,14 +74,14 @@ func (state *recordState) checkPlace(object *jsonValue, objectType ObjectType) *
 	if (number == 1) != (objectType == TypeBegin) {
 		return &finding{reason: ReasonFirstNotBegin}
 	}
-	isExplainSecond := state.verb == string(VerbExplain) && number == 2
+	isExplainSecond := state.command == string(CommandExplain) && number == 2
 	misplaced := state.endOutcome != nil ||
 		(state.seenLanding && objectType != TypeEnd) ||
 		(objectType == TypeMachine && (state.seenMachine || state.anyStep)) ||
 		(objectType == TypeBaseline && state.seenBaseline) ||
 		(isExplainSecond && objectType != TypeDeclaration) ||
 		(objectType == TypeDeclaration && !isExplainSecond) ||
-		(objectType == TypeLanding && (state.seenLanding || state.verb != string(VerbVerify) || state.openStep != nil || state.landingHeld))
+		(objectType == TypeLanding && (state.seenLanding || state.command != string(CommandVerify) || state.openStep != nil || state.landingHeld))
 	if misplaced {
 		return &finding{reason: ReasonObjectMisplaced}
 	}
@@ -188,7 +188,7 @@ func (state *recordState) accept(object *jsonValue, objectType ObjectType, text 
 	state.recordHash.Write([]byte{'\n'})
 	switch objectType {
 	case TypeBegin:
-		state.verb = object.member("verb").text
+		state.command = object.member("verb").text
 	case TypeMachine:
 		state.seenMachine = true
 	case TypeBaseline:

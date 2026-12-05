@@ -9,7 +9,7 @@ func decodeObject(objectType ObjectType, object *jsonValue, text []byte) Object 
 	switch objectType {
 	case TypeBegin:
 		return Begin{
-			Verb:    Verb(object.member("verb").text),
+			Command: Command(object.member("verb").text),
 			Project: object.member("project").text,
 			Commit:  optionalText(object.member("commit")),
 		}
@@ -145,15 +145,15 @@ func decodeObject(objectType ObjectType, object *jsonValue, text []byte) Object 
 }
 
 func decodeDeclaration(object *jsonValue) Declaration {
-	verbs := object.member("verbs")
+	commands := object.member("verbs")
 	declaration := Declaration{
-		Verbs:      make([]DeclaredVerb, 0, len(verbs.members)),
+		Commands:   make([]DeclaredCommand, 0, len(commands.members)),
 		Toolchains: optionalTextMap(object.member("toolchains")),
 		Inputs:     texts(object.member("inputs")),
 	}
-	for _, member := range verbs.members {
+	for _, member := range commands.members {
 		steps := member.value.member("steps")
-		declared := DeclaredVerb{Verb: Verb(member.key), Steps: make([]DeclaredStep, 0, len(steps.items))}
+		declared := DeclaredCommand{Command: Command(member.key), Steps: make([]DeclaredStep, 0, len(steps.items))}
 		for _, step := range steps.items {
 			declared.Steps = append(declared.Steps, DeclaredStep{
 				Name:        step.member("name").text,
@@ -161,7 +161,7 @@ func decodeDeclaration(object *jsonValue) Declaration {
 				Description: optionalText(step.member("description")),
 			})
 		}
-		declaration.Verbs = append(declaration.Verbs, declared)
+		declaration.Commands = append(declaration.Commands, declared)
 	}
 	metrics := object.member("metrics")
 	declaration.Metrics = make([]DeclaredMetric, 0, len(metrics.items))

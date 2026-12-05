@@ -101,10 +101,10 @@ type Tool struct {
 	// the tool started may hold its output open after it exits; past the bound RunTool stops waiting, keeps
 	// what was said, and the result's HeldOutput says so. Zero is DefaultHeldOutputBound.
 	HeldOutputBound time.Duration
-	// Stop, when set, stops the tool when it ends, as the step's own Context does at the verb's deadline. A
-	// step that runs tools side by side and fails fast hands each its own Stop and ends the others' when one
-	// goes red, so every stop is still the runner's signal to the process its own start returned, and nothing
-	// else. A tool Stop ended answers Stop's cause as its error.
+	// Stop, when set, stops the tool when it ends, as the step's own Context does at the standard command's
+	// deadline. A step that runs tools side by side and fails fast hands each its own Stop and ends the others'
+	// when one goes red, so every stop is still the runner's signal to the process its own start returned, and
+	// nothing else. A tool Stop ended answers Stop's cause as its error.
 	Stop context.Context
 }
 
@@ -170,7 +170,7 @@ func (result ToolResult) Lines() []string {
 // RunTool runs an outside program in a directory under the project's root, and answers how it ended and what
 // it said. What it says is passed on to the step's standard error as it comes, line by line with the project's
 // root taken out, so a person reading the log sees why, and its end is kept in the result for a Failure's
-// lines. The program is stopped when the verb's deadline passes.
+// lines. The program is stopped when the standard command's deadline passes.
 //
 // A program that isn't on the path refuses the run, naming it, since nothing was judged; so does a run whose
 // Environment was handed no ToolRunner. A program that ran and exited with another code than 0 is no error:

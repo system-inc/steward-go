@@ -15,7 +15,7 @@ import (
 	"github.com/system-inc/steward-go/record"
 )
 
-// phaseOrder is the order a verb runs its phases in, contract/Verbs.md's Steps and their order.
+// phaseOrder is the order a command runs its phases in, contract/Verbs.md's Steps and their order.
 var phaseOrder = []record.Phase{
 	record.PhasePrepare,
 	record.PhasePreflight,
@@ -45,16 +45,16 @@ var exitCodes = map[record.Outcome]int{
 // ruleMeasurementFailed is the rule of the Finding a measurement that failed on a verify is written as.
 const ruleMeasurementFailed = "MeasurementFailed"
 
-// verbRun is one run of one verb: what it was asked, where its record goes, and what its steps left for
+// commandRun is one run of one command: what it was asked, where its record goes, and what its steps left for
 // after the last of them.
-type verbRun struct {
+type commandRun struct {
 	project     Project
 	environment Environment
 	output      *lineGuard
 	writer      *record.Writer
 	invocation  invocation
-	verb        record.Verb
-	held        *Verb
+	command     record.Command
+	held        *Command
 	inputs      Inputs
 	started     time.Time
 	// roots are the project's root as the machine spells it, taken out of every text the run writes or says.
@@ -87,13 +87,13 @@ type verbRun struct {
 }
 
 // because keeps the first reason a run ended without judging, and later ones only on standard error.
-func (run *verbRun) because(reason string) {
+func (run *commandRun) because(reason string) {
 	if run.endReason == "" {
 		run.endReason = reason
 	}
 }
 
-// Run runs the verb its arguments name, writes its record, and answers the exit code: 0 Passed, 1 Failed,
+// Run runs the command its arguments name, writes its record, and answers the exit code: 0 Passed, 1 Failed,
 // 2 Refused, 75 NotNow, 124 TimedOut. It reads nothing of the process but what environment holds.
 func Run(project Project, arguments []string, environment Environment) int {
 	if environment.StandardOutput == nil {
@@ -109,18 +109,18 @@ func Run(project Project, arguments []string, environment Environment) int {
 		return exitCodes[record.OutcomeRefused]
 	}
 
-	// Help beside a verb the project doesn't hold, or an argument it doesn't know, isn't help: the run is
-	// refused, and where a verb is named its record says so below.
-	if parsed.help && parsed.verbProblem == nil && parsed.argumentProblem == nil {
+	// Help beside a command the project doesn't hold, or an argument it doesn't know, isn't help: the run is
+	// refused, and where a command is named its record says so below.
+	if parsed.help && parsed.commandProblem == nil && parsed.argumentProblem == nil {
 		writeHelp(lineStart{guard: output}, project, parsed)
 		return exitCodes[record.OutcomePassed]
 	}
-	// With no verb there is no Begin to write, so the refusal is said on standard error alone.
-	if parsed.verb == "" {
-		return refuse(parsed.verbProblem)
+	// With no command there is no Begin to write, so the refusal is said on standard error alone.
+	if parsed.command == "" {
+		return refuse(parsed.commandProblem)
 	}
 	if environment.Now == nil {
-		return refuse(errors.New("the environment has no clock to time the verb with"))
+		return refuse(errors.New("the environment has no clock to time the command with"))
 	}
 	if !filepath.IsAbs(environment.WorkingDirectory) {
 		return refuse(errors.New("the working directory couldn't be read, and it is the project's root"))
@@ -134,13 +134,13 @@ func Run(project Project, arguments []string, environment Environment) int {
 	// project's root comes out there: a step's own Failure as surely as an error the skeleton words.
 	writer.SetRoots(roots...)
 
-	run := &verbRun{
+	run := &commandRun{
 		project:     project,
 		environment: environment,
 		output:      output,
 		writer:      writer,
 		invocation:  parsed,
-		verb:        parsed.verb,
+		command:     parsed.command,
 		held:        parsed.held,
 		started:     environment.Now(),
 		roots:       roots,
@@ -184,7 +184,7 @@ func rootsOf(root string) []string {
 
 // relative is text a step built, readied for a person's terminal: the project's root taken out, as the
 // record's writer takes it out, and every control character shown rather than obeyed.
-func (run *verbRun) relative(text string) string {
+func (run *commandRun) relative(text string) string {
 	return plain(record.RelativeToRoots(text, run.roots...))
 }
 
@@ -210,12 +210,12 @@ func openRecord(destination *string, environment Environment, output *lineGuard)
 	return record.NewFileWriter(file), file.Close, nil
 }
 
-// execute writes Begin, refuses what can't run, and runs the verb, answering its outcome. Run writes End.
-func (run *verbRun) execute() record.Outcome {
+// execute writes Begin, refuses what can't run, and runs the command, answering its outcome. Run writes End.
+func (run *commandRun) execute() record.Outcome {
 	// The machine is read as the run begins, beside reading the inputs and the checkout, and waited for just
 	// before the first step (runSteps), since the record holds it before any step's object. A run refused
 	// before any step stops the reads and writes no Machine, and explain, which runs no step, reads none.
-	if run.held != nil && run.verb != record.VerbExplain {
+	if run.held != nil && run.command != record.CommandExplain {
 		var machineContext context.Context
 		machineContext, run.stopMachineRead = context.WithCancel(context.Background())
 		defer run.stopMachineRead()
@@ -230,32 +230,32 @@ func (run *verbRun) execute() record.Outcome {
 	if _, candidateSet := run.environment.Variables[VariableCandidate]; !candidateSet {
 		commit = readHead(run.environment.WorkingDirectory)
 	}
-	run.write(record.Begin{Verb: run.verb, Project: run.project.Name, Commit: commit})
-	if run.verb == record.VerbExplain {
+	run.write(record.Begin{Command: run.command, Project: run.project.Name, Commit: commit})
+	if run.command == record.CommandExplain {
 		run.write(declarationOf(run.project))
 	}
-	for _, problem := range []error{run.invocation.verbProblem, run.invocation.argumentProblem, validateProject(run.project), inputProblem} {
+	for _, problem := range []error{run.invocation.commandProblem, run.invocation.argumentProblem, validateProject(run.project), inputProblem} {
 		if problem != nil {
 			fmt.Fprintf(run.environment.StandardError, "steward %s: refused: %s\n", run.invocation.word, problem)
 			run.because(problem.Error())
 			return record.OutcomeRefused
 		}
 	}
-	if run.verb == record.VerbExplain {
+	if run.command == record.CommandExplain {
 		return run.explain()
 	}
 	return run.runSteps()
 }
 
-// runSteps runs the verb's steps in phase order, failing fast: once a step fails, refuses, is held or
+// runSteps runs the command's steps in phase order, failing fast: once a step fails, refuses, is held or
 // times out, every later step is recorded Skipped, standing alone.
-func (run *verbRun) runSteps() record.Outcome {
+func (run *commandRun) runSteps() record.Outcome {
 	// The FirstParent step exists only on Land with a base: on any other run there is no merge to hold the
 	// candidate to.
 	steps := orderedSteps(run.held, run.inputs.Event == EventLand && run.inputs.Base != nil)
-	verbContext, cancel := run.startDeadline()
+	commandContext, cancel := run.startDeadline()
 	defer cancel()
-	run.writeMachine(verbContext)
+	run.writeMachine(commandContext)
 
 	outcome := record.OutcomePassed
 	for _, step := range steps {
@@ -264,15 +264,15 @@ func (run *verbRun) runSteps() record.Outcome {
 			run.skip(step, "an earlier step ended the run")
 		case run.inputs.Event == EventFill && step.Phase == record.PhaseMeasure:
 			run.skip(step, "a fill measures nothing")
-		case run.verb == record.VerbRelease && step.Phase == record.PhasePublish && run.isDryRun():
+		case run.command == record.CommandRelease && step.Phase == record.PhasePublish && run.isDryRun():
 			run.skip(step, "a dry run publishes nothing")
-		case verbContext.Err() != nil:
+		case commandContext.Err() != nil:
 			fmt.Fprintf(run.environment.StandardError, "steward %s: the deadline of %s passed before %s began\n", run.invocation.word, run.held.Deadline, plain(step.Name))
 			run.skip(step, "the deadline passed")
 			run.because(fmt.Sprintf("the deadline of %s passed before %s began", run.held.Deadline, step.Name))
 			outcome = record.OutcomeTimedOut
 		default:
-			outcome = run.runStep(verbContext, step)
+			outcome = run.runStep(commandContext, step)
 		}
 	}
 
@@ -280,7 +280,7 @@ func (run *verbRun) runSteps() record.Outcome {
 	if outcome == record.OutcomePassed && !run.judged {
 		reason := "no step that judges the change passed or replayed, so the run judged nothing"
 		if len(run.held.Steps) == 0 {
-			reason = "the verb holds no step, so the run judged nothing"
+			reason = "the command holds no step, so the run judged nothing"
 		}
 		fmt.Fprintf(run.environment.StandardError, "steward %s: refused: %s\n", run.invocation.word, reason)
 		run.because(reason)
@@ -293,7 +293,7 @@ func (run *verbRun) runSteps() record.Outcome {
 	run.mutex.Unlock()
 	if outcome == record.OutcomePassed && changed > 0 {
 		// Every step did its job, so each passed; the tree they found was not the one they left, and that is
-		// the verb's failure, said file by file in the Findings.
+		// the command's failure, said file by file in the Findings.
 		run.say("%d generated files changed, and the record's Generated findings name each; commit them", changed)
 		outcome = record.OutcomeFailed
 	}
@@ -317,10 +317,10 @@ func (run *verbRun) runSteps() record.Outcome {
 	return outcome
 }
 
-// startDeadline is the context every step runs under: done once the verb's deadline passes, its cause then
+// startDeadline is the context every step runs under: done once the command's deadline passes, its cause then
 // context.DeadlineExceeded, through the Environment's Deadline when it hands one and the clock otherwise, and never
-// done before the run ends for a verb with no deadline.
-func (run *verbRun) startDeadline() (context.Context, context.CancelFunc) {
+// done before the run ends for a command with no deadline.
+func (run *commandRun) startDeadline() (context.Context, context.CancelFunc) {
 	switch {
 	case run.held.Deadline <= 0:
 		return context.WithCancel(context.Background())
@@ -331,9 +331,9 @@ func (run *verbRun) startDeadline() (context.Context, context.CancelFunc) {
 }
 
 // writeMachine waits for the machine read as the run began and writes it, before any step's object. Each read
-// is bounded on its own, so the wait is at most the slowest read's bound; a verb's deadline that passes first
+// is bounded on its own, so the wait is at most the slowest read's bound; a command's deadline that passes first
 // ends the wait with no Machine written, and the steps then meet the deadline themselves.
-func (run *verbRun) writeMachine(verbContext context.Context) {
+func (run *commandRun) writeMachine(commandContext context.Context) {
 	if run.machineRead == nil {
 		return
 	}
@@ -342,24 +342,24 @@ func (run *verbRun) writeMachine(verbContext context.Context) {
 		if machine != nil {
 			run.write(*machine)
 		}
-	case <-verbContext.Done():
+	case <-commandContext.Done():
 		run.stopMachineRead()
 	}
 }
 
-func (run *verbRun) isDryRun() bool {
+func (run *commandRun) isDryRun() bool {
 	_, given := run.invocation.flags[flagDryRun]
 	return given
 }
 
-// runStep runs one step on its own goroutine, so a deadline can end the verb even when the step doesn't
+// runStep runs one step on its own goroutine, so a deadline can end the command even when the step doesn't
 // listen for it and a panic becomes a Failed step rather than a crash with no End. It answers what the
-// step leaves the verb's outcome as.
-func (run *verbRun) runStep(verbContext context.Context, step Step) record.Outcome {
+// step leaves the command's outcome as.
+func (run *commandRun) runStep(commandContext context.Context, step Step) record.Outcome {
 	run.write(record.StepStarted{Name: step.Name, Phase: step.Phase})
 	began := run.environment.Now()
 	stepContext := &Context{
-		Context:          verbContext,
+		Context:          commandContext,
 		Inputs:           run.inputs,
 		WorkingDirectory: run.environment.WorkingDirectory,
 		StandardOutput:   run.output,
@@ -391,8 +391,8 @@ func (run *verbRun) runStep(verbContext context.Context, step Step) record.Outco
 	select {
 	case failure = <-returned:
 		// A step that gave up because the deadline cancelled its context timed out, whatever it returned.
-		timedOut = failure != nil && errors.Is(context.Cause(verbContext), context.DeadlineExceeded)
-	case <-verbContext.Done():
+		timedOut = failure != nil && errors.Is(context.Cause(commandContext), context.DeadlineExceeded)
+	case <-commandContext.Done():
 		timedOut = true
 	}
 	// A step cut off by the deadline may still be running; from here it writes nothing more.
@@ -404,7 +404,7 @@ func (run *verbRun) runStep(verbContext context.Context, step Step) record.Outco
 	var skip *skipped
 	switch {
 	case timedOut:
-		run.writeFailure(step, fmt.Sprintf("the verb's deadline of %s passed while this step ran", run.held.Deadline))
+		run.writeFailure(step, fmt.Sprintf("the command's deadline of %s passed while this step ran", run.held.Deadline))
 		run.endStep(step, record.StepFailed, seconds, "")
 		fmt.Fprintf(run.environment.StandardError, "steward %s: the deadline of %s passed during %s\n", run.invocation.word, run.held.Deadline, plain(step.Name))
 		run.because(fmt.Sprintf("the deadline of %s passed during %s", run.held.Deadline, step.Name))
@@ -427,7 +427,7 @@ func (run *verbRun) runStep(verbContext context.Context, step Step) record.Outco
 		run.endStep(step, record.StepFailed, seconds, "")
 		return record.OutcomeFailed
 	case errors.As(failure, &skip):
-		// The step said it doesn't belong to this run: it ends Skipped with its reason, as one line, and the verb goes
+		// The step said it doesn't belong to this run: it ends Skipped with its reason, as one line, and the command goes
 		// on. A recorded Failure is met first, since a step that said why it failed ends Failed whatever it returns.
 		reason := record.OneLine(skip.reason)
 		if reason == "" {
@@ -454,10 +454,10 @@ func (run *verbRun) runStep(verbContext context.Context, step Step) record.Outco
 	return run.failStep(step, seconds, message)
 }
 
-// failStep ends a step that failed for message, answering what it leaves the verb's outcome as. On a verify a
+// failStep ends a step that failed for message, answering what it leaves the command's outcome as. On a verify a
 // measurement that failed is a MeasurementFailed Finding and a Skipped step, and fails nothing, since performance
 // is awareness and never a gate; any other step's failure is its Failure, and fails the run.
-func (run *verbRun) failStep(step Step, seconds float64, message string) record.Outcome {
+func (run *commandRun) failStep(step Step, seconds float64, message string) record.Outcome {
 	if run.measuresOnVerify(step.Phase) {
 		finding := record.Finding{Step: step.Name, Rule: ruleMeasurementFailed, Message: message}
 		run.write(finding)
@@ -471,7 +471,7 @@ func (run *verbRun) failStep(step Step, seconds float64, message string) record.
 
 // endMeasurementFailed ends a measurement on a verify that failed for message Skipped, its reason saying so as one
 // line, and lets the run go on.
-func (run *verbRun) endMeasurementFailed(step Step, seconds float64, message string) record.Outcome {
+func (run *commandRun) endMeasurementFailed(step Step, seconds float64, message string) record.Outcome {
 	if strings.TrimSpace(message) == "" {
 		message = "the step failed and gave no reason"
 	}
@@ -482,17 +482,17 @@ func (run *verbRun) endMeasurementFailed(step Step, seconds float64, message str
 
 // measuresOnVerify says whether a step of phase measures on a verify, where a measurement never holds back the
 // verdict or the landing.
-func (run *verbRun) measuresOnVerify(phase record.Phase) bool {
-	return run.verb == record.VerbVerify && phase == record.PhaseMeasure
+func (run *commandRun) measuresOnVerify(phase record.Phase) bool {
+	return run.command == record.CommandVerify && phase == record.PhaseMeasure
 }
 
 // tellMeasurementFailed says a measurement that failed on standard error, since a person's terminal keeps the
 // record back, and says it fails nothing.
-func (run *verbRun) tellMeasurementFailed(finding record.Finding) {
+func (run *commandRun) tellMeasurementFailed(finding record.Finding) {
 	fmt.Fprintf(run.environment.StandardError, "steward %s: the measurement %s failed, which fails nothing: %s\n", run.invocation.word, plain(finding.Step), run.relative(finding.Message))
 }
 
-func (run *verbRun) writeFailure(step Step, message string) {
+func (run *commandRun) writeFailure(step Step, message string) {
 	failure := record.Failure{Step: step.Name, Message: message}
 	run.write(failure)
 	run.tellFailure(failure)
@@ -500,7 +500,7 @@ func (run *verbRun) writeFailure(step Step, message string) {
 
 // tellFailure says a Failure on standard error too, since a person's terminal keeps the record back and
 // would otherwise show a failed step with no reason.
-func (run *verbRun) tellFailure(failure record.Failure) {
+func (run *commandRun) tellFailure(failure record.Failure) {
 	fmt.Fprintf(run.environment.StandardError, "steward %s: %s failed: %s\n", run.invocation.word, plain(failure.Step), run.relative(failure.Message))
 	if failure.Rerun != nil {
 		fmt.Fprintf(run.environment.StandardError, "  rerun it alone: %s\n", run.relative(*failure.Rerun))
@@ -509,14 +509,14 @@ func (run *verbRun) tellFailure(failure record.Failure) {
 
 // endStep writes a step's end and its line on standard output: name, outcome and seconds, and the reason when
 // there is one.
-func (run *verbRun) endStep(step Step, outcome record.StepOutcome, seconds float64, reason string) {
+func (run *commandRun) endStep(step Step, outcome record.StepOutcome, seconds float64, reason string) {
 	run.endStepWith(record.StepEnded{Name: step.Name, Phase: step.Phase, Outcome: outcome, Seconds: seconds}, reason)
 }
 
 // endStepWith writes a step's end as given and its line on standard output, and keeps what the run's outcome reads
 // from it: whether a step of the project's own judged, the first step skipped, and each measurement on a verify that
 // skipped.
-func (run *verbRun) endStepWith(ended record.StepEnded, reason string) {
+func (run *commandRun) endStepWith(ended record.StepEnded, reason string) {
 	run.write(ended)
 	measures := run.measuresOnVerify(ended.Phase)
 	switch {
@@ -542,23 +542,23 @@ func (run *verbRun) endStepWith(ended record.StepEnded, reason string) {
 
 // skip records a step that didn't run, standing alone with no StepStarted, so the record shows what
 // wasn't judged.
-func (run *verbRun) skip(step Step, reason string) {
+func (run *commandRun) skip(step Step, reason string) {
 	run.endStep(step, record.StepSkipped, 0, reason)
 }
 
 // say prints one line for a person on standard output, starting on a fresh line.
-func (run *verbRun) say(format string, arguments ...any) {
+func (run *commandRun) say(format string, arguments ...any) {
 	fmt.Fprintf(lineStart{guard: run.output}, format+"\n", arguments...)
 }
 
 // write writes an object the skeleton itself builds, keeping the first that fails.
-func (run *verbRun) write(object record.Object) {
+func (run *commandRun) write(object record.Object) {
 	if failure := run.writer.Write(object); failure != nil {
 		run.noteRecordFailure(failure)
 	}
 }
 
-func (run *verbRun) noteRecordFailure(failure error) {
+func (run *commandRun) noteRecordFailure(failure error) {
 	run.mutex.Lock()
 	defer run.mutex.Unlock()
 	if run.recordFailure == nil {
@@ -569,6 +569,6 @@ func (run *verbRun) noteRecordFailure(failure error) {
 
 // secondsSince is the time since a moment, never below zero, since a record refuses negative seconds and
 // a clock can step back.
-func (run *verbRun) secondsSince(moment time.Time) float64 {
+func (run *commandRun) secondsSince(moment time.Time) float64 {
 	return max(0, run.environment.Now().Sub(moment).Seconds())
 }

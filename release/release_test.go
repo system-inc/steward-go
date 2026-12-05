@@ -261,11 +261,11 @@ func sha512Integrity(content []byte) string {
 	return "sha512-" + base64.StdEncoding.EncodeToString(digest[:])
 }
 
-// release runs the declaration's release verb in the world with arguments after release.
+// release runs the declaration's release command in the world with arguments after release.
 func (world *releaseWorld) release(t *testing.T, declaration Declaration, tools *fakeTools, arguments ...string) ran {
 	t.Helper()
-	project := steward.Project{Name: "tool", Release: declaration.Verb(), Inputs: declaration.Inputs()}
-	return runVerb(t, project, world.root, tools, nil, append([]string{"release"}, arguments...)...)
+	project := steward.Project{Name: "tool", Release: declaration.Command(), Inputs: declaration.Inputs()}
+	return runCommand(t, project, world.root, tools, nil, append([]string{"release"}, arguments...)...)
 }
 
 // changedHead is HEAD's tree with the shipped package changed.

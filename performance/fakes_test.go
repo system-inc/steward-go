@@ -178,7 +178,7 @@ type ran struct {
 	errors string
 }
 
-// runMeasure runs declaration's measure verb once over measurement, the baseline handed back as previous, nil for
+// runMeasure runs declaration's measure command once over measurement, the baseline handed back as previous, nil for
 // none, and reads its record.
 func runMeasure(t *testing.T, declaration Declaration, measurement Measurement, previous any) ran {
 	t.Helper()
@@ -197,7 +197,7 @@ func runMeasure(t *testing.T, declaration Declaration, measurement Measurement, 
 	project := steward.Project{
 		Name:    "fixture",
 		Metrics: declaration.Metrics(),
-		Measure: &steward.Verb{Steps: []steward.Step{{Name: "Measure", Phase: record.PhaseMeasure,
+		Measure: &steward.Command{Steps: []steward.Step{{Name: "Measure", Phase: record.PhaseMeasure,
 			Run: func(stepContext *steward.Context) error { return declaration.Measure(stepContext, measurement) }}}},
 	}
 	var output, errorOutput bytes.Buffer

@@ -2,7 +2,7 @@
 // and what that is built from, its targets, and where it publishes. A project's own steward declares these and gets
 // the steps, so its release holds its targets and grammar and nothing else:
 //
-//	project.Release = declaration.Verb()
+//	project.Release = declaration.Command()
 //	project.Inputs = append(project.Inputs, declaration.Inputs()...)
 //
 // Each step is also a function a project may call from steps of its own, through the step's Context and RunTool, so
@@ -71,7 +71,7 @@ func (declaration Declaration) Inputs() []string {
 // unsigned list in UnsignedSumsFileName for the other builder to be handed.
 const ExpectSumsFlag = "expect-sums"
 
-// The steps a declaration's verb runs, by name.
+// The steps a declaration's release command runs, by name.
 const (
 	StepVersion  = "Version"
 	StepChanged  = "Changed"
@@ -92,10 +92,10 @@ type releaseRun struct {
 	packed  Packages
 }
 
-// Verb is the release verb for the declaration: it checks the version and that something shipped changed, builds,
-// holds the build to --expect-sums, signs when the declaration does, sums what ships, packages for npm, and publishes.
-// A declaration that can't make a release refuses each run, saying why. One Verb holds one run at a time.
-func (declaration Declaration) Verb() *steward.Verb {
+// Command is the release command for the declaration: it checks the version and that something shipped changed,
+// builds, holds the build to --expect-sums, signs when the declaration does, sums what ships, packages for npm, and
+// publishes. A declaration that can't make a release refuses each run, saying why. One Command holds one run at a time.
+func (declaration Declaration) Command() *steward.Command {
 	run := &releaseRun{}
 	declared := declaration.check()
 	steps := []steward.Step{
@@ -168,7 +168,7 @@ func (declaration Declaration) Verb() *steward.Verb {
 			return PublishPage(stepContext, *declaration.Page, declaration.Versioning, run.version, run.commit, run.sums)
 		}})
 	}
-	return &steward.Verb{
+	return &steward.Command{
 		Steps: steps,
 		Flags: []steward.Flag{{Name: ExpectSumsFlag, TakesValue: true, Help: "a SHA256SUMS another builder made of this commit, which this build's must equal"}},
 	}

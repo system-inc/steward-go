@@ -1,4 +1,4 @@
-// Package performance is a project's measure verb over the record's Metric and Baseline. Each measurement is a
+// Package performance is a project's measure command over the record's Metric and Baseline. Each measurement is a
 // median of its rounds with their least and most, compared only with one taken on the same machine, with the same
 // tools and the same rounds, and a number this run didn't take is carried in the Baseline from the run that last took
 // it, never reported as this run's.

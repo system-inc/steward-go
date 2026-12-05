@@ -21,30 +21,30 @@ const (
 // recordToLog is the --record destination that prints the record framed on standard output.
 const recordToLog = "Log"
 
-// verbWords are the verbs as a person types them, in the order the contract lists them.
-var verbWords = []struct {
+// commandWords are the standard commands as a person types them, in the order the contract lists them.
+var commandWords = []struct {
 	word        string
-	verb        record.Verb
+	command     record.Command
 	description string
 }{
-	{word: "verify", verb: record.VerbVerify, description: "is this change good?"},
-	{word: "measure", verb: record.VerbMeasure, description: "how fast is it, on the project's named reference?"},
-	{word: "release", verb: record.VerbRelease, description: "build, sign, package, publish"},
-	{word: "generate", verb: record.VerbGenerate, description: "rebuild everything derived, then fail on drift"},
-	{word: "explain", verb: record.VerbExplain, description: "what this project checks and needs; a record in plain words"},
+	{word: "verify", command: record.CommandVerify, description: "is this change good?"},
+	{word: "measure", command: record.CommandMeasure, description: "how fast is it, on the project's named reference?"},
+	{word: "release", command: record.CommandRelease, description: "build, sign, package, publish"},
+	{word: "generate", command: record.CommandGenerate, description: "rebuild everything derived, then fail on drift"},
+	{word: "explain", command: record.CommandExplain, description: "what this project checks and needs; a record in plain words"},
 }
 
 // flagNamePattern is a flag's name: small letters and digits, words joined by single dashes.
 var flagNamePattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
 
 // invocation is what the arguments asked for. Parsing reads as far as it can past a problem, so a refused
-// run still knows its verb and where its record goes, and can write a record that says Refused.
+// run still knows its command and where its record goes, and can write a record that says Refused.
 type invocation struct {
-	// verb is empty when the arguments name no verb this package knows.
-	verb record.Verb
-	word string
-	// held is the project's verb, nil for explain and for a verb the project doesn't hold.
-	held *Verb
+	// command is empty when the arguments name no command this package knows.
+	command record.Command
+	word    string
+	// held is the project's command, nil for explain and for a command the project doesn't hold.
+	held *Command
 	help bool
 	// recordDestination is nil when no --record was given.
 	recordDestination *string
@@ -52,16 +52,16 @@ type invocation struct {
 	flags map[string]string
 	// path is explain's argument, the record to read; empty when none was given.
 	path string
-	// verbProblem is why the verb can't run at all; argumentProblem is the first argument refused.
-	verbProblem     error
+	// commandProblem is why the command can't run at all; argumentProblem is the first argument refused.
+	commandProblem  error
 	argumentProblem error
 }
 
-// verbFlags are every flag a verb takes: its project's own and the ones release reads. --record and
-// --help are taken by every verb and handled apart.
-func verbFlags(verb record.Verb, held *Verb) []Flag {
+// commandFlags are every flag a command takes: its project's own and the ones release reads. --record and
+// --help are taken by every command and handled apart.
+func commandFlags(command record.Command, held *Command) []Flag {
 	var flags []Flag
-	if verb == record.VerbRelease {
+	if command == record.CommandRelease {
 		flags = append(flags,
 			Flag{Name: flagVersion, TakesValue: true, Help: "the version this release publishes, which it needs"},
 			Flag{Name: flagDryRun, Help: "do every step but Publish, recording Publish Skipped"},
@@ -73,56 +73,56 @@ func verbFlags(verb record.Verb, held *Verb) []Flag {
 	return flags
 }
 
-// heldVerb is the project's own verb for a record verb, nil when it doesn't hold it.
-func heldVerb(project Project, verb record.Verb) *Verb {
-	switch verb {
-	case record.VerbVerify:
+// heldCommand is the project's own Command for a record's command, nil when it doesn't hold it.
+func heldCommand(project Project, command record.Command) *Command {
+	switch command {
+	case record.CommandVerify:
 		return project.Verify
-	case record.VerbMeasure:
+	case record.CommandMeasure:
 		return project.Measure
-	case record.VerbRelease:
+	case record.CommandRelease:
 		return project.Release
-	case record.VerbGenerate:
+	case record.CommandGenerate:
 		return project.Generate
 	}
 	return nil
 }
 
-// parseArguments reads a verb and then its flags. Every flag takes --name value or --name=value, a switch
+// parseArguments reads a command and then its flags. Every flag takes --name value or --name=value, a switch
 // takes --name alone, and an argument no flag names is refused, naming it, never ignored.
 func parseArguments(project Project, arguments []string) invocation {
 	parsed := invocation{flags: map[string]string{}}
 	if len(arguments) == 0 {
-		parsed.verbProblem = errors.New("no verb was given; name one of " + verbList())
+		parsed.commandProblem = errors.New("no command was given; name one of " + commandList())
 		return parsed
 	}
 	if arguments[0] == "--"+flagHelp {
 		parsed.help = true
-		// With no verb there is nothing for another argument to belong to, and help that passed over it
+		// With no command there is nothing for another argument to belong to, and help that passed over it
 		// would tell a person it was taken.
 		if len(arguments) > 1 {
-			parsed.verbProblem = fmt.Errorf("--help with no verb takes nothing beside it, and was given %q; name the verb first, as steward <verb> --help", arguments[1])
+			parsed.commandProblem = fmt.Errorf("--help with no command takes nothing beside it, and was given %q; name the command first, as steward <command> --help", arguments[1])
 		}
 		return parsed
 	}
 	parsed.word = arguments[0]
-	for _, known := range verbWords {
+	for _, known := range commandWords {
 		if known.word == arguments[0] {
-			parsed.verb = known.verb
+			parsed.command = known.command
 		}
 	}
-	if parsed.verb == "" {
-		parsed.verbProblem = fmt.Errorf("%q is no verb; name one of %s", arguments[0], verbList())
+	if parsed.command == "" {
+		parsed.commandProblem = fmt.Errorf("%q is no command; name one of %s", arguments[0], commandList())
 		return parsed
 	}
-	if parsed.verb != record.VerbExplain {
-		parsed.held = heldVerb(project, parsed.verb)
+	if parsed.command != record.CommandExplain {
+		parsed.held = heldCommand(project, parsed.command)
 		if parsed.held == nil {
-			parsed.verbProblem = fmt.Errorf("this project doesn't hold %s", parsed.word)
+			parsed.commandProblem = fmt.Errorf("this project doesn't hold %s", parsed.word)
 		}
 	}
 
-	flags := verbFlags(parsed.verb, parsed.held)
+	flags := commandFlags(parsed.command, parsed.held)
 	refuse := func(problem error) {
 		if parsed.argumentProblem == nil {
 			parsed.argumentProblem = problem
@@ -133,7 +133,7 @@ func parseArguments(project Project, arguments []string) invocation {
 		argument := remaining[index]
 		if !strings.HasPrefix(argument, "--") {
 			// Explain alone takes an argument that isn't a flag: the record to read.
-			if parsed.verb == record.VerbExplain && parsed.path == "" && argument != "" && !strings.HasPrefix(argument, "-") {
+			if parsed.command == record.CommandExplain && parsed.path == "" && argument != "" && !strings.HasPrefix(argument, "-") {
 				parsed.path = argument
 				continue
 			}
@@ -194,7 +194,7 @@ func parseArguments(project Project, arguments []string) invocation {
 	}
 	// Publishing can't be taken back, so release names the version it publishes before any step runs. Asking
 	// for help runs no step, and needs no version.
-	if parsed.verb == record.VerbRelease && parsed.held != nil && !parsed.help {
+	if parsed.command == record.CommandRelease && parsed.held != nil && !parsed.help {
 		if _, given := parsed.flags[flagVersion]; !given {
 			refuse(errors.New("release needs --version, naming the version it publishes"))
 		}
@@ -202,9 +202,9 @@ func parseArguments(project Project, arguments []string) invocation {
 	return parsed
 }
 
-func verbList() string {
-	words := make([]string, 0, len(verbWords))
-	for _, known := range verbWords {
+func commandList() string {
+	words := make([]string, 0, len(commandWords))
+	for _, known := range commandWords {
 		words = append(words, known.word)
 	}
 	return strings.Join(words, ", ")
@@ -214,8 +214,8 @@ func verbList() string {
 // a step with no name, a name used twice, a phase outside the contract's set, a step with nothing to run,
 // or a flag whose name is malformed, repeated or already taken.
 func validateProject(project Project) error {
-	for _, known := range verbWords {
-		held := heldVerb(project, known.verb)
+	for _, known := range commandWords {
+		held := heldCommand(project, known.command)
 		if held == nil {
 			continue
 		}
@@ -236,7 +236,7 @@ func validateProject(project Project) error {
 			names[step.Name] = true
 		}
 		flagNames := map[string]bool{flagRecord: true, flagHelp: true}
-		if known.verb == record.VerbRelease {
+		if known.command == record.CommandRelease {
 			flagNames[flagVersion], flagNames[flagDryRun] = true, true
 		}
 		for _, flag := range held.Flags {
@@ -252,35 +252,35 @@ func validateProject(project Project) error {
 	return checkToolchainVersions(project)
 }
 
-// writeHelp says what each verb the project holds does, or what one verb does and every flag it takes.
+// writeHelp says what each command the project holds does, or what one command does and every flag it takes.
 func writeHelp(destination io.Writer, project Project, parsed invocation) {
-	if parsed.verb == "" {
-		fmt.Fprintf(destination, "steward <verb> [flags]\n\n")
-		for _, known := range verbWords {
-			if known.verb == record.VerbExplain || heldVerb(project, known.verb) != nil {
+	if parsed.command == "" {
+		fmt.Fprintf(destination, "steward <command> [flags]\n\n")
+		for _, known := range commandWords {
+			if known.command == record.CommandExplain || heldCommand(project, known.command) != nil {
 				fmt.Fprintf(destination, "  %-10s %s\n", known.word, known.description)
 			}
 		}
-		fmt.Fprintf(destination, "\nsteward <verb> --help says what a verb takes.\n")
+		fmt.Fprintf(destination, "\nsteward <command> --help says what a command takes.\n")
 		return
 	}
-	for _, known := range verbWords {
-		if known.verb != parsed.verb {
+	for _, known := range commandWords {
+		if known.command != parsed.command {
 			continue
 		}
 		usage := "steward " + known.word + " [flags]"
-		if known.verb == record.VerbExplain {
+		if known.command == record.CommandExplain {
 			usage = "steward explain [<record>] [flags]"
 		}
 		fmt.Fprintf(destination, "%s\n\n%s\n", usage, capitalized(known.description))
-		if known.verb == record.VerbExplain {
+		if known.command == record.CommandExplain {
 			fmt.Fprintf(destination, "\nWith no record, says what this project checks and needs. With a record, a file or a log holding\nframes, says in plain words what ran, what failed and why, and what was measured.\n")
 		}
 	}
 	// The steps are said as explain's declaration holds them, in the order they run, so help and explain
 	// never tell a person two different things.
-	for _, declared := range declarationOf(project).Verbs {
-		if declared.Verb != parsed.verb {
+	for _, declared := range declarationOf(project).Commands {
+		if declared.Command != parsed.command {
 			continue
 		}
 		var steps strings.Builder
@@ -292,7 +292,7 @@ func writeHelp(destination io.Writer, project Project, parsed invocation) {
 	}
 	fmt.Fprintf(destination, "\nFlags:\n")
 	lines := [][2]string{{"--record <destination>", "where the record goes: Log prints it framed on standard output, a path writes\n" + strings.Repeat(" ", 30) + "it to that file; with none, framed when standard output isn't a terminal"}}
-	for _, flag := range verbFlags(parsed.verb, parsed.held) {
+	for _, flag := range commandFlags(parsed.command, parsed.held) {
 		spelled := "--" + flag.Name
 		if flag.TakesValue {
 			spelled += " <value>"

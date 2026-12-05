@@ -276,7 +276,7 @@ func variable(command steward.ToolCommand, name string) (string, bool) {
 	return "", false
 }
 
-// ran is what one verb's run left.
+// ran is what one standard command's run left.
 type ran struct {
 	exit   int
 	record record.Result
@@ -331,9 +331,9 @@ func (result ran) reason() string {
 	return ""
 }
 
-// runVerb runs project's verb with arguments in root, its tools through tools and variables as the run's, and reads
-// the record it wrote.
-func runVerb(t *testing.T, project steward.Project, root string, tools *fakeTools, variables map[string]string, arguments ...string) ran {
+// runCommand runs project's standard command with arguments in root, its tools through tools and variables as the
+// run's, and reads the record it wrote.
+func runCommand(t *testing.T, project steward.Project, root string, tools *fakeTools, variables map[string]string, arguments ...string) ran {
 	t.Helper()
 	var output, errors bytes.Buffer
 	var ticks atomic.Int64
@@ -360,12 +360,12 @@ func runVerb(t *testing.T, project steward.Project, root string, tools *fakeTool
 // run; the step's own error is the step's.
 func inStep(t *testing.T, root string, tools *fakeTools, variables map[string]string, flags []steward.Flag, work func(stepContext *steward.Context) error, arguments ...string) ran {
 	t.Helper()
-	project := steward.Project{Name: "fixture", Release: &steward.Verb{
+	project := steward.Project{Name: "fixture", Release: &steward.Command{
 		Steps: []steward.Step{{Name: "Work", Phase: record.PhaseBuild, Run: work}},
 		Flags: flags,
 	}}
 	for name := range variables {
 		project.Inputs = append(project.Inputs, name)
 	}
-	return runVerb(t, project, root, tools, variables, append([]string{"release", "--version", "1.2.3"}, arguments...)...)
+	return runCommand(t, project, root, tools, variables, append([]string{"release", "--version", "1.2.3"}, arguments...)...)
 }

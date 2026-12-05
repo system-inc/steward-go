@@ -30,7 +30,7 @@ var project = steward.Project{
 	ToolchainVersions: map[string]steward.VersionCommand{
 		"node": {Name: "node", Arguments: []string{"--version"}},
 	},
-	Verify: &steward.Verb{Steps: []steward.Step{
+	Verify: &steward.Command{Steps: []steward.Step{
 		{Name: "Toolchain", Phase: record.PhasePreflight, Run: checkToolchain, Description: toolchainDescription},
 		{Name: "Format", Phase: record.PhasePreflight, Run: checkFormat, Description: "every Go module is laid out as gofmt lays it out"},
 		{Name: "Dashes", Phase: record.PhasePreflight, Run: checkDashes, Description: "no file outside the fixtures holds an em-dash or an en-dash"},
@@ -45,7 +45,7 @@ var project = steward.Project{
 		{Name: "Tests", Phase: record.PhaseTest, Run: runTests, Description: "the library's tests pass with the race detector"},
 		{Name: "Vitest", Phase: record.PhaseTest, Run: runVitest, Description: "the TypeScript package's tests pass, its conformance cases and its sound subset among them"},
 	}},
-	Generate: &steward.Verb{Steps: []steward.Step{
+	Generate: &steward.Command{Steps: []steward.Step{
 		{Name: "Toolchain", Phase: record.PhasePreflight, Run: checkToolchain, Description: toolchainDescription},
 		{Name: "Fixtures", Phase: record.PhaseBuild, Run: generateFixtures, Description: "writes every conformance fixture again, and removes any no case writes"},
 	}},
@@ -61,7 +61,7 @@ func vetModules(stepContext *steward.Context) error {
 	return gotest.VetModules(stepContext, gotest.ModulesPlan{})
 }
 
-// toolchainDescription says what the Toolchain step checks, the same on every verb that runs it.
+// toolchainDescription says what the Toolchain step checks, the same on every standard command that runs it.
 const toolchainDescription = "the go on the path is the version every module is judged with"
 
 func main() {

@@ -10,12 +10,12 @@ steward generate    rebuild everything derived, then fail on drift
 steward explain     what this project checks and needs; a record in plain words
 ```
 
-A steward knows its project and nothing about where it runs. A terminal, a continuous integration service and a merge queue run the same verb the same way, and they meet only through the record: typed lines every runner reads the same way.
+A steward knows its project and nothing about where it runs. A terminal, a continuous integration service and a merge queue run the same command the same way, and they meet only through the record: typed lines every runner reads the same way.
 
 ## This repository
 
 ```
-contract/        the record format (Record.md) and the verbs' rules (Verbs.md), as a spec
+contract/        the record format (Record.md) and the standard commands' rules (Verbs.md), as a spec
 conformance/     fixtures every implementation must pass: the same records in, the same verdicts and refusals out
 ./               the Go module at the root, github.com/system-inc/steward-go: record/, steward/, gotest/, release/,
                  performance/, submit/ and tree/

@@ -20,7 +20,7 @@ func explainedProject() steward.Project {
 		Inputs:     []string{"EXAMPLE_ROOT"},
 		Metrics:    []record.DeclaredMetric{{Name: "build", Unit: "s", Better: record.BetterLower}},
 		Events:     []record.DeclaredEvent{{Name: "BlockBuilt", Fields: []record.DeclaredField{{Name: "block", Type: record.FieldString}}}},
-		Verify: &steward.Verb{Steps: []steward.Step{
+		Verify: &steward.Command{Steps: []steward.Step{
 			step(&journal{}, "Tests", record.PhaseTest, nil),
 			described(step(&journal{}, "Compile", record.PhaseBuild, nil), "builds every package"),
 			step(&journal{}, "Reader", record.PhaseTest, func(stepContext *steward.Context) error {
@@ -37,7 +37,7 @@ func explainedProject() steward.Project {
 				return errors.New("a test failed")
 			}),
 		}},
-		Measure: &steward.Verb{Steps: []steward.Step{step(&journal{}, "Speed", record.PhaseMeasure, nil)}},
+		Measure: &steward.Command{Steps: []steward.Step{step(&journal{}, "Speed", record.PhaseMeasure, nil)}},
 	}
 }
 
@@ -47,18 +47,18 @@ func described(step steward.Step, description string) steward.Step {
 	return step
 }
 
-// firstParentDeclared is the library's FirstParent as a declaration names it in every verb that runs steps.
+// firstParentDeclared is the library's FirstParent as a declaration names it in every command that runs steps.
 var firstParentDeclared = record.DeclaredStep{
 	Name:        steward.FirstParentStepName,
 	Phase:       record.PhasePreflight,
 	Description: new("the library's own step, run on Land with STEWARD_BASE set and on no other run: the candidate's first parent is that base"),
 }
 
-// TestHelpSaysTheSteps lists a verb's steps in the order they run under --help, each with its description, as
+// TestHelpSaysTheSteps lists a command's steps in the order they run under --help, each with its description, as
 // explain says them, the library's FirstParent among them.
 func TestHelpSaysTheSteps(t *testing.T) {
 	t.Parallel()
-	result := runVerb(t, explainedProject(), setup{arguments: []string{"verify", "--help"}})
+	result := runCommand(t, explainedProject(), setup{arguments: []string{"verify", "--help"}})
 	expectExit(t, result, 0)
 	for _, words := range []string{"Steps, in order:\n  Preflight  FirstParent  the library's own step, run on Land with STEWARD_BASE set and on no other run: the candidate's first parent is that base\n" +
 		"  Build      Compile      builds every package\n  Test       Tests\n  Test       Reader\n"} {
@@ -72,22 +72,22 @@ func TestHelpSaysTheSteps(t *testing.T) {
 // plain words, its steps in the order they run.
 func TestExplainDeclaration(t *testing.T) {
 	t.Parallel()
-	result := runVerb(t, explainedProject(), setup{arguments: []string{"explain"}})
+	result := runCommand(t, explainedProject(), setup{arguments: []string{"explain"}})
 	expectExit(t, result, 0)
 	read := readLog(t, result)
 	expectRecord(t, read, "Begin Explain", "Declaration", "End Passed")
 	declaration := read.Objects[1].Object.(record.Declaration)
-	wantVerbs := []record.DeclaredVerb{
-		{Verb: record.VerbVerify, Steps: []record.DeclaredStep{
+	wantCommands := []record.DeclaredCommand{
+		{Command: record.CommandVerify, Steps: []record.DeclaredStep{
 			firstParentDeclared,
 			{Name: "Compile", Phase: record.PhaseBuild, Description: new("builds every package")},
 			{Name: "Tests", Phase: record.PhaseTest},
 			{Name: "Reader", Phase: record.PhaseTest},
 		}},
-		{Verb: record.VerbMeasure, Steps: []record.DeclaredStep{firstParentDeclared, {Name: "Speed", Phase: record.PhaseMeasure}}},
+		{Command: record.CommandMeasure, Steps: []record.DeclaredStep{firstParentDeclared, {Name: "Speed", Phase: record.PhaseMeasure}}},
 	}
-	if !reflect.DeepEqual(declaration.Verbs, wantVerbs) {
-		t.Errorf("declared verbs %+v", declaration.Verbs)
+	if !reflect.DeepEqual(declaration.Commands, wantCommands) {
+		t.Errorf("declared commands %+v", declaration.Commands)
 	}
 	wantInputs := []string{"STEWARD_EVENT", "STEWARD_CANDIDATE", "STEWARD_BASE", "STEWARD_HISTORY", "STEWARD_TASK", "STEWARD_BASELINE", "STEWARD_CACHE", "STEWARD_REPLAY", "EXAMPLE_ROOT"}
 	if !reflect.DeepEqual(declaration.Inputs, wantInputs) || declaration.Toolchains["go"] != "1.27.4" ||
@@ -113,7 +113,7 @@ func TestExplainReadsARecord(t *testing.T) {
 			if form == "Log" {
 				arguments = []string{"verify"}
 			}
-			failed := runVerb(t, explainedProject(), setup{arguments: arguments, directory: directory})
+			failed := runCommand(t, explainedProject(), setup{arguments: arguments, directory: directory})
 			expectExit(t, failed, 1)
 			if form == "Log" {
 				// A runner's log holds the steward's other lines among the frames.
@@ -123,7 +123,7 @@ func TestExplainReadsARecord(t *testing.T) {
 			}
 			path := map[string]string{"File": "run.jsonl", "Log": "run.log"}[form]
 
-			explained := runVerb(t, explainedProject(), setup{arguments: []string{"explain", path}, directory: directory})
+			explained := runCommand(t, explainedProject(), setup{arguments: []string{"explain", path}, directory: directory})
 			expectExit(t, explained, 0)
 			expectRecord(t, readLog(t, explained), "Begin Explain", "Declaration", "End Passed")
 			for _, words := range []string{
@@ -154,8 +154,8 @@ func TestExplainSaysWhyAStepWasSkipped(t *testing.T) {
 			return steward.Skip("this run's stage is build")
 		}),
 	)
-	expectExit(t, runVerb(t, project, setup{arguments: []string{"verify", "--record", "run.jsonl"}, directory: directory}), 0)
-	explained := runVerb(t, project, setup{arguments: []string{"explain", "run.jsonl"}, directory: directory})
+	expectExit(t, runCommand(t, project, setup{arguments: []string{"verify", "--record", "run.jsonl"}, directory: directory}), 0)
+	explained := runCommand(t, project, setup{arguments: []string{"explain", "run.jsonl"}, directory: directory})
 	expectExit(t, explained, 0)
 	if !strings.Contains(explained.stdout, "Assemble (Package): Skipped, not judged: this run's stage is build\n") {
 		t.Errorf("explain doesn't say why Assemble was skipped:\n%s", explained.stdout)
@@ -188,7 +188,7 @@ func TestExplainRefusesARecordThatDoesntRead(t *testing.T) {
 	for _, refused := range cases {
 		t.Run(refused.path, func(t *testing.T) {
 			t.Parallel()
-			result := runVerb(t, explainedProject(), setup{arguments: []string{"explain", refused.path}, directory: directory})
+			result := runCommand(t, explainedProject(), setup{arguments: []string{"explain", refused.path}, directory: directory})
 			expectExit(t, result, 2)
 			if !strings.Contains(result.stdout, refused.says) {
 				t.Errorf("explain doesn't say %q:\n%s", refused.says, result.stdout)
@@ -205,7 +205,7 @@ func TestExplainRefusesARecordThatDoesntRead(t *testing.T) {
 // refused, as every Explain record must.
 func TestExplainRefusedStillDeclares(t *testing.T) {
 	t.Parallel()
-	result := runVerb(t, explainedProject(), setup{arguments: []string{"explain", "one", "two"}})
+	result := runCommand(t, explainedProject(), setup{arguments: []string{"explain", "one", "two"}})
 	expectExit(t, result, 2)
 	expectRecord(t, readLog(t, result), "Begin Explain", "Declaration", "End Refused")
 }

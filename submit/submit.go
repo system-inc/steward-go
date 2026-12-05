@@ -1,8 +1,9 @@
-// Package submit is a project's own submit command beside the five verbs: the one way its pull request opens, from
-// the author's worktree, the pull request's head being its HEAD. A runner judges every change before it lands, and
-// each cycle it spends costs minutes, so a red a few seconds here could have said costs a whole cycle. Submit's job is
-// to refuse in seconds what would waste one, never to be a second judge, and so it is no contract verb: it opens work
-// for a runner and judges nothing a runner trusts, so it writes no record. A project runs it as it runs release-plan:
+// Package submit is a project's own submit command beside the five standard commands: the one way its pull request
+// opens, from the author's worktree, the pull request's head being its HEAD. A runner judges every change before it
+// lands, and each cycle it spends costs minutes, so a red a few seconds here could have said costs a whole cycle.
+// Submit's job is to refuse in seconds what would waste one, never to be a second judge, and so it is no standard
+// command: it opens work for a runner and judges nothing a runner trusts, so it writes no record. A project runs it
+// as it runs release-plan:
 //
 //	if len(os.Args) > 1 && os.Args[1] == "submit" {
 //		os.Exit(submit.Command(os.Args[2:], declaration, steward.FromProcess()))

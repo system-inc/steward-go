@@ -17,12 +17,12 @@ import (
 	"github.com/system-inc/steward-go/record"
 )
 
-// Context is what a step is handed: cancellation, the runner's inputs, its verb's flags, the project's
+// Context is what a step is handed: cancellation, the runner's inputs, its command's flags, the project's
 // root and the output streams, and a method for each record object a step may add, each written under the
 // step's own name. Its methods are safe to call from several goroutines, as a step running work side by
 // side may.
 type Context struct {
-	// Context is cancelled when the verb's deadline passes. A step passes it to whatever it waits on.
+	// Context is cancelled when the command's deadline passes. A step passes it to whatever it waits on.
 	context.Context
 	// Inputs are the STEWARD_ variables, already read by their grammar.
 	Inputs Inputs
@@ -34,7 +34,7 @@ type Context struct {
 	StandardError  io.Writer
 
 	step   Step
-	run    *verbRun
+	run    *commandRun
 	mutex  sync.Mutex
 	ended  bool
 	failed bool
@@ -44,10 +44,10 @@ type Context struct {
 }
 
 // ErrStepEnded is answered by a Context whose step has already ended, since an object written then
-// would belong to no open step. A step cut off by its verb's deadline meets it.
+// would belong to no open step. A step cut off by its command's deadline meets it.
 var ErrStepEnded = errors.New("steward: the step has ended, and writes nothing more to the record")
 
-// Flag is the value of one of the verb's flags: its value when it takes one, empty for a switch. given is
+// Flag is the value of one of the command's flags: its value when it takes one, empty for a switch. given is
 // false when the flag wasn't given.
 func (stepContext *Context) Flag(name string) (value string, given bool) {
 	value, given = stepContext.run.invocation.flags[name]
@@ -194,7 +194,7 @@ func (stepContext *Context) Event(event record.Event) error {
 	return stepContext.write(event)
 }
 
-// Artifact records something the verb produced to keep or publish, with its sha256. Its Step is filled in.
+// Artifact records something the command produced to keep or publish, with its sha256. Its Step is filled in.
 func (stepContext *Context) Artifact(artifact record.Artifact) error {
 	artifact.Step = stepContext.step.Name
 	return stepContext.write(artifact)
@@ -219,7 +219,7 @@ func (stepContext *Context) Landing(tree string, message string) error {
 	if stepContext.isEnded() {
 		return ErrStepEnded
 	}
-	if run.verb != record.VerbVerify {
+	if run.command != record.CommandVerify {
 		return errors.New("steward: only verify lands a change")
 	}
 	if run.inputs.Event != EventLand {
@@ -246,7 +246,7 @@ func (stepContext *Context) Generated(path string, content []byte) error {
 	if stepContext.isEnded() {
 		return ErrStepEnded
 	}
-	if run.verb != record.VerbGenerate {
+	if run.command != record.CommandGenerate {
 		return errors.New("steward: only generate writes generated files")
 	}
 	if !isRelativePath(path) {
@@ -293,7 +293,7 @@ func (stepContext *Context) RemoveGenerated(path string) error {
 	if stepContext.isEnded() {
 		return ErrStepEnded
 	}
-	if run.verb != record.VerbGenerate {
+	if run.command != record.CommandGenerate {
 		return errors.New("steward: only generate removes generated files")
 	}
 	if !isRelativePath(path) {

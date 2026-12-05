@@ -29,13 +29,13 @@ const anyText = "<any>"
 // rather than hanging the suite.
 const deadlineGuard = time.Minute
 
-// TestVerbConformance holds Run to every case under conformance/verbs: a project built from the case's script,
+// TestCommandConformance holds Run to every case under conformance/verbs: a project built from the case's script,
 // run with its command line and environment, must leave the exit, the record, the files and the frames the case
 // expects. It also checks that it ran as many cases as there are directories, since a directory it didn't read
 // is a test that passes too easily.
-func TestVerbConformance(t *testing.T) {
+func TestCommandConformance(t *testing.T) {
 	t.Parallel()
-	casesDirectory := findVerbCases(t)
+	casesDirectory := findCommandCases(t)
 	entries, failure := os.ReadDir(casesDirectory)
 	if failure != nil {
 		t.Fatalf("reading %s: %v", casesDirectory, failure)
@@ -57,7 +57,7 @@ func TestVerbConformance(t *testing.T) {
 		for _, caseName := range caseNames {
 			t.Run(caseName, func(t *testing.T) {
 				t.Parallel()
-				if !verbCaseAgrees(t, filepath.Join(casesDirectory, caseName)) {
+				if !commandCaseAgrees(t, filepath.Join(casesDirectory, caseName)) {
 					differingMutex.Lock()
 					differing = append(differing, caseName)
 					differingMutex.Unlock()
@@ -76,9 +76,9 @@ func TestVerbConformance(t *testing.T) {
 	}
 }
 
-// findVerbCases walks up from the package's directory to the repository holding the contract, so the test finds
+// findCommandCases walks up from the package's directory to the repository holding the contract, so the test finds
 // the cases wherever the repository sits.
-func findVerbCases(t *testing.T) string {
+func findCommandCases(t *testing.T) string {
 	t.Helper()
 	directory, failure := os.Getwd()
 	if failure != nil {
@@ -99,8 +99,8 @@ func findVerbCases(t *testing.T) string {
 	}
 }
 
-// verbCaseFile is what a case's case.json holds.
-type verbCaseFile struct {
+// commandCaseFile is what a case's case.json holds.
+type commandCaseFile struct {
 	Description string            `json:"description"`
 	Project     scriptedProject   `json:"project"`
 	Arguments   []string          `json:"arguments"`
@@ -109,16 +109,17 @@ type verbCaseFile struct {
 	Files       map[string]string `json:"files"`
 }
 
+// scriptedProject is a case's project. Its Commands are read from the shared fixtures' key `verbs`.
 type scriptedProject struct {
 	Name       string                       `json:"name"`
 	Toolchains map[string]string            `json:"toolchains"`
 	Inputs     []string                     `json:"inputs"`
 	Metrics    []record.DeclaredMetric      `json:"metrics"`
 	Events     map[string]map[string]string `json:"events"`
-	Verbs      map[string]scriptedVerb      `json:"verbs"`
+	Commands   map[string]scriptedCommand   `json:"verbs"`
 }
 
-type scriptedVerb struct {
+type scriptedCommand struct {
 	Steps                []scriptedStep `json:"steps"`
 	Flags                []steward.Flag `json:"flags"`
 	DeadlineMilliseconds int            `json:"deadlineMilliseconds"`
@@ -131,24 +132,24 @@ type scriptedStep struct {
 	Does        []map[string]json.RawMessage `json:"does"`
 }
 
-// verbExpected is what a case's expected.json holds. Record and Files are kept as JSON values, compared after
+// commandExpected is what a case's expected.json holds. Record and Files are kept as JSON values, compared after
 // masking; Files is nil when the case doesn't compare the working directory.
-type verbExpected struct {
+type commandExpected struct {
 	Exit                   int             `json:"exit"`
 	Record                 json.RawMessage `json:"record"`
 	Files                  map[string]any  `json:"files"`
 	FramesOnStandardOutput bool            `json:"framesOnStandardOutput"`
 }
 
-// verbCaseAgrees runs one case and reports whether the run left what the case expects, saying each difference.
-func verbCaseAgrees(t *testing.T, caseDirectory string) bool {
+// commandCaseAgrees runs one case and reports whether the run left what the case expects, saying each difference.
+func commandCaseAgrees(t *testing.T, caseDirectory string) bool {
 	t.Helper()
-	var given verbCaseFile
+	var given commandCaseFile
 	if failure := decodeStrictly(filepath.Join(caseDirectory, "case.json"), &given); failure != nil {
 		t.Errorf("reading case.json: %v", failure)
 		return false
 	}
-	var expected verbExpected
+	var expected commandExpected
 	if failure := decodeStrictly(filepath.Join(caseDirectory, "expected.json"), &expected); failure != nil {
 		t.Errorf("reading expected.json: %v", failure)
 		return false
@@ -225,12 +226,12 @@ func decodeStrictly(path string, value any) error {
 	return decoder.Decode(value)
 }
 
-// verbsByWord maps each verb a person types to where the project holds it.
-var verbsByWord = map[string]func(*steward.Project) **steward.Verb{
-	"verify":   func(project *steward.Project) **steward.Verb { return &project.Verify },
-	"measure":  func(project *steward.Project) **steward.Verb { return &project.Measure },
-	"release":  func(project *steward.Project) **steward.Verb { return &project.Release },
-	"generate": func(project *steward.Project) **steward.Verb { return &project.Generate },
+// commandsByWord maps each command a person types to where the project holds it.
+var commandsByWord = map[string]func(*steward.Project) **steward.Command{
+	"verify":   func(project *steward.Project) **steward.Command { return &project.Verify },
+	"measure":  func(project *steward.Project) **steward.Command { return &project.Measure },
+	"release":  func(project *steward.Project) **steward.Command { return &project.Release },
+	"generate": func(project *steward.Project) **steward.Command { return &project.Generate },
 }
 
 // buildProject builds the Project a case's script declares, each step doing its actions in order. variables are
@@ -250,18 +251,18 @@ func buildProject(script scriptedProject, variables map[string]string) (steward.
 		}
 		project.Events = append(project.Events, declared)
 	}
-	for word, scripted := range script.Verbs {
-		place, known := verbsByWord[word]
+	for word, scripted := range script.Commands {
+		place, known := commandsByWord[word]
 		if !known {
-			return steward.Project{}, fmt.Errorf("the script holds %q, which is no verb a project holds", word)
+			return steward.Project{}, fmt.Errorf("the script holds %q, which is no command a project holds", word)
 		}
-		verb := &steward.Verb{Flags: scripted.Flags, Deadline: time.Duration(scripted.DeadlineMilliseconds) * time.Millisecond}
+		command := &steward.Command{Flags: scripted.Flags, Deadline: time.Duration(scripted.DeadlineMilliseconds) * time.Millisecond}
 		for _, scriptedStep := range scripted.Steps {
 			actions, failure := buildActions(scriptedStep.Does, variables)
 			if failure != nil {
 				return steward.Project{}, fmt.Errorf("%s step %s: %w", word, scriptedStep.Name, failure)
 			}
-			verb.Steps = append(verb.Steps, steward.Step{Name: scriptedStep.Name, Phase: scriptedStep.Phase, Description: scriptedStep.Description, Run: func(stepContext *steward.Context) error {
+			command.Steps = append(command.Steps, steward.Step{Name: scriptedStep.Name, Phase: scriptedStep.Phase, Description: scriptedStep.Description, Run: func(stepContext *steward.Context) error {
 				for _, action := range actions {
 					if failure := action(stepContext); failure != nil {
 						return failure
@@ -270,7 +271,7 @@ func buildProject(script scriptedProject, variables map[string]string) (steward.
 				return nil
 			}})
 		}
-		*place(&project) = verb
+		*place(&project) = command
 	}
 	return project, nil
 }

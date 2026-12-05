@@ -1,5 +1,5 @@
-// Package steward is the skeleton every project's steward runs on: the verbs of contract/Verbs.md, their
-// arguments, inputs, exit codes, step order and record, so a project's own command/steward/main.go holds
+// Package steward is the skeleton every project's steward runs on: the standard commands of contract/Verbs.md,
+// their arguments, inputs, exit codes, step order and record, so a project's own command/steward/main.go holds
 // only its own steps and calls Run.
 //
 //	func main() {
@@ -21,7 +21,7 @@ import (
 )
 
 // Project is everything a project declares about its steward: who it is, what it needs, what it reads,
-// what it measures and prints, and the steps of each verb it holds. Explain is always held and built in.
+// what it measures and prints, and the steps of each standard command it holds. Explain is always held and built in.
 type Project struct {
 	// Name is the project's own name for itself, as Begin carries it.
 	Name string
@@ -41,28 +41,28 @@ type Project struct {
 	// declaration would require.
 	Events []record.DeclaredEvent
 
-	// Each verb the project holds. A nil verb isn't held, and running it is refused, naming it.
-	Verify   *Verb
-	Measure  *Verb
-	Release  *Verb
-	Generate *Verb
+	// Each standard command the project holds. A nil one isn't held, and running it is refused, naming it.
+	Verify   *Command
+	Measure  *Command
+	Release  *Command
+	Generate *Command
 }
 
-// Verb is one verb a project holds: its steps, its own flags and its deadline.
-type Verb struct {
+// Command is one standard command a project holds: its steps, its own flags and its deadline.
+type Command struct {
 	// Steps run in the contract's phase order; within a phase, in the order given here.
 	Steps []Step
-	// Flags are the project's own flags for this verb. None of them may be needed to do the whole job, and
+	// Flags are the project's own flags for this command. None of them may be needed to do the whole job, and
 	// an argument no flag names is refused.
 	Flags []Flag
-	// Deadline is the verb's whole time. Past it, every step's context is cancelled and the verb ends
+	// Deadline is the command's whole time. Past it, every step's context is cancelled and the command ends
 	// TimedOut, exit 124. Zero means no deadline.
 	Deadline time.Duration
 }
 
-// Step is one step of a verb, with the project's own name for it and the phase it belongs to.
+// Step is one step of a standard command, with the project's own name for it and the phase it belongs to.
 type Step struct {
-	// Name is unique within the verb, since a record holds each step name once.
+	// Name is unique within the command, since a record holds each step name once.
 	Name  string
 	Phase record.Phase
 	// Description says in a line what the step checks or does, for --help and explain's declaration. Empty
@@ -73,7 +73,7 @@ type Step struct {
 	Run func(*Context) error
 }
 
-// Flag is one flag a project adds to a verb.
+// Flag is one flag a project adds to a standard command.
 type Flag struct {
 	// Name is spelled without its dashes: "quick" is given as --quick.
 	Name string
@@ -97,7 +97,7 @@ type Environment struct {
 	// StandardOutputIsTerminal decides where a record goes when no --record is given: kept back from a
 	// person's terminal, framed onto anything else.
 	StandardOutputIsTerminal bool
-	// Now reads the clock, for each step's seconds and the verb's.
+	// Now reads the clock, for each step's seconds and the command's.
 	Now func() time.Time
 	// Machine reads the machine the run is on, for the record's Machine object. Its zero value reads
 	// nothing, and the record then holds no Machine.
@@ -105,7 +105,7 @@ type Environment struct {
 	// Tools runs the outside programs a step runs through Context.RunTool. Its zero value runs nothing, and a
 	// step that asks is refused, so a test's Environment never starts a real program unless it hands a fake.
 	Tools ToolRunner
-	// Deadline starts a verb's deadline of length on parent: a context done once the deadline has passed, whose
+	// Deadline starts a command's deadline of length on parent: a context done once the deadline has passed, whose
 	// cause is then context.DeadlineExceeded. Nil is context.WithTimeout's clock, as a real run's is. A test hands
 	// one it ends itself, so the deadline passes when the test says, never when a busy machine's clock does.
 	Deadline func(parent context.Context, length time.Duration) (context.Context, context.CancelFunc)

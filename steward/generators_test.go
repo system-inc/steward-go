@@ -74,10 +74,10 @@ func writing(files map[string]string) func(*steward.Context, string) error {
 func generatorProject(generators ...steward.Generator) steward.Project {
 	return steward.Project{
 		Name: "example",
-		Generate: &steward.Verb{Steps: []steward.Step{{Name: "Generators", Phase: record.PhaseBuild, Run: func(stepContext *steward.Context) error {
+		Generate: &steward.Command{Steps: []steward.Step{{Name: "Generators", Phase: record.PhaseBuild, Run: func(stepContext *steward.Context) error {
 			return steward.RunGenerators(stepContext, generators)
 		}}}},
-		Verify: &steward.Verb{Steps: []steward.Step{{Name: "Generated", Phase: record.PhaseCheck, Run: func(stepContext *steward.Context) error {
+		Verify: &steward.Command{Steps: []steward.Step{{Name: "Generated", Phase: record.PhaseCheck, Run: func(stepContext *steward.Context) error {
 			return steward.CheckGenerators(stepContext, generators)
 		}}}},
 	}
@@ -102,7 +102,7 @@ func TestRunGenerators(t *testing.T) {
 		steward.Generator{Name: "golden", Owns: []string{"golden.txt"}, Write: writing(map[string]string{"golden.txt": "golden\n"})},
 	)
 
-	drifted := runVerb(t, project, setup{arguments: []string{"generate"}, directory: directory})
+	drifted := runCommand(t, project, setup{arguments: []string{"generate"}, directory: directory})
 	expectExit(t, drifted, 1)
 	expectRecord(t, readLog(t, drifted),
 		"Begin Generate", "Started Generators",
@@ -113,7 +113,7 @@ func TestRunGenerators(t *testing.T) {
 	want := map[string]string{"tables/table.txt": "new\n", "tables/added.txt": "added\n", "golden.txt": "golden\n", "source.go": "package source\n"}
 	expectTree(t, directory, want)
 
-	steady := runVerb(t, project, setup{arguments: []string{"generate"}, directory: directory})
+	steady := runCommand(t, project, setup{arguments: []string{"generate"}, directory: directory})
 	expectExit(t, steady, 0)
 	expectRecord(t, readLog(t, steady), "Begin Generate", "Started Generators", "Ended Generators Passed", "End Passed")
 	expectTree(t, directory, want)
@@ -135,7 +135,7 @@ func TestRunGeneratorsGoesOnAfterAFailure(t *testing.T) {
 		steward.Generator{Name: "golden", Owns: []string{"golden.txt"}, Write: writing(map[string]string{"golden.txt": "new\n"})},
 	)
 
-	result := runVerb(t, project, setup{arguments: []string{"generate"}, directory: directory})
+	result := runCommand(t, project, setup{arguments: []string{"generate"}, directory: directory})
 	expectExit(t, result, 1)
 	read := readLog(t, result)
 	expectRecord(t, read,
@@ -160,7 +160,7 @@ func TestRunGeneratorsRefusesAFileOutsideWhatItOwns(t *testing.T) {
 		"tables/table.txt": "new\n",
 		"elsewhere.txt":    "stray\n",
 	})})
-	result := runVerb(t, project, setup{arguments: []string{"generate"}, directory: directory})
+	result := runCommand(t, project, setup{arguments: []string{"generate"}, directory: directory})
 	expectExit(t, result, 1)
 	expectRecord(t, readLog(t, result),
 		"Begin Generate", "Started Generators",
@@ -196,11 +196,11 @@ func TestGeneratorsDeclared(t *testing.T) {
 				t.Error("a generator ran from a list that is refused")
 				return steward.ToolExit{}, nil
 			}}
-			for _, verb := range []string{"generate", "verify"} {
-				result := runVerb(t, generatorProject(declared.generators...), setup{arguments: []string{verb}, tools: fake.runner()})
+			for _, command := range []string{"generate", "verify"} {
+				result := runCommand(t, generatorProject(declared.generators...), setup{arguments: []string{command}, tools: fake.runner()})
 				expectExit(t, result, 2)
 				if !strings.Contains(result.stderr, declared.says) {
-					t.Errorf("%s's standard error doesn't say %q:\n%s", verb, declared.says, result.stderr)
+					t.Errorf("%s's standard error doesn't say %q:\n%s", command, declared.says, result.stderr)
 				}
 			}
 		})
@@ -249,7 +249,7 @@ func TestInPlaceGenerator(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
 	layFiles(t, directory, map[string]string{"tables/table.txt": "old\n", "tables/retired.txt": "retired\n", "tables/kept.txt": "kept\n"})
-	result := runVerb(t, generatorProject(inPlaceGenerator()), setup{arguments: []string{"generate"}, directory: directory, tools: inPlaceTool(0, false).runner()})
+	result := runCommand(t, generatorProject(inPlaceGenerator()), setup{arguments: []string{"generate"}, directory: directory, tools: inPlaceTool(0, false).runner()})
 	expectExit(t, result, 1)
 	expectRecord(t, readLog(t, result),
 		"Begin Generate", "Started Generators",
@@ -271,7 +271,7 @@ func TestInPlaceGeneratorThatFails(t *testing.T) {
 	directory := t.TempDir()
 	before := map[string]string{"tables/table.txt": "old\n", "tables/retired.txt": "retired\n", "tables/kept.txt": "kept\n"}
 	layFiles(t, directory, before)
-	result := runVerb(t, generatorProject(inPlaceGenerator()), setup{arguments: []string{"generate"}, directory: directory, tools: inPlaceTool(3, false).runner()})
+	result := runCommand(t, generatorProject(inPlaceGenerator()), setup{arguments: []string{"generate"}, directory: directory, tools: inPlaceTool(3, false).runner()})
 	expectExit(t, result, 1)
 	expectRecord(t, readLog(t, result),
 		"Begin Generate", "Started Generators", "Failure Generators: the generator tables failed: generate exited 3",
@@ -283,7 +283,7 @@ func TestInPlaceGeneratorThatFails(t *testing.T) {
 	}
 
 	checked := inPlaceTool(0, true)
-	verified := runVerb(t, generatorProject(inPlaceGenerator()), setup{arguments: []string{"verify"}, directory: directory, tools: checked.runner()})
+	verified := runCommand(t, generatorProject(inPlaceGenerator()), setup{arguments: []string{"verify"}, directory: directory, tools: checked.runner()})
 	expectExit(t, verified, 1)
 	expectRecord(t, readLog(t, verified),
 		"Begin Verify", "Started Generated",
@@ -312,7 +312,7 @@ func TestCheckGenerators(t *testing.T) {
 		steward.Generator{Name: "golden", Owns: []string{"golden.txt"}, Write: writing(map[string]string{"golden.txt": "new\n"})},
 	)
 
-	result := runVerb(t, project, setup{arguments: []string{"verify"}, directory: directory})
+	result := runCommand(t, project, setup{arguments: []string{"verify"}, directory: directory})
 	expectExit(t, result, 1)
 	read := readLog(t, result)
 	expectRecord(t, read,
@@ -329,8 +329,8 @@ func TestCheckGenerators(t *testing.T) {
 	}
 	expectTree(t, directory, before)
 
-	expectExit(t, runVerb(t, project, setup{arguments: []string{"generate"}, directory: directory}), 1)
-	clean := runVerb(t, project, setup{arguments: []string{"verify"}, directory: directory})
+	expectExit(t, runCommand(t, project, setup{arguments: []string{"generate"}, directory: directory}), 1)
+	clean := runCommand(t, project, setup{arguments: []string{"verify"}, directory: directory})
 	expectExit(t, clean, 0)
 	expectRecord(t, readLog(t, clean), "Begin Verify", "Started Generated", "Ended Generated Passed", "End Passed")
 }

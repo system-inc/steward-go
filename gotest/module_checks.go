@@ -17,7 +17,7 @@ import (
 type ModulesPlan struct {
 	// Modules are the module directories to run in, as Modules names them. Empty is every module Modules lists.
 	Modules []string
-	// Flags are handed to go after its verb and before `./...`, such as `-tags integration`.
+	// Flags are handed to go after its subcommand and before `./...`, such as `-tags integration`.
 	Flags []string
 	// Variables are set for each go over the run's own, and Unset are the run's that each go runs without, as a
 	// steward.Tool's are.
@@ -36,7 +36,7 @@ var positionPattern = regexp.MustCompile(`^(?:\./)?([^\s:]+\.go):(\d+):(\d+): (.
 // after one fails, so one run says all there is to fix. It answers steward.ErrStepFailed when any module failed, so a
 // step that calls it before more work stops there, and the error that stopped it when go couldn't be run at all.
 func VetModules(stepContext *steward.Context, plan ModulesPlan) error {
-	return runInModules(stepContext, plan, moduleCommand{verb: "vet", rule: "Vet", failed: "go vet found problems in "})
+	return runInModules(stepContext, plan, moduleCommand{subcommand: "vet", rule: "Vet", failed: "go vet found problems in "})
 }
 
 // BuildModules runs `go build ./...` in each module of the plan, each from its own directory, as one step's work, so a
@@ -50,20 +50,20 @@ func VetModules(stepContext *steward.Context, plan ModulesPlan) error {
 // reads as building every package named and writing no result at all, however many packages there are.
 func BuildModules(stepContext *steward.Context, plan ModulesPlan) error {
 	return runInModules(stepContext, plan, moduleCommand{
-		verb:      "build",
-		arguments: []string{"-o", os.DevNull},
-		rule:      "Build",
-		failed:    "go build failed in ",
+		subcommand: "build",
+		arguments:  []string{"-o", os.DevNull},
+		rule:       "Build",
+		failed:     "go build failed in ",
 	})
 }
 
-// moduleCommand is one go verb run in each module: its own arguments before the plan's flags, the rule its Findings
-// carry, and the start of the message a module it failed in is said with.
+// moduleCommand is one go subcommand run in each module: its own arguments before the plan's flags, the rule its
+// Findings carry, and the start of the message a module it failed in is said with.
 type moduleCommand struct {
-	verb      string
-	arguments []string
-	rule      string
-	failed    string
+	subcommand string
+	arguments  []string
+	rule       string
+	failed     string
 }
 
 // runInModules runs command in each of the plan's modules, recording what VetModules and BuildModules say they do.
@@ -76,7 +76,7 @@ func runInModules(stepContext *steward.Context, plan ModulesPlan, command module
 		}
 		modules = listed
 	}
-	arguments := append(append(append([]string{command.verb}, command.arguments...), plan.Flags...), "./...")
+	arguments := append(append(append([]string{command.subcommand}, command.arguments...), plan.Flags...), "./...")
 	anyFailed := false
 	for _, module := range modules {
 		// A tool's directory is relative to the root with no `.` segment, so the root's own module runs in the root.

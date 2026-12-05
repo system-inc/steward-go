@@ -7,7 +7,8 @@ import (
 )
 
 // Release needs --version before it runs, since publishing can't be taken back, so a runner asks first what a release
-// of the checkout would be. That is a project's own command outside the five verbs, which PlanCommand answers:
+// of the checkout would be. That is a project's own command outside the five standard commands, which PlanCommand
+// answers:
 //
 //	if len(os.Args) > 1 && os.Args[1] == "release-plan" {
 //		os.Exit(release.PlanCommand(os.Args[2:], declaration, release.GitIn("."), os.Stdout, os.Stderr))

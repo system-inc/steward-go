@@ -45,7 +45,7 @@ func TestAFindingAboutNoFileRoundTrips(t *testing.T) {
 		toolLines[index] = fmt.Sprintf("harness: line %d", index+1)
 	}
 	objects := []Object{
-		Begin{Verb: VerbVerify, Project: "example"},
+		Begin{Command: CommandVerify, Project: "example"},
 		StepStarted{Name: "Build", Phase: PhaseBuild},
 		StepEnded{Name: "Build", Phase: PhaseBuild, Outcome: StepPassed, Seconds: 41.2},
 		StepStarted{Name: "Speed", Phase: PhaseMeasure},
@@ -78,7 +78,7 @@ func TestALandingNamesTheMeasurementsThatSkipped(t *testing.T) {
 	t.Parallel()
 	reason := "the machine isn't quiet enough to measure"
 	objects := []Object{
-		Begin{Verb: VerbVerify, Project: "example"},
+		Begin{Command: CommandVerify, Project: "example"},
 		StepStarted{Name: "Build", Phase: PhaseBuild},
 		StepEnded{Name: "Build", Phase: PhaseBuild, Outcome: StepPassed, Seconds: 41.2},
 		StepStarted{Name: "Speed", Phase: PhaseMeasure},

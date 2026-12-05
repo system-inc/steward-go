@@ -1,7 +1,7 @@
-// Package record holds a steward's record, version 1 of contract/Record.md: the typed objects every verb
-// prints, a writer that frames them onto a log or lines them into a file, and a reader that answers every
-// record the way the contract says, Read or Refused, so a terminal, a continuous integration service and a
-// merge queue all read the same lines the same way.
+// Package record holds a steward's record, version 1 of contract/Record.md: the typed objects every
+// standard command prints, a writer that frames them onto a log or lines them into a file, and a reader that
+// answers every record the way the contract says, Read or Refused, so a terminal, a continuous integration
+// service and a merge queue all read the same lines the same way.
 package record
 
 import "encoding/json"
@@ -38,22 +38,22 @@ type Object interface {
 	recordObject()
 }
 
-// Verb is the verb a record was printed by.
-type Verb string
+// Command is the standard command a record was printed by.
+type Command string
 
-// The five verbs of contract/Verbs.md.
+// The five standard commands of contract/Verbs.md.
 const (
-	VerbVerify   Verb = "Verify"
-	VerbMeasure  Verb = "Measure"
-	VerbRelease  Verb = "Release"
-	VerbGenerate Verb = "Generate"
-	VerbExplain  Verb = "Explain"
+	CommandVerify   Command = "Verify"
+	CommandMeasure  Command = "Measure"
+	CommandRelease  Command = "Release"
+	CommandGenerate Command = "Generate"
+	CommandExplain  Command = "Explain"
 )
 
 // Phase is what kind of work a step does. Steps line up across projects by phase, never by name.
 type Phase string
 
-// The phases, in the order a verb runs them.
+// The phases, in the order a command runs them.
 const (
 	PhasePrepare   Phase = "Prepare"
 	PhasePreflight Phase = "Preflight"
@@ -81,10 +81,10 @@ const (
 	StepReplayed StepOutcome = "Replayed"
 )
 
-// Outcome is a verb's whole outcome, the one its exit code names.
+// Outcome is a command's whole outcome, the one its exit code names.
 type Outcome string
 
-// The outcomes of a verb, each with its exit code in contract/Verbs.md.
+// The outcomes of a command, each with its exit code in contract/Verbs.md.
 const (
 	OutcomePassed   Outcome = "Passed"
 	OutcomeFailed   Outcome = "Failed"
@@ -129,7 +129,8 @@ const (
 // Begin is the first object of every record, and appears only there. Its format and version are this
 // package's, StewardRecord version 1, so they are written for the caller and never set by hand.
 type Begin struct {
-	Verb Verb
+	// Command is written under the key `verb`, the wire name until the contract renames it.
+	Command Command
 	// Project is the project's own name for itself.
 	Project string
 	// Commit is what the steward judged, read from the checkout, as 40 lowercase hex digits. Nil when the
@@ -146,7 +147,7 @@ type Machine struct {
 	MemoryBytes            *uint64
 	OperatingSystem        *string
 	OperatingSystemVersion *string
-	// Load is the one-minute load average when the verb began.
+	// Load is the one-minute load average when the command began.
 	Load *float64
 	// Toolchains maps each toolchain's name to the version it reported. Nil when none was read; an empty,
 	// non-nil map is written as an empty object.
@@ -259,7 +260,7 @@ type Failure struct {
 	Rerun *string
 }
 
-// Artifact is something the verb produced to keep or publish.
+// Artifact is something the command produced to keep or publish.
 type Artifact struct {
 	Step string
 	// Name is a file name: no slash, and not `.` or `..`.
@@ -311,8 +312,9 @@ type EventBoolean bool
 // Declaration is what the project checks and needs, for people and for explain. It is the second object
 // of an Explain record and appears in no other.
 type Declaration struct {
-	// Verbs are the verbs the project holds, each with its steps in order. A verb it doesn't hold is absent.
-	Verbs []DeclaredVerb
+	// Commands are the standard commands the project holds, each with its steps in order. A command it doesn't
+	// hold is absent. They are written under the key `verbs`, the wire name until the contract renames it.
+	Commands []DeclaredCommand
 	// Toolchains maps each toolchain it needs to the version.
 	Toolchains map[string]string
 	// Inputs are the variables it reads, the STEWARD_ ones and its own.
@@ -322,13 +324,13 @@ type Declaration struct {
 	Events []DeclaredEvent
 }
 
-// DeclaredVerb is one verb a project holds, with its steps in the order they run.
-type DeclaredVerb struct {
-	Verb  Verb
-	Steps []DeclaredStep
+// DeclaredCommand is one standard command a project holds, with its steps in the order they run.
+type DeclaredCommand struct {
+	Command Command
+	Steps   []DeclaredStep
 }
 
-// DeclaredStep is one step a verb runs.
+// DeclaredStep is one step a command runs.
 type DeclaredStep struct {
 	Name  string
 	Phase Phase
@@ -380,7 +382,7 @@ type MeasureSkip struct {
 type End struct {
 	// Outcome is the one the exit code names.
 	Outcome Outcome
-	// Seconds is the verb's whole time.
+	// Seconds is the command's whole time.
 	Seconds float64
 	// Reason says why in words, and is there exactly when Outcome is Refused, NotNow or TimedOut, since those runs
 	// judged nothing and have no Failure to say it.

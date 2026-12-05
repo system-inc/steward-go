@@ -66,7 +66,7 @@ func typedObjects(result Result) []Object {
 
 func greenVerifyRecord() []Object {
 	return []Object{
-		Begin{Verb: VerbVerify, Project: "example", Commit: new(exampleCommit)},
+		Begin{Command: CommandVerify, Project: "example", Commit: new(exampleCommit)},
 		Machine{
 			Model:                  new("Mac16,9"),
 			Chip:                   new("Apple M4 Max"),
@@ -110,7 +110,7 @@ func greenVerifyRecord() []Object {
 
 func redReleaseRecord() []Object {
 	return []Object{
-		Begin{Verb: VerbRelease, Project: "example"},
+		Begin{Command: CommandRelease, Project: "example"},
 		StepStarted{Name: "Build", Phase: PhaseBuild},
 		StepEnded{Name: "Build", Phase: PhaseBuild, Outcome: StepPassed, Seconds: 12},
 		StepStarted{Name: "Package", Phase: PhasePackage},
@@ -129,14 +129,14 @@ func redReleaseRecord() []Object {
 
 func explainRecord() []Object {
 	return []Object{
-		Begin{Verb: VerbExplain, Project: "example", Commit: new(exampleCommit)},
+		Begin{Command: CommandExplain, Project: "example", Commit: new(exampleCommit)},
 		Declaration{
-			Verbs: []DeclaredVerb{
-				{Verb: VerbVerify, Steps: []DeclaredStep{
+			Commands: []DeclaredCommand{
+				{Command: CommandVerify, Steps: []DeclaredStep{
 					{Name: "Build", Phase: PhaseBuild, Description: new("compile every package")},
 					{Name: "Tests", Phase: PhaseTest},
 				}},
-				{Verb: VerbMeasure, Steps: []DeclaredStep{{Name: "Speed", Phase: PhaseMeasure}}},
+				{Command: CommandMeasure, Steps: []DeclaredStep{{Name: "Speed", Phase: PhaseMeasure}}},
 			},
 			Toolchains: map[string]string{"go": "1.27.4"},
 			Inputs:     []string{"STEWARD_EVENT", "STEWARD_CACHE", "EXAMPLE_ROOT"},
@@ -186,9 +186,9 @@ func TestRoundTrip(t *testing.T) {
 func TestWriterTakesPointersToObjects(t *testing.T) {
 	t.Parallel()
 	for _, recordForm := range forms {
-		output := writeRecord(t, recordForm, []Object{&Begin{Verb: VerbVerify, Project: "example"}, &End{Outcome: OutcomePassed, Seconds: 1}})
+		output := writeRecord(t, recordForm, []Object{&Begin{Command: CommandVerify, Project: "example"}, &End{Outcome: OutcomePassed, Seconds: 1}})
 		result := readRecord(t, recordForm, output, 0)
-		want := []Object{Begin{Verb: VerbVerify, Project: "example"}, End{Outcome: OutcomePassed, Seconds: 1}}
+		want := []Object{Begin{Command: CommandVerify, Project: "example"}, End{Outcome: OutcomePassed, Seconds: 1}}
 		if !reflect.DeepEqual(typedObjects(result), want) {
 			t.Errorf("%s: objects %#v", recordForm.name, typedObjects(result))
 		}
@@ -201,7 +201,7 @@ func TestWriterWritesEachObjectAsItIsGiven(t *testing.T) {
 	t.Parallel()
 	var output bytes.Buffer
 	writer := NewLogWriter(&output)
-	if failure := writer.Write(Begin{Verb: VerbVerify, Project: "example"}); failure != nil {
+	if failure := writer.Write(Begin{Command: CommandVerify, Project: "example"}); failure != nil {
 		t.Fatal(failure)
 	}
 	if !strings.HasPrefix(output.String(), "steward-record: 1 1/1 ") || strings.Contains(output.String(), endLinePrefix) {
@@ -233,7 +233,7 @@ func TestReaderHandsObjectsEarly(t *testing.T) {
 
 	writer := NewLogWriter(pipeWriter)
 	failure := Failure{Step: "Tests", Message: "a test failed"}
-	for _, object := range []Object{Begin{Verb: VerbVerify, Project: "example"}, StepStarted{Name: "Tests", Phase: PhaseTest}, failure} {
+	for _, object := range []Object{Begin{Command: CommandVerify, Project: "example"}, StepStarted{Name: "Tests", Phase: PhaseTest}, failure} {
 		if writeFailure := writer.Write(object); writeFailure != nil {
 			t.Fatal(writeFailure)
 		}
@@ -269,7 +269,7 @@ func TestWriterShortensTextAtItsBounds(t *testing.T) {
 	}
 	manyLines[44] = strings.Repeat("ü", 500)
 	objects := []Object{
-		Begin{Verb: VerbVerify, Project: strings.Repeat("p", 401)},
+		Begin{Command: CommandVerify, Project: strings.Repeat("p", 401)},
 		StepStarted{Name: "Tests", Phase: PhaseTest},
 		UnitEnded{Step: "Tests", Name: "unit", Outcome: StepPassed, Seconds: 1, Why: new(strings.Repeat("w", 201))},
 		Finding{Step: "Tests", File: new("a.go"), Rule: "Rule", Message: strings.Repeat("é", 4000)},
@@ -315,7 +315,7 @@ func TestWriterTakesOutTheRoot(t *testing.T) {
 	// A line whose root would straddle the 400th character is taken out first, so the cut never halves it.
 	lines[39] = strings.Repeat("x", 380) + " " + root + "/reader/frames.go"
 	objects := []Object{
-		Begin{Verb: VerbVerify, Project: "example"},
+		Begin{Command: CommandVerify, Project: "example"},
 		StepStarted{Name: "Tests", Phase: PhaseTest},
 		UnitEnded{Step: "Tests", Name: root + "/reader", Outcome: StepPassed, Seconds: 1, Why: new("its files under " + resolved + "/reader changed")},
 		Finding{Step: "Tests", File: new("reader/frames.go"), Rule: "Vet", Message: "see " + root + "/reader/frames.go, and " + root + "."},
@@ -435,7 +435,7 @@ func TestWriterWritesAReasonAsOneLine(t *testing.T) {
 			writer := recordForm.newWriter(&output)
 			writer.SetRoots("/work/example")
 			for _, object := range []Object{
-				Begin{Verb: VerbVerify, Project: "example"},
+				Begin{Command: CommandVerify, Project: "example"},
 				StepStarted{Name: "Assemble", Phase: PhasePackage},
 				StepEnded{Name: "Assemble", Phase: PhasePackage, Outcome: StepSkipped, Reason: new("stage\nbuild, see /work/example/stage.txt")},
 				StepEnded{Name: "Upload", Phase: PhasePublish, Outcome: StepSkipped, Reason: new(strings.Repeat("r", 500))},
@@ -472,7 +472,7 @@ func TestWriterCutsALargeObjectIntoFrames(t *testing.T) {
 	}
 	failure := Failure{Step: "Tests", Message: strings.Repeat("😀", 4000), Lines: lines}
 	objects := []Object{
-		Begin{Verb: VerbVerify, Project: "example"},
+		Begin{Command: CommandVerify, Project: "example"},
 		StepStarted{Name: "Tests", Phase: PhaseTest},
 		failure,
 		StepEnded{Name: "Tests", Phase: PhaseTest, Outcome: StepFailed, Seconds: 1},
@@ -509,7 +509,7 @@ func TestWriterRefusesAnObjectPastItsPieces(t *testing.T) {
 		inputs[index] = strings.Repeat("i", 400)
 	}
 	objects := []Object{
-		Begin{Verb: VerbExplain, Project: "example"},
+		Begin{Command: CommandExplain, Project: "example"},
 		Declaration{Inputs: inputs},
 	}
 	var output bytes.Buffer
@@ -531,7 +531,7 @@ func TestWriterRefusesAnObjectPastItsPieces(t *testing.T) {
 // what a reader would refuse, and that the record goes on unharmed after.
 func TestWriterRefusesWhatAReaderWould(t *testing.T) {
 	t.Parallel()
-	begin := Begin{Verb: VerbVerify, Project: "example"}
+	begin := Begin{Command: CommandVerify, Project: "example"}
 	started := StepStarted{Name: "Tests", Phase: PhaseTest}
 	cases := []struct {
 		name   string
@@ -543,7 +543,7 @@ func TestWriterRefusesWhatAReaderWould(t *testing.T) {
 		{name: "FirstNotBegin", object: started, reason: ReasonFirstNotBegin},
 		{name: "SecondBegin", before: []Object{begin}, object: begin, reason: ReasonFirstNotBegin},
 		{name: "PhaseNotInTheSet", before: []Object{begin}, object: StepStarted{Name: "Tests", Phase: "Tests"}, reason: ReasonValueNotInSet, field: "phase"},
-		{name: "CommitNotWhole", object: Begin{Verb: VerbVerify, Project: "example", Commit: new("0123ABC")}, reason: ReasonValueNotInSet, field: "commit"},
+		{name: "CommitNotWhole", object: Begin{Command: CommandVerify, Project: "example", Commit: new("0123ABC")}, reason: ReasonValueNotInSet, field: "commit"},
 		{name: "PathOutsideTheProject", before: []Object{begin, started}, object: Finding{Step: "Tests", File: new("../secret"), Rule: "R", Message: "m"}, reason: ReasonValueNotInSet, field: "file"},
 		{name: "PathOnTheMachine", before: []Object{begin, started}, object: Finding{Step: "Tests", File: new("/home/a.go"), Rule: "R", Message: "m"}, reason: ReasonValueNotInSet, field: "file"},
 		{name: "ArtifactNamedByAPath", before: []Object{begin, started}, object: Artifact{Step: "Tests", Name: "a/b", Sha256: strings.Repeat("0", 64)}, reason: ReasonValueNotInSet, field: "name"},
@@ -562,7 +562,7 @@ func TestWriterRefusesWhatAReaderWould(t *testing.T) {
 		{name: "BaselinePastItsBound", before: []Object{begin}, object: Baseline{Value: json.RawMessage(`"` + strings.Repeat("b", baselineBound) + `"`)}, reason: ReasonFieldPastBound, field: "value"},
 		{name: "StepUnknown", before: []Object{begin}, object: Count{Name: "c", Step: new("Nowhere")}, reason: ReasonStepUnknown, field: "step"},
 		{name: "StepsThatOverlap", before: []Object{begin, started}, object: StepStarted{Name: "Build", Phase: PhaseBuild}, reason: ReasonStepOverlaps},
-		{name: "LandingOutsideVerify", before: []Object{Begin{Verb: VerbMeasure, Project: "example"}}, object: Landing{Tree: exampleCommit, Message: "m"}, reason: ReasonObjectMisplaced},
+		{name: "LandingOutsideVerify", before: []Object{Begin{Command: CommandMeasure, Project: "example"}}, object: Landing{Tree: exampleCommit, Message: "m"}, reason: ReasonObjectMisplaced},
 		{name: "DeclarationOutsideExplain", before: []Object{begin}, object: Declaration{}, reason: ReasonObjectMisplaced},
 		{name: "ObjectAfterEnd", before: []Object{begin, End{Outcome: OutcomePassed, Seconds: 1}}, object: Count{Name: "c"}, reason: ReasonObjectMisplaced},
 	}
@@ -624,7 +624,7 @@ func TestWriterClosing(t *testing.T) {
 		if failure := writer.Close(); !errors.As(failure, &refusal) || refusal.Reason != ReasonFirstNotBegin {
 			t.Errorf("%s: closing an empty record answered %v", recordForm.name, failure)
 		}
-		if failure := writer.Write(Begin{Verb: VerbVerify, Project: "example"}); failure != nil {
+		if failure := writer.Write(Begin{Command: CommandVerify, Project: "example"}); failure != nil {
 			t.Fatal(failure)
 		}
 		if failure := writer.Close(); failure != nil {
@@ -645,7 +645,7 @@ func TestWriterClosing(t *testing.T) {
 // of any length is passed over.
 func TestReaderPassesOverLongOrdinaryLines(t *testing.T) {
 	t.Parallel()
-	record := writeRecord(t, forms[0], []Object{Begin{Verb: VerbVerify, Project: "example"}, End{Outcome: OutcomePassed, Seconds: 1}})
+	record := writeRecord(t, forms[0], []Object{Begin{Command: CommandVerify, Project: "example"}, End{Outcome: OutcomePassed, Seconds: 1}})
 	log := append([]byte(strings.Repeat("x", 200000)+"\n"), record...)
 	result := readRecord(t, forms[0], log, 0)
 	if len(result.Objects) != 2 {

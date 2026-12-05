@@ -38,7 +38,7 @@ func runWithFirstParent(t *testing.T, root string, variables map[string]string) 
 // and reads its record.
 func runStepsWithFirstParent(t *testing.T, root string, variables map[string]string, steps []Step) firstParentRun {
 	t.Helper()
-	project := Project{Name: "example", Verify: &Verb{Steps: steps}}
+	project := Project{Name: "example", Verify: &Command{Steps: steps}}
 	var standardOutput, standardError bytes.Buffer
 	var ticks atomic.Int64
 	start := time.Date(2026, time.December, 3, 12, 0, 0, 0, time.UTC)

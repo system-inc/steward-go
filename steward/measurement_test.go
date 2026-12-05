@@ -12,14 +12,14 @@ import (
 )
 
 // The rule these tests hold (nexus's Verbs.md, verify, A measurement never holds back a verify): on a verify, a
-// step of the Measure phase never holds back the verdict or the Landing, while the measure verb is unchanged.
+// step of the Measure phase never holds back the verdict or the Landing, while the measure command is unchanged.
 
 const measureTree = "89abcdef0123456789abcdef0123456789abcdef"
 
 // landRun runs verify on a Land event.
 func landRun(t *testing.T, project steward.Project) ran {
 	t.Helper()
-	return runVerb(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{steward.VariableEvent: "Land"}})
+	return runCommand(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{steward.VariableEvent: "Land"}})
 }
 
 // stampStep asks for a landing and passes.
@@ -109,7 +109,7 @@ func TestAMeasurementNeverJudges(t *testing.T) {
 		step(&journal{}, "Tests", record.PhaseTest, skipping),
 		step(&journal{}, "Speed", record.PhaseMeasure, nil),
 	)
-	result := runVerb(t, project, setup{arguments: []string{"verify"}})
+	result := runCommand(t, project, setup{arguments: []string{"verify"}})
 	expectExit(t, result, 2)
 	read := readLog(t, result)
 	expectRecord(t, read,
@@ -219,27 +219,27 @@ func TestAMeasurementFailsNothingButTheDeadline(t *testing.T) {
 		}),
 	)
 	project.Verify.Deadline = 20 * time.Millisecond
-	result := runVerb(t, project, setup{arguments: []string{"verify"}, deadline: deadline})
+	result := runCommand(t, project, setup{arguments: []string{"verify"}, deadline: deadline})
 	expectExit(t, result, 124)
 	expectRecord(t, readLog(t, result),
 		"Begin Verify", "Started Tests", "Ended Tests Passed", "Started Speed",
-		"Failure Speed: the verb's deadline of 20ms passed while this step ran", "Ended Speed Failed", "End TimedOut",
+		"Failure Speed: the command's deadline of 20ms passed while this step ran", "Ended Speed Failed", "End TimedOut",
 	)
 }
 
-// TestTheMeasureVerbIsUnchanged holds that the measure verb still judges by its measurements: a step's error fails
-// it, exit 1 with its Failure, and a busy box is NotNow, exit 75.
-func TestTheMeasureVerbIsUnchanged(t *testing.T) {
+// TestTheMeasureCommandIsUnchanged holds that the measure command still judges by its measurements: a step's error
+// fails it, exit 1 with its Failure, and a busy box is NotNow, exit 75.
+func TestTheMeasureCommandIsUnchanged(t *testing.T) {
 	t.Parallel()
 	measureProject := func(run func(*steward.Context) error) steward.Project {
-		return steward.Project{Name: "example", Measure: &steward.Verb{Steps: []steward.Step{step(&journal{}, "Speed", record.PhaseMeasure, run)}}}
+		return steward.Project{Name: "example", Measure: &steward.Command{Steps: []steward.Step{step(&journal{}, "Speed", record.PhaseMeasure, run)}}}
 	}
-	failed := runVerb(t, measureProject(func(*steward.Context) error { return errors.New("the benchmark harness exited 2") }), setup{arguments: []string{"measure"}})
+	failed := runCommand(t, measureProject(func(*steward.Context) error { return errors.New("the benchmark harness exited 2") }), setup{arguments: []string{"measure"}})
 	expectExit(t, failed, 1)
 	expectRecord(t, readLog(t, failed),
 		"Begin Measure", "Started Speed", "Failure Speed: the benchmark harness exited 2", "Ended Speed Failed", "End Failed",
 	)
-	busy := runVerb(t, measureProject(func(*steward.Context) error { return steward.NotNow("the box is busy") }), setup{arguments: []string{"measure"}})
+	busy := runCommand(t, measureProject(func(*steward.Context) error { return steward.NotNow("the box is busy") }), setup{arguments: []string{"measure"}})
 	expectExit(t, busy, 75)
 	expectRecord(t, readLog(t, busy), "Begin Measure", "Started Speed", "Ended Speed Skipped", "End NotNow")
 }
@@ -253,8 +253,8 @@ func TestExplainSaysAMeasurementThatFailed(t *testing.T) {
 		return stepContext.Fail(record.Failure{Message: "the benchmark harness exited 2", Lines: []string{"harness: exit status 2"}})
 	}))
 	variables := map[string]string{steward.VariableEvent: "Land"}
-	expectExit(t, runVerb(t, project, setup{arguments: []string{"verify", "--record", "run.jsonl"}, directory: directory, variables: variables}), 0)
-	explained := runVerb(t, project, setup{arguments: []string{"explain", "run.jsonl"}, directory: directory})
+	expectExit(t, runCommand(t, project, setup{arguments: []string{"verify", "--record", "run.jsonl"}, directory: directory, variables: variables}), 0)
+	explained := runCommand(t, project, setup{arguments: []string{"explain", "run.jsonl"}, directory: directory})
 	expectExit(t, explained, 0)
 	for _, said := range []string{
 		"  MeasurementFailed: the benchmark harness exited 2 (Speed)\n    | harness: exit status 2\n",

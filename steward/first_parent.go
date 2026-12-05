@@ -23,10 +23,10 @@ func firstParentStep() Step {
 	return Step{Name: FirstParentStepName, Phase: record.PhasePreflight, Description: firstParentDescription, Run: checkFirstParent}
 }
 
-// orderedSteps are a verb's steps in the order they run: phase order, the project's own order within a phase,
+// orderedSteps are a command's steps in the order they run: phase order, the project's own order within a phase,
 // and the library's FirstParent first in Preflight when withFirstParent says it runs. It still runs after a
 // Prepare step, since steps run in phase order whoever wrote them.
-func orderedSteps(held *Verb, withFirstParent bool) []Step {
+func orderedSteps(held *Command, withFirstParent bool) []Step {
 	steps := slices.Clone(held.Steps)
 	if withFirstParent {
 		steps = slices.Insert(steps, 0, firstParentStep())

@@ -91,7 +91,7 @@ func kitProject(rule steward.SubjectRule, own []steward.Step) steward.Project {
 		steps = append(steps, steward.SubjectsFit(subjectsStepName, rule))
 	}
 	steps = append(steps, own...)
-	return steward.Project{Name: "submit-preflight", Verify: &steward.Verb{Steps: steps}}
+	return steward.Project{Name: "submit-preflight", Verify: &steward.Command{Steps: steps}}
 }
 
 // kitVariables are the variables the kit's Land of the merge runs with: the process's, so a project's step runs its

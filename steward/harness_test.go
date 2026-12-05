@@ -20,9 +20,9 @@ const (
 	exampleBase   = "fedcba9876543210fedcba9876543210fedcba98"
 )
 
-// setup is how one test runs a verb: its arguments, the variables a runner hands it, whether standard
+// setup is how one test runs a command: its arguments, the variables a runner hands it, whether standard
 // output is a terminal, the project's root, a fresh temporary directory when empty, the fake that runs
-// its outside tools, none when zero, and the verb's deadline, the clock's when nil.
+// its outside tools, none when zero, and the command's deadline, the clock's when nil.
 type setup struct {
 	arguments []string
 	variables map[string]string
@@ -32,8 +32,8 @@ type setup struct {
 	deadline  *testDeadline
 }
 
-// testDeadline is a verb's deadline that passes when the test calls pass, never on the clock, so a busy machine
-// can't end the verb before or after the moment the test means.
+// testDeadline is a command's deadline that passes when the test calls pass, never on the clock, so a busy machine
+// can't end the command before or after the moment the test means.
 type testDeadline struct {
 	mutex  sync.Mutex
 	cancel context.CancelCauseFunc
@@ -44,17 +44,17 @@ type testDeadline struct {
 
 // start is the Environment's Deadline: a context the test ends with pass, its cause then the deadline's.
 func (deadline *testDeadline) start(parent context.Context, length time.Duration) (context.Context, context.CancelFunc) {
-	verbContext, cancel := context.WithCancelCause(parent)
+	commandContext, cancel := context.WithCancelCause(parent)
 	deadline.mutex.Lock()
 	deadline.cancel, deadline.length = cancel, length
 	deadline.mutex.Unlock()
 	if deadline.passedAtStart {
 		deadline.pass()
 	}
-	return verbContext, func() { cancel(context.Canceled) }
+	return commandContext, func() { cancel(context.Canceled) }
 }
 
-// pass ends the verb's deadline as the clock would once its length had passed, answering the length the verb
+// pass ends the command's deadline as the clock would once its length had passed, answering the length the command
 // asked for, or zero when no deadline was started.
 func (deadline *testDeadline) pass() time.Duration {
 	deadline.mutex.Lock()
@@ -83,8 +83,8 @@ func fakeClock() func() time.Time {
 	}
 }
 
-// runVerb runs a project through Run with an Environment built by hand, never the real process's.
-func runVerb(t *testing.T, project steward.Project, given setup) ran {
+// runCommand runs a project through Run with an Environment built by hand, never the real process's.
+func runCommand(t *testing.T, project steward.Project, given setup) ran {
 	t.Helper()
 	if given.directory == "" {
 		given.directory = t.TempDir()
@@ -133,7 +133,7 @@ func describe(result record.Result) []string {
 	for _, read := range result.Objects {
 		switch object := read.Object.(type) {
 		case record.Begin:
-			lines = append(lines, "Begin "+string(object.Verb))
+			lines = append(lines, "Begin "+string(object.Command))
 		case record.Declaration:
 			lines = append(lines, "Declaration")
 		case record.StepStarted:
@@ -216,7 +216,7 @@ func step(kept *journal, name string, phase record.Phase, run func(*steward.Cont
 	}}
 }
 
-// verifyProject holds one verb, verify, with the steps given.
+// verifyProject holds one command, verify, with the steps given.
 func verifyProject(steps ...steward.Step) steward.Project {
-	return steward.Project{Name: "example", Verify: &steward.Verb{Steps: steps}}
+	return steward.Project{Name: "example", Verify: &steward.Command{Steps: steps}}
 }

@@ -1,6 +1,6 @@
 # submit
 
-A project's `submit` command beside the five verbs: the one way its pull request opens, from the author's worktree, the pull request's head being its `HEAD`. A runner judges every change before it lands, and each cycle costs minutes, so submit refuses in seconds what would waste one. It is no second judge and no contract verb: it opens work for a runner and judges nothing a runner trusts, so it writes no record.
+A project's `submit` command beside the five standard commands: the one way its pull request opens, from the author's worktree, the pull request's head being its `HEAD`. A runner judges every change before it lands, and each cycle costs minutes, so submit refuses in seconds what would waste one. It is no second judge and no standard command: it opens work for a runner and judges nothing a runner trusts, so it writes no record.
 
 ## Declaring submit
 

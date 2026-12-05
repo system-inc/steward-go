@@ -17,7 +17,7 @@ var measured = performance.Declaration{
 }
 
 project.Metrics = append(project.Metrics, measured.Metrics()...)
-project.Measure = &steward.Verb{Steps: []steward.Step{{Name: "Measure", Phase: record.PhaseMeasure,
+project.Measure = &steward.Command{Steps: []steward.Step{{Name: "Measure", Phase: record.PhaseMeasure,
 	Run: func(stepContext *steward.Context) error {
 		return measured.Measure(stepContext, performance.Measurement{
 			Commit:  commit,
