@@ -138,15 +138,15 @@ func checkNotHeldByBase(stepContext *Context) error {
 	if judged.candidate == base {
 		return fmt.Errorf("the candidate %s is the base itself, so landing it changes nothing", judged.candidate)
 	}
-	history, failure := readHistory(judged.gitDirectory)
+	walk, failure := readCommitWalk(judged.gitDirectory)
 	if failure != nil {
 		return judged.unreadable(failure)
 	}
-	candidateCommit, failure := history.store.readCommit(judged.candidate)
+	candidateCommit, failure := walk.store.readCommit(judged.candidate)
 	if failure != nil {
 		return judged.unreadable(failure)
 	}
-	baseCommit, failure := history.store.readCommit(base)
+	baseCommit, failure := walk.store.readCommit(base)
 	if failure != nil {
 		return judged.unreadable(failure)
 	}
@@ -158,7 +158,7 @@ func checkNotHeldByBase(stepContext *Context) error {
 	if slices.Contains(candidateCommit.parents, base) {
 		return nil
 	}
-	reached, wholeHistory, failure := history.holds(base, judged.candidate)
+	reached, wholeHistory, failure := walk.holds(base, judged.candidate)
 	if wholeHistory {
 		fmt.Fprintf(stepContext.StandardOutput, "%s: the walk in time order can't prove whether the base %s holds the candidate %s, which forked from its line, so the base's whole history was read\n",
 			stepContext.step.Name, base, judged.candidate)
@@ -252,11 +252,11 @@ func checkSubjectsFit(stepContext *Context, rule SubjectRule) error {
 	if failure != nil {
 		return failure
 	}
-	history, failure := readHistory(judged.gitDirectory)
+	walk, failure := readCommitWalk(judged.gitDirectory)
 	if failure != nil {
 		return judged.unreadable(failure)
 	}
-	brought, failure := broughtCommits(history, judged.candidate, base)
+	brought, failure := broughtCommits(walk, judged.candidate, base)
 	if failure != nil {
 		return judged.unreadable(failure)
 	}
@@ -274,7 +274,7 @@ func checkSubjectsFit(stepContext *Context, rule SubjectRule) error {
 	// walk before the step fails.
 	fmt.Fprintf(stepContext.StandardOutput, "%s: the rule refuses %d of the commits the walk in time order found the candidate %s bringing, so the base %s's whole history was read to confirm the candidate brings them\n",
 		stepContext.step.Name, len(refused), judged.candidate, base)
-	exact, failure := history.exactBrought(judged.candidate, base)
+	exact, failure := walk.exactBrought(judged.candidate, base)
 	if failure != nil {
 		return judged.unreadable(failure)
 	}
@@ -299,9 +299,9 @@ func checkSubjectsFit(stepContext *Context, rule SubjectRule) error {
 // broughtCommits are the commits the walk in time order finds reachable from candidate and not from base: the
 // candidate first, then the others in the order the walk meets them, the newest committer time first. It reads as far
 // as what the candidate brings and where it forked, not the base's whole history. It holds every commit the candidate
-// brings, and with a clock gone wrong it can hold one the base holds too, which history.exactBrought tells apart.
-func broughtCommits(history history, candidate string, base string) ([]BroughtCommit, error) {
-	painted, failure := history.paint(candidate, base)
+// brings, and with a clock gone wrong it can hold one the base holds too, which commitWalk.exactBrought tells apart.
+func broughtCommits(walk commitWalk, candidate string, base string) ([]BroughtCommit, error) {
+	painted, failure := walk.paint(candidate, base)
 	if failure != nil {
 		return nil, failure
 	}
@@ -326,28 +326,29 @@ func subjectOf(message string) string {
 	return strings.Join(subject, " ")
 }
 
-// history is a git directory's commits, walked from a commit to its parents.
-type history struct {
+// commitWalk is a git directory's commits, walked from a commit to its parents: what FirstParent and the preflight kit
+// read, apart from History, which reads files, trees and changes at a commit.
+type commitWalk struct {
 	store objectStore
 	// shallow are the commits a shallow history holds without their parents, as its shallow file names them. A walk
 	// stops at each, since their parents are no commits of this history's.
 	shallow map[string]bool
 }
 
-// readHistory opens the history of a git directory: its store, and the shallow file of a shallow one.
-func readHistory(gitDirectory string) (history, error) {
-	read := history{store: newObjectStore(gitDirectory), shallow: map[string]bool{}}
+// readCommitWalk opens a git directory's commits for a walk: its store, and the shallow file of a shallow one.
+func readCommitWalk(gitDirectory string) (commitWalk, error) {
+	read := commitWalk{store: newObjectStore(gitDirectory), shallow: map[string]bool{}}
 	text, failure := os.ReadFile(filepath.Join(commonDirectoryOf(gitDirectory), "shallow"))
 	if errors.Is(failure, fs.ErrNotExist) {
 		return read, nil
 	}
 	if failure != nil {
-		return history{}, fmt.Errorf("its shallow file: %w", unwrapPath(failure))
+		return commitWalk{}, fmt.Errorf("its shallow file: %w", unwrapPath(failure))
 	}
 	for line := range strings.Lines(string(text)) {
 		commit := strings.TrimSuffix(line, "\n")
 		if !isLowercaseHex(commit, 40) {
-			return history{}, errors.New("its shallow file holds a line that isn't a commit, 40 lowercase hex digits")
+			return commitWalk{}, errors.New("its shallow file holds a line that isn't a commit, 40 lowercase hex digits")
 		}
 		read.shallow[commit] = true
 	}
