@@ -1,0 +1,5 @@
+{
+    "description": "Fail fast: the step after the failed one ends Skipped, standing alone.",
+    "form": "Log",
+    "exit": 1
+}

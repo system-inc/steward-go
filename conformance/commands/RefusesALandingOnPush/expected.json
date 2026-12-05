@@ -1,0 +1,44 @@
+{
+    "exit": 1,
+    "report": {
+        "answer": "Read",
+        "outcome": "Failed",
+        "notes": [],
+        "objects": [
+            {
+                "type": "Begin",
+                "format": "StewardReport",
+                "version": 1,
+                "command": "Verify",
+                "project": "example"
+            },
+            {
+                "type": "StepStarted",
+                "name": "Stamp",
+                "phase": "Build"
+            },
+            {
+                "type": "Failure",
+                "step": "Stamp",
+                "message": "<any>"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Stamp",
+                "phase": "Build",
+                "outcome": "Failed"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Tests",
+                "phase": "Test",
+                "outcome": "Skipped"
+            },
+            {
+                "type": "End",
+                "outcome": "Failed"
+            }
+        ]
+    },
+    "framesOnStandardOutput": true
+}

@@ -1,0 +1,44 @@
+{
+    "description": "On Land with STEWARD_BASE set, the steward's own FirstParent step runs first in Preflight, after any Prepare step, and refuses a candidate it can't read from git's own files, never passing it: every later step is Skipped, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    },
+                    {
+                        "name": "Format",
+                        "phase": "Preflight",
+                        "does": []
+                    },
+                    {
+                        "name": "Toolchain",
+                        "phase": "Prepare",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {
+        "STEWARD_BASE": "fedcba9876543210fedcba9876543210fedcba98",
+        "STEWARD_CANDIDATE": "0123456789abcdef0123456789abcdef01234567",
+        "STEWARD_EVENT": "Land"
+    },
+    "terminal": false,
+    "files": {
+        "README.md": "a checkout with no history\n"
+    }
+}

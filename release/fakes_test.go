@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 	"github.com/system-inc/steward-go/steward"
 )
 
@@ -279,38 +279,38 @@ func variable(command steward.ToolCommand, name string) (string, bool) {
 // ran is what one standard command's run left.
 type ran struct {
 	exit   int
-	record record.Result
+	report report.Result
 	output string
 	errors string
 }
 
-// steps are the record's steps, each its name and outcome, in order.
+// steps are the report's steps, each its name and outcome, in order.
 func (result ran) steps() []string {
 	steps := []string{}
-	for _, read := range result.record.Objects {
-		if ended, isEnded := read.Object.(record.StepEnded); isEnded {
+	for _, read := range result.report.Objects {
+		if ended, isEnded := read.Object.(report.StepEnded); isEnded {
 			steps = append(steps, ended.Name+" "+string(ended.Outcome))
 		}
 	}
 	return steps
 }
 
-// failures are the record's Failures' messages, in order.
+// failures are the report's Failures' messages, in order.
 func (result ran) failures() []string {
 	messages := []string{}
-	for _, read := range result.record.Objects {
-		if failure, isFailure := read.Object.(record.Failure); isFailure {
+	for _, read := range result.report.Objects {
+		if failure, isFailure := read.Object.(report.Failure); isFailure {
 			messages = append(messages, failure.Message+" | "+strings.Join(failure.Lines, " / "))
 		}
 	}
 	return messages
 }
 
-// artifacts are the record's Artifacts, each its step, name and where, in order.
+// artifacts are the report's Artifacts, each its step, name and where, in order.
 func (result ran) artifacts() []string {
 	artifacts := []string{}
-	for _, read := range result.record.Objects {
-		if artifact, isArtifact := read.Object.(record.Artifact); isArtifact {
+	for _, read := range result.report.Objects {
+		if artifact, isArtifact := read.Object.(report.Artifact); isArtifact {
 			where := "-"
 			if artifact.Where != nil {
 				where = *artifact.Where
@@ -321,10 +321,10 @@ func (result ran) artifacts() []string {
 	return artifacts
 }
 
-// reason is the record's End's reason, empty when it gave none.
+// reason is the report's End's reason, empty when it gave none.
 func (result ran) reason() string {
-	for _, read := range result.record.Objects {
-		if ended, isEnd := read.Object.(record.End); isEnd && ended.Reason != nil {
+	for _, read := range result.report.Objects {
+		if ended, isEnd := read.Object.(report.End); isEnd && ended.Reason != nil {
 			return *ended.Reason
 		}
 	}
@@ -332,7 +332,7 @@ func (result ran) reason() string {
 }
 
 // runCommand runs project's standard command with arguments in root, its tools through tools and variables as the
-// run's, and reads the record it wrote.
+// run's, and reads the report it wrote.
 func runCommand(t *testing.T, project steward.Project, root string, tools *fakeTools, variables map[string]string, arguments ...string) ran {
 	t.Helper()
 	var output, errors bytes.Buffer
@@ -349,11 +349,11 @@ func runCommand(t *testing.T, project steward.Project, root string, tools *fakeT
 		Now:              func() time.Time { return start.Add(time.Duration(ticks.Add(1)) * time.Millisecond) },
 		Tools:            tools.runner(),
 	})
-	read, failure := record.ReadLog(strings.NewReader(output.String()), record.ReadOptions{Exit: new(exit)})
-	if failure != nil || read.Answer != record.AnswerRead {
-		t.Fatalf("the record doesn't read: %v %v\n%s", failure, read.Refusal, output.String())
+	read, failure := report.ReadLog(strings.NewReader(output.String()), report.ReadOptions{Exit: new(exit)})
+	if failure != nil || read.Answer != report.AnswerRead {
+		t.Fatalf("the report doesn't read: %v %v\n%s", failure, read.Refusal, output.String())
 	}
-	return ran{exit: exit, record: read, output: output.String(), errors: errors.String()}
+	return ran{exit: exit, report: read, output: output.String(), errors: errors.String()}
 }
 
 // inStep runs work as the one step of a release in root, with a version, its tools through tools, and answers the
@@ -361,7 +361,7 @@ func runCommand(t *testing.T, project steward.Project, root string, tools *fakeT
 func inStep(t *testing.T, root string, tools *fakeTools, variables map[string]string, flags []steward.Flag, work func(stepContext *steward.Context) error, arguments ...string) ran {
 	t.Helper()
 	project := steward.Project{Name: "fixture", Release: &steward.Command{
-		Steps: []steward.Step{{Name: "Work", Phase: record.PhaseBuild, Run: work}},
+		Steps: []steward.Step{{Name: "Work", Phase: report.PhaseBuild, Run: work}},
 		Flags: flags,
 	}}
 	for name := range variables {

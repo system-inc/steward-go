@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/system-inc/steward-go/gotest"
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 	"github.com/system-inc/steward-go/steward"
 )
 
@@ -49,22 +49,22 @@ func checkFormat(stepContext *steward.Context) error {
 			return failure
 		}
 		listed := linesOf(standardOutput.String())
-		outcome := record.StepPassed
+		outcome := report.StepPassed
 		if result.Failed() || len(listed) > 0 {
-			outcome = record.StepFailed
+			outcome = report.StepFailed
 		}
-		if failure := stepContext.Unit(record.UnitEnded{Name: module, Outcome: outcome, Seconds: result.Seconds}); failure != nil {
+		if failure := stepContext.Unit(report.UnitEnded{Name: module, Outcome: outcome, Seconds: result.Seconds}); failure != nil {
 			return failure
 		}
 		for _, file := range listed {
 			unformatted = append(unformatted, file)
-			if failure := stepContext.Finding(record.Finding{File: new(file), Rule: "Gofmt", Message: "isn't laid out as gofmt lays it out"}); failure != nil {
+			if failure := stepContext.Finding(report.Finding{File: new(file), Rule: "Gofmt", Message: "isn't laid out as gofmt lays it out"}); failure != nil {
 				return failure
 			}
 		}
 		// gofmt exits other than 0 only when it couldn't read a file, which lists nothing, so its own words say why.
 		if result.Failed() {
-			if failure := stepContext.Failure(record.Failure{
+			if failure := stepContext.Failure(report.Failure{
 				Where:   new(module),
 				Message: "gofmt couldn't read every file of " + module,
 				Lines:   result.Lines(),
@@ -77,7 +77,7 @@ func checkFormat(stepContext *steward.Context) error {
 	if len(unformatted) == 0 {
 		return nil
 	}
-	return stepContext.Fail(record.Failure{
+	return stepContext.Fail(report.Failure{
 		Message: "gofmt would lay out " + counted(len(unformatted), "file", "files") + " differently; gofmt -w fixes each",
 		Lines:   unformatted,
 		Rerun:   new(shellCommand(append([]string{"gofmt", "-d"}, unformatted...)...)),
@@ -88,12 +88,12 @@ func checkFormat(stepContext *steward.Context) error {
 var dashPattern = regexp.MustCompile(`[\x{2013}\x{2014}]`)
 
 // dashesKeptIn are where dashes belong: the conformance fixtures hold them on purpose, since a reader must
-// read every character a record may carry.
-var dashesKeptIn = []string{"conformance/record/", "conformance/verbs/"}
+// read every character a report may carry.
+var dashesKeptIn = []string{"conformance/report/", "conformance/commands/"}
 
 // dashesRerun finds every dash outside the fixtures from the root, in bash or zsh, spelling each dash in its
 // UTF-8 bytes so the command holds neither.
-const dashesRerun = `grep -rn -e $'\xe2\x80\x93' -e $'\xe2\x80\x94' --exclude-dir=.git . | grep -v -e '^./conformance/record/' -e '^./conformance/verbs/'`
+const dashesRerun = `grep -rn -e $'\xe2\x80\x93' -e $'\xe2\x80\x94' --exclude-dir=.git . | grep -v -e '^./conformance/report/' -e '^./conformance/commands/'`
 
 // checkDashes refuses an em-dash or an en-dash in any file outside the fixtures. Readers clock them as written
 // by a machine and stop reading, so this repository writes with commas and periods instead.
@@ -113,7 +113,7 @@ func checkDashes(stepContext *steward.Context) error {
 		}
 		for _, match := range matchLines(content, dashPattern) {
 			found = append(found, fmt.Sprintf("%s:%d", file, match.line))
-			if failure := stepContext.Finding(record.Finding{
+			if failure := stepContext.Finding(report.Finding{
 				File:    new(file),
 				Line:    new(match.line),
 				Column:  new(match.column),
@@ -127,7 +127,7 @@ func checkDashes(stepContext *steward.Context) error {
 	if len(found) == 0 {
 		return nil
 	}
-	return stepContext.Fail(record.Failure{
+	return stepContext.Fail(report.Failure{
 		Message: "found an em-dash or an en-dash on " + counted(len(found), "line", "lines") + " outside the conformance fixtures",
 		Lines:   found,
 		Rerun:   new(dashesRerun),
@@ -156,7 +156,7 @@ func checkNames(stepContext *steward.Context) error {
 		}
 		for _, match := range matchLines(content, projectWordsPattern) {
 			found = append(found, fmt.Sprintf("%s:%d %s", file, match.line, match.text))
-			if failure := stepContext.Finding(record.Finding{
+			if failure := stepContext.Finding(report.Finding{
 				File:    new(file),
 				Line:    new(match.line),
 				Column:  new(match.column),
@@ -170,7 +170,7 @@ func checkNames(stepContext *steward.Context) error {
 	if len(found) == 0 {
 		return nil
 	}
-	return stepContext.Fail(record.Failure{
+	return stepContext.Fail(report.Failure{
 		Message: "found a project that uses this library named on " + counted(len(found), "line", "lines"),
 		Lines:   found,
 		Rerun:   new(shellCommand("grep", "-rniwE", strings.Join(projectWords, "|"), "--exclude-dir=.git", ".")),

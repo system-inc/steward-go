@@ -13,7 +13,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 	"github.com/system-inc/steward-go/steward"
 )
 
@@ -181,9 +181,9 @@ func PackNpm(stepContext *steward.Context, npm Npm, build Build, built Built) (P
 		return Packages{}, failure
 	}
 	if len(unlisted) > 0 {
-		return Packages{}, stepContext.Fail(record.Failure{
+		return Packages{}, stepContext.Fail(report.Failure{
 			Message: "the build's " + SumsFileName + " and its binaries don't name the same files, so the dispatcher's can't be made from it",
-			Lines:   record.FailureLines(unlisted),
+			Lines:   report.FailureLines(unlisted),
 		})
 	}
 	if failure := writeFile(filepath.Join(dispatcher, SumsFileName), sums, 0o644); failure != nil {
@@ -227,9 +227,9 @@ func PackNpm(stepContext *steward.Context, npm Npm, build Build, built Built) (P
 		return Packages{}, failure
 	}
 	if len(differing) > 0 {
-		return Packages{}, stepContext.Fail(record.Failure{
+		return Packages{}, stepContext.Fail(report.Failure{
 			Message: "a platform package doesn't match the build's " + SumsFileName + ", so npm would ship other bytes than the build made and its page lists",
-			Lines:   record.FailureLines(differing),
+			Lines:   report.FailureLines(differing),
 		})
 	}
 	for index, staged := range packages.all() {
@@ -348,17 +348,18 @@ func packTarball(stepContext *steward.Context, npm Npm, staged StagedPackage) (s
 	}
 	var packed []packedEntry
 	if result.Failed() || json.Unmarshal(answer.Bytes(), &packed) != nil || len(packed) != 1 || !isRelative(packed[0].Filename) || strings.Contains(packed[0].Filename, "/") {
-		return "", stepContext.Fail(record.Failure{Where: new(staged.Name), Message: "npm pack couldn't pack " + staged.Name, Lines: result.Lines()})
+		return "", stepContext.Fail(report.Failure{Where: new(staged.Name), Message: "npm pack couldn't pack " + staged.Name, Lines: result.Lines()})
 	}
 	tarball := npm.Output + "/" + packed[0].Filename
-	if failure := recordFile(stepContext, tarball, nil); failure != nil {
+	if failure := writeArtifact(stepContext, tarball, nil); failure != nil {
 		return "", failure
 	}
 	return tarball, nil
 }
 
-// recordFile records an Artifact for a file, relative to the project's root, with where it was published when it was.
-func recordFile(stepContext *steward.Context, file string, where *string) error {
+// writeArtifact writes an Artifact for a file to the report, the file relative to the project's root, with where it
+// was published when it was.
+func writeArtifact(stepContext *steward.Context, file string, where *string) error {
 	path := filepath.Join(stepContext.WorkingDirectory, filepath.FromSlash(file))
 	digest, failure := sha256File(path)
 	if failure != nil {
@@ -368,7 +369,7 @@ func recordFile(stepContext *steward.Context, file string, where *string) error 
 	if failure != nil {
 		return fmt.Errorf("reading %s: %w", file, unwrapPath(failure))
 	}
-	return stepContext.Artifact(record.Artifact{Name: filepath.Base(path), Bytes: uint64(information.Size()), Sha256: digest, Where: where})
+	return stepContext.Artifact(report.Artifact{Name: filepath.Base(path), Bytes: uint64(information.Size()), Sha256: digest, Where: where})
 }
 
 // marshalManifest writes a manifest as a formatter leaves it, two spaces and a last newline, so a staged release reads

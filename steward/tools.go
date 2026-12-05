@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 )
 
 // ToolOutputKept is how much of what a tool said RunTool keeps: its last 4 MiB, many times what a Failure's
@@ -164,7 +164,7 @@ func (result ToolResult) Lines() []string {
 	if len(lines) == 0 {
 		return nil
 	}
-	return record.FailureLines(lines)
+	return report.FailureLines(lines)
 }
 
 // RunTool runs an outside program in a directory under the project's root, and answers how it ended and what
@@ -372,7 +372,7 @@ func (lines *rootLines) flush() {
 }
 
 func (lines *rootLines) pass(line []byte) {
-	relative := []byte(record.RelativeToRoots(string(line), lines.roots...))
+	relative := []byte(report.RelativeToRoots(string(line), lines.roots...))
 	lines.kept.write(relative)
 	// A standard error that can't be written to loses only the copy a person would have read; the result
 	// still holds the words.

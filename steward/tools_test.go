@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 	"github.com/system-inc/steward-go/steward"
 )
 
@@ -53,7 +53,7 @@ func (fake *fakeTools) commands() []steward.ToolCommand {
 
 // toolProject holds verify with one step that runs tool and hands what it answered to seen.
 func toolProject(tool steward.Tool, seen chan<- steward.ToolResult) steward.Project {
-	return verifyProject(step(&journal{}, "Vet", record.PhaseCheck, func(stepContext *steward.Context) error {
+	return verifyProject(step(&journal{}, "Vet", report.PhaseCheck, func(stepContext *steward.Context) error {
 		result, failure := stepContext.RunTool(tool)
 		seen <- result
 		return failure
@@ -67,7 +67,7 @@ func TestRunToolRefusesWithoutARunner(t *testing.T) {
 	seen := make(chan steward.ToolResult, 1)
 	result := runCommand(t, toolProject(steward.Tool{Name: "go", Arguments: []string{"vet", "./..."}}, seen), setup{arguments: []string{"verify"}})
 	expectExit(t, result, 2)
-	expectRecord(t, readLog(t, result), "Begin Verify", "Started Vet", "Ended Vet Skipped", "End Refused")
+	expectReport(t, readLog(t, result), "Begin Verify", "Started Vet", "Ended Vet Skipped", "End Refused")
 	if !strings.Contains(result.stderr, "no way to run outside tools, so it can't run go") {
 		t.Errorf("standard error doesn't say why:\n%s", result.stderr)
 	}
@@ -229,7 +229,7 @@ func TestRunToolStopsWhenItsStopEnds(t *testing.T) {
 	}}
 	stopped := make(chan error, 1)
 	finished := make(chan error, 1)
-	project := verifyProject(step(&journal{}, "Tests", record.PhaseTest, func(stepContext *steward.Context) error {
+	project := verifyProject(step(&journal{}, "Tests", report.PhaseTest, func(stepContext *steward.Context) error {
 		stop, stopTool := context.WithCancelCause(context.Background())
 		go func() {
 			_, failure := stepContext.RunTool(steward.Tool{Name: "go", Arguments: []string{"waits"}, Stop: stop})
@@ -275,7 +275,7 @@ func TestRunToolCouldNotStart(t *testing.T) {
 	seen := make(chan steward.ToolResult, 1)
 	result := runCommand(t, toolProject(steward.Tool{Name: "go"}, seen), setup{arguments: []string{"verify"}, tools: fake.runner()})
 	expectExit(t, result, 1)
-	expectRecord(t, readLog(t, result), "Begin Verify", "Started Vet", "Failure Vet: go couldn't be run: exec format error", "Ended Vet Failed", "End Failed")
+	expectReport(t, readLog(t, result), "Begin Verify", "Started Vet", "Failure Vet: go couldn't be run: exec format error", "Ended Vet Failed", "End Failed")
 	<-seen
 }
 
@@ -290,7 +290,7 @@ func TestRunToolVariables(t *testing.T) {
 		Variables: map[string]string{"HOME": "/elsewhere", "GOFLAGS": "-mod=readonly"},
 		Unset:     []string{"TOKEN", "NEVER_SET"},
 	}
-	project := verifyProject(step(&journal{}, "Vet", record.PhaseCheck, func(stepContext *steward.Context) error {
+	project := verifyProject(step(&journal{}, "Vet", report.PhaseCheck, func(stepContext *steward.Context) error {
 		if _, failure := stepContext.RunTool(tool); failure != nil {
 			return failure
 		}
@@ -323,7 +323,7 @@ func TestRunToolRefusesAVariableSetAndUnset(t *testing.T) {
 	tool := steward.Tool{Name: "go", Variables: map[string]string{"GOFLAGS": ""}, Unset: []string{"GOFLAGS"}}
 	result := runCommand(t, toolProject(tool, seen), setup{arguments: []string{"verify"}, tools: fake.runner()})
 	expectExit(t, result, 1)
-	expectRecord(t, readLog(t, result), "Begin Verify", "Started Vet",
+	expectReport(t, readLog(t, result), "Begin Verify", "Started Vet",
 		"Failure Vet: steward: go is given the variable GOFLAGS both to set and to unset, and a tool's variable is one or the other",
 		"Ended Vet Failed", "End Failed")
 	if len(fake.commands()) != 0 {

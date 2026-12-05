@@ -1,4 +1,4 @@
-// Package performance is a project's measure command over the record's Metric and Baseline. Each measurement is a
+// Package performance is a project's measure command over the report's Metric and Baseline. Each measurement is a
 // median of its rounds with their least and most, compared only with one taken on the same machine, with the same
 // tools and the same rounds, and a number this run didn't take is carried in the Baseline from the run that last took
 // it, never reported as this run's.
@@ -13,7 +13,7 @@ import (
 	"regexp"
 	"slices"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 )
 
 // Schema is the version of the Baseline this package writes and reads. A Baseline of any other is read as none, so a
@@ -75,7 +75,7 @@ type Group struct {
 	Commit string `json:"commit"`
 	// Carried says why this run didn't take the group's numbers, NotQuiet or Unchanged, so they are an earlier run's.
 	// Empty when this run took them.
-	Carried record.Measurement `json:"carried,omitempty"`
+	Carried report.Measurement `json:"carried,omitempty"`
 	Machine Machine            `json:"machine"`
 	// Subject names what was measured, such as the measured program's digest. It is never compared: a project reads
 	// it from the baseline to decide a group is unchanged, as a program built again to the same bytes is.
@@ -91,7 +91,7 @@ type Group struct {
 type Metric struct {
 	Name   string        `json:"name"`
 	Unit   string        `json:"unit"`
-	Better record.Better `json:"better"`
+	Better report.Better `json:"better"`
 	Spread Spread        `json:"spread"`
 }
 
@@ -109,7 +109,7 @@ var fullCommit = regexp.MustCompile(`^[0-9a-f]{40}$`)
 // Read reads the Baseline the runner handed back. A Baseline that doesn't read is never fatal: the run's numbers stand
 // without a comparison, and Unread says why. JSON that isn't a Baseline of Schema, with nothing unknown in it and
 // every field whole, doesn't read, since a field read as a zero would compare as a number. The Baseline is JSON with
-// no comments, as Record.md holds every Baseline to.
+// no comments, as Report.md holds every Baseline to.
 func Read(handed json.RawMessage) Previous {
 	if len(bytes.TrimSpace(handed)) == 0 {
 		return Previous{Unread: "no baseline was handed"}
@@ -157,7 +157,7 @@ func (baseline Baseline) check() error {
 			return fmt.Errorf("the group %q is named twice", group.Name)
 		case !fullCommit.MatchString(group.Commit):
 			return fmt.Errorf("the group %q's commit %q isn't 40 lowercase hex digits", group.Name, group.Commit)
-		case group.Carried != "" && group.Carried != record.MeasurementNotQuiet && group.Carried != record.MeasurementUnchanged:
+		case group.Carried != "" && group.Carried != report.MeasurementNotQuiet && group.Carried != report.MeasurementUnchanged:
 			return fmt.Errorf("the group %q is carried as %q, which is neither NotQuiet nor Unchanged", group.Name, group.Carried)
 		case group.Machine.Name == "" || group.Machine.Cores < 1:
 			return fmt.Errorf("the group %q names no machine, or no cores", group.Name)
@@ -178,7 +178,7 @@ func (baseline Baseline) check() error {
 				return fmt.Errorf("the metric %q is named twice", metric.Name)
 			case metric.Unit == "":
 				return fmt.Errorf("the metric %q has no unit", metric.Name)
-			case metric.Better != record.BetterLower && metric.Better != record.BetterHigher:
+			case metric.Better != report.BetterLower && metric.Better != report.BetterHigher:
 				return fmt.Errorf("the metric %q's better is %q, neither Lower nor Higher", metric.Name, metric.Better)
 			}
 			metrics[metric.Name] = true

@@ -1,0 +1,34 @@
+{
+    "description": "explain's Declaration gives each step the description the project wrote for it, and leaves it out of a step given none.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "description": "runs every test with the race detector",
+                        "does": []
+                    },
+                    {
+                        "name": "Format",
+                        "phase": "Preflight",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "explain"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

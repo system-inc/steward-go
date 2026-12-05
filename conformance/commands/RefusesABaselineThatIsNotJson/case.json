@@ -1,0 +1,52 @@
+{
+    "description": "STEWARD_BASELINE that is base64 of something that isn't JSON is refused, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [
+            {
+                "name": "warm root",
+                "unit": "s",
+                "better": "Lower"
+            },
+            {
+                "name": "cold root",
+                "unit": "s",
+                "better": "Lower"
+            }
+        ],
+        "events": {
+            "BlockBuilt": {
+                "block": "String",
+                "units": "Number",
+                "vouched": "Boolean"
+            }
+        },
+        "commands": {
+            "measure": {
+                "steps": [
+                    {
+                        "name": "Speed",
+                        "phase": "Measure",
+                        "does": []
+                    },
+                    {
+                        "name": "Quiet",
+                        "phase": "Preflight",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "measure"
+    ],
+    "variables": {
+        "STEWARD_BASELINE": "e25vcGU="
+    },
+    "terminal": false,
+    "files": {}
+}

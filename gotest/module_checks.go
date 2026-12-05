@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 	"github.com/system-inc/steward-go/steward"
 )
 
@@ -94,11 +94,11 @@ func runInModules(stepContext *steward.Context, plan ModulesPlan, command module
 		if failure != nil {
 			return failure
 		}
-		outcome := record.StepPassed
+		outcome := report.StepPassed
 		if result.Failed() {
-			outcome = record.StepFailed
+			outcome = report.StepFailed
 		}
-		if failure := stepContext.Unit(record.UnitEnded{Name: module, Outcome: outcome, Seconds: result.Seconds}); failure != nil {
+		if failure := stepContext.Unit(report.UnitEnded{Name: module, Outcome: outcome, Seconds: result.Seconds}); failure != nil {
 			return failure
 		}
 		if !result.Failed() {
@@ -111,7 +111,7 @@ func runInModules(stepContext *steward.Context, plan ModulesPlan, command module
 				return failure
 			}
 		}
-		if failure := stepContext.Failure(record.Failure{
+		if failure := stepContext.Failure(report.Failure{
 			Where:   new(module),
 			Message: command.failed + module,
 			Lines:   result.Lines(),
@@ -128,8 +128,8 @@ func runInModules(stepContext *steward.Context, plan ModulesPlan, command module
 
 // positionsIn are the Findings, their rule unset, of every line of output that names a place in the project's own
 // files, each file made relative to the root from module, the directory go ran in.
-func positionsIn(module string, output string) []record.Finding {
-	findings := []record.Finding{}
+func positionsIn(module string, output string) []report.Finding {
+	findings := []report.Finding{}
 	for line := range strings.SplitSeq(output, "\n") {
 		parts := positionPattern.FindStringSubmatch(strings.TrimSuffix(line, "\r"))
 		if parts == nil {
@@ -147,7 +147,7 @@ func positionsIn(module string, output string) []record.Finding {
 		}
 		lineNumber, _ := strconv.ParseUint(parts[2], 10, 64)
 		columnNumber, _ := strconv.ParseUint(parts[3], 10, 64)
-		findings = append(findings, record.Finding{File: new(file), Line: new(lineNumber), Column: new(columnNumber), Message: parts[4]})
+		findings = append(findings, report.Finding{File: new(file), Line: new(lineNumber), Column: new(columnNumber), Message: parts[4]})
 	}
 	return findings
 }

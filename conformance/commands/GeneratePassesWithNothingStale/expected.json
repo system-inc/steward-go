@@ -1,0 +1,36 @@
+{
+    "exit": 0,
+    "report": {
+        "answer": "Read",
+        "outcome": "Passed",
+        "notes": [],
+        "objects": [
+            {
+                "type": "Begin",
+                "format": "StewardReport",
+                "version": 1,
+                "command": "Generate",
+                "project": "example"
+            },
+            {
+                "type": "StepStarted",
+                "name": "Tables",
+                "phase": "Build"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Tables",
+                "phase": "Build",
+                "outcome": "Passed"
+            },
+            {
+                "type": "End",
+                "outcome": "Passed"
+            }
+        ]
+    },
+    "files": {
+        "steady.txt": "steady\n"
+    },
+    "framesOnStandardOutput": true
+}

@@ -1,0 +1,73 @@
+{
+    "exit": 0,
+    "report": {
+        "answer": "Read",
+        "outcome": "Passed",
+        "notes": [],
+        "objects": [
+            {
+                "type": "Begin",
+                "format": "StewardReport",
+                "version": 1,
+                "command": "Verify",
+                "project": "example"
+            },
+            {
+                "type": "StepStarted",
+                "name": "Compile",
+                "phase": "Build"
+            },
+            {
+                "type": "UnitEnded",
+                "step": "Compile",
+                "name": "reader",
+                "outcome": "Passed",
+                "why": "its imports changed",
+                "shard": {
+                    "index": 1,
+                    "of": 2
+                },
+                "slowest": {
+                    "name": "TestFrames"
+                }
+            },
+            {
+                "type": "Count",
+                "name": "packages",
+                "value": 3,
+                "step": "Compile"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Compile",
+                "phase": "Build",
+                "outcome": "Passed"
+            },
+            {
+                "type": "StepStarted",
+                "name": "Tests",
+                "phase": "Test"
+            },
+            {
+                "type": "Finding",
+                "step": "Tests",
+                "file": "reader/frames.go",
+                "line": 12,
+                "column": 4,
+                "rule": "no-shadow",
+                "message": "lines shadows the outer lines"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Tests",
+                "phase": "Test",
+                "outcome": "Passed"
+            },
+            {
+                "type": "End",
+                "outcome": "Passed"
+            }
+        ]
+    },
+    "framesOnStandardOutput": true
+}

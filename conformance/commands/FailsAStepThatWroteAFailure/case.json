@@ -1,0 +1,48 @@
+{
+    "description": "A Failure says why a step failed, so a step that wrote one is Failed though it went on to finish, with no second Failure, exit 1.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": [
+                            {
+                                "Failure": {
+                                    "file": "reader/reader_test.go",
+                                    "line": 40,
+                                    "lines": [
+                                        "want 3 objects",
+                                        "got 2"
+                                    ],
+                                    "message": "a frame was misread",
+                                    "rerun": "go test ./reader -run TestReader",
+                                    "test": "TestReader",
+                                    "where": "reader"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "name": "Speed",
+                        "phase": "Measure",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

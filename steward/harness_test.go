@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 	"github.com/system-inc/steward-go/steward"
 )
 
@@ -114,56 +114,56 @@ func deadlineOf(deadline *testDeadline) func(context.Context, time.Duration) (co
 	return deadline.start
 }
 
-// readLog reads the record framed on a run's standard output, failing unless it reads whole.
-func readLog(t *testing.T, result ran) record.Result {
+// readLog reads the report framed on a run's standard output, failing unless it reads whole.
+func readLog(t *testing.T, result ran) report.Result {
 	t.Helper()
-	read, failure := record.ReadLog(strings.NewReader(result.stdout), record.ReadOptions{Exit: new(result.exit)})
+	read, failure := report.ReadLog(strings.NewReader(result.stdout), report.ReadOptions{Exit: new(result.exit)})
 	if failure != nil {
 		t.Fatalf("reading the log: %v", failure)
 	}
-	if read.Answer != record.AnswerRead {
-		t.Fatalf("the record on standard output doesn't read: %v\nstdout:\n%s", read.Refusal, result.stdout)
+	if read.Answer != report.AnswerRead {
+		t.Fatalf("the report on standard output doesn't read: %v\nstdout:\n%s", read.Refusal, result.stdout)
 	}
 	return read
 }
 
-// describe says each object in a word or two, so a test compares a whole record at a glance.
-func describe(result record.Result) []string {
+// describe says each object in a word or two, so a test compares a whole report at a glance.
+func describe(result report.Result) []string {
 	lines := []string{}
 	for _, read := range result.Objects {
 		switch object := read.Object.(type) {
-		case record.Begin:
+		case report.Begin:
 			lines = append(lines, "Begin "+string(object.Command))
-		case record.Declaration:
+		case report.Declaration:
 			lines = append(lines, "Declaration")
-		case record.StepStarted:
+		case report.StepStarted:
 			lines = append(lines, "Started "+object.Name)
-		case record.StepEnded:
+		case report.StepEnded:
 			lines = append(lines, "Ended "+object.Name+" "+string(object.Outcome))
-		case record.UnitEnded:
+		case report.UnitEnded:
 			lines = append(lines, "Unit "+object.Step+" "+object.Name)
-		case record.Count:
+		case report.Count:
 			lines = append(lines, fmt.Sprintf("Count %s %d", object.Name, object.Value))
-		case record.Finding:
+		case report.Finding:
 			// A finding about no file, such as a measurement that failed, is said by its rule alone.
 			place := ""
 			if object.File != nil {
 				place = *object.File + " "
 			}
 			lines = append(lines, "Finding "+object.Step+" "+place+object.Rule)
-		case record.Failure:
+		case report.Failure:
 			lines = append(lines, "Failure "+object.Step+": "+object.Message)
-		case record.Metric:
+		case report.Metric:
 			lines = append(lines, "Metric "+object.Name)
-		case record.Event:
+		case report.Event:
 			lines = append(lines, "Event "+object.Name)
-		case record.Artifact:
+		case report.Artifact:
 			lines = append(lines, "Artifact "+object.Step+" "+object.Name)
-		case record.Baseline:
+		case report.Baseline:
 			lines = append(lines, "Baseline "+string(object.Value))
-		case record.Landing:
+		case report.Landing:
 			lines = append(lines, "Landing "+object.Tree)
-		case record.End:
+		case report.End:
 			lines = append(lines, "End "+string(object.Outcome))
 		default:
 			lines = append(lines, string(read.Object.Type()))
@@ -172,11 +172,11 @@ func describe(result record.Result) []string {
 	return lines
 }
 
-func expectRecord(t *testing.T, result record.Result, want ...string) {
+func expectReport(t *testing.T, result report.Result, want ...string) {
 	t.Helper()
 	got := describe(result)
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Errorf("record differs\n got:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+		t.Errorf("report differs\n got:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
 	}
 }
 
@@ -206,7 +206,7 @@ func (kept *journal) list() []string {
 }
 
 // step is a scripted step: it notes that it ran, then does what it's given.
-func step(kept *journal, name string, phase record.Phase, run func(*steward.Context) error) steward.Step {
+func step(kept *journal, name string, phase report.Phase, run func(*steward.Context) error) steward.Step {
 	return steward.Step{Name: name, Phase: phase, Run: func(stepContext *steward.Context) error {
 		kept.add(name)
 		if run == nil {

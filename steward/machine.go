@@ -13,10 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 )
 
-// MachineReader is how a run reads the machine it runs on, for the record's Machine object: the commands it
+// MachineReader is how a run reads the machine it runs on, for the report's Machine object: the commands it
 // runs and the files it reads. FromProcess wires the real ones; a test hands fakes, so no test runs sysctl or
 // reads /proc. Its zero value reads nothing, and a run that reads nothing writes no Machine at all, since an
 // object with no fields would say only that nothing was read.
@@ -55,7 +55,7 @@ var goVersionCommand = VersionCommand{
 }
 
 // machineReadBound is how long one read of the machine may run before it is stopped and its field left out, so
-// a command that hangs costs the run seconds and never its record. The reads run side by side, so the whole
+// a command that hangs costs the run seconds and never its report. The reads run side by side, so the whole
 // read takes as long as its slowest read, and at most this.
 const machineReadBound = 5 * time.Second
 
@@ -74,11 +74,11 @@ const (
 	machineSystemRelease = "/etc/os-release"
 )
 
-// largestCount is the largest count a record holds, 2^53 - 1, so a number read past it is left out rather
+// largestCount is the largest count a report holds, 2^53 - 1, so a number read past it is left out rather
 // than written as a count a reader refuses.
 const largestCount = 1<<53 - 1
 
-// The patterns each text read from the machine is held to before the record says it. None holds a `/` that
+// The patterns each text read from the machine is held to before the report says it. None holds a `/` that
 // could start a path, a `:` or an `@` that could make an address, or anything that isn't printable, so a
 // machine that answers with something unexpected has that field left out.
 var (
@@ -104,8 +104,8 @@ var (
 // startMachineRead reads the machine on its own goroutines, for a run whose steps are about to begin, and
 // answers a channel that delivers what was read once every read has answered or run out its bound: nil when
 // nothing was read. Cancelling parent stops every read still running, as a run refused before any step does.
-func startMachineRead(parent context.Context, reader MachineReader, project Project) <-chan *record.Machine {
-	read := make(chan *record.Machine, 1)
+func startMachineRead(parent context.Context, reader MachineReader, project Project) <-chan *report.Machine {
+	read := make(chan *report.Machine, 1)
 	go func() {
 		read <- readMachine(parent, reader, project)
 	}()
@@ -115,12 +115,12 @@ func startMachineRead(parent context.Context, reader MachineReader, project Proj
 // readMachine reads each field of the machine by its own command or file, all side by side, each bounded in
 // time and held to its pattern. A field whose read failed, ran out its bound, or doesn't fit is left out, and
 // nothing is defaulted. It answers nil when nothing was read.
-func readMachine(parent context.Context, reader MachineReader, project Project) *record.Machine {
+func readMachine(parent context.Context, reader MachineReader, project Project) *report.Machine {
 	reading := machineReading{parent: parent, reader: reader}
 	if reading.reader.Bound <= 0 {
 		reading.reader.Bound = machineReadBound
 	}
-	machine := record.Machine{}
+	machine := report.Machine{}
 	// Each goroutine writes its own fields of machine, and machine is read only once the group has waited.
 	var group sync.WaitGroup
 	switch reader.System {
@@ -178,7 +178,7 @@ func readMachine(parent context.Context, reader MachineReader, project Project) 
 		case name == "go":
 			asked = goVersionCommand
 		default:
-			// The project names no way to ask this toolchain its version, so the record leaves it out.
+			// The project names no way to ask this toolchain its version, so the report leaves it out.
 			continue
 		}
 		group.Go(func() {
@@ -276,7 +276,7 @@ func matched(text string, pattern *regexp.Regexp) *string {
 	return new(text)
 }
 
-// countOf is a whole number above zero that a record holds as a count, or nil for anything else.
+// countOf is a whole number above zero that a report holds as a count, or nil for anything else.
 func countOf(text string) *uint64 {
 	if !machineCountPattern.MatchString(text) {
 		return nil
@@ -361,7 +361,7 @@ func versionIn(output string) string {
 }
 
 // checkToolchainVersions refuses a way to ask a toolchain's version that names no toolchain the project
-// declares, or names no program, since a declaration that says one thing and a record that reads another
+// declares, or names no program, since a declaration that says one thing and a report that reads another
 // would mislead whoever compares them.
 func checkToolchainVersions(project Project) error {
 	for _, name := range slices.Sorted(maps.Keys(project.ToolchainVersions)) {

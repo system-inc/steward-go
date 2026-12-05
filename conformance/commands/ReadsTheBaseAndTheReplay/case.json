@@ -1,0 +1,42 @@
+{
+    "description": "STEWARD_BASE and STEWARD_REPLAY, each read by its grammar, reach the step as the runner handed them.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": [
+                            {
+                                "ExpectBase": {
+                                    "value": "fedcba9876543210fedcba9876543210fedcba98"
+                                }
+                            },
+                            {
+                                "ExpectReplay": {
+                                    "value": "None"
+                                }
+                            }
+                        ]
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {
+        "STEWARD_BASE": "fedcba9876543210fedcba9876543210fedcba98",
+        "STEWARD_REPLAY": "None"
+    },
+    "terminal": false,
+    "files": {}
+}

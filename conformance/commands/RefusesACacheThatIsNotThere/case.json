@@ -1,0 +1,30 @@
+{
+    "description": "STEWARD_CACHE naming nothing that exists is refused, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {
+        "STEWARD_CACHE": "kept"
+    },
+    "terminal": false,
+    "files": {}
+}

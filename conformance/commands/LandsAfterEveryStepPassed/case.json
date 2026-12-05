@@ -1,0 +1,42 @@
+{
+    "description": "On a Land event whose every step passed, the Landing a step asked for is written after the last step.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Stamp",
+                        "phase": "Build",
+                        "does": [
+                            {
+                                "Landing": {
+                                    "message": "Stamp the version",
+                                    "tree": "89abcdef0123456789abcdef0123456789abcdef"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {
+        "STEWARD_EVENT": "Land"
+    },
+    "terminal": false,
+    "files": {}
+}

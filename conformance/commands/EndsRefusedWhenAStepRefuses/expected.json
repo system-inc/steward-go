@@ -1,0 +1,40 @@
+{
+    "exit": 2,
+    "report": {
+        "answer": "Read",
+        "outcome": "Refused",
+        "notes": [],
+        "objects": [
+            {
+                "type": "Begin",
+                "format": "StewardReport",
+                "version": 1,
+                "command": "Verify",
+                "project": "example"
+            },
+            {
+                "type": "StepStarted",
+                "name": "Toolchain",
+                "phase": "Prepare"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Toolchain",
+                "phase": "Prepare",
+                "outcome": "Skipped"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Tests",
+                "phase": "Test",
+                "outcome": "Skipped"
+            },
+            {
+                "type": "End",
+                "outcome": "Refused",
+                "reason": "<any>"
+            }
+        ]
+    },
+    "framesOnStandardOutput": true
+}

@@ -1,5 +1,0 @@
-{
-    "description": "A red verify record whose failed step says why, exit 1.",
-    "form": "Log",
-    "exit": 1
-}

@@ -1,0 +1,32 @@
+{
+    "description": "STEWARD_HISTORY naming a file, not a directory, is refused, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {
+        "STEWARD_HISTORY": "history"
+    },
+    "terminal": false,
+    "files": {
+        "history": "a file, not a repository\n"
+    }
+}

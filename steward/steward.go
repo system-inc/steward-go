@@ -1,5 +1,5 @@
-// Package steward is the skeleton every project's steward runs on: the standard commands of contract/Verbs.md,
-// their arguments, inputs, exit codes, step order and record, so a project's own command/steward/main.go holds
+// Package steward is the skeleton every project's steward runs on: the standard commands of contract/Commands.md,
+// their arguments, inputs, exit codes, step order and report, so a project's own command/steward/main.go holds
 // only its own steps and calls Run.
 //
 //	func main() {
@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 )
 
 // Project is everything a project declares about its steward: who it is, what it needs, what it reads,
@@ -27,7 +27,7 @@ type Project struct {
 	Name string
 	// Toolchains maps each toolchain the project needs to its version, for explain's declaration.
 	Toolchains map[string]string
-	// ToolchainVersions says how to ask a declared toolchain which version it is, for the record's Machine.
+	// ToolchainVersions says how to ask a declared toolchain which version it is, for the report's Machine.
 	// Go, declared and not named here, is asked by `go env GOVERSION`; any other toolchain not named here
 	// isn't asked, and the Machine leaves it out.
 	ToolchainVersions map[string]VersionCommand
@@ -36,10 +36,10 @@ type Project struct {
 	Inputs []string
 	// Metrics are every metric the project measures. A step's Metric must be one of them, with the same
 	// unit and direction, so a number compared across runs always means the same thing.
-	Metrics []record.DeclaredMetric
+	Metrics []report.DeclaredMetric
 	// Events are the project's own events. A step's Event must match one, as a runner holding this
 	// declaration would require.
-	Events []record.DeclaredEvent
+	Events []report.DeclaredEvent
 
 	// Each standard command the project holds. A nil one isn't held, and running it is refused, naming it.
 	Verify   *Command
@@ -62,9 +62,9 @@ type Command struct {
 
 // Step is one step of a standard command, with the project's own name for it and the phase it belongs to.
 type Step struct {
-	// Name is unique within the command, since a record holds each step name once.
+	// Name is unique within the command, since a report holds each step name once.
 	Name  string
-	Phase record.Phase
+	Phase report.Phase
 	// Description says in a line what the step checks or does, for --help and explain's declaration. Empty
 	// says nothing, and the declaration leaves it out.
 	Description string
@@ -91,16 +91,16 @@ type Environment struct {
 	StandardError  io.Writer
 	// Variables are the process's environment variables, each name to its value.
 	Variables map[string]string
-	// WorkingDirectory is the project's root, an absolute path: a record's path and every generated file
+	// WorkingDirectory is the project's root, an absolute path: a report's path and every generated file
 	// are read from it.
 	WorkingDirectory string
-	// StandardOutputIsTerminal decides where a record goes when no --record is given: kept back from a
+	// StandardOutputIsTerminal decides where a report goes when no --report is given: kept back from a
 	// person's terminal, framed onto anything else.
 	StandardOutputIsTerminal bool
 	// Now reads the clock, for each step's seconds and the command's.
 	Now func() time.Time
-	// Machine reads the machine the run is on, for the record's Machine object. Its zero value reads
-	// nothing, and the record then holds no Machine.
+	// Machine reads the machine the run is on, for the report's Machine object. Its zero value reads
+	// nothing, and the report then holds no Machine.
 	Machine MachineReader
 	// Tools runs the outside programs a step runs through Context.RunTool. Its zero value runs nothing, and a
 	// step that asks is refused, so a test's Environment never starts a real program unless it hands a fake.

@@ -1,0 +1,61 @@
+{
+    "description": "What a dry run packages is named by its version, so release --dry-run without --version is refused, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "release": {
+                "steps": [
+                    {
+                        "name": "Publish",
+                        "phase": "Publish",
+                        "does": [
+                            {
+                                "Artifact": {
+                                    "bytes": 18874368,
+                                    "name": "example-darwin-arm64.tar.gz",
+                                    "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+                                    "where": "https://example.com/releases/1.2.0/example-darwin-arm64.tar.gz"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "name": "Package",
+                        "phase": "Package",
+                        "does": [
+                            {
+                                "Artifact": {
+                                    "bytes": 18874368,
+                                    "name": "example-darwin-arm64.tar.gz",
+                                    "sha256": "0000000000000000000000000000000000000000000000000000000000000001"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "name": "Compile",
+                        "phase": "Build",
+                        "does": []
+                    },
+                    {
+                        "name": "Version",
+                        "phase": "Preflight",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "release",
+        "--dry-run"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

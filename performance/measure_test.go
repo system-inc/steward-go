@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 )
 
-// TestAMeasuredRunWritesEachMediansMetricAndItsSpreadInTheBaseline holds a quiet run with no baseline to its record:
+// TestAMeasuredRunWritesEachMediansMetricAndItsSpreadInTheBaseline holds a quiet run with no baseline to its report:
 // a Metric for every declared metric, measured, its value the median of its rounds; one Baseline of this schema
 // holding each group's spread, the commit it was taken at, the machine and keys it was taken with; and a note saying
 // nothing is compared.
@@ -27,7 +27,7 @@ func TestAMeasuredRunWritesEachMediansMetricAndItsSpreadInTheBaseline(t *testing
 	}
 	metrics := result.metrics()
 	for name, want := range map[string]float64{"build.cold": 110, "build.warm": 50, "size.binary": 4096} {
-		if metric := metrics[name]; metric.Measured != record.MeasurementMeasured || metric.Value == nil || *metric.Value != want {
+		if metric := metrics[name]; metric.Measured != report.MeasurementMeasured || metric.Value == nil || *metric.Value != want {
 			t.Errorf("%s is written %+v, want measured at %v", name, metric, want)
 		}
 	}
@@ -69,13 +69,13 @@ func TestAMachineThatIsntQuietCarriesTheLastNumbers(t *testing.T) {
 		t.Fatalf("a busy machine's run exited %d saying %q, want 75 and why", result.exit, result.reason())
 	}
 	for name, metric := range result.metrics() {
-		if metric.Measured != record.MeasurementNotQuiet || metric.Value != nil {
+		if metric.Measured != report.MeasurementNotQuiet || metric.Value != nil {
 			t.Errorf("%s is written %+v, and a number a busy machine took is never reported", name, metric)
 		}
 	}
 	baseline := result.baseline(t)
 	build := groupNamed(t, baseline, "build")
-	if baseline.Commit != commitNow || build.Commit != commitBefore || build.Carried != record.MeasurementNotQuiet ||
+	if baseline.Commit != commitNow || build.Commit != commitBefore || build.Carried != report.MeasurementNotQuiet ||
 		build.Metrics[0].Spread.Median != 100 {
 		t.Errorf("the build group is carried as %+v in a baseline of %s", build, baseline.Commit)
 	}
@@ -88,8 +88,8 @@ func TestACarryKeepsTheCommitItWasTakenAt(t *testing.T) {
 	carried := previousOf(commitBetween,
 		buildGroup(commitBefore, bench, Spread{Median: 100, Minimum: 98, Maximum: 102}, Spread{Median: 50, Minimum: 49, Maximum: 51}),
 		sizeGroup(commitBefore, bench, 1000))
-	carried.Groups[0].Carried = record.MeasurementNotQuiet
-	carried.Groups[1].Carried = record.MeasurementNotQuiet
+	carried.Groups[0].Carried = report.MeasurementNotQuiet
+	carried.Groups[1].Carried = report.MeasurementNotQuiet
 
 	clock := newFakeClock()
 	sampler := newFakeSampler(clock, reading{sample: quietSample})
@@ -129,11 +129,11 @@ func TestAnUnchangedGroupIsntTakenAndCarries(t *testing.T) {
 	if result.exit != 0 {
 		t.Fatalf("the run exited %d: %s", result.exit, result.errors)
 	}
-	if metric := result.metrics()["build.cold"]; metric.Measured != record.MeasurementUnchanged || metric.Value != nil {
+	if metric := result.metrics()["build.cold"]; metric.Measured != report.MeasurementUnchanged || metric.Value != nil {
 		t.Errorf("build.cold is written %+v", metric)
 	}
 	baseline := result.baseline(t)
-	if build := groupNamed(t, baseline, "build"); build.Carried != record.MeasurementUnchanged || build.Commit != commitBefore ||
+	if build := groupNamed(t, baseline, "build"); build.Carried != report.MeasurementUnchanged || build.Commit != commitBefore ||
 		build.Subject != "digest one" {
 		t.Errorf("the build group is held as %+v", build)
 	}
@@ -169,7 +169,7 @@ func TestAMachineThatNeverSettlesTakesNothing(t *testing.T) {
 		t.Errorf("an unsettled machine's run exited %d saying %q, and took %d times", result.exit, result.reason(), calls.Load())
 	}
 	for name, metric := range result.metrics() {
-		if metric.Measured != record.MeasurementNotQuiet {
+		if metric.Measured != report.MeasurementNotQuiet {
 			t.Errorf("%s is written %+v", name, metric)
 		}
 	}
@@ -266,8 +266,8 @@ func TestATakingThatIsntItsDeclarationFails(t *testing.T) {
 	if result.exit != 1 || len(result.failures()) != 1 || result.failures()[0] != want {
 		t.Errorf("the run exited %d with %q, want 1 with %q", result.exit, result.failures(), want)
 	}
-	for _, read := range result.record.Objects {
-		if _, isBaseline := read.Object.(record.Baseline); isBaseline {
+	for _, read := range result.report.Objects {
+		if _, isBaseline := read.Object.(report.Baseline); isBaseline {
 			t.Errorf("a taking that isn't its declaration wrote a baseline")
 		}
 	}

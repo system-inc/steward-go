@@ -1,0 +1,30 @@
+{
+    "description": "STEWARD_CANDIDATE that isn't 40 hex digits is refused, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {
+        "STEWARD_CANDIDATE": "HEAD"
+    },
+    "terminal": false,
+    "files": {}
+}

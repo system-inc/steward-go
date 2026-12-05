@@ -50,7 +50,7 @@ type Pass struct {
 
 // checkPasses refuses ordered passes that can't run as declared: a pass with no name, a named test that isn't a
 // package and a top-level test, a pass's -run or -skip that doesn't compile, a wait no earlier pass names, or two
-// units of one name, which the record would hold only once.
+// units of one name, which the report would hold only once.
 func checkPasses(plan Plan) error {
 	named := map[string]bool{}
 	units := map[string]string{}

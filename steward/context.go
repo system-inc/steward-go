@@ -14,11 +14,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 )
 
 // Context is what a step is handed: cancellation, the runner's inputs, its command's flags, the project's
-// root and the output streams, and a method for each record object a step may add, each written under the
+// root and the output streams, and a method for each report object a step may add, each written under the
 // step's own name. Its methods are safe to call from several goroutines, as a step running work side by
 // side may.
 type Context struct {
@@ -26,7 +26,7 @@ type Context struct {
 	context.Context
 	// Inputs are the STEWARD_ variables, already read by their grammar.
 	Inputs Inputs
-	// WorkingDirectory is the project's root, an absolute path. Text a step puts in the record names
+	// WorkingDirectory is the project's root, an absolute path. Text a step puts in the report names
 	// paths relative to it, never this path.
 	WorkingDirectory string
 	// StandardOutput is for a person reading the log. StandardError is for what the step's tools say.
@@ -45,7 +45,7 @@ type Context struct {
 
 // ErrStepEnded is answered by a Context whose step has already ended, since an object written then
 // would belong to no open step. A step cut off by its command's deadline meets it.
-var ErrStepEnded = errors.New("steward: the step has ended, and writes nothing more to the record")
+var ErrStepEnded = errors.New("steward: the step has ended, and writes nothing more to the report")
 
 // Flag is the value of one of the command's flags: its value when it takes one, empty for a switch. given is
 // false when the flag wasn't given.
@@ -66,7 +66,7 @@ func (stepContext *Context) Variable(name string) (value string, set bool) {
 }
 
 // write writes one object while the step is open.
-func (stepContext *Context) write(object record.Object) error {
+func (stepContext *Context) write(object report.Object) error {
 	stepContext.mutex.Lock()
 	defer stepContext.mutex.Unlock()
 	if stepContext.ended {
@@ -94,8 +94,8 @@ func (stepContext *Context) end() (failed bool, measurementFailure *string) {
 // Unit records one unit of the step's work finished: a package's tests, a target's build. Its Step is
 // filled in with this step's name. A Replayed unit is refused when STEWARD_REPLAY is None, since that run reads
 // nothing kept and every unit runs.
-func (stepContext *Context) Unit(unit record.UnitEnded) error {
-	if unit.Outcome == record.StepReplayed && stepContext.Inputs.Replay == ReplayNone {
+func (stepContext *Context) Unit(unit report.UnitEnded) error {
+	if unit.Outcome == report.StepReplayed && stepContext.Inputs.Replay == ReplayNone {
 		return fmt.Errorf("steward: the unit %q says it was replayed, and %s is None, so every unit runs", unit.Name, VariableReplay)
 	}
 	unit.Step = stepContext.step.Name
@@ -104,11 +104,11 @@ func (stepContext *Context) Unit(unit record.UnitEnded) error {
 
 // Count records a number the step counted, such as the tests it ran.
 func (stepContext *Context) Count(name string, value uint64) error {
-	return stepContext.write(record.Count{Name: name, Value: value, Step: new(stepContext.step.Name)})
+	return stepContext.write(report.Count{Name: name, Value: value, Step: new(stepContext.step.Name)})
 }
 
 // Finding records something a check reported about the project's own files. Its Step is filled in.
-func (stepContext *Context) Finding(finding record.Finding) error {
+func (stepContext *Context) Finding(finding report.Finding) error {
 	finding.Step = stepContext.step.Name
 	return stepContext.write(finding)
 }
@@ -121,7 +121,7 @@ var ErrStepFailed = errors.New("steward: the step recorded why it failed")
 // the way to fail a step: a helper that fails through it hands its caller an error, so the caller stops there
 // instead of going on to publish or land what the failed check was guarding. Once the step has ended it
 // answers ErrStepEnded.
-func (stepContext *Context) Fail(failure record.Failure) error {
+func (stepContext *Context) Fail(failure report.Failure) error {
 	if written := stepContext.Failure(failure); written != nil {
 		return written
 	}
@@ -130,12 +130,12 @@ func (stepContext *Context) Fail(failure record.Failure) error {
 
 // Failure records why the step failed and answers nil, so a step that names each of several failures, such
 // as every failing test, records them all before it returns. Its Step is filled in. A step that records a
-// Failure ends Failed even when it returns nil, since a record that says why a step failed is never read as
+// Failure ends Failed even when it returns nil, since a report that says why a step failed is never read as
 // a pass. A step that fails once, or a helper that fails for its caller, uses Fail instead, whose answer
 // stops the caller. On a verify a Measure step's failure is a measurement that failed, which is reported and
 // fails nothing, so it is written as a MeasurementFailed Finding in place of the Failure, and the step ends
 // Skipped.
-func (stepContext *Context) Failure(failure record.Failure) error {
+func (stepContext *Context) Failure(failure report.Failure) error {
 	failure.Step = stepContext.step.Name
 	if stepContext.run.measuresOnVerify(stepContext.step.Phase) {
 		return stepContext.measurementFailed(failure)
@@ -153,8 +153,8 @@ func (stepContext *Context) Failure(failure record.Failure) error {
 // measurementFailed writes a Measure step's Failure on a verify as what it is there, a measurement that failed: a
 // Finding with rule MeasurementFailed, about no file, holding the Failure's message and lines. The first such
 // message is kept as the step's reason, and the step ends Skipped rather than Failed.
-func (stepContext *Context) measurementFailed(failure record.Failure) error {
-	finding := record.Finding{Step: failure.Step, Rule: ruleMeasurementFailed, Message: failure.Message, Lines: failure.Lines}
+func (stepContext *Context) measurementFailed(failure report.Failure) error {
+	finding := report.Finding{Step: failure.Step, Rule: ruleMeasurementFailed, Message: failure.Message, Lines: failure.Lines}
 	if written := stepContext.write(finding); written != nil {
 		return written
 	}
@@ -170,8 +170,8 @@ func (stepContext *Context) measurementFailed(failure record.Failure) error {
 
 // Metric records one measurement. It must be a metric the project declares, with the same unit and the
 // same direction, so a number compared by name across runs always means the same thing.
-func (stepContext *Context) Metric(metric record.Metric) error {
-	declared := slices.IndexFunc(stepContext.run.project.Metrics, func(declared record.DeclaredMetric) bool {
+func (stepContext *Context) Metric(metric report.Metric) error {
+	declared := slices.IndexFunc(stepContext.run.project.Metrics, func(declared report.DeclaredMetric) bool {
 		return declared.Name == metric.Name
 	})
 	if declared < 0 {
@@ -187,7 +187,7 @@ func (stepContext *Context) Metric(metric record.Metric) error {
 // Event records an event of the project's own. It must match an event the project declares: its name,
 // every field listed with the type declared, and no declared field missing, as a runner holding the
 // declaration would require.
-func (stepContext *Context) Event(event record.Event) error {
+func (stepContext *Context) Event(event report.Event) error {
 	if failure := checkEventDeclared(stepContext.run.project.Events, event); failure != nil {
 		return failure
 	}
@@ -195,20 +195,20 @@ func (stepContext *Context) Event(event record.Event) error {
 }
 
 // Artifact records something the command produced to keep or publish, with its sha256. Its Step is filled in.
-func (stepContext *Context) Artifact(artifact record.Artifact) error {
+func (stepContext *Context) Artifact(artifact report.Artifact) error {
 	artifact.Step = stepContext.step.Name
 	return stepContext.write(artifact)
 }
 
 // Baseline records what the next run compares against, handed back to it in STEWARD_BASELINE. The value
-// is any value encoding/json writes, or JSON text already written as a json.RawMessage. A record holds
+// is any value encoding/json writes, or JSON text already written as a json.RawMessage. A report holds
 // one Baseline.
 func (stepContext *Context) Baseline(value any) error {
 	text, failure := json.Marshal(value)
 	if failure != nil {
 		return fmt.Errorf("steward: the baseline isn't JSON: %w", failure)
 	}
-	return stepContext.write(record.Baseline{Value: text})
+	return stepContext.write(report.Baseline{Value: text})
 }
 
 // Landing asks the runner to land tree in place of the candidate, with message, when the project changes
@@ -219,7 +219,7 @@ func (stepContext *Context) Landing(tree string, message string) error {
 	if stepContext.isEnded() {
 		return ErrStepEnded
 	}
-	if run.command != record.CommandVerify {
+	if run.command != report.CommandVerify {
 		return errors.New("steward: only verify lands a change")
 	}
 	if run.inputs.Event != EventLand {
@@ -233,7 +233,7 @@ func (stepContext *Context) Landing(tree string, message string) error {
 	if run.landing != nil {
 		return errors.New("steward: a run lands one tree, and a landing was given already")
 	}
-	run.landing = &record.Landing{Tree: tree, Message: message}
+	run.landing = &report.Landing{Tree: tree, Message: message}
 	return nil
 }
 
@@ -246,7 +246,7 @@ func (stepContext *Context) Generated(path string, content []byte) error {
 	if stepContext.isEnded() {
 		return ErrStepEnded
 	}
-	if run.command != record.CommandGenerate {
+	if run.command != report.CommandGenerate {
 		return errors.New("steward: only generate writes generated files")
 	}
 	if !isRelativePath(path) {
@@ -274,7 +274,7 @@ func (stepContext *Context) Generated(path string, content []byte) error {
 	run.mutex.Lock()
 	run.generatedChanged = append(run.generatedChanged, path)
 	run.mutex.Unlock()
-	return stepContext.write(record.Finding{
+	return stepContext.write(report.Finding{
 		Step:    stepContext.step.Name,
 		File:    new(path),
 		Rule:    "Generated",
@@ -293,7 +293,7 @@ func (stepContext *Context) RemoveGenerated(path string) error {
 	if stepContext.isEnded() {
 		return ErrStepEnded
 	}
-	if run.command != record.CommandGenerate {
+	if run.command != report.CommandGenerate {
 		return errors.New("steward: only generate removes generated files")
 	}
 	if !isRelativePath(path) {
@@ -322,7 +322,7 @@ func (stepContext *Context) RemoveGenerated(path string) error {
 	run.mutex.Lock()
 	run.generatedChanged = append(run.generatedChanged, path)
 	run.mutex.Unlock()
-	return stepContext.write(record.Finding{
+	return stepContext.write(report.Finding{
 		Step:    stepContext.step.Name,
 		File:    new(path),
 		Rule:    "Generated",
@@ -339,7 +339,7 @@ func unwrapPath(failure error) error {
 	return failure
 }
 
-// isRelativePath holds a path to the record's grammar for a relative path, so a generated file's Finding
+// isRelativePath holds a path to the report's grammar for a relative path, so a generated file's Finding
 // is one a reader accepts and its write lands under the project's root.
 func isRelativePath(path string) bool {
 	if path == "" || strings.HasPrefix(path, "/") || strings.Contains(path, `\`) {
@@ -357,14 +357,14 @@ func isRelativePath(path string) bool {
 }
 
 // checkEventDeclared holds an event to the project's declaration, in the order a reader handed it checks.
-func checkEventDeclared(declared []record.DeclaredEvent, event record.Event) error {
-	index := slices.IndexFunc(declared, func(candidate record.DeclaredEvent) bool { return candidate.Name == event.Name })
+func checkEventDeclared(declared []report.DeclaredEvent, event report.Event) error {
+	index := slices.IndexFunc(declared, func(candidate report.DeclaredEvent) bool { return candidate.Name == event.Name })
 	if index < 0 {
 		return fmt.Errorf("steward: the event %q isn't one the project declares", event.Name)
 	}
 	fields := declared[index].Fields
 	for _, eventField := range event.Fields {
-		fieldIndex := slices.IndexFunc(fields, func(candidate record.DeclaredField) bool { return candidate.Name == eventField.Name })
+		fieldIndex := slices.IndexFunc(fields, func(candidate report.DeclaredField) bool { return candidate.Name == eventField.Name })
 		if fieldIndex < 0 {
 			return fmt.Errorf("steward: the event %s has a field %q its declaration doesn't list", event.Name, eventField.Name)
 		}
@@ -373,7 +373,7 @@ func checkEventDeclared(declared []record.DeclaredEvent, event record.Event) err
 		}
 	}
 	for _, declaredField := range fields {
-		if !slices.ContainsFunc(event.Fields, func(eventField record.EventField) bool { return eventField.Name == declaredField.Name }) {
+		if !slices.ContainsFunc(event.Fields, func(eventField report.EventField) bool { return eventField.Name == declaredField.Name }) {
 			return fmt.Errorf("steward: the event %s lacks its declared field %s", event.Name, declaredField.Name)
 		}
 	}

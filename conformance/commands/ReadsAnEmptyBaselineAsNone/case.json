@@ -1,0 +1,58 @@
+{
+    "description": "STEWARD_BASELINE set but empty means there is no baseline: the run isn't refused, and its step is handed none.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [
+            {
+                "name": "warm root",
+                "unit": "s",
+                "better": "Lower"
+            },
+            {
+                "name": "cold root",
+                "unit": "s",
+                "better": "Lower"
+            }
+        ],
+        "events": {
+            "BlockBuilt": {
+                "block": "String",
+                "units": "Number",
+                "vouched": "Boolean"
+            }
+        },
+        "commands": {
+            "measure": {
+                "steps": [
+                    {
+                        "name": "Speed",
+                        "phase": "Measure",
+                        "does": [
+                            {
+                                "ExpectBaseline": {
+                                    "value": null
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "name": "Quiet",
+                        "phase": "Preflight",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "measure"
+    ],
+    "variables": {
+        "STEWARD_BASELINE": ""
+    },
+    "terminal": false,
+    "files": {}
+}

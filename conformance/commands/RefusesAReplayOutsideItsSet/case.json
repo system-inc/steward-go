@@ -1,0 +1,30 @@
+{
+    "description": "STEWARD_REPLAY set to a word outside Kept and None is refused, never read as unset, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {
+        "STEWARD_REPLAY": "Sometimes"
+    },
+    "terminal": false,
+    "files": {}
+}

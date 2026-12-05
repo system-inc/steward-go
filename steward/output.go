@@ -6,9 +6,9 @@ import (
 	"sync"
 )
 
-// lineGuard is standard output, shared by the steps' own text, each step's line and the record's frames.
+// lineGuard is standard output, shared by the steps' own text, each step's line and the report's frames.
 // A frame is found only at the start of a line, so a step that printed half a line would hide the next
-// frame from every reader and lose the record. The guard remembers whether the last byte written ended
+// frame from every reader and lose the report. The guard remembers whether the last byte written ended
 // a line, and its lineStart view ends any open line before it writes.
 type lineGuard struct {
 	mutex       sync.Mutex
@@ -36,7 +36,7 @@ func (guard *lineGuard) write(text []byte) (int, error) {
 }
 
 // lineStart is the view of standard output that always starts on a fresh line: the steps' lines and the
-// record's frames are written through it, each in one call, so nothing lands inside them.
+// report's frames are written through it, each in one call, so nothing lands inside them.
 type lineStart struct {
 	guard *lineGuard
 }
@@ -53,7 +53,7 @@ func (start lineStart) Write(text []byte) (int, error) {
 	return start.guard.write(text)
 }
 
-// plain readies text from a record or a step for a person's terminal: a control character, which could
+// plain readies text from a report or a step for a person's terminal: a control character, which could
 // move the cursor or clear the screen, is shown as its escape rather than obeyed.
 func plain(text string) string {
 	var builder strings.Builder

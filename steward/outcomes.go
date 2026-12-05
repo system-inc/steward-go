@@ -55,7 +55,7 @@ func (skip *skipped) Error() string {
 
 // Skip ends the step Skipped, saying why it doesn't belong to this run, such as a release's Assemble on a machine
 // whose stage is the build, and the command goes on to the next step. The reason is a line of words for a person, and
-// the record holds it on the step's end as one line within its bound. A skip judged nothing, so a run in which every
+// the report holds it on the step's end as one line within its bound. A skip judged nothing, so a run in which every
 // step of the project's own was skipped ends Refused, exit 2, never Passed.
 func Skip(reason string) error {
 	return &skipped{reason: reason}

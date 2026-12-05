@@ -1,0 +1,29 @@
+{
+    "description": "An argument the command doesn't know is refused, never ignored, and no step runs, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify",
+        "--fast"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

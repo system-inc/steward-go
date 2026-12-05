@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 )
 
 // Generator is one of a project's generators: a program that makes files from the project's sources, such as a
@@ -184,7 +184,7 @@ func shorterOf(first string, second string) string {
 
 // withGenerated makes one generator's files into a scratch directory of its own and hands use the directory and
 // the files made, relative to it with forward slashes, in lexical order. It answers whether the generator failed,
-// with its Failure recorded, and an error only for what stops the step: a refusal, the deadline, a record that
+// with its Failure recorded, and an error only for what stops the step: a refusal, the deadline, a report that
 // can't be written. A generator that failed, or made a file outside what it owns, is never handed to use, so
 // nothing of what it made reaches the tree.
 func withGenerated(stepContext *Context, generator Generator, use func(output string, made []string) (bool, error)) (bool, error) {
@@ -219,9 +219,9 @@ func withGenerated(stepContext *Context, generator Generator, use func(output st
 		}
 	}
 	if len(outside) > 0 {
-		return true, stepContext.Failure(record.Failure{
+		return true, stepContext.Failure(report.Failure{
 			Message: fmt.Sprintf("the generator %s made %s outside what it owns, or that isn't a regular file, which nothing would ever write or remove", generator.Name, countedFiles(len(outside))),
-			Lines:   record.FailureLines(outside),
+			Lines:   report.FailureLines(outside),
 		})
 	}
 	paths := make([]string, len(made))
@@ -243,7 +243,7 @@ func generatorFailed(stepContext *Context, generator Generator, output string, w
 	case errors.Is(written, ErrStepFailed):
 		return true, nil
 	}
-	// The scratch directory is a path on this machine outside the project's root, so the record's writer can't
+	// The scratch directory is a path on this machine outside the project's root, so the report's writer can't
 	// take it out of the generator's words; it is named in words here instead.
 	scratchRoots := rootsOf(output)
 	withoutScratch := func(text string) string {
@@ -261,7 +261,7 @@ func generatorFailed(stepContext *Context, generator Generator, output string, w
 	for index, line := range lines {
 		lines[index] = withoutScratch(line)
 	}
-	failure := record.Failure{
+	failure := report.Failure{
 		Message: fmt.Sprintf("the generator %s failed: %s", generator.Name, withoutScratch(message)),
 		Lines:   lines,
 	}
@@ -281,7 +281,7 @@ func runGeneratorCheck(stepContext *Context, generator Generator) (bool, error) 
 	if !result.Failed() {
 		return false, nil
 	}
-	return true, stepContext.Failure(record.Failure{
+	return true, stepContext.Failure(report.Failure{
 		Message: fmt.Sprintf("the check of the generator %s exited %d, so the tree isn't what it makes; run generate to write its files again", generator.Name, result.ExitCode),
 		Lines:   result.Lines(),
 	})
@@ -294,7 +294,7 @@ func compareGenerated(stepContext *Context, generator Generator, output string, 
 	var drifted []string
 	drift := func(file string, message string) error {
 		drifted = append(drifted, file)
-		return stepContext.Finding(record.Finding{File: new(file), Rule: "Generated", Message: message})
+		return stepContext.Finding(report.Finding{File: new(file), Rule: "Generated", Message: message})
 	}
 	for _, file := range made {
 		want, failure := os.ReadFile(filepath.Join(output, filepath.FromSlash(file)))
@@ -327,9 +327,9 @@ func compareGenerated(stepContext *Context, generator Generator, output string, 
 		return false, nil
 	}
 	slices.Sort(drifted)
-	return true, stepContext.Failure(record.Failure{
+	return true, stepContext.Failure(report.Failure{
 		Message: fmt.Sprintf("the tree differs from what the generator %s makes, in %s; run generate to write it as the generator makes it", generator.Name, countedFiles(len(drifted))),
-		Lines:   record.FailureLines(drifted),
+		Lines:   report.FailureLines(drifted),
 	})
 }
 

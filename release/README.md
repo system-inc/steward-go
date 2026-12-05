@@ -50,7 +50,7 @@ A release that stopped after its tag was made, before its page, is finished the 
 
 Run one release at a time, with none cancelled partway: `npm publish` moves npm's `latest`, so two releases overlapping can leave `latest` on the lower version. That is the runner's to hold, with a concurrency group for the release job.
 
-The launcher is `launcher.cjs`, embedded in the package. Its checks are tested by running it under the pinned node in the TypeScript package's tests, `typescript/tests/release/Launcher.test.ts`; the Go tests hold its text and its staging.
+The launcher is `launcher.cjs`, embedded in the package. Its checks are tested by running it under the pinned node with node's own test runner, `node --test release/launcher_test.cjs`, which needs no package; the Go tests hold its text and its staging.
 
 ## Before release: the plan
 

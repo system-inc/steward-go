@@ -12,7 +12,7 @@ const conformanceDirectory = "conformance"
 // generators are this repository's generators, which generate writes and verify's Fixtures step checks.
 var generators = []steward.Generator{{
 	Name:  "conformance",
-	Owns:  []string{conformanceDirectory + "/record", conformanceDirectory + "/verbs"},
+	Owns:  []string{conformanceDirectory + "/report", conformanceDirectory + "/commands"},
 	Write: writeFixtures,
 	Rerun: shellCommand("go", "-C", generatorDirectory, "run", ".", "-write"),
 }}

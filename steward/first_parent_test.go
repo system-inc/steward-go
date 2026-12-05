@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 )
 
-// firstParentRun is what one run of the FirstParent tests left: its exit, its record in a word or two an object,
+// firstParentRun is what one run of the FirstParent tests left: its exit, its report in a word or two an object,
 // and its Failures' messages.
 type firstParentRun struct {
 	exit     int
@@ -23,47 +23,47 @@ type firstParentRun struct {
 }
 
 // runWithFirstParent runs verify of a project holding a Prepare step, a Preflight step and a Test step, in the
-// checkout at root with the variables given, and reads its record.
+// checkout at root with the variables given, and reads its report.
 func runWithFirstParent(t *testing.T, root string, variables map[string]string) firstParentRun {
 	t.Helper()
 	passing := func(*Context) error { return nil }
 	return runStepsWithFirstParent(t, root, variables, []Step{
-		{Name: "Tests", Phase: record.PhaseTest, Run: passing},
-		{Name: "Format", Phase: record.PhasePreflight, Run: passing},
-		{Name: "Toolchain", Phase: record.PhasePrepare, Run: passing},
+		{Name: "Tests", Phase: report.PhaseTest, Run: passing},
+		{Name: "Format", Phase: report.PhasePreflight, Run: passing},
+		{Name: "Toolchain", Phase: report.PhasePrepare, Run: passing},
 	})
 }
 
 // runStepsWithFirstParent runs verify of a project holding steps, in the checkout at root with the variables given,
-// and reads its record.
+// and reads its report.
 func runStepsWithFirstParent(t *testing.T, root string, variables map[string]string, steps []Step) firstParentRun {
 	t.Helper()
 	project := Project{Name: "example", Verify: &Command{Steps: steps}}
 	var standardOutput, standardError bytes.Buffer
 	var ticks atomic.Int64
 	start := time.Date(2026, time.December, 3, 12, 0, 0, 0, time.UTC)
-	exit := Run(project, []string{"verify", "--record", "Log"}, Environment{
+	exit := Run(project, []string{"verify", "--report", "Log"}, Environment{
 		StandardOutput:   &standardOutput,
 		StandardError:    &standardError,
 		Variables:        variables,
 		WorkingDirectory: root,
 		Now:              func() time.Time { return start.Add(time.Duration(ticks.Add(1)) * time.Millisecond) },
 	})
-	read, failure := record.ReadLog(strings.NewReader(standardOutput.String()), record.ReadOptions{Exit: &exit})
-	if failure != nil || read.Answer != record.AnswerRead {
-		t.Fatalf("the record doesn't read: %v %v\n%s", failure, read.Refusal, standardOutput.String())
+	read, failure := report.ReadLog(strings.NewReader(standardOutput.String()), report.ReadOptions{Exit: &exit})
+	if failure != nil || read.Answer != report.AnswerRead {
+		t.Fatalf("the report doesn't read: %v %v\n%s", failure, read.Refusal, standardOutput.String())
 	}
 	ran := firstParentRun{exit: exit, stderr: standardError.String()}
 	for _, object := range read.Objects {
 		switch typed := object.Object.(type) {
-		case record.StepStarted:
+		case report.StepStarted:
 			ran.objects = append(ran.objects, "Started "+typed.Name)
-		case record.StepEnded:
+		case report.StepEnded:
 			ran.objects = append(ran.objects, "Ended "+typed.Name+" "+string(typed.Outcome))
-		case record.Failure:
+		case report.Failure:
 			ran.objects = append(ran.objects, "Failure "+typed.Step)
 			ran.failures = append(ran.failures, typed.Message)
-		case record.End:
+		case report.End:
 			ran.objects = append(ran.objects, "End "+string(typed.Outcome))
 		}
 	}
@@ -90,11 +90,11 @@ func laidCheckout(t *testing.T, head string) (root string, gitDirectory string) 
 func expectObjects(t *testing.T, ran firstParentRun, want ...string) {
 	t.Helper()
 	if strings.Join(ran.objects, "\n") != strings.Join(want, "\n") {
-		t.Errorf("the record holds\n  %s\nwant\n  %s\nstandard error:\n%s", strings.Join(ran.objects, "\n  "), strings.Join(want, "\n  "), ran.stderr)
+		t.Errorf("the report holds\n  %s\nwant\n  %s\nstandard error:\n%s", strings.Join(ran.objects, "\n  "), strings.Join(want, "\n  "), ran.stderr)
 	}
 }
 
-// The records a run with FirstParent leaves, with the project's Prepare step before it, since steps run in phase
+// The reports a run with FirstParent leaves, with the project's Prepare step before it, since steps run in phase
 // order whoever wrote them, and the project's own Preflight after it.
 var (
 	firstParentPassed = []string{
@@ -162,8 +162,8 @@ func TestFirstParentJudgesNoProject(t *testing.T) {
 	candidate := writeLoose(t, gitDirectory, objectCommit, commitText("Merge", exampleBaseA, exampleBaseB))
 	skipping := func(*Context) error { return Skip("this run's stage is build") }
 	ran := runStepsWithFirstParent(t, root, map[string]string{"STEWARD_EVENT": "Land", "STEWARD_BASE": exampleBaseA, "STEWARD_CANDIDATE": candidate}, []Step{
-		{Name: "Assemble", Phase: record.PhasePackage, Run: skipping},
-		{Name: "Upload", Phase: record.PhasePublish, Run: skipping},
+		{Name: "Assemble", Phase: report.PhasePackage, Run: skipping},
+		{Name: "Upload", Phase: report.PhasePublish, Run: skipping},
 	})
 	expectObjects(t, ran,
 		"Started FirstParent", "Ended FirstParent Passed", "Started Assemble", "Ended Assemble Skipped",

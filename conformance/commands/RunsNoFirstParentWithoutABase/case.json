@@ -1,0 +1,31 @@
+{
+    "description": "FirstParent runs only on Land with a base: on Land with no STEWARD_BASE there is no such step.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {
+        "STEWARD_CANDIDATE": "0123456789abcdef0123456789abcdef01234567",
+        "STEWARD_EVENT": "Land"
+    },
+    "terminal": false,
+    "files": {}
+}

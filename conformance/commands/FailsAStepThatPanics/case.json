@@ -1,0 +1,39 @@
+{
+    "description": "A step that crashes the steward's own code is Failed with a Failure holding what the crash said, later steps Skipped, and the report still ends, exit 1.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": [
+                            {
+                                "Panic": {
+                                    "message": "an index out of range"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "name": "Speed",
+                        "phase": "Measure",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

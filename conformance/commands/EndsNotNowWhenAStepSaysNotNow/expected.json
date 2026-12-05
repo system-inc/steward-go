@@ -1,0 +1,40 @@
+{
+    "exit": 75,
+    "report": {
+        "answer": "Read",
+        "outcome": "NotNow",
+        "notes": [],
+        "objects": [
+            {
+                "type": "Begin",
+                "format": "StewardReport",
+                "version": 1,
+                "command": "Measure",
+                "project": "example"
+            },
+            {
+                "type": "StepStarted",
+                "name": "Quiet",
+                "phase": "Preflight"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Quiet",
+                "phase": "Preflight",
+                "outcome": "Skipped"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Speed",
+                "phase": "Measure",
+                "outcome": "Skipped"
+            },
+            {
+                "type": "End",
+                "outcome": "NotNow",
+                "reason": "<any>"
+            }
+        ]
+    },
+    "framesOnStandardOutput": true
+}

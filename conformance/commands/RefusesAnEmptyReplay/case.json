@@ -1,0 +1,30 @@
+{
+    "description": "STEWARD_REPLAY set but empty is outside Kept and None, and is refused, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {
+        "STEWARD_REPLAY": ""
+    },
+    "terminal": false,
+    "files": {}
+}

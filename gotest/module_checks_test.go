@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 	"github.com/system-inc/steward-go/steward"
 )
 
@@ -103,20 +103,20 @@ func writeFixture(t *testing.T, root string, name string, contents string) {
 	}
 }
 
-// checksRan is what one verify of a single step left: its exit, its record, and what the step's function answered.
+// checksRan is what one verify of a single step left: its exit, its report, and what the step's function answered.
 type checksRan struct {
 	exit     int
-	record   record.Result
+	report   report.Result
 	answered error
 }
 
-// runChecksStep runs check as the one step of a verify in root, its go through fake, and reads the record it wrote.
+// runChecksStep runs check as the one step of a verify in root, its go through fake, and reads the report it wrote.
 func runChecksStep(t *testing.T, root string, fake *fakeModulesGo, check func(*steward.Context) error) checksRan {
 	t.Helper()
 	result := checksRan{}
 	project := steward.Project{Name: "fixture", Verify: &steward.Command{Steps: []steward.Step{{
 		Name:  "Check",
-		Phase: record.PhaseCheck,
+		Phase: report.PhaseCheck,
 		Run: func(stepContext *steward.Context) error {
 			result.answered = check(stepContext)
 			return result.answered
@@ -133,30 +133,30 @@ func runChecksStep(t *testing.T, root string, fake *fakeModulesGo, check func(*s
 		Now:              func() time.Time { return start.Add(time.Duration(ticks.Add(1)) * time.Millisecond) },
 		Tools:            fake.runner(t),
 	})
-	read, failure := record.ReadLog(&standardOutput, record.ReadOptions{Exit: new(result.exit)})
-	if failure != nil || read.Answer != record.AnswerRead {
-		t.Fatalf("the record doesn't read: %v %v", failure, read.Refusal)
+	read, failure := report.ReadLog(&standardOutput, report.ReadOptions{Exit: new(result.exit)})
+	if failure != nil || read.Answer != report.AnswerRead {
+		t.Fatalf("the report doesn't read: %v %v", failure, read.Refusal)
 	}
-	result.record = read
+	result.report = read
 	return result
 }
 
-// units are the record's units, each its name and its outcome, in the order written.
+// units are the report's units, each its name and its outcome, in the order written.
 func (result checksRan) units() []string {
 	units := []string{}
-	for _, read := range result.record.Objects {
-		if unit, isUnit := read.Object.(record.UnitEnded); isUnit {
+	for _, read := range result.report.Objects {
+		if unit, isUnit := read.Object.(report.UnitEnded); isUnit {
 			units = append(units, unit.Name+" "+string(unit.Outcome))
 		}
 	}
 	return units
 }
 
-// findings are the record's Findings, each its file, line, column, rule and message, in the order written.
+// findings are the report's Findings, each its file, line, column, rule and message, in the order written.
 func (result checksRan) findings() []string {
 	findings := []string{}
-	for _, read := range result.record.Objects {
-		if finding, isFinding := read.Object.(record.Finding); isFinding {
+	for _, read := range result.report.Objects {
+		if finding, isFinding := read.Object.(report.Finding); isFinding {
 			findings = append(findings, fmt.Sprintf("%s:%d:%d %s %s", *finding.File, *finding.Line, *finding.Column,
 				finding.Rule, finding.Message))
 		}
@@ -164,11 +164,11 @@ func (result checksRan) findings() []string {
 	return findings
 }
 
-// failures are the record's Failures, each said in a line, in the order written.
-func (result checksRan) failures() []record.Failure {
-	failures := []record.Failure{}
-	for _, read := range result.record.Objects {
-		if failure, isFailure := read.Object.(record.Failure); isFailure {
+// failures are the report's Failures, each said in a line, in the order written.
+func (result checksRan) failures() []report.Failure {
+	failures := []report.Failure{}
+	for _, read := range result.report.Objects {
+		if failure, isFailure := read.Object.(report.Failure); isFailure {
 			failures = append(failures, failure)
 		}
 	}

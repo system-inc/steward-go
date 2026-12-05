@@ -1,0 +1,45 @@
+{
+    "exit": 124,
+    "report": {
+        "answer": "Read",
+        "outcome": "TimedOut",
+        "notes": [],
+        "objects": [
+            {
+                "type": "Begin",
+                "format": "StewardReport",
+                "version": 1,
+                "command": "Verify",
+                "project": "example"
+            },
+            {
+                "type": "StepStarted",
+                "name": "Tests",
+                "phase": "Test"
+            },
+            {
+                "type": "Failure",
+                "step": "Tests",
+                "message": "<any>"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Tests",
+                "phase": "Test",
+                "outcome": "Failed"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Speed",
+                "phase": "Measure",
+                "outcome": "Skipped"
+            },
+            {
+                "type": "End",
+                "outcome": "TimedOut",
+                "reason": "<any>"
+            }
+        ]
+    },
+    "framesOnStandardOutput": true
+}

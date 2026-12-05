@@ -7,13 +7,13 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 )
 
 // Event is why a steward runs, as a runner says it in STEWARD_EVENT.
 type Event string
 
-// The events of contract/Verbs.md, Inputs.
+// The events of contract/Commands.md, Inputs.
 const (
 	// EventLand judges a candidate before it lands.
 	EventLand Event = "Land"
@@ -28,7 +28,7 @@ const (
 // Replay says whether a step may replay a verdict that was kept, as a runner says it in STEWARD_REPLAY.
 type Replay string
 
-// The replays of contract/Verbs.md, Inputs.
+// The replays of contract/Commands.md, Inputs.
 const (
 	// ReplayKept lets a step replay what a landed or base run kept, and is the replay when none is given.
 	ReplayKept Replay = "Kept"
@@ -50,7 +50,7 @@ const (
 	VariableReplay    = "STEWARD_REPLAY"
 )
 
-// stewardVariables are the runner's variables in the order Verbs.md lists them, the order a declaration
+// stewardVariables are the runner's variables in the order Commands.md lists them, the order a declaration
 // names them in.
 var stewardVariables = []string{
 	VariableEvent, VariableCandidate, VariableBase, VariableHistory, VariableTask, VariableBaseline, VariableCache, VariableReplay,
@@ -127,10 +127,10 @@ func readInputs(variables map[string]string, workingDirectory string) (Inputs, e
 		if failure != nil {
 			return Inputs{}, fmt.Errorf("%s isn't base64: %v", VariableBaseline, failure)
 		}
-		// The record's own reader, not encoding/json's, which lets a duplicate key or a lone surrogate through:
-		// what a Baseline held is handed back here, and is held to the grammar Record.md wrote it in.
-		if !record.ValidJSON(decoded) {
-			return Inputs{}, fmt.Errorf("%s is base64, but what it holds isn't JSON as Record.md reads it: one value, valid UTF-8, no duplicate key, no lone surrogate", VariableBaseline)
+		// The report's own reader, not encoding/json's, which lets a duplicate key or a lone surrogate through:
+		// what a Baseline held is handed back here, and is held to the grammar Report.md wrote it in.
+		if !report.ValidJSON(decoded) {
+			return Inputs{}, fmt.Errorf("%s is base64, but what it holds isn't JSON as Report.md reads it: one value, valid UTF-8, no duplicate key, no lone surrogate", VariableBaseline)
 		}
 		inputs.Baseline = json.RawMessage(decoded)
 	}

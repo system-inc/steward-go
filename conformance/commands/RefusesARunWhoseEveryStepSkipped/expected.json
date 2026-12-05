@@ -1,0 +1,47 @@
+{
+    "exit": 2,
+    "report": {
+        "answer": "Read",
+        "outcome": "Refused",
+        "notes": [],
+        "objects": [
+            {
+                "type": "Begin",
+                "format": "StewardReport",
+                "version": 1,
+                "command": "Verify",
+                "project": "example"
+            },
+            {
+                "type": "StepStarted",
+                "name": "Assemble",
+                "phase": "Package"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Assemble",
+                "phase": "Package",
+                "outcome": "Skipped",
+                "reason": "this run's stage is build"
+            },
+            {
+                "type": "StepStarted",
+                "name": "Upload",
+                "phase": "Publish"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Upload",
+                "phase": "Publish",
+                "outcome": "Skipped",
+                "reason": "this run's stage is build"
+            },
+            {
+                "type": "End",
+                "outcome": "Refused",
+                "reason": "<any>"
+            }
+        ]
+    },
+    "framesOnStandardOutput": true
+}

@@ -1,0 +1,28 @@
+{
+    "description": "A command the project doesn't hold is refused, and its report says so, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "measure"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

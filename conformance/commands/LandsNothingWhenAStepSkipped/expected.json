@@ -1,0 +1,45 @@
+{
+    "exit": 1,
+    "report": {
+        "answer": "Read",
+        "outcome": "Failed",
+        "notes": [],
+        "objects": [
+            {
+                "type": "Begin",
+                "format": "StewardReport",
+                "version": 1,
+                "command": "Verify",
+                "project": "example"
+            },
+            {
+                "type": "StepStarted",
+                "name": "Stamp",
+                "phase": "Build"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Stamp",
+                "phase": "Build",
+                "outcome": "Passed"
+            },
+            {
+                "type": "StepStarted",
+                "name": "Tests",
+                "phase": "Test"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Tests",
+                "phase": "Test",
+                "outcome": "Skipped",
+                "reason": "this machine has no display"
+            },
+            {
+                "type": "End",
+                "outcome": "Failed"
+            }
+        ]
+    },
+    "framesOnStandardOutput": true
+}

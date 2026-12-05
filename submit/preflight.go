@@ -17,9 +17,9 @@ import (
 //
 // The kit then runs as a runner runs it, through steward.Run on a Land, the merge the candidate and what it was laid
 // onto the base: the library's own FirstParent, then NotHeldByBase, SubmodulesPinned, and SubjectsFit when the project
-// declares a rule, then the project's own Preflight steps, its scans of the merge. Each reads the merge from the worktree's own git directory, where commit-tree wrote it. The record
-// such a run writes is kept back, as it is from a person's terminal, since submit writes none; the steps' lines and
-// any failure are said on standard error.
+// declares a rule, then the project's own Preflight steps, its scans of the merge. Each reads the merge from the
+// worktree's own git directory, where commit-tree wrote it. The report such a run writes is kept back, as it is from a
+// person's terminal, since submit writes none; the steps' lines and any failure are said on standard error.
 
 // preflightIdentity is who makes the merge, set for that one git: a machine with no identity of its own still makes
 // it, and the merge, an object no ref holds, names no one's account.
@@ -70,7 +70,7 @@ func preflightCheck(session *session, declaration Declaration, environment stewa
 			StandardError:    checking.StandardError,
 			Variables:        kitVariables(environment.Variables, laid),
 			WorkingDirectory: session.root,
-			// submit writes no record, so the run keeps its record back as it does from a person's terminal.
+			// submit writes no report, so the run keeps its report back as it does from a person's terminal.
 			StandardOutputIsTerminal: true,
 			Now:                      environment.Now,
 			Tools:                    environment.Tools,

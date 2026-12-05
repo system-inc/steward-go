@@ -1,0 +1,45 @@
+{
+    "description": "A run in which every step skipped itself judged nothing, so it ends Refused with a reason, exit 2, never Passed.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Assemble",
+                        "phase": "Package",
+                        "does": [
+                            {
+                                "Skip": {
+                                    "reason": "this run's stage is build"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "name": "Upload",
+                        "phase": "Publish",
+                        "does": [
+                            {
+                                "Skip": {
+                                    "reason": "this run's stage is build"
+                                }
+                            }
+                        ]
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

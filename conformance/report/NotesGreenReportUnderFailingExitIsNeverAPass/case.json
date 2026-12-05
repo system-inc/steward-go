@@ -1,0 +1,5 @@
+{
+    "description": "Exit 75 with a green report reads NotNow.",
+    "form": "Log",
+    "exit": 75
+}

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 	"github.com/system-inc/steward-go/steward"
 )
 
@@ -94,8 +94,8 @@ func macCommands() map[string]string {
 }
 
 // runOnMachine runs verify with one passing step on the machine fake answers for, and answers the run and the
-// record's objects in a word each, with the Machine it wrote, nil when it wrote none.
-func runOnMachine(t *testing.T, project steward.Project, fake *fakeMachine, variables map[string]string) (int, []string, *record.Machine, time.Duration) {
+// report's objects in a word each, with the Machine it wrote, nil when it wrote none.
+func runOnMachine(t *testing.T, project steward.Project, fake *fakeMachine, variables map[string]string) (int, []string, *report.Machine, time.Duration) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
 	began := time.Now()
@@ -110,9 +110,9 @@ func runOnMachine(t *testing.T, project steward.Project, fake *fakeMachine, vari
 	took := time.Since(began)
 	result := ran{exit: exit, stdout: stdout.String(), stderr: stderr.String()}
 	read := readLog(t, result)
-	var machine *record.Machine
+	var machine *report.Machine
 	for _, object := range read.Objects {
-		if found, isMachine := object.Object.(record.Machine); isMachine {
+		if found, isMachine := object.Object.(report.Machine); isMachine {
 			machine = &found
 		}
 	}
@@ -120,16 +120,16 @@ func runOnMachine(t *testing.T, project steward.Project, fake *fakeMachine, vari
 }
 
 func passingProject(toolchains map[string]string, versions map[string]steward.VersionCommand) steward.Project {
-	project := verifyProject(steward.Step{Name: "Tests", Phase: record.PhaseTest, Run: func(*steward.Context) error { return nil }})
+	project := verifyProject(steward.Step{Name: "Tests", Phase: report.PhaseTest, Run: func(*steward.Context) error { return nil }})
 	project.Toolchains = toolchains
 	project.ToolchainVersions = versions
 	return project
 }
 
-func expectMachine(t *testing.T, got *record.Machine, want record.Machine) {
+func expectMachine(t *testing.T, got *report.Machine, want report.Machine) {
 	t.Helper()
 	if got == nil {
-		t.Fatalf("the record holds no Machine, want %s", machineWords(want))
+		t.Fatalf("the report holds no Machine, want %s", machineWords(want))
 	}
 	if !reflect.DeepEqual(*got, want) {
 		t.Errorf("Machine differs\n got: %s\nwant: %s", machineWords(*got), machineWords(want))
@@ -137,7 +137,7 @@ func expectMachine(t *testing.T, got *record.Machine, want record.Machine) {
 }
 
 // machineWords says a Machine with its pointers read, so a difference shows the values.
-func machineWords(machine record.Machine) string {
+func machineWords(machine report.Machine) string {
 	text := func(value *string) string {
 		if value == nil {
 			return "absent"
@@ -172,7 +172,7 @@ func TestMachineOnAMac(t *testing.T) {
 	if exit != 0 {
 		t.Fatalf("exit %d, want 0", exit)
 	}
-	expectMachine(t, machine, record.Machine{
+	expectMachine(t, machine, report.Machine{
 		Model:                  new("Mac16,9"),
 		Chip:                   new("Apple M4 Max"),
 		Cores:                  new(uint64(16)),
@@ -193,7 +193,7 @@ func TestMachineOnAMac(t *testing.T) {
 		t.Errorf("node was asked its version, and the project names no way to ask it")
 	}
 	if want := []string{"Begin Verify", "Machine", "Started Tests", "Ended Tests Passed", "End Passed"}; !reflect.DeepEqual(objects, want) {
-		t.Errorf("record %v, want %v", objects, want)
+		t.Errorf("report %v, want %v", objects, want)
 	}
 }
 
@@ -216,7 +216,7 @@ func TestMachineOnLinux(t *testing.T) {
 	if exit != 0 {
 		t.Fatalf("exit %d, want 0", exit)
 	}
-	expectMachine(t, machine, record.Machine{
+	expectMachine(t, machine, report.Machine{
 		Chip:                   new("AMD EPYC 7763 64-Core Processor"),
 		Cores:                  new(uint64(4)),
 		MemoryBytes:            new(uint64(16303428 * 1024)),
@@ -239,7 +239,7 @@ func TestMachineElsewhere(t *testing.T) {
 	t.Parallel()
 	fake := &fakeMachine{system: "plan9", commands: macCommands(), cores: 8}
 	_, _, machine, _ := runOnMachine(t, passingProject(nil, nil), fake, map[string]string{})
-	expectMachine(t, machine, record.Machine{Cores: new(uint64(8))})
+	expectMachine(t, machine, report.Machine{Cores: new(uint64(8))})
 }
 
 // TestMachineReadThatHangs leaves out a field whose read runs out its bound, whether the read listens to its
@@ -291,7 +291,7 @@ func TestMachineValuesOutsideTheirPatterns(t *testing.T) {
 		t.Fatalf("exit %d, want 0", exit)
 	}
 	// The os is the platform's own word, read from no command, so it is the one field left.
-	expectMachine(t, machine, record.Machine{OperatingSystem: new("macOS")})
+	expectMachine(t, machine, report.Machine{OperatingSystem: new("macOS")})
 }
 
 // TestMachineToolchainVersions asks a toolchain the way the project names, go by its own way when the project
@@ -322,13 +322,13 @@ func TestMachineToolchainVersions(t *testing.T) {
 func TestMachineBeforeASkippedFirstStep(t *testing.T) {
 	t.Parallel()
 	fake := &fakeMachine{system: "darwin", commands: macCommands()}
-	project := verifyProject(steward.Step{Name: "Speed", Phase: record.PhaseMeasure, Run: func(*steward.Context) error { return nil }})
+	project := verifyProject(steward.Step{Name: "Speed", Phase: report.PhaseMeasure, Run: func(*steward.Context) error { return nil }})
 	exit, objects, _, _ := runOnMachine(t, project, fake, map[string]string{steward.VariableEvent: "Fill"})
 	if exit != 2 {
 		t.Fatalf("exit %d, want 2", exit)
 	}
 	if want := []string{"Begin Verify", "Machine", "Ended Speed Skipped", "End Refused"}; !reflect.DeepEqual(objects, want) {
-		t.Errorf("record %v, want %v", objects, want)
+		t.Errorf("report %v, want %v", objects, want)
 	}
 }
 
@@ -339,12 +339,12 @@ func TestMachineNotReadWhenNothingRuns(t *testing.T) {
 	fake := &fakeMachine{system: "darwin", commands: macCommands()}
 	exit, objects, machine, _ := runOnMachine(t, passingProject(nil, nil), fake, map[string]string{steward.VariableEvent: "Sometime"})
 	if exit != 2 || machine != nil {
-		t.Errorf("exit %d and record %v, want 2 and no Machine", exit, objects)
+		t.Errorf("exit %d and report %v, want 2 and no Machine", exit, objects)
 	}
 
 	var stdout bytes.Buffer
 	explained := &fakeMachine{system: "darwin", commands: macCommands()}
-	steward.Run(passingProject(nil, nil), []string{"explain", "--record", "Log"}, steward.Environment{
+	steward.Run(passingProject(nil, nil), []string{"explain", "--report", "Log"}, steward.Environment{
 		StandardOutput:   &stdout,
 		WorkingDirectory: t.TempDir(),
 		Now:              fakeClock(),
@@ -368,7 +368,7 @@ func TestMachineZeroReaderWritesNone(t *testing.T) {
 	t.Parallel()
 	result := runCommand(t, passingProject(map[string]string{"go": "1.27.4"}, nil), setup{arguments: []string{"verify"}})
 	expectExit(t, result, 0)
-	expectRecord(t, readLog(t, result), "Begin Verify", "Started Tests", "Ended Tests Passed", "End Passed")
+	expectReport(t, readLog(t, result), "Begin Verify", "Started Tests", "Ended Tests Passed", "End Passed")
 }
 
 // TestToolchainVersionsForAnUndeclaredToolchain refuses a way to ask a toolchain the project doesn't declare.

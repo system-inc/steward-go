@@ -1,0 +1,61 @@
+{
+    "exit": 1,
+    "report": {
+        "answer": "Read",
+        "outcome": "Failed",
+        "notes": [],
+        "objects": [
+            {
+                "type": "Begin",
+                "format": "StewardReport",
+                "version": 1,
+                "command": "Verify",
+                "project": "example"
+            },
+            {
+                "type": "StepStarted",
+                "name": "Format",
+                "phase": "Preflight"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Format",
+                "phase": "Preflight",
+                "outcome": "Passed"
+            },
+            {
+                "type": "StepStarted",
+                "name": "Compile",
+                "phase": "Build"
+            },
+            {
+                "type": "Failure",
+                "step": "Compile",
+                "message": "source/main.go:3: undefined: reader"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Compile",
+                "phase": "Build",
+                "outcome": "Failed"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Tests",
+                "phase": "Test",
+                "outcome": "Skipped"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Speed",
+                "phase": "Measure",
+                "outcome": "Skipped"
+            },
+            {
+                "type": "End",
+                "outcome": "Failed"
+            }
+        ]
+    },
+    "framesOnStandardOutput": true
+}

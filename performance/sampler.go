@@ -80,7 +80,7 @@ func readProcStat(text []byte) (cpuTicks, int, error) {
 	return ticks, cores, nil
 }
 
-// DefaultSampler is the sampler a measurement that hands none reads: the machine's own record of its CPU time, read
+// DefaultSampler is the sampler a measurement that hands none reads: the machine's own report of its CPU time, read
 // twice an interval apart, its busy share across them as busy cores of the cores it lists. It reads files the system
 // keeps and runs no program. It reads Linux's /proc/stat. On any other system, darwin among them, it can't read the
 // machine: darwin keeps its CPU ticks behind a Mach call the standard library doesn't reach, and its load average,

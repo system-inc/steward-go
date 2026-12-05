@@ -1,0 +1,31 @@
+{
+    "description": "explain handed a log cut off before its end line says why it is no report, and is refused, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "explain",
+        "cut.log"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {
+        "cut.log": "steward-report: 1 1/1 eyJ0eXBlIjoiQmVnaW4iLCJmb3JtYXQiOiJTdGV3YXJkUmVwb3J0IiwidmVyc2lvbiI6MSwiY29tbWFuZCI6IlZlcmlmeSIsInByb2plY3QiOiJleGFtcGxlIiwiY29tbWl0IjoiMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2NyJ9\nsteward-report: 2 1/1 eyJ0eXBlIjoiTWFjaGluZSIsIm1vZGVsIjoiTWFjMTYsOSIsImNoaXAiOiJBcHBsZSBNNCBNYXgiLCJjb3JlcyI6MTYsIm1lbW9yeUJ5dGVzIjo2ODcxOTQ3NjczNiwib3MiOiJtYWNPUyIsIm9zVmVyc2lvbiI6IjI3LjIiLCJsb2FkIjoyLjQsInRvb2xjaGFpbnMiOnsiZ28iOiIxLjI3LjQifX0=\nsteward-report: 3 1/1 eyJ0eXBlIjoiU3RlcFN0YXJ0ZWQiLCJuYW1lIjoiQnVpbGQiLCJwaGFzZSI6IkJ1aWxkIn0=\nsteward-report: 4 1/1 eyJ0eXBlIjoiU3RlcEVuZGVkIiwibmFtZSI6IkJ1aWxkIiwicGhhc2UiOiJCdWlsZCIsIm91dGNvbWUiOiJQYXNzZWQiLCJzZWNvbmRzIjo0MS4yfQ==\nsteward-report: 5 1/1 eyJ0eXBlIjoiU3RlcFN0YXJ0ZWQiLCJuYW1lIjoiVGVzdHMiLCJwaGFzZSI6IlRlc3QifQ==\nsteward-report: 6 1/1 eyJ0eXBlIjoiU3RlcEVuZGVkIiwibmFtZSI6IlRlc3RzIiwicGhhc2UiOiJUZXN0Iiwib3V0Y29tZSI6IlBhc3NlZCIsInNlY29uZHMiOjc3OC4zLCJwYXJ0cyI6W3sibmFtZSI6InBsYWluIiwic2Vjb25kcyI6NTEyfSx7Im5hbWUiOiJyYWNlIiwic2Vjb25kcyI6MjY2LjMsImJlc2lkZSI6dHJ1ZX1dfQ==\nsteward-report: 7 1/1 eyJ0eXBlIjoiRW5kIiwib3V0Y29tZSI6IlBhc3NlZCIsInNlY29uZHMiOjgzMC4xfQ==\n"
+    }
+}

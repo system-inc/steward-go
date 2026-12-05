@@ -1,0 +1,42 @@
+{
+    "description": "generate asked to remove a generated file that is already gone changes nothing, finds nothing and passes.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "generate": {
+                "steps": [
+                    {
+                        "name": "Tables",
+                        "phase": "Build",
+                        "does": [
+                            {
+                                "Generated": {
+                                    "content": "steady\n",
+                                    "path": "steady.txt"
+                                }
+                            },
+                            {
+                                "RemoveGenerated": {
+                                    "path": "retired/table.txt"
+                                }
+                            }
+                        ]
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "generate"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {
+        "steady.txt": "steady\n"
+    }
+}

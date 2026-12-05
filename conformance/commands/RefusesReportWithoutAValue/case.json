@@ -1,0 +1,29 @@
+{
+    "description": "--report alone is refused, never defaulted; with no destination named, the report goes where none sends it.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify",
+        "--report"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

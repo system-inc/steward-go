@@ -1,0 +1,29 @@
+{
+    "description": "--help for a command the project doesn't hold is refused like the command itself, and its report says so, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "measure",
+        "--help"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

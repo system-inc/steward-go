@@ -7,61 +7,61 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 )
 
 // The flags Run itself reads. A project's flag may not take one of their names.
 const (
-	flagRecord  = "record"
+	flagReport  = "report"
 	flagHelp    = "help"
 	flagVersion = "version"
 	flagDryRun  = "dry-run"
 )
 
-// recordToLog is the --record destination that prints the record framed on standard output.
-const recordToLog = "Log"
+// reportToLog is the --report destination that prints the report framed on standard output.
+const reportToLog = "Log"
 
 // commandWords are the standard commands as a person types them, in the order the contract lists them.
 var commandWords = []struct {
 	word        string
-	command     record.Command
+	command     report.Command
 	description string
 }{
-	{word: "verify", command: record.CommandVerify, description: "is this change good?"},
-	{word: "measure", command: record.CommandMeasure, description: "how fast is it, on the project's named reference?"},
-	{word: "release", command: record.CommandRelease, description: "build, sign, package, publish"},
-	{word: "generate", command: record.CommandGenerate, description: "rebuild everything derived, then fail on drift"},
-	{word: "explain", command: record.CommandExplain, description: "what this project checks and needs; a record in plain words"},
+	{word: "verify", command: report.CommandVerify, description: "is this change good?"},
+	{word: "measure", command: report.CommandMeasure, description: "how fast is it, on the project's named reference?"},
+	{word: "release", command: report.CommandRelease, description: "build, sign, package, publish"},
+	{word: "generate", command: report.CommandGenerate, description: "rebuild everything derived, then fail on drift"},
+	{word: "explain", command: report.CommandExplain, description: "what this project checks and needs; a report in plain words"},
 }
 
 // flagNamePattern is a flag's name: small letters and digits, words joined by single dashes.
 var flagNamePattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
 
 // invocation is what the arguments asked for. Parsing reads as far as it can past a problem, so a refused
-// run still knows its command and where its record goes, and can write a record that says Refused.
+// run still knows its command and where its report goes, and can write a report that says Refused.
 type invocation struct {
 	// command is empty when the arguments name no command this package knows.
-	command record.Command
+	command report.Command
 	word    string
 	// held is the project's command, nil for explain and for a command the project doesn't hold.
 	held *Command
 	help bool
-	// recordDestination is nil when no --record was given.
-	recordDestination *string
+	// reportDestination is nil when no --report was given.
+	reportDestination *string
 	// flags are the flags given, each name to its value, empty for a switch.
 	flags map[string]string
-	// path is explain's argument, the record to read; empty when none was given.
+	// path is explain's argument, the report to read; empty when none was given.
 	path string
 	// commandProblem is why the command can't run at all; argumentProblem is the first argument refused.
 	commandProblem  error
 	argumentProblem error
 }
 
-// commandFlags are every flag a command takes: its project's own and the ones release reads. --record and
+// commandFlags are every flag a command takes: its project's own and the ones release reads. --report and
 // --help are taken by every command and handled apart.
-func commandFlags(command record.Command, held *Command) []Flag {
+func commandFlags(command report.Command, held *Command) []Flag {
 	var flags []Flag
-	if command == record.CommandRelease {
+	if command == report.CommandRelease {
 		flags = append(flags,
 			Flag{Name: flagVersion, TakesValue: true, Help: "the version this release publishes, which it needs"},
 			Flag{Name: flagDryRun, Help: "do every step but Publish, recording Publish Skipped"},
@@ -73,16 +73,16 @@ func commandFlags(command record.Command, held *Command) []Flag {
 	return flags
 }
 
-// heldCommand is the project's own Command for a record's command, nil when it doesn't hold it.
-func heldCommand(project Project, command record.Command) *Command {
+// heldCommand is the project's own Command for a report's command, nil when it doesn't hold it.
+func heldCommand(project Project, command report.Command) *Command {
 	switch command {
-	case record.CommandVerify:
+	case report.CommandVerify:
 		return project.Verify
-	case record.CommandMeasure:
+	case report.CommandMeasure:
 		return project.Measure
-	case record.CommandRelease:
+	case report.CommandRelease:
 		return project.Release
-	case record.CommandGenerate:
+	case report.CommandGenerate:
 		return project.Generate
 	}
 	return nil
@@ -115,7 +115,7 @@ func parseArguments(project Project, arguments []string) invocation {
 		parsed.commandProblem = fmt.Errorf("%q is no command; name one of %s", arguments[0], commandList())
 		return parsed
 	}
-	if parsed.command != record.CommandExplain {
+	if parsed.command != report.CommandExplain {
 		parsed.held = heldCommand(project, parsed.command)
 		if parsed.held == nil {
 			parsed.commandProblem = fmt.Errorf("this project doesn't hold %s", parsed.word)
@@ -132,8 +132,8 @@ func parseArguments(project Project, arguments []string) invocation {
 	for index := 0; index < len(remaining); index++ {
 		argument := remaining[index]
 		if !strings.HasPrefix(argument, "--") {
-			// Explain alone takes an argument that isn't a flag: the record to read.
-			if parsed.command == record.CommandExplain && parsed.path == "" && argument != "" && !strings.HasPrefix(argument, "-") {
+			// Explain alone takes an argument that isn't a flag: the report to read.
+			if parsed.command == report.CommandExplain && parsed.path == "" && argument != "" && !strings.HasPrefix(argument, "-") {
 				parsed.path = argument
 				continue
 			}
@@ -145,7 +145,7 @@ func parseArguments(project Project, arguments []string) invocation {
 		switch name {
 		case flagHelp:
 			known = true
-		case flagRecord:
+		case flagReport:
 			known, takesValue = true, true
 		default:
 			for _, flag := range flags {
@@ -178,12 +178,12 @@ func parseArguments(project Project, arguments []string) invocation {
 			parsed.help = true
 			continue
 		}
-		if name == flagRecord {
-			if parsed.recordDestination != nil {
+		if name == flagReport {
+			if parsed.reportDestination != nil {
 				refuse(fmt.Errorf("--%s was given twice", name))
 				continue
 			}
-			parsed.recordDestination = new(value)
+			parsed.reportDestination = new(value)
 			continue
 		}
 		if _, given := parsed.flags[name]; given {
@@ -194,7 +194,7 @@ func parseArguments(project Project, arguments []string) invocation {
 	}
 	// Publishing can't be taken back, so release names the version it publishes before any step runs. Asking
 	// for help runs no step, and needs no version.
-	if parsed.command == record.CommandRelease && parsed.held != nil && !parsed.help {
+	if parsed.command == report.CommandRelease && parsed.held != nil && !parsed.help {
 		if _, given := parsed.flags[flagVersion]; !given {
 			refuse(errors.New("release needs --version, naming the version it publishes"))
 		}
@@ -210,7 +210,7 @@ func commandList() string {
 	return strings.Join(words, ", ")
 }
 
-// validateProject refuses a project whose declaration a record couldn't hold or a person couldn't call:
+// validateProject refuses a project whose declaration a report couldn't hold or a person couldn't call:
 // a step with no name, a name used twice, a phase outside the contract's set, a step with nothing to run,
 // or a flag whose name is malformed, repeated or already taken.
 func validateProject(project Project) error {
@@ -227,7 +227,7 @@ func validateProject(project Project) error {
 			case step.Name == FirstParentStepName:
 				return fmt.Errorf("the project's %s names a step %s, which is the library's own step's name", known.word, step.Name)
 			case names[step.Name]:
-				return fmt.Errorf("the project's %s names two steps %q, and a record holds each name once", known.word, step.Name)
+				return fmt.Errorf("the project's %s names two steps %q, and a report holds each name once", known.word, step.Name)
 			case phaseIndex(step.Phase) < 0:
 				return fmt.Errorf("the project's %s step %q has the phase %q, which isn't one of the contract's", known.word, step.Name, step.Phase)
 			case step.Run == nil:
@@ -235,8 +235,8 @@ func validateProject(project Project) error {
 			}
 			names[step.Name] = true
 		}
-		flagNames := map[string]bool{flagRecord: true, flagHelp: true}
-		if known.command == record.CommandRelease {
+		flagNames := map[string]bool{flagReport: true, flagHelp: true}
+		if known.command == report.CommandRelease {
 			flagNames[flagVersion], flagNames[flagDryRun] = true, true
 		}
 		for _, flag := range held.Flags {
@@ -257,7 +257,7 @@ func writeHelp(destination io.Writer, project Project, parsed invocation) {
 	if parsed.command == "" {
 		fmt.Fprintf(destination, "steward <command> [flags]\n\n")
 		for _, known := range commandWords {
-			if known.command == record.CommandExplain || heldCommand(project, known.command) != nil {
+			if known.command == report.CommandExplain || heldCommand(project, known.command) != nil {
 				fmt.Fprintf(destination, "  %-10s %s\n", known.word, known.description)
 			}
 		}
@@ -269,12 +269,12 @@ func writeHelp(destination io.Writer, project Project, parsed invocation) {
 			continue
 		}
 		usage := "steward " + known.word + " [flags]"
-		if known.command == record.CommandExplain {
-			usage = "steward explain [<record>] [flags]"
+		if known.command == report.CommandExplain {
+			usage = "steward explain [<report>] [flags]"
 		}
 		fmt.Fprintf(destination, "%s\n\n%s\n", usage, capitalized(known.description))
-		if known.command == record.CommandExplain {
-			fmt.Fprintf(destination, "\nWith no record, says what this project checks and needs. With a record, a file or a log holding\nframes, says in plain words what ran, what failed and why, and what was measured.\n")
+		if known.command == report.CommandExplain {
+			fmt.Fprintf(destination, "\nWith no report, says what this project checks and needs. With a report, a file or a log holding\nframes, says in plain words what ran, what failed and why, and what was measured.\n")
 		}
 	}
 	// The steps are said as explain's declaration holds them, in the order they run, so help and explain
@@ -291,7 +291,7 @@ func writeHelp(destination io.Writer, project Project, parsed invocation) {
 		}
 	}
 	fmt.Fprintf(destination, "\nFlags:\n")
-	lines := [][2]string{{"--record <destination>", "where the record goes: Log prints it framed on standard output, a path writes\n" + strings.Repeat(" ", 30) + "it to that file; with none, framed when standard output isn't a terminal"}}
+	lines := [][2]string{{"--report <destination>", "where the report goes: Log prints it framed on standard output, a path writes\n" + strings.Repeat(" ", 30) + "it to that file; with none, framed when standard output isn't a terminal"}}
 	for _, flag := range commandFlags(parsed.command, parsed.held) {
 		spelled := "--" + flag.Name
 		if flag.TakesValue {

@@ -1,0 +1,30 @@
+{
+    "description": "--report Log prints the report framed on standard output, even to a terminal.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify",
+        "--report",
+        "Log"
+    ],
+    "variables": {},
+    "terminal": true,
+    "files": {}
+}

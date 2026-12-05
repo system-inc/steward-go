@@ -16,8 +16,8 @@ import (
 // since whoever installs it extends a trust that what runs is what the release built.
 //
 // It is CommonJS, since a `bin` script has no package.json of its own to declare a module type. It lives in its own
-// file, launcher.cjs, so it is read and tested as the JavaScript it is: the TypeScript package's tests run it under the
-// pinned node, and the Go tests hold only its text and its staging.
+// file, launcher.cjs, so it is read and tested as the JavaScript it is: launcher_test.cjs runs it under the pinned
+// node with node's own test runner, and the Go tests hold only its text and its staging.
 //
 //go:embed launcher.cjs
 var launcherSource string

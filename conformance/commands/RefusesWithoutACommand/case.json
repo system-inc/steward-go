@@ -1,0 +1,26 @@
+{
+    "description": "A command line naming no command writes no report, since Begin needs a command, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

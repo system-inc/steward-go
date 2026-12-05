@@ -1,6 +1,6 @@
 # submit
 
-A project's `submit` command beside the five standard commands: the one way its pull request opens, from the author's worktree, the pull request's head being its `HEAD`. A runner judges every change before it lands, and each cycle costs minutes, so submit refuses in seconds what would waste one. It is no second judge and no standard command: it opens work for a runner and judges nothing a runner trusts, so it writes no record.
+A project's `submit` command beside the five standard commands: the one way its pull request opens, from the author's worktree, the pull request's head being its `HEAD`. A runner judges every change before it lands, and each cycle costs minutes, so submit refuses in seconds what would waste one. It is no second judge and no standard command: it opens work for a runner and judges nothing a runner trusts, so it writes no report.
 
 ## Declaring submit
 
@@ -52,4 +52,4 @@ What the preflight becomes: the library's kit on the merge, in place of the proj
 
 What stays the project's own: its checks, each a `Check`. Its linter on the files the change touches reads `Checking.Changed` and picks what of it the linter reads; its selection of the tests to run, and what it leaves to its runner, is a check whose note says what it left. Anything it ran around each check, such as a lower priority for its processes or a token from a shared pool, stays inside its own checks' `Run`.
 
-What it gives up: a stand-in variable for its tests, since a test of the project's submit hands fakes through the `ToolRunner`; and any record of the submit, since submit writes none.
+What it gives up: a stand-in variable for its tests, since a test of the project's submit hands fakes through the `ToolRunner`; and any report of the submit, since submit writes none.

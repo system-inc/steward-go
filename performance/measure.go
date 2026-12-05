@@ -8,7 +8,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 	"github.com/system-inc/steward-go/steward"
 )
 
@@ -21,19 +21,19 @@ type Declaration struct {
 	// Floor is every metric's floor that doesn't set its own. Nil is DefaultFloor.
 	Floor *Floor
 	Quiet Quiet
-	// Groups are taken in this order, and the Baseline and the record say them in it.
+	// Groups are taken in this order, and the Baseline and the report say them in it.
 	Groups []GroupDeclaration
 }
 
-// GroupDeclaration is one group's metrics, in the order the record says them.
+// GroupDeclaration is one group's metrics, in the order the report says them.
 type GroupDeclaration struct {
 	Name    string
 	Metrics []MetricDeclaration
 }
 
-// MetricDeclaration is one metric as the record declares it, with its floor and its bound.
+// MetricDeclaration is one metric as the report declares it, with its floor and its bound.
 type MetricDeclaration struct {
-	record.DeclaredMetric
+	report.DeclaredMetric
 	// Floor is this metric's own floor. Nil takes the declaration's.
 	Floor *Floor
 	// Bound fails the run when the metric moves the wrong way past it. Nil never fails it.
@@ -41,8 +41,8 @@ type MetricDeclaration struct {
 }
 
 // Metrics are every metric of the declaration, for the project's own Metrics.
-func (declaration Declaration) Metrics() []record.DeclaredMetric {
-	declared := []record.DeclaredMetric{}
+func (declaration Declaration) Metrics() []report.DeclaredMetric {
+	declared := []report.DeclaredMetric{}
 	for _, group := range declaration.Groups {
 		for _, metric := range group.Metrics {
 			declared = append(declared, metric.DeclaredMetric)
@@ -117,7 +117,7 @@ func (declaration Declaration) check() error {
 				return fmt.Errorf("the metric %q is unnamed or named twice", metric.Name)
 			case metric.Unit == "":
 				return fmt.Errorf("the metric %q has no unit", metric.Name)
-			case metric.Better != record.BetterLower && metric.Better != record.BetterHigher:
+			case metric.Better != report.BetterLower && metric.Better != report.BetterHigher:
 				return fmt.Errorf("the metric %q's better is %q, neither Lower nor Higher", metric.Name, metric.Better)
 			}
 			metrics[metric.Name] = true
@@ -298,7 +298,7 @@ func (taken Taken) check(declaration Declaration, unchanged []string) error {
 	return nil
 }
 
-// finish writes the run's record and Baseline from what was taken. With notQuiet, why the machine wasn't quiet, nothing
+// finish writes the run's report and Baseline from what was taken. With notQuiet, why the machine wasn't quiet, nothing
 // taken is kept: every group carries, NotQuiet, or Unchanged when the measurement named it so, and the run ends
 // NotNow. Otherwise every group taken is this run's, every group named unchanged carries, the run is compared against
 // previous, and a metric past its bound fails the step.
@@ -311,9 +311,9 @@ func (declaration Declaration) finish(
 ) error {
 	groups := []Group{}
 	for _, declared := range declaration.Groups {
-		why := record.MeasurementNotQuiet
+		why := report.MeasurementNotQuiet
 		if slices.Contains(measurement.Unchanged, declared.Name) {
-			why = record.MeasurementUnchanged
+			why = report.MeasurementUnchanged
 		}
 		index := slices.IndexFunc(taken, func(group GroupTaken) bool { return group.Name == declared.Name })
 		if notQuiet != "" || index < 0 {
@@ -321,7 +321,7 @@ func (declaration Declaration) finish(
 				groups = append(groups, carried)
 			}
 			for _, metric := range declared.Metrics {
-				if failure := stepContext.Metric(record.Metric{Name: metric.Name, Unit: metric.Unit, Better: metric.Better, Measured: why}); failure != nil {
+				if failure := stepContext.Metric(report.Metric{Name: metric.Name, Unit: metric.Unit, Better: metric.Better, Measured: why}); failure != nil {
 					return failure
 				}
 			}
@@ -330,8 +330,8 @@ func (declaration Declaration) finish(
 		group := groupOf(declared, taken[index], measurement)
 		groups = append(groups, group)
 		for _, metric := range group.Metrics {
-			if failure := stepContext.Metric(record.Metric{Name: metric.Name, Value: new(metric.Spread.Median),
-				Unit: metric.Unit, Better: metric.Better, Measured: record.MeasurementMeasured}); failure != nil {
+			if failure := stepContext.Metric(report.Metric{Name: metric.Name, Value: new(metric.Spread.Median),
+				Unit: metric.Unit, Better: metric.Better, Measured: report.MeasurementMeasured}); failure != nil {
 				return failure
 			}
 		}
@@ -353,7 +353,7 @@ func (declaration Declaration) finish(
 		return steward.NotNow(notQuiet)
 	}
 	for _, crossed := range compared.past {
-		if failure := stepContext.Failure(record.Failure{Message: crossed.message()}); failure != nil {
+		if failure := stepContext.Failure(report.Failure{Message: crossed.message()}); failure != nil {
 			return failure
 		}
 	}
@@ -381,7 +381,7 @@ func groupOf(declared GroupDeclaration, taken GroupTaken, measurement Measuremen
 // they were taken with kept, so the next run compares against them as they were taken. A metric the declaration no
 // longer holds in the same unit and direction isn't carried, since it could never be compared again. A group with
 // nothing to carry, none in previous or none of its metrics still declared, isn't carried at all.
-func carry(declared GroupDeclaration, previous Previous, why record.Measurement) (Group, bool) {
+func carry(declared GroupDeclaration, previous Previous, why report.Measurement) (Group, bool) {
 	if previous.Unread != "" {
 		return Group{}, false
 	}

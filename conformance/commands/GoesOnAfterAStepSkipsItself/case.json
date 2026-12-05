@@ -1,0 +1,44 @@
+{
+    "description": "A step that skips itself is Skipped with its reason, the next step runs, and a run that judged other steps passes.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Build",
+                        "phase": "Build",
+                        "does": []
+                    },
+                    {
+                        "name": "Assemble",
+                        "phase": "Package",
+                        "does": [
+                            {
+                                "Skip": {
+                                    "reason": "this run's stage is build"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "name": "Upload",
+                        "phase": "Publish",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

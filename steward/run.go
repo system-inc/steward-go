@@ -12,48 +12,48 @@ import (
 	"sync"
 	"time"
 
-	"github.com/system-inc/steward-go/record"
+	"github.com/system-inc/steward-go/report"
 )
 
-// phaseOrder is the order a command runs its phases in, contract/Verbs.md's Steps and their order.
-var phaseOrder = []record.Phase{
-	record.PhasePrepare,
-	record.PhasePreflight,
-	record.PhaseBuild,
-	record.PhaseCheck,
-	record.PhaseTest,
-	record.PhaseMeasure,
-	record.PhasePackage,
-	record.PhasePublish,
-	record.PhaseDeploy,
+// phaseOrder is the order a command runs its phases in, contract/Commands.md's Steps and their order.
+var phaseOrder = []report.Phase{
+	report.PhasePrepare,
+	report.PhasePreflight,
+	report.PhaseBuild,
+	report.PhaseCheck,
+	report.PhaseTest,
+	report.PhaseMeasure,
+	report.PhasePackage,
+	report.PhasePublish,
+	report.PhaseDeploy,
 }
 
 // phaseIndex is a phase's place in phaseOrder, or -1 for a phase outside the contract's set.
-func phaseIndex(phase record.Phase) int {
+func phaseIndex(phase report.Phase) int {
 	return slices.Index(phaseOrder, phase)
 }
 
-// exitCodes are each outcome's exit code, contract/Verbs.md's Exit codes.
-var exitCodes = map[record.Outcome]int{
-	record.OutcomePassed:   0,
-	record.OutcomeFailed:   1,
-	record.OutcomeRefused:  2,
-	record.OutcomeNotNow:   75,
-	record.OutcomeTimedOut: 124,
+// exitCodes are each outcome's exit code, contract/Commands.md's Exit codes.
+var exitCodes = map[report.Outcome]int{
+	report.OutcomePassed:   0,
+	report.OutcomeFailed:   1,
+	report.OutcomeRefused:  2,
+	report.OutcomeNotNow:   75,
+	report.OutcomeTimedOut: 124,
 }
 
 // ruleMeasurementFailed is the rule of the Finding a measurement that failed on a verify is written as.
 const ruleMeasurementFailed = "MeasurementFailed"
 
-// commandRun is one run of one command: what it was asked, where its record goes, and what its steps left for
+// commandRun is one run of one command: what it was asked, where its report goes, and what its steps left for
 // after the last of them.
 type commandRun struct {
 	project     Project
 	environment Environment
 	output      *lineGuard
-	writer      *record.Writer
+	writer      *report.Writer
 	invocation  invocation
-	command     record.Command
+	command     report.Command
 	held        *Command
 	inputs      Inputs
 	started     time.Time
@@ -62,11 +62,11 @@ type commandRun struct {
 
 	// mutex guards what steps hand back from their own goroutines.
 	mutex            sync.Mutex
-	landing          *record.Landing
+	landing          *report.Landing
 	generatedChanged []string
-	// recordFailure is the first object the skeleton couldn't write. A record that doesn't read whole is no
-	// record, so a run that would pass doesn't.
-	recordFailure error
+	// reportFailure is the first object the skeleton couldn't write. A report that doesn't read whole is no
+	// report, so a run that would pass doesn't.
+	reportFailure error
 	// endReason is why a run that judged nothing ended: the first refusal, hold or deadline, written as End's
 	// reason, since such a run has no Failure to say it.
 	endReason string
@@ -79,10 +79,10 @@ type commandRun struct {
 	firstSkipped string
 	// measureSkipped are the measurements on a verify that ended Skipped, in the order they ended, each with its
 	// reason, for the Landing to name.
-	measureSkipped []record.MeasureSkip
+	measureSkipped []report.MeasureSkip
 	// machineRead delivers the machine read as the run began, nil when nothing was read, and stopMachineRead
 	// stops what is still being read. Both are nil for a run that reads no machine.
-	machineRead     <-chan *record.Machine
+	machineRead     <-chan *report.Machine
 	stopMachineRead context.CancelFunc
 }
 
@@ -93,7 +93,7 @@ func (run *commandRun) because(reason string) {
 	}
 }
 
-// Run runs the command its arguments name, writes its record, and answers the exit code: 0 Passed, 1 Failed,
+// Run runs the command its arguments name, writes its report, and answers the exit code: 0 Passed, 1 Failed,
 // 2 Refused, 75 NotNow, 124 TimedOut. It reads nothing of the process but what environment holds.
 func Run(project Project, arguments []string, environment Environment) int {
 	if environment.StandardOutput == nil {
@@ -106,14 +106,14 @@ func Run(project Project, arguments []string, environment Environment) int {
 	parsed := parseArguments(project, arguments)
 	refuse := func(problem error) int {
 		fmt.Fprintf(environment.StandardError, "steward: refused: %s\n", problem)
-		return exitCodes[record.OutcomeRefused]
+		return exitCodes[report.OutcomeRefused]
 	}
 
 	// Help beside a command the project doesn't hold, or an argument it doesn't know, isn't help: the run is
-	// refused, and where a command is named its record says so below.
+	// refused, and where a command is named its report says so below.
 	if parsed.help && parsed.commandProblem == nil && parsed.argumentProblem == nil {
 		writeHelp(lineStart{guard: output}, project, parsed)
-		return exitCodes[record.OutcomePassed]
+		return exitCodes[report.OutcomePassed]
 	}
 	// With no command there is no Begin to write, so the refusal is said on standard error alone.
 	if parsed.command == "" {
@@ -125,12 +125,12 @@ func Run(project Project, arguments []string, environment Environment) int {
 	if !filepath.IsAbs(environment.WorkingDirectory) {
 		return refuse(errors.New("the working directory couldn't be read, and it is the project's root"))
 	}
-	writer, closeDestination, failure := openRecord(parsed.recordDestination, environment, output)
+	writer, closeDestination, failure := openReport(parsed.reportDestination, environment, output)
 	if failure != nil {
 		return refuse(failure)
 	}
 	roots := rootsOf(environment.WorkingDirectory)
-	// The writer is the one place every text a record holds passes through, whichever code built it, so the
+	// The writer is the one place every text a report holds passes through, whichever code built it, so the
 	// project's root comes out there: a step's own Failure as surely as an error the skeleton words.
 	writer.SetRoots(roots...)
 
@@ -146,28 +146,28 @@ func Run(project Project, arguments []string, environment Environment) int {
 		roots:       roots,
 	}
 	outcome := run.execute()
-	if outcome == record.OutcomePassed && run.recordFailure != nil {
-		outcome = record.OutcomeFailed
+	if outcome == report.OutcomePassed && run.reportFailure != nil {
+		outcome = report.OutcomeFailed
 	}
 	run.say("%s %s in %.1fs", parsed.word, outcome, run.secondsSince(run.started))
-	end := record.End{Outcome: outcome, Seconds: run.secondsSince(run.started)}
-	if outcome == record.OutcomeRefused || outcome == record.OutcomeNotNow || outcome == record.OutcomeTimedOut {
+	end := report.End{Outcome: outcome, Seconds: run.secondsSince(run.started)}
+	if outcome == report.OutcomeRefused || outcome == report.OutcomeNotNow || outcome == report.OutcomeTimedOut {
 		reason := run.endReason
 		if reason == "" {
-			// Unreachable while every such outcome sets a reason, and a record still says something if one doesn't.
+			// Unreachable while every such outcome sets a reason, and a report still says something if one doesn't.
 			reason = "the run ended without judging, and no reason was kept"
 		}
 		end.Reason = &reason
 	}
 	run.write(end)
 	if closeFailure := writer.Close(); closeFailure != nil {
-		run.noteRecordFailure(closeFailure)
+		run.noteReportFailure(closeFailure)
 	}
 	if closeFailure := closeDestination(); closeFailure != nil {
-		run.noteRecordFailure(closeFailure)
+		run.noteReportFailure(closeFailure)
 	}
-	if outcome == record.OutcomePassed && run.recordFailure != nil {
-		outcome = record.OutcomeFailed
+	if outcome == report.OutcomePassed && run.reportFailure != nil {
+		outcome = report.OutcomeFailed
 	}
 	return exitCodes[outcome]
 }
@@ -183,21 +183,21 @@ func rootsOf(root string) []string {
 }
 
 // relative is text a step built, readied for a person's terminal: the project's root taken out, as the
-// record's writer takes it out, and every control character shown rather than obeyed.
+// report's writer takes it out, and every control character shown rather than obeyed.
 func (run *commandRun) relative(text string) string {
-	return plain(record.RelativeToRoots(text, run.roots...))
+	return plain(report.RelativeToRoots(text, run.roots...))
 }
 
-// openRecord opens the record's destination: framed on standard output for Log, or when none is named and
+// openReport opens the report's destination: framed on standard output for Log, or when none is named and
 // standard output isn't a terminal; plain lines in a file for a path; kept back from a person's terminal
 // otherwise, through a writer that still holds every object to the contract.
-func openRecord(destination *string, environment Environment, output *lineGuard) (*record.Writer, func() error, error) {
+func openReport(destination *string, environment Environment, output *lineGuard) (*report.Writer, func() error, error) {
 	closeNothing := func() error { return nil }
 	switch {
 	case destination == nil && environment.StandardOutputIsTerminal:
-		return record.NewFileWriter(io.Discard), closeNothing, nil
-	case destination == nil || *destination == recordToLog:
-		return record.NewLogWriter(lineStart{guard: output}), closeNothing, nil
+		return report.NewFileWriter(io.Discard), closeNothing, nil
+	case destination == nil || *destination == reportToLog:
+		return report.NewLogWriter(lineStart{guard: output}), closeNothing, nil
 	}
 	path := *destination
 	if !filepath.IsAbs(path) {
@@ -205,17 +205,17 @@ func openRecord(destination *string, environment Environment, output *lineGuard)
 	}
 	file, failure := os.Create(path)
 	if failure != nil {
-		return nil, nil, fmt.Errorf("the record's file %q can't be written: %v", *destination, unwrapPath(failure))
+		return nil, nil, fmt.Errorf("the report's file %q can't be written: %v", *destination, unwrapPath(failure))
 	}
-	return record.NewFileWriter(file), file.Close, nil
+	return report.NewFileWriter(file), file.Close, nil
 }
 
 // execute writes Begin, refuses what can't run, and runs the command, answering its outcome. Run writes End.
-func (run *commandRun) execute() record.Outcome {
+func (run *commandRun) execute() report.Outcome {
 	// The machine is read as the run begins, beside reading the inputs and the checkout, and waited for just
-	// before the first step (runSteps), since the record holds it before any step's object. A run refused
+	// before the first step (runSteps), since the report holds it before any step's object. A run refused
 	// before any step stops the reads and writes no Machine, and explain, which runs no step, reads none.
-	if run.held != nil && run.command != record.CommandExplain {
+	if run.held != nil && run.command != report.CommandExplain {
 		var machineContext context.Context
 		machineContext, run.stopMachineRead = context.WithCancel(context.Background())
 		defer run.stopMachineRead()
@@ -230,18 +230,18 @@ func (run *commandRun) execute() record.Outcome {
 	if _, candidateSet := run.environment.Variables[VariableCandidate]; !candidateSet {
 		commit = readHead(run.environment.WorkingDirectory)
 	}
-	run.write(record.Begin{Command: run.command, Project: run.project.Name, Commit: commit})
-	if run.command == record.CommandExplain {
+	run.write(report.Begin{Command: run.command, Project: run.project.Name, Commit: commit})
+	if run.command == report.CommandExplain {
 		run.write(declarationOf(run.project))
 	}
 	for _, problem := range []error{run.invocation.commandProblem, run.invocation.argumentProblem, validateProject(run.project), inputProblem} {
 		if problem != nil {
 			fmt.Fprintf(run.environment.StandardError, "steward %s: refused: %s\n", run.invocation.word, problem)
 			run.because(problem.Error())
-			return record.OutcomeRefused
+			return report.OutcomeRefused
 		}
 	}
-	if run.command == record.CommandExplain {
+	if run.command == report.CommandExplain {
 		return run.explain()
 	}
 	return run.runSteps()
@@ -249,7 +249,7 @@ func (run *commandRun) execute() record.Outcome {
 
 // runSteps runs the command's steps in phase order, failing fast: once a step fails, refuses, is held or
 // times out, every later step is recorded Skipped, standing alone.
-func (run *commandRun) runSteps() record.Outcome {
+func (run *commandRun) runSteps() report.Outcome {
 	// The FirstParent step exists only on Land with a base: on any other run there is no merge to hold the
 	// candidate to.
 	steps := orderedSteps(run.held, run.inputs.Event == EventLand && run.inputs.Base != nil)
@@ -257,61 +257,61 @@ func (run *commandRun) runSteps() record.Outcome {
 	defer cancel()
 	run.writeMachine(commandContext)
 
-	outcome := record.OutcomePassed
+	outcome := report.OutcomePassed
 	for _, step := range steps {
 		switch {
-		case outcome != record.OutcomePassed:
+		case outcome != report.OutcomePassed:
 			run.skip(step, "an earlier step ended the run")
-		case run.inputs.Event == EventFill && step.Phase == record.PhaseMeasure:
+		case run.inputs.Event == EventFill && step.Phase == report.PhaseMeasure:
 			run.skip(step, "a fill measures nothing")
-		case run.command == record.CommandRelease && step.Phase == record.PhasePublish && run.isDryRun():
+		case run.command == report.CommandRelease && step.Phase == report.PhasePublish && run.isDryRun():
 			run.skip(step, "a dry run publishes nothing")
 		case commandContext.Err() != nil:
 			fmt.Fprintf(run.environment.StandardError, "steward %s: the deadline of %s passed before %s began\n", run.invocation.word, run.held.Deadline, plain(step.Name))
 			run.skip(step, "the deadline passed")
 			run.because(fmt.Sprintf("the deadline of %s passed before %s began", run.held.Deadline, step.Name))
-			outcome = record.OutcomeTimedOut
+			outcome = report.OutcomeTimedOut
 		default:
 			outcome = run.runStep(commandContext, step)
 		}
 	}
 
 	// A skip judged nothing, so a run whose every step of the project's own was skipped never reads green.
-	if outcome == record.OutcomePassed && !run.judged {
+	if outcome == report.OutcomePassed && !run.judged {
 		reason := "no step that judges the change passed or replayed, so the run judged nothing"
 		if len(run.held.Steps) == 0 {
 			reason = "the command holds no step, so the run judged nothing"
 		}
 		fmt.Fprintf(run.environment.StandardError, "steward %s: refused: %s\n", run.invocation.word, reason)
 		run.because(reason)
-		outcome = record.OutcomeRefused
+		outcome = report.OutcomeRefused
 	}
 
 	// A step cut off by the deadline may still be running, so what steps hand back is read under the mutex.
 	run.mutex.Lock()
 	changed, landing := len(run.generatedChanged), run.landing
 	run.mutex.Unlock()
-	if outcome == record.OutcomePassed && changed > 0 {
+	if outcome == report.OutcomePassed && changed > 0 {
 		// Every step did its job, so each passed; the tree they found was not the one they left, and that is
 		// the command's failure, said file by file in the Findings.
-		run.say("%d generated files changed, and the record's Generated findings name each; commit them", changed)
-		outcome = record.OutcomeFailed
+		run.say("%d generated files changed, and the report's Generated findings name each; commit them", changed)
+		outcome = report.OutcomeFailed
 	}
-	if landing != nil && outcome == record.OutcomePassed && run.firstSkipped != "" {
+	if landing != nil && outcome == report.OutcomePassed && run.firstSkipped != "" {
 		// A landing is printed only once every step that judges the change passed, and the runner would otherwise land
 		// the candidate without the tree its project asked for, so the run fails. A measurement that skipped holds
 		// nothing back.
 		fmt.Fprintf(run.environment.StandardError, "steward %s: a step asked for a landing, and %s was skipped, so nothing can land\n", run.invocation.word, plain(run.firstSkipped))
-		return record.OutcomeFailed
+		return report.OutcomeFailed
 	}
-	if landing != nil && outcome == record.OutcomePassed {
+	if landing != nil && outcome == report.OutcomePassed {
 		// The landing names each measurement that skipped, so a runner sees what it lands without.
 		if len(run.measureSkipped) > 0 {
 			landing.MeasureSkipped = run.measureSkipped
 		}
 		if failure := run.writer.Write(*landing); failure != nil {
 			fmt.Fprintf(run.environment.StandardError, "steward %s: the landing can't be recorded: %v\n", run.invocation.word, failure)
-			outcome = record.OutcomeFailed
+			outcome = report.OutcomeFailed
 		}
 	}
 	return outcome
@@ -355,8 +355,8 @@ func (run *commandRun) isDryRun() bool {
 // runStep runs one step on its own goroutine, so a deadline can end the command even when the step doesn't
 // listen for it and a panic becomes a Failed step rather than a crash with no End. It answers what the
 // step leaves the command's outcome as.
-func (run *commandRun) runStep(commandContext context.Context, step Step) record.Outcome {
-	run.write(record.StepStarted{Name: step.Name, Phase: step.Phase})
+func (run *commandRun) runStep(commandContext context.Context, step Step) report.Outcome {
+	run.write(report.StepStarted{Name: step.Name, Phase: step.Phase})
 	began := run.environment.Now()
 	stepContext := &Context{
 		Context:          commandContext,
@@ -396,7 +396,7 @@ func (run *commandRun) runStep(commandContext context.Context, step Step) record
 		timedOut = true
 	}
 	// A step cut off by the deadline may still be running; from here it writes nothing more.
-	stepRecordedFailure, measurementFailure := stepContext.end()
+	stepReportedFailure, measurementFailure := stepContext.end()
 	seconds := run.secondsSince(began)
 
 	var refused *refusal
@@ -405,46 +405,46 @@ func (run *commandRun) runStep(commandContext context.Context, step Step) record
 	switch {
 	case timedOut:
 		run.writeFailure(step, fmt.Sprintf("the command's deadline of %s passed while this step ran", run.held.Deadline))
-		run.endStep(step, record.StepFailed, seconds, "")
+		run.endStep(step, report.StepFailed, seconds, "")
 		fmt.Fprintf(run.environment.StandardError, "steward %s: the deadline of %s passed during %s\n", run.invocation.word, run.held.Deadline, plain(step.Name))
 		run.because(fmt.Sprintf("the deadline of %s passed during %s", run.held.Deadline, step.Name))
-		return record.OutcomeTimedOut
+		return report.OutcomeTimedOut
 	case errors.As(failure, &refused):
 		// A refusal judged nothing, so the step is Skipped rather than Failed, and the run is Refused.
-		run.endStep(step, record.StepSkipped, seconds, "refused")
+		run.endStep(step, report.StepSkipped, seconds, "refused")
 		fmt.Fprintf(run.environment.StandardError, "steward %s: refused by %s: %s\n", run.invocation.word, plain(step.Name), run.relative(refused.reason))
 		run.because(fmt.Sprintf("refused by %s: %s", step.Name, refused.reason))
-		return record.OutcomeRefused
+		return report.OutcomeRefused
 	case errors.As(failure, &held):
-		run.endStep(step, record.StepSkipped, seconds, "not now")
+		run.endStep(step, report.StepSkipped, seconds, "not now")
 		fmt.Fprintf(run.environment.StandardError, "steward %s: not now, said %s: %s\n", run.invocation.word, plain(step.Name), run.relative(held.reason))
 		run.because(fmt.Sprintf("not now, said %s: %s", step.Name, held.reason))
-		return record.OutcomeNotNow
-	case stepRecordedFailure && measurementFailure != nil:
+		return report.OutcomeNotNow
+	case stepReportedFailure && measurementFailure != nil:
 		// The step's Failures were written as MeasurementFailed Findings as they came, so its first says why.
 		return run.endMeasurementFailed(step, seconds, *measurementFailure)
-	case stepRecordedFailure:
-		run.endStep(step, record.StepFailed, seconds, "")
-		return record.OutcomeFailed
+	case stepReportedFailure:
+		run.endStep(step, report.StepFailed, seconds, "")
+		return report.OutcomeFailed
 	case errors.As(failure, &skip):
 		// The step said it doesn't belong to this run: it ends Skipped with its reason, as one line, and the command goes
 		// on. A recorded Failure is met first, since a step that said why it failed ends Failed whatever it returns.
-		reason := record.OneLine(skip.reason)
+		reason := report.OneLine(skip.reason)
 		if reason == "" {
 			reason = "the step skipped itself and gave no reason"
 		}
-		run.endStepWith(record.StepEnded{Name: step.Name, Phase: step.Phase, Outcome: record.StepSkipped, Seconds: seconds, Reason: &reason}, run.relative(reason))
-		return record.OutcomePassed
+		run.endStepWith(report.StepEnded{Name: step.Name, Phase: step.Phase, Outcome: report.StepSkipped, Seconds: seconds, Reason: &reason}, run.relative(reason))
+		return report.OutcomePassed
 	case failure == nil:
-		run.endStep(step, record.StepPassed, seconds, "")
-		return record.OutcomePassed
+		run.endStep(step, report.StepPassed, seconds, "")
+		return report.OutcomePassed
 	case errors.Is(failure, errorReplayed) && run.inputs.Replay == ReplayNone:
 		// A run that reads nothing kept has no verdict to replay, so a step that says it replayed one judged
 		// nothing this run can trust, and fails closed.
 		return run.failStep(step, seconds, fmt.Sprintf("the step says its verdict was replayed, and %s is None, so nothing kept may be replayed", VariableReplay))
 	case errors.Is(failure, errorReplayed):
-		run.endStep(step, record.StepReplayed, seconds, "")
-		return record.OutcomePassed
+		run.endStep(step, report.StepReplayed, seconds, "")
+		return report.OutcomePassed
 	}
 	// The writer takes the project's root out of the message, as it does of every text.
 	message := failure.Error()
@@ -457,50 +457,50 @@ func (run *commandRun) runStep(commandContext context.Context, step Step) record
 // failStep ends a step that failed for message, answering what it leaves the command's outcome as. On a verify a
 // measurement that failed is a MeasurementFailed Finding and a Skipped step, and fails nothing, since performance
 // is awareness and never a gate; any other step's failure is its Failure, and fails the run.
-func (run *commandRun) failStep(step Step, seconds float64, message string) record.Outcome {
+func (run *commandRun) failStep(step Step, seconds float64, message string) report.Outcome {
 	if run.measuresOnVerify(step.Phase) {
-		finding := record.Finding{Step: step.Name, Rule: ruleMeasurementFailed, Message: message}
+		finding := report.Finding{Step: step.Name, Rule: ruleMeasurementFailed, Message: message}
 		run.write(finding)
 		run.tellMeasurementFailed(finding)
 		return run.endMeasurementFailed(step, seconds, message)
 	}
 	run.writeFailure(step, message)
-	run.endStep(step, record.StepFailed, seconds, "")
-	return record.OutcomeFailed
+	run.endStep(step, report.StepFailed, seconds, "")
+	return report.OutcomeFailed
 }
 
 // endMeasurementFailed ends a measurement on a verify that failed for message Skipped, its reason saying so as one
 // line, and lets the run go on.
-func (run *commandRun) endMeasurementFailed(step Step, seconds float64, message string) record.Outcome {
+func (run *commandRun) endMeasurementFailed(step Step, seconds float64, message string) report.Outcome {
 	if strings.TrimSpace(message) == "" {
 		message = "the step failed and gave no reason"
 	}
-	reason := record.OneLine("measurement failed: " + message)
-	run.endStepWith(record.StepEnded{Name: step.Name, Phase: step.Phase, Outcome: record.StepSkipped, Seconds: seconds, Reason: &reason}, run.relative(reason))
-	return record.OutcomePassed
+	reason := report.OneLine("measurement failed: " + message)
+	run.endStepWith(report.StepEnded{Name: step.Name, Phase: step.Phase, Outcome: report.StepSkipped, Seconds: seconds, Reason: &reason}, run.relative(reason))
+	return report.OutcomePassed
 }
 
 // measuresOnVerify says whether a step of phase measures on a verify, where a measurement never holds back the
 // verdict or the landing.
-func (run *commandRun) measuresOnVerify(phase record.Phase) bool {
-	return run.command == record.CommandVerify && phase == record.PhaseMeasure
+func (run *commandRun) measuresOnVerify(phase report.Phase) bool {
+	return run.command == report.CommandVerify && phase == report.PhaseMeasure
 }
 
 // tellMeasurementFailed says a measurement that failed on standard error, since a person's terminal keeps the
-// record back, and says it fails nothing.
-func (run *commandRun) tellMeasurementFailed(finding record.Finding) {
+// report back, and says it fails nothing.
+func (run *commandRun) tellMeasurementFailed(finding report.Finding) {
 	fmt.Fprintf(run.environment.StandardError, "steward %s: the measurement %s failed, which fails nothing: %s\n", run.invocation.word, plain(finding.Step), run.relative(finding.Message))
 }
 
 func (run *commandRun) writeFailure(step Step, message string) {
-	failure := record.Failure{Step: step.Name, Message: message}
+	failure := report.Failure{Step: step.Name, Message: message}
 	run.write(failure)
 	run.tellFailure(failure)
 }
 
-// tellFailure says a Failure on standard error too, since a person's terminal keeps the record back and
+// tellFailure says a Failure on standard error too, since a person's terminal keeps the report back and
 // would otherwise show a failed step with no reason.
-func (run *commandRun) tellFailure(failure record.Failure) {
+func (run *commandRun) tellFailure(failure report.Failure) {
 	fmt.Fprintf(run.environment.StandardError, "steward %s: %s failed: %s\n", run.invocation.word, plain(failure.Step), run.relative(failure.Message))
 	if failure.Rerun != nil {
 		fmt.Fprintf(run.environment.StandardError, "  rerun it alone: %s\n", run.relative(*failure.Rerun))
@@ -509,26 +509,26 @@ func (run *commandRun) tellFailure(failure record.Failure) {
 
 // endStep writes a step's end and its line on standard output: name, outcome and seconds, and the reason when
 // there is one.
-func (run *commandRun) endStep(step Step, outcome record.StepOutcome, seconds float64, reason string) {
-	run.endStepWith(record.StepEnded{Name: step.Name, Phase: step.Phase, Outcome: outcome, Seconds: seconds}, reason)
+func (run *commandRun) endStep(step Step, outcome report.StepOutcome, seconds float64, reason string) {
+	run.endStepWith(report.StepEnded{Name: step.Name, Phase: step.Phase, Outcome: outcome, Seconds: seconds}, reason)
 }
 
 // endStepWith writes a step's end as given and its line on standard output, and keeps what the run's outcome reads
 // from it: whether a step of the project's own judged, the first step skipped, and each measurement on a verify that
 // skipped.
-func (run *commandRun) endStepWith(ended record.StepEnded, reason string) {
+func (run *commandRun) endStepWith(ended report.StepEnded, reason string) {
 	run.write(ended)
 	measures := run.measuresOnVerify(ended.Phase)
 	switch {
-	case ended.Outcome == record.StepSkipped && measures:
+	case ended.Outcome == report.StepSkipped && measures:
 		skippedReason := reason
 		if ended.Reason != nil {
 			skippedReason = *ended.Reason
 		}
-		run.measureSkipped = append(run.measureSkipped, record.MeasureSkip{Step: ended.Name, Reason: skippedReason})
-	case ended.Outcome == record.StepSkipped && run.firstSkipped == "":
+		run.measureSkipped = append(run.measureSkipped, report.MeasureSkip{Step: ended.Name, Reason: skippedReason})
+	case ended.Outcome == report.StepSkipped && run.firstSkipped == "":
 		run.firstSkipped = ended.Name
-	case (ended.Outcome == record.StepPassed || ended.Outcome == record.StepReplayed) && ended.Name != FirstParentStepName && !measures:
+	case (ended.Outcome == report.StepPassed || ended.Outcome == report.StepReplayed) && ended.Name != FirstParentStepName && !measures:
 		// The steward's own FirstParent step judges where the candidate sits, never the project, and on a verify a
 		// measurement is awareness and never a gate, so neither counts as judging.
 		run.judged = true
@@ -540,10 +540,10 @@ func (run *commandRun) endStepWith(ended record.StepEnded, reason string) {
 	run.say("%s %s %.1fs", plain(ended.Name), ended.Outcome, ended.Seconds)
 }
 
-// skip records a step that didn't run, standing alone with no StepStarted, so the record shows what
+// skip records a step that didn't run, standing alone with no StepStarted, so the report shows what
 // wasn't judged.
 func (run *commandRun) skip(step Step, reason string) {
-	run.endStep(step, record.StepSkipped, 0, reason)
+	run.endStep(step, report.StepSkipped, 0, reason)
 }
 
 // say prints one line for a person on standard output, starting on a fresh line.
@@ -552,22 +552,22 @@ func (run *commandRun) say(format string, arguments ...any) {
 }
 
 // write writes an object the skeleton itself builds, keeping the first that fails.
-func (run *commandRun) write(object record.Object) {
+func (run *commandRun) write(object report.Object) {
 	if failure := run.writer.Write(object); failure != nil {
-		run.noteRecordFailure(failure)
+		run.noteReportFailure(failure)
 	}
 }
 
-func (run *commandRun) noteRecordFailure(failure error) {
+func (run *commandRun) noteReportFailure(failure error) {
 	run.mutex.Lock()
 	defer run.mutex.Unlock()
-	if run.recordFailure == nil {
-		run.recordFailure = failure
-		fmt.Fprintf(run.environment.StandardError, "steward %s: the record can't be written whole: %v\n", run.invocation.word, failure)
+	if run.reportFailure == nil {
+		run.reportFailure = failure
+		fmt.Fprintf(run.environment.StandardError, "steward %s: the report can't be written whole: %v\n", run.invocation.word, failure)
 	}
 }
 
-// secondsSince is the time since a moment, never below zero, since a record refuses negative seconds and
+// secondsSince is the time since a moment, never below zero, since a report refuses negative seconds and
 // a clock can step back.
 func (run *commandRun) secondsSince(moment time.Time) float64 {
 	return max(0, run.environment.Now().Sub(moment).Seconds())

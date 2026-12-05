@@ -1,0 +1,74 @@
+{
+    "exit": 0,
+    "report": {
+        "answer": "Read",
+        "outcome": "Passed",
+        "notes": [],
+        "objects": [
+            {
+                "type": "Begin",
+                "format": "StewardReport",
+                "version": 1,
+                "command": "Measure",
+                "project": "example"
+            },
+            {
+                "type": "StepStarted",
+                "name": "Quiet",
+                "phase": "Preflight"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Quiet",
+                "phase": "Preflight",
+                "outcome": "Passed"
+            },
+            {
+                "type": "StepStarted",
+                "name": "Speed",
+                "phase": "Measure"
+            },
+            {
+                "type": "Metric",
+                "name": "warm root",
+                "value": 0.42,
+                "unit": "s",
+                "better": "Lower",
+                "measured": "Measured"
+            },
+            {
+                "type": "Metric",
+                "name": "cold root",
+                "unit": "s",
+                "better": "Lower",
+                "measured": "NotQuiet"
+            },
+            {
+                "type": "Event",
+                "name": "BlockBuilt",
+                "fields": {
+                    "block": "stage3",
+                    "units": 120,
+                    "vouched": true
+                }
+            },
+            {
+                "type": "Baseline",
+                "value": {
+                    "warm root": 0.42
+                }
+            },
+            {
+                "type": "StepEnded",
+                "name": "Speed",
+                "phase": "Measure",
+                "outcome": "Passed"
+            },
+            {
+                "type": "End",
+                "outcome": "Passed"
+            }
+        ]
+    },
+    "framesOnStandardOutput": true
+}
