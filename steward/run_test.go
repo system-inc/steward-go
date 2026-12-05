@@ -428,17 +428,51 @@ func TestDeadline(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			kept := &journal{}
+			// The deadline passes only once the step has begun, when the test says, so a busy machine can't spend it
+			// before the step starts and record a different run.
+			deadline := &testDeadline{}
+			started := make(chan struct{})
+			go func() {
+				<-started
+				deadline.pass()
+			}()
 			project := steward.Project{Name: "example", Verify: &steward.Verb{
 				Deadline: 20 * time.Millisecond,
-				Steps:    []steward.Step{step(kept, "Tests", record.PhaseTest, run), step(kept, "Speed", record.PhaseMeasure, nil)},
+				Steps: []steward.Step{
+					step(kept, "Tests", record.PhaseTest, func(stepContext *steward.Context) error {
+						close(started)
+						return run(stepContext)
+					}),
+					step(kept, "Speed", record.PhaseMeasure, nil),
+				},
 			}}
-			result := runVerb(t, project, setup{arguments: []string{"verify"}})
+			result := runVerb(t, project, setup{arguments: []string{"verify"}, deadline: deadline})
 			expectExit(t, result, 124)
 			expectRecord(t, readLog(t, result),
 				"Begin Verify", "Started Tests", "Failure Tests: the verb's deadline of 20ms passed while this step ran",
 				"Ended Tests Failed", "Ended Speed Skipped", "End TimedOut",
 			)
 		})
+	}
+}
+
+// TestDeadlineBeforeAnyStep ends the verb TimedOut with every step Skipped unstarted when the deadline passes
+// before the first step begins, as a machine too busy to start one would.
+func TestDeadlineBeforeAnyStep(t *testing.T) {
+	t.Parallel()
+	kept := &journal{}
+	project := steward.Project{Name: "example", Verify: &steward.Verb{
+		Deadline: 20 * time.Millisecond,
+		Steps:    []steward.Step{step(kept, "Tests", record.PhaseTest, nil), step(kept, "Speed", record.PhaseMeasure, nil)},
+	}}
+	result := runVerb(t, project, setup{arguments: []string{"verify"}, deadline: &testDeadline{passedAtStart: true}})
+	expectExit(t, result, 124)
+	expectRecord(t, readLog(t, result), "Begin Verify", "Ended Tests Skipped", "Ended Speed Skipped", "End TimedOut")
+	if ran := kept.list(); len(ran) != 0 {
+		t.Errorf("ran %v, and no step should run once the deadline passed", ran)
+	}
+	if !strings.Contains(result.stderr, "the deadline of 20ms passed before Tests began") {
+		t.Errorf("standard error doesn't say the deadline passed before Tests began:\n%s", result.stderr)
 	}
 }
 
