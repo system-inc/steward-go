@@ -12,6 +12,7 @@ import {
     LinesBound,
     MaximumCount,
     MessageBound,
+    NotOnALine,
     plainProblem,
     StewardRecordFormat,
     StewardRecordVersion,
@@ -33,6 +34,11 @@ class Encoder {
     // to its bound.
     free(value: string, bound: number): string {
         return shorten(relativeToRoots(value, this.roots), bound);
+    }
+
+    // Readies free text for a `line` field: the roots taken out, then put on one line, then held to its bound.
+    line(value: string, bound: number): string {
+        return shorten(oneLine(relativeToRoots(value, this.roots)), bound);
     }
 
     fail(problem: Problem): void {
@@ -74,6 +80,14 @@ class ObjectBuilder {
     optionalFreeText(name: string, value: string | undefined, bound: number): void {
         if(value !== undefined) {
             this.freeText(name, value, bound);
+        }
+    }
+
+    // Free text on one line, with the roots taken out and shortened to its bound.
+    optionalLine(name: string, value: string | undefined, bound: number): void {
+        if(value !== undefined) {
+            this.key(name);
+            this.text += jsonString(this.encoder.line(value, bound));
         }
     }
 
@@ -205,6 +219,19 @@ export function shorten(value: string, bound: number): string {
     return [...wellFormed].slice(0, keep).join('') + marker;
 }
 
+// Puts text on one line, as a writer does for a `line` field: one space in place of each run of the characters a line
+// may not hold, and a run at either end dropped.
+export function oneLine(value: string): string {
+    const pieces = value.split(NotOnALine);
+    if(pieces[0] === '') {
+        pieces.shift();
+    }
+    if(pieces.at(-1) === '') {
+        pieces.pop();
+    }
+    return pieces.join(' ');
+}
+
 // Holds a tool's lines to a Failure's bounds, as the writer does: its last lines, since they say most about a
 // failure, at most 30, each at most 400 characters. Past 30, the first line kept says how many came before and from
 // how many, and a longer line keeps its start and says it was cut.
@@ -327,6 +354,7 @@ export function encodeObject(object: RecordObject, roots: ReadonlyArray<string>)
                     }
                 });
             }
+            builder.optionalLine('reason', object.reason, TextBound);
             break;
         case 'UnitEnded':
             builder.freeText('step', object.step, TextBound);

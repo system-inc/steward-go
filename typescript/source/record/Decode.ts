@@ -59,6 +59,7 @@ export function decodeObject(objectType: ObjectType, object: JsonObject, text: s
             return { type: 'StepStarted', name: textOf(object, 'name'), phase: phaseOf(textOf(object, 'phase')) };
         case 'StepEnded': {
             const parts = memberOf(object, 'parts');
+            const reason = optionalText(object, 'reason');
             return {
                 type: 'StepEnded',
                 name: textOf(object, 'name'),
@@ -66,6 +67,7 @@ export function decodeObject(objectType: ObjectType, object: JsonObject, text: s
                 outcome: stepOutcomeOf(textOf(object, 'outcome')),
                 seconds: numberOf(object, 'seconds'),
                 ...(parts?.kind === 'Array' ? { parts: objectsOf(parts).map(decodePart) } : {}),
+                ...(reason === undefined ? {} : { reason: reason }),
             };
         }
         case 'UnitEnded': {

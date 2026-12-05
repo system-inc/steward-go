@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -141,6 +142,7 @@ var (
 	countFromOneKind = &kind{form: formCount, minimum: 1}
 	commitKind       = &kind{form: formHex, length: 40}
 	sha256Kind       = &kind{form: formHex, length: 64}
+	lineKind         = grammarKind(isLine)
 	relativePathKind = grammarKind(isRelativePath)
 	fileNameKind     = grammarKind(isFileName)
 	eventNameKind    = grammarKind(eventNamePattern.MatchString)
@@ -177,13 +179,14 @@ var objectShapes = map[ObjectType]*kind{
 	TypeStepEnded: shapeKind(
 		field{name: "name", kind: plainText},
 		field{name: "phase", kind: phaseKind},
-		field{name: "outcome", kind: stepOutcomeKind},
+		field{name: "outcome", kind: stepOutcomeKind, after: stepReasonAsOutcome},
 		field{name: "seconds", kind: secondsKind},
 		field{name: "parts", presence: optional, kind: arrayKind(shapeKind(
 			field{name: "name", kind: plainText},
 			field{name: "seconds", kind: secondsKind},
 			field{name: "beside", kind: &kind{form: formTrueOnly}, presence: optional},
 		), 0)},
+		field{name: "reason", kind: lineKind, presence: dependent},
 	),
 	TypeUnitEnded: shapeKind(
 		field{name: "step", kind: plainText},
@@ -528,6 +531,20 @@ func endReasonAsOutcome(object *jsonValue, path string) *finding {
 	return nil
 }
 
+// stepReasonAsOutcome checks a StepEnded's reason right after `outcome`, which decides whether it may be there: only a
+// Skipped step says why it didn't run, and saying so is optional.
+func stepReasonAsOutcome(object *jsonValue, path string) *finding {
+	reasonPath := joinPath(path, "reason")
+	reason := object.member("reason")
+	if reason == nil {
+		return nil
+	}
+	if StepOutcome(object.member("outcome").text) != StepSkipped {
+		return fieldFinding(ReasonFieldUnknown, reasonPath)
+	}
+	return checkValue(lineKind, reason, reasonPath)
+}
+
 // joinPath names a field inside another, keys and array indices joined by dots.
 func joinPath(path string, key string) string {
 	if path == "" {
@@ -556,6 +573,17 @@ func hasDriveLetter(path string) bool {
 	}
 	letter := path[0]
 	return (letter >= 'A' && letter <= 'Z') || (letter >= 'a' && letter <= 'z')
+}
+
+// isLine holds a text to one line: no control character, format character, line separator or paragraph separator.
+func isLine(text string) bool {
+	return !strings.ContainsFunc(text, breaksLine)
+}
+
+// breaksLine is a character a line may not hold: Unicode's Cc, Cf, Zl and Zp, so no newline, tab, zero-width
+// character or direction override.
+func breaksLine(character rune) bool {
+	return unicode.In(character, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp)
 }
 
 // isFileName holds a name to one file: no slash or backslash, and not `.` or `..`.

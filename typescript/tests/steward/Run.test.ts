@@ -1,7 +1,7 @@
 // Holds run to what the conformance fixtures don't reach: help that says the steps in the order they run, a step's
 // half line that can't hide the next frame, a project whose declaration can't be told apart refused, the variables
-// and flags a step reads, a failure said on standard error with its rerun and the root taken out, a step cut off by
-// the deadline that writes nothing more, and explain saying a record in plain words.
+// and flags a step reads, a failure said on standard error with its rerun and the root taken out, a step that skips
+// itself, a step cut off by the deadline that writes nothing more, and explain saying a record in plain words.
 
 import * as NodeFileSystem from 'node:fs';
 import * as NodePath from 'node:path';
@@ -9,7 +9,7 @@ import * as NodePath from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 
 import type { Context } from '../../source/steward/Context.ts';
-import { StepEnded } from '../../source/steward/Outcomes.ts';
+import { Skip, StepEnded } from '../../source/steward/Outcomes.ts';
 import type { Project, Step } from '../../source/steward/Project.ts';
 import { bytesOf, Deferred, readRunFile, readRunLog, recordOf, runVerb, Scratch, stepOf, verifyProject, within } from './Support.ts';
 
@@ -252,6 +252,79 @@ describe('a failure', function () {
         const ran = await runVerb(project, { arguments: ['verify'], directory: scratch.directory() });
         expect(ran.exit).toBe(1);
         expect(recordOf(ran)).toEqual(['Begin Verify', 'Started Tests', 'Failure Tests: ' + message, 'Ended Tests Failed', 'Ended Speed Skipped', 'End Failed']);
+    });
+});
+
+describe('a step that skips itself', function () {
+    // A step that doesn't belong to this run ends Skipped with its reason, said on its line too, and the next step
+    // runs; a run that judged other steps passes.
+    test('the run goes on and passes', async function () {
+        const journal: string[] = [];
+        const project = verifyProject(
+            stepOf('Build', 'Build', undefined, journal),
+            stepOf(
+                'Assemble',
+                'Package',
+                async function () {
+                    throw new Skip("this run's stage is build");
+                },
+                journal,
+            ),
+            stepOf('Upload', 'Publish', undefined, journal),
+        );
+        const ran = await runVerb(project, { arguments: ['verify'], directory: scratch.directory() });
+        expect(ran.exit).toBe(0);
+        expect(journal).toEqual(['Build', 'Assemble', 'Upload']);
+        expect(recordOf(ran)).toEqual(['Begin Verify', 'Started Build', 'Ended Build Passed', 'Started Assemble', 'Ended Assemble Skipped', 'Started Upload', 'Ended Upload Passed', 'End Passed']);
+        const assemble = readRunLog(ran).objects.map((read) => read.object).find((object) => object.type === 'StepEnded' && object.name === 'Assemble');
+        expect(assemble?.type === 'StepEnded' ? assemble.reason : undefined).toBe("this run's stage is build");
+        expect(ran.standardOutput).toMatch(/\nAssemble Skipped [0-9.]+s, this run's stage is build\n/u);
+    });
+
+    // A run whose every step skipped judged nothing, and a run that judged nothing never reads green: it is Refused,
+    // exit 2, its End saying why.
+    test('a run whose every step skipped is refused', async function () {
+        const skipping = async function (): Promise<undefined> {
+            throw new Skip("this run's stage is build");
+        };
+        const project = verifyProject(stepOf('Assemble', 'Package', skipping), stepOf('Upload', 'Publish', skipping));
+        const ran = await runVerb(project, { arguments: ['verify'], directory: scratch.directory() });
+        expect(ran.exit).toBe(2);
+        expect(recordOf(ran)).toEqual(['Begin Verify', 'Started Assemble', 'Ended Assemble Skipped', 'Started Upload', 'Ended Upload Skipped', 'End Refused']);
+        const end = readRunLog(ran).objects.at(-1)?.object;
+        expect(end?.type === 'End' ? end.reason : undefined).toContain('nothing was judged');
+        expect(ran.standardError).toContain('steward verify: refused: nothing was judged');
+    });
+
+    // A step that recorded a Failure and then skips still failed: the Failure already says why.
+    test('after a recorded Failure the step still fails', async function () {
+        const project = verifyProject(
+            stepOf('Tests', 'Test', async function (context: Context) {
+                context.failure({ message: 'reads a frame failed' });
+                throw new Skip('this machine has no display');
+            }),
+            stepOf('Speed', 'Measure'),
+        );
+        const ran = await runVerb(project, { arguments: ['verify'], directory: scratch.directory() });
+        expect(ran.exit).toBe(1);
+        expect(recordOf(ran)).toEqual(['Begin Verify', 'Started Tests', 'Failure Tests: reads a frame failed', 'Ended Tests Failed', 'Ended Speed Skipped', 'End Failed']);
+    });
+
+    // A reason the writer would leave empty is no reason, so the record says the step gave none; explain says it.
+    test('with no reason says it gave none', async function () {
+        const directory = scratch.directory();
+        const project = verifyProject(
+            stepOf('Build', 'Build'),
+            stepOf('Assemble', 'Package', async function () {
+                throw new Skip('\n\t');
+            }),
+        );
+        const ran = await runVerb(project, { arguments: ['verify', '--record', 'run.jsonl'], directory: directory });
+        expect(ran.exit).toBe(0);
+        const assemble = readRunFile(NodePath.join(directory, 'run.jsonl'), ran.exit).objects.at(-2)?.object;
+        expect(assemble?.type === 'StepEnded' ? assemble.reason : undefined).toBe('the step skipped itself and gave no reason');
+        const explained = await runVerb(project, { arguments: ['explain', 'run.jsonl'], directory: directory });
+        expect(explained.standardOutput).toContain('Assemble (Package): Skipped, not judged: the step skipped itself and gave no reason\n');
     });
 });
 

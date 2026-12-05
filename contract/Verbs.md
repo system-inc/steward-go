@@ -68,6 +68,7 @@ A run that is refused, held for later or out of time still writes its record, so
 
 - **Refused before any step:** an argument, an input, or the project's own declaration that doesn't read. No step runs.
 - **A step refuses or says not now:** that step judged nothing, so it is recorded `Skipped`, every later step is `Skipped`, and the run ends `Refused` (2) or `NotNow` (75).
+- **A step skips itself:** a step may say it doesn't belong to this run, such as a release's `Assemble` on a machine whose stage is the build. It is recorded `Skipped` with its `reason` (Record.md, StepEnded), and the next step runs. A skip judged nothing either, so a run in which no step of the project's own passed or replayed, every one of them skipped by whatever skipped it, ends `Refused` (2), its `End.reason` saying nothing was judged. A run that judged nothing never reads green. The steward's own `FirstParent` step doesn't count, since it judges where the candidate sits, never the project.
 - **The deadline passes:** the step running then is recorded `Failed` with a `Failure` naming the deadline, every later step `Skipped`, and the run ends `TimedOut` (124).
 - **A step panics or crashes the steward's own code:** that step is `Failed`, with a `Failure` holding what the crash said, never a record cut off with no `End`.
 
@@ -97,7 +98,7 @@ Standard output carries one line per step as it ends, its name, outcome and seco
 
 Is this change good? Judges the checkout, or `STEWARD_CANDIDATE` when it's set, through every step the project names: `Preflight`, `Build`, `Check`, `Test`, and `Measure` last, where the project measures on verify. Prints `UnitEnded` for each unit a step ran or replayed, `Finding` for what a check reported, and a `Failure` before every failed step.
 
-On a `Land` event whose every step passed, it may print one `Landing` object: the tree to land in place of the candidate and its message, when the project changes what lands. A step asks for it, and it is printed after the last step, only once every step passed. Asked for on any other event, the landing is an error to the step that asked, and a step that returns that error fails. It commits and pushes nothing itself.
+On a `Land` event whose every step passed, it may print one `Landing` object: the tree to land in place of the candidate and its message, when the project changes what lands. A step asks for it, and it is printed after the last step, only once every step passed. A run that asked for a landing in which a step was skipped prints none and ends `Failed` (1), saying why, since the runner would otherwise land the candidate without the tree its project asked for. Asked for on any other event, the landing is an error to the step that asked, and a step that returns that error fails. It commits and pushes nothing itself.
 
 On a `Fill` event it judges the base as it would a candidate, keeps what it warms in `STEWARD_CACHE`, measures nothing and prints no `Landing`.
 

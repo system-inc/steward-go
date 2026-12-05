@@ -299,13 +299,13 @@ describe('versionIn', function () {
 
 describe('the Machine in a run', function () {
     // The Machine is written before the first step object, even a step that ends Skipped with no StepStarted, as the
-    // first step of a fill that measures nothing does.
+    // first step of a fill that measures nothing does. That fill judged nothing, so it is Refused.
     test('comes before a skipped first step', async function () {
         const fake = new FakeMachine({ system: 'darwin', commands: macCommands });
         const project = verifyProject(stepOf('Speed', 'Measure'));
         const ran = await runVerb(project, { arguments: ['verify'], directory: scratch.directory(), variables: new Map([[VariableEvent, 'Fill']]), machine: fake.reader() });
-        expect(ran.exit).toBe(0);
-        expect(recordOf(ran)).toEqual(['Begin Verify', 'Machine', 'Ended Speed Skipped', 'End Passed']);
+        expect(ran.exit).toBe(2);
+        expect(recordOf(ran)).toEqual(['Begin Verify', 'Machine', 'Ended Speed Skipped', 'End Refused']);
     });
 
     // A run refused before any step writes no Machine, and explain, which runs no step, reads none.

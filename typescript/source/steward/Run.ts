@@ -4,6 +4,7 @@
 import * as NodeFileSystem from 'node:fs';
 import * as NodePath from 'node:path';
 
+import { oneLine } from '../record/Encode.ts';
 import type { Failure, Landing, Machine, Outcome, Verb as RecordVerb } from '../record/Objects.ts';
 import type { RecordObject } from '../record/Objects.ts';
 import { relativeToRoots } from '../record/Roots.ts';
@@ -12,14 +13,14 @@ import { RecordWriter } from '../record/Writer.ts';
 import type { Invocation } from './Arguments.ts';
 import { FlagDryRun, parseArguments, RecordToLog, validateProject, writeHelp } from './Arguments.ts';
 import { readHead } from './Checkout.ts';
-import { orderedSteps } from './FirstParent.ts';
+import { FirstParentStepName, orderedSteps } from './FirstParent.ts';
 import type { RunState } from './Context.ts';
 import { causeOf, Context } from './Context.ts';
 import { declarationOf, explainRecordAt, describeDeclaration } from './Explain.ts';
 import type { Inputs } from './Inputs.ts';
 import { readInputs, VariableCandidate, VariableReplay } from './Inputs.ts';
 import { readMachine } from './Machine.ts';
-import { messageOf, NotNow, Refuse } from './Outcomes.ts';
+import { messageOf, NotNow, Refuse, Skip } from './Outcomes.ts';
 import { LineGuard, plain, writeText } from './Output.ts';
 import type { Environment, Project, Step, StepVerdict, Verb } from './Project.ts';
 
@@ -220,6 +221,11 @@ class VerbRun implements RunState {
     // Why a run that judged nothing ended: the first refusal, hold or deadline, written as End's reason, since such a
     // run has no Failure to say it.
     endReason: string | undefined = undefined;
+    // How many of the project's own steps passed or replayed. A run that judged none of them, every one skipped by
+    // whatever skipped it, is Refused, since it never reads green.
+    judgedSteps = 0;
+    // Whether any step ended Skipped, so a landing asked for is held back rather than landed on a partial judgment.
+    stepSkipped = false;
     // The machine read as the run began, and the way to stop what is still being read. Both absent for a run that
     // reads no machine.
     machineRead: Promise<Machine | undefined> | undefined = undefined;
@@ -362,10 +368,25 @@ class VerbRun implements RunState {
                 }
             }
 
+            if(outcome === 'Passed' && this.judgedSteps === 0) {
+                const saying = "nothing was judged: no step of the project's own passed or replayed, every one was skipped";
+                writeText(this.environment.standardError, 'steward ' + this.invocation.word + ': refused: ' + saying + '\n');
+                this.because(saying);
+                outcome = 'Refused';
+            }
             if(outcome === 'Passed' && this.generatedChanged.length > 0) {
                 // Every step did its job, so each passed; the tree they found was not the one they left, and that is the
                 // verb's failure, said file by file in the Findings.
                 this.say(String(this.generatedChanged.length) + " generated files changed, and the record's Generated findings name each; commit them");
+                outcome = 'Failed';
+            }
+            if(this.landing !== undefined && outcome === 'Passed' && this.stepSkipped) {
+                // The runner would land the candidate without the tree its project asked for, so the run fails rather
+                // than land what wasn't judged whole.
+                writeText(
+                    this.environment.standardError,
+                    'steward ' + this.invocation.word + ': a landing was asked for and a step was skipped, so no Landing is printed and the run fails\n',
+                );
                 outcome = 'Failed';
             }
             if(this.landing !== undefined && outcome === 'Passed') {
@@ -475,6 +496,13 @@ class VerbRun implements RunState {
             this.endStep(step, 'Failed', seconds, '');
             return 'Failed';
         }
+        if(first.kind === 'Threw' && first.thrown instanceof Skip) {
+            // The step doesn't belong to this run: it judged nothing, and the next step runs. A reason the writer would
+            // leave empty is no reason, so the record says the step gave none.
+            const reason = oneLine(first.thrown.reason) === '' ? 'the step skipped itself and gave no reason' : first.thrown.reason;
+            this.endStep(step, 'Skipped', seconds, this.relative(oneLine(reason)), reason);
+            return 'Passed';
+        }
         if(first.kind === 'Returned' && first.verdict === 'Replayed' && this.inputs.replay === 'None') {
             // A run that reads nothing kept has no verdict to replay, so a step that says it replayed one judged nothing
             // this run can trust, and fails closed.
@@ -521,11 +549,18 @@ class VerbRun implements RunState {
         }
     }
 
-    // Writes a step's end and its line on standard output: name, outcome and seconds.
-    endStep(step: Step, outcome: 'Passed' | 'Failed' | 'Skipped' | 'Replayed', seconds: number, reason: string): void {
-        this.write({ type: 'StepEnded', name: step.name, phase: step.phase, outcome: outcome, seconds: seconds });
+    // Writes a step's end and its line on standard output: name, outcome and seconds, and saying when there is
+    // something to say. A step that skipped itself gives its own reason, which its StepEnded holds.
+    endStep(step: Step, outcome: 'Passed' | 'Failed' | 'Skipped' | 'Replayed', seconds: number, saying: string, stepReason?: string): void {
+        this.write({ type: 'StepEnded', name: step.name, phase: step.phase, outcome: outcome, seconds: seconds, ...(stepReason !== undefined ? { reason: stepReason } : {}) });
+        if((outcome === 'Passed' || outcome === 'Replayed') && step.name !== FirstParentStepName) {
+            this.judgedSteps++;
+        }
+        if(outcome === 'Skipped') {
+            this.stepSkipped = true;
+        }
         const line = plain(step.name) + ' ' + outcome + ' ' + seconds.toFixed(1) + 's';
-        this.say(reason === '' ? line : line + ', ' + reason);
+        this.say(saying === '' ? line : line + ', ' + saying);
     }
 
     // Records a step that didn't run, standing alone with no StepStarted, so the record shows what wasn't judged.

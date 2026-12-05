@@ -173,6 +173,9 @@ func refusing(reason string) action { return action{"Refuse": map[string]any{"re
 // notNow ends the verb NotNow, saying reason.
 func notNow(reason string) action { return action{"NotNow": map[string]any{"reason": reason}} }
 
+// skipping ends the step Skipped, saying reason, and the verb goes on to the next step.
+func skipping(reason string) action { return action{"Skip": map[string]any{"reason": reason}} }
+
 // waitingForDeadline waits until the verb's deadline passes, then answers that it did.
 func waitingForDeadline() action { return action{"WaitForDeadline": map[string]any{}} }
 
@@ -255,6 +258,11 @@ func startedOf(name string, phase string) string {
 
 func endedOf(name string, phase string, outcome string) string {
 	return fmt.Sprintf(`{"type":"StepEnded","name":%s,"phase":%s,"outcome":%s}`, jsonText(name), jsonText(phase), jsonText(outcome))
+}
+
+// skippedBecause is a step's end when it skipped itself, saying reason.
+func skippedBecause(name string, phase string, reason string) string {
+	return fmt.Sprintf(`{"type":"StepEnded","name":%s,"phase":%s,"outcome":"Skipped","reason":%s}`, jsonText(name), jsonText(phase), jsonText(reason))
 }
 
 func failureOf(step string, message string) string {

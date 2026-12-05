@@ -1,0 +1,41 @@
+{
+    "exit": 2,
+    "record": {
+        "answer": "Read",
+        "outcome": "Refused",
+        "notes": [],
+        "objects": [
+            {
+                "type": "Begin",
+                "format": "StewardRecord",
+                "version": 1,
+                "verb": "Verify",
+                "project": "example"
+            },
+            {
+                "type": "StepStarted",
+                "name": "Tests",
+                "phase": "Test"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Tests",
+                "phase": "Test",
+                "outcome": "Skipped",
+                "reason": "this machine runs no tests"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Speed",
+                "phase": "Measure",
+                "outcome": "Skipped"
+            },
+            {
+                "type": "End",
+                "outcome": "Refused",
+                "reason": "<any>"
+            }
+        ]
+    },
+    "framesOnStandardOutput": true
+}

@@ -219,6 +219,59 @@ func verbCases() []verbCase {
 		),
 	})
 	add(verbCase{
+		name: "GoesOnAfterAStepSkipsItself", description: "A step that skips itself is Skipped with its reason, the next step runs, and a run that judged other steps passes.",
+		project: holding("verify", verbOf(
+			stepOf("Build", "Build"),
+			stepOf("Assemble", "Package", skipping("this run's stage is build")),
+			stepOf("Upload", "Publish"),
+		)),
+		arguments: []string{"verify"},
+		expected: ranFramed(0, "Passed",
+			beginOf("Verify"), startedOf("Build", "Build"), endedOf("Build", "Build", "Passed"),
+			startedOf("Assemble", "Package"), skippedBecause("Assemble", "Package", "this run's stage is build"),
+			startedOf("Upload", "Publish"), endedOf("Upload", "Publish", "Passed"), endOf("Passed"),
+		),
+	})
+	add(verbCase{
+		name: "RefusesARunWhoseEveryStepSkipped", description: "A run in which every step skipped itself judged nothing, so it ends Refused with a reason, exit 2, never Passed.",
+		project: holding("verify", verbOf(
+			stepOf("Assemble", "Package", skipping("this run's stage is build")),
+			stepOf("Upload", "Publish", skipping("this run's stage is build")),
+		)),
+		arguments: []string{"verify"},
+		expected: ranFramed(2, "Refused",
+			beginOf("Verify"),
+			startedOf("Assemble", "Package"), skippedBecause("Assemble", "Package", "this run's stage is build"),
+			startedOf("Upload", "Publish"), skippedBecause("Upload", "Publish", "this run's stage is build"),
+			endOf("Refused"),
+		),
+	})
+	add(verbCase{
+		name: "RefusesARunThatJudgedNothingOnAFill", description: "Skips count whatever made them: a step that skipped itself and a Measure a Fill skips leave nothing judged, so the run ends Refused, exit 2.",
+		project: holding("verify", verbOf(
+			stepOf("Tests", "Test", skipping("this machine runs no tests")),
+			stepOf("Speed", "Measure"),
+		)),
+		arguments: []string{"verify"}, variables: map[string]string{"STEWARD_EVENT": "Fill"},
+		expected: ranFramed(2, "Refused",
+			beginOf("Verify"), startedOf("Tests", "Test"), skippedBecause("Tests", "Test", "this machine runs no tests"),
+			endedOf("Speed", "Measure", "Skipped"), endOf("Refused"),
+		),
+	})
+	add(verbCase{
+		name: "WritesASkipReasonOnOneLine", description: "A writer puts one space in place of each run of control and format characters in a reason, and drops a run at either end.",
+		project: holding("verify", verbOf(
+			stepOf("Build", "Build"),
+			stepOf("Assemble", "Package", skipping("\nthis run's stage\r\n\tis\u200bbuild\u202e")),
+		)),
+		arguments: []string{"verify"},
+		expected: ranFramed(0, "Passed",
+			beginOf("Verify"), startedOf("Build", "Build"), endedOf("Build", "Build", "Passed"),
+			startedOf("Assemble", "Package"), skippedBecause("Assemble", "Package", "this run's stage is build"),
+			endOf("Passed"),
+		),
+	})
+	add(verbCase{
 		name: "FailsAStepThatPanics", description: "A step that crashes the steward's own code is Failed with a Failure holding what the crash said, later steps Skipped, and the record still ends, exit 1.",
 		project: holding("verify", verbOf(
 			stepOf("Tests", "Test", panicking("an index out of range")),
@@ -448,6 +501,16 @@ func verbCases() []verbCase {
 		expected: ranFramed(1, "Failed",
 			beginOf("Verify"), startedOf("Stamp", "Build"), endedOf("Stamp", "Build", "Passed"),
 			startedOf("Tests", "Test"), failureOf("Tests", "a test failed"), endedOf("Tests", "Test", "Failed"),
+			endOf("Failed"),
+		),
+	})
+	add(verbCase{
+		name: "LandsNothingWhenAStepSkipped", description: "On a Land event, a step that skips itself after a landing was asked for leaves no Landing, and the run fails, since the candidate would land without the tree its project asked for.",
+		project:   landingProject(skipping("this machine has no display")),
+		arguments: []string{"verify"}, variables: map[string]string{"STEWARD_EVENT": "Land"},
+		expected: ranFramed(1, "Failed",
+			beginOf("Verify"), startedOf("Stamp", "Build"), endedOf("Stamp", "Build", "Passed"),
+			startedOf("Tests", "Test"), skippedBecause("Tests", "Test", "this machine has no display"),
 			endOf("Failed"),
 		),
 	})

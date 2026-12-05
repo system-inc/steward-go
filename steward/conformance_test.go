@@ -378,6 +378,11 @@ func buildAction(name string, fields json.RawMessage, variables map[string]strin
 			Reason string `json:"reason"`
 		}
 		return func(*steward.Context) error { return steward.NotNow(given.Reason) }, decodeFields(fields, &given)
+	case "Skip":
+		var given struct {
+			Reason string `json:"reason"`
+		}
+		return func(*steward.Context) error { return steward.Skip(given.Reason) }, decodeFields(fields, &given)
 	case "WaitForDeadline":
 		return func(stepContext *steward.Context) error {
 			select {

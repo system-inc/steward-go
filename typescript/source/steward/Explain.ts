@@ -260,7 +260,7 @@ function describeRead(result: ReadResult): string {
             words += '  ' + plain(name) + ' (' + (started.get(name) ?? '') + '): started, never ended\n';
         }
         else if(stepEnded.outcome === 'Skipped') {
-            words += '  ' + plain(name) + ' (' + stepEnded.phase + '): Skipped, not judged\n';
+            words += '  ' + plain(name) + ' (' + stepEnded.phase + '): Skipped, not judged' + (stepEnded.reason !== undefined ? ': ' + plain(stepEnded.reason) : '') + '\n';
         }
         else {
             words += '  ' + plain(name) + ' (' + stepEnded.phase + '): ' + stepEnded.outcome + ' in ' + stepEnded.seconds.toFixed(1) + 's\n';

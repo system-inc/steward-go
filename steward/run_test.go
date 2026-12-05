@@ -287,6 +287,122 @@ func TestStepNotNow(t *testing.T) {
 	)
 }
 
+// TestStepSkips ends a step that skips itself Skipped, with its reason on its StepEnded and its line, and runs the
+// next step, so a run that judged other steps passes. A Skip wrapped in another error still reads.
+func TestStepSkips(t *testing.T) {
+	t.Parallel()
+	kept := &journal{}
+	project := verifyProject(
+		step(kept, "Build", record.PhaseBuild, nil),
+		step(kept, "Assemble", record.PhasePackage, func(*steward.Context) error {
+			return fmt.Errorf("staging: %w", steward.Skip("this run's stage is build"))
+		}),
+		step(kept, "Upload", record.PhasePublish, nil),
+	)
+	result := runVerb(t, project, setup{arguments: []string{"verify"}})
+	expectExit(t, result, 0)
+	read := readLog(t, result)
+	expectRecord(t, read,
+		"Begin Verify", "Started Build", "Ended Build Passed", "Started Assemble", "Ended Assemble Skipped",
+		"Started Upload", "Ended Upload Passed", "End Passed",
+	)
+	if got := kept.list(); !slices.Equal(got, []string{"Build", "Assemble", "Upload"}) {
+		t.Errorf("ran %v, want every step", got)
+	}
+	for _, object := range read.Objects {
+		if ended, isEnded := object.Object.(record.StepEnded); isEnded {
+			switch {
+			case ended.Name == "Assemble" && (ended.Reason == nil || *ended.Reason != "this run's stage is build"):
+				t.Errorf("Assemble's reason is %v, want the step's own", ended.Reason)
+			case ended.Name != "Assemble" && ended.Reason != nil:
+				t.Errorf("%s holds a reason, %q, and only a skipped step says one", ended.Name, *ended.Reason)
+			}
+		}
+	}
+	if !strings.Contains(result.stdout, "Assemble Skipped 0.5s, this run's stage is build\n") {
+		t.Errorf("standard output doesn't say why Assemble was skipped:\n%s", result.stdout)
+	}
+}
+
+// TestNothingJudgedIsRefused ends a run in which no step of the project's own passed or replayed Refused, exit 2,
+// with a reason, never Passed: every step skipped itself, the verb holds no step, or a skip of the run's own (a
+// fill's Measure) left the rest. A step that recorded a Failure and then skips is Failed, as a Failure always is.
+func TestNothingJudgedIsRefused(t *testing.T) {
+	t.Parallel()
+	skipping := func(*steward.Context) error { return steward.Skip("this run's stage is build") }
+	cases := []struct {
+		name      string
+		project   steward.Project
+		variables map[string]string
+		exit      int
+		want      []string
+	}{
+		{
+			name:    "EveryStepSkipped",
+			project: verifyProject(step(&journal{}, "Assemble", record.PhasePackage, skipping), step(&journal{}, "Upload", record.PhasePublish, skipping)),
+			exit:    2,
+			want:    []string{"Begin Verify", "Started Assemble", "Ended Assemble Skipped", "Started Upload", "Ended Upload Skipped", "End Refused"},
+		},
+		{
+			name:    "NoSteps",
+			project: verifyProject(),
+			exit:    2,
+			want:    []string{"Begin Verify", "End Refused"},
+		},
+		{
+			name:      "SkippedAndAFillsMeasure",
+			project:   verifyProject(step(&journal{}, "Tests", record.PhaseTest, skipping), step(&journal{}, "Speed", record.PhaseMeasure, nil)),
+			variables: map[string]string{steward.VariableEvent: "Fill"},
+			exit:      2,
+			want:      []string{"Begin Verify", "Started Tests", "Ended Tests Skipped", "Ended Speed Skipped", "End Refused"},
+		},
+		{
+			name: "SkippedAfterAFailure",
+			project: verifyProject(step(&journal{}, "Tests", record.PhaseTest, func(stepContext *steward.Context) error {
+				_ = stepContext.Failure(record.Failure{Message: "TestReader failed"})
+				return steward.Skip("this run's stage is build")
+			})),
+			exit: 1,
+			want: []string{"Begin Verify", "Started Tests", "Failure Tests: TestReader failed", "Ended Tests Failed", "End Failed"},
+		},
+	}
+	for _, judged := range cases {
+		t.Run(judged.name, func(t *testing.T) {
+			t.Parallel()
+			result := runVerb(t, judged.project, setup{arguments: []string{"verify"}, variables: judged.variables})
+			expectExit(t, result, judged.exit)
+			read := readLog(t, result)
+			expectRecord(t, read, judged.want...)
+			end := read.Objects[len(read.Objects)-1].Object.(record.End)
+			if judged.exit == 2 && (end.Reason == nil || !strings.Contains(*end.Reason, "judged nothing")) {
+				t.Errorf("End's reason is %v, want one saying nothing was judged", end.Reason)
+			}
+		})
+	}
+}
+
+// TestLandingNeedsEveryStepPassed fails a Land run that asked for a landing in which a later step skipped itself:
+// the record holds no Landing, and standard error says which step was skipped.
+func TestLandingNeedsEveryStepPassed(t *testing.T) {
+	t.Parallel()
+	project := verifyProject(
+		steward.Step{Name: "Stamp", Phase: record.PhaseBuild, Run: func(stepContext *steward.Context) error {
+			return stepContext.Landing(strings.Repeat("ab", 20), "Stamp the version")
+		}},
+		steward.Step{Name: "Tests", Phase: record.PhaseTest, Run: func(*steward.Context) error {
+			return steward.Skip("this machine has no display")
+		}},
+	)
+	result := runVerb(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{steward.VariableEvent: "Land"}})
+	expectExit(t, result, 1)
+	expectRecord(t, readLog(t, result),
+		"Begin Verify", "Started Stamp", "Ended Stamp Passed", "Started Tests", "Ended Tests Skipped", "End Failed",
+	)
+	if !strings.Contains(result.stderr, "Tests was skipped, so nothing can land") {
+		t.Errorf("standard error doesn't say why nothing landed:\n%s", result.stderr)
+	}
+}
+
 // TestDeadline ends the verb TimedOut, exit 124, when its deadline passes: a step that waits on its
 // context fails with the deadline's words, and so does one that never listens, which the run doesn't
 // wait for.

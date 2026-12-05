@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -545,5 +546,45 @@ func recordCases() []testCase {
 		expected: refusedAtObject("FieldPastBound", 2, "verbs.Verify.steps.0.description"),
 	})
 	objectRefusal("RefusesAReasonBeforeTheSecondsItFollows", "reason is checked right after outcome, so a missing reason is met before missing seconds.", 6, `{"type":"End","outcome":"NotNow"}`, "FieldMissing", "reason")
+
+	// A step that skipped itself says why on its StepEnded, a line of words for a person.
+	skippedWithReason := []string{beginVerify, buildStarted, buildPassed, assembleStarted, assembleSkipped, endPassed}
+	add(testCase{
+		name: "ReadsAStepSkippedWithItsReason", description: "A step that skipped itself ends Skipped with its reason, and the run that judged Build still passes.",
+		lines: framedLog(skippedWithReason), exit: exitCode(0), expected: read("Passed", skippedWithReason),
+	})
+	// Each of 400 é is one character and two bytes of UTF-8, so a reader that counted bytes would refuse it.
+	reasonAtItsBound := with(skippedWithReason, 4, assembleSkippedBecause(strings.Repeat("é", 400)))
+	add(testCase{
+		name: "ReadsAReasonAtItsBound", description: "A reason of 400 characters, 800 bytes, is within its bound, which counts characters.",
+		lines: framedLog(reasonAtItsBound), exit: exitCode(0), expected: read("Passed", reasonAtItsBound),
+	})
+	reasonRefusal := func(name, description, text, reason, field string) {
+		add(testCase{name: name, description: description, lines: framedLog(with(skippedWithReason, 4, text)), exit: exitCode(0),
+			expected: refusedAtObject(reason, 5, field)})
+	}
+	reasonRefusal("RefusesAReasonOnAStepThatWasNotSkipped", "A reason belongs to a Skipped step alone.",
+		`{"type":"StepEnded","name":"Assemble","phase":"Package","outcome":"Passed","seconds":0.01,"reason":"this run's stage is build"}`, "FieldUnknown", "reason")
+	reasonRefusal("RefusesAStepReasonRightAfterTheOutcome", "A step's reason is checked right after outcome, so a reason on a passed step is met before seconds below zero.",
+		`{"type":"StepEnded","name":"Assemble","phase":"Package","outcome":"Passed","seconds":-1,"reason":"this run's stage is build"}`, "FieldUnknown", "reason")
+	reasonRefusal("RefusesAReasonThatIsNotText", "A reason is text.", assembleSkippedBecause(3), "FieldWrongType", "reason")
+	reasonRefusal("RefusesAReasonOnTwoLines", "A reason is one line: a newline is a control character.", assembleSkippedBecause("this run's stage\nis build"), "ValueNotInSet", "reason")
+	reasonRefusal("RefusesAReasonWithAFormatCharacter", "A reason holds no format character, such as a right-to-left override.", assembleSkippedBecause("this run's stage is \u202ebuild"), "ValueNotInSet", "reason")
+	reasonRefusal("RefusesAReasonWithALineSeparator", "A reason holds no line separator, U+2028.", assembleSkippedBecause("this run's stage\u2028is build"), "ValueNotInSet", "reason")
+	reasonRefusal("RefusesAReasonPastItsBound", "A reason of 401 characters is past its bound.", assembleSkippedBecause(strings.Repeat("r", 401)), "FieldPastBound", "reason")
 	return cases
+}
+
+const (
+	assembleStarted = `{"type":"StepStarted","name":"Assemble","phase":"Package"}`
+	assembleSkipped = `{"type":"StepEnded","name":"Assemble","phase":"Package","outcome":"Skipped","seconds":0.01,"reason":"this run's stage is build"}`
+)
+
+// assembleSkippedBecause is Assemble's skipped StepEnded holding reason as its reason, whatever JSON value it is.
+func assembleSkippedBecause(reason any) string {
+	text, failure := json.Marshal(reason)
+	if failure != nil {
+		panic(failure)
+	}
+	return `{"type":"StepEnded","name":"Assemble","phase":"Package","outcome":"Skipped","seconds":0.01,"reason":` + string(text) + `}`
 }

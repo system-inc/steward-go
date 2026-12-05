@@ -401,6 +401,69 @@ func expectCut(t *testing.T, name string, text string, bound int, from int) {
 
 // TestWriterCutsALargeObjectIntoFrames writes an object too long for one frame line and checks it travels
 // as several, each within the line bound, and reads back whole.
+// TestOneLine puts one space in place of each run of control characters, format characters and line or paragraph
+// separators, and drops a run at either end, so a step's reason always reads as one line.
+func TestOneLine(t *testing.T) {
+	t.Parallel()
+	cases := map[string]string{
+		"this run's stage is build":                   "this run's stage is build",
+		"\nthis run's stage\r\n\tis\u200bbuild\u202e": "this run's stage is build",
+		"stage\u2028is\u2029build":                    "stage is build",
+		"  spaces stay\x00":                           "  spaces stay",
+		"\n\t\r":                                      "",
+		"":                                            "",
+		"\ufeffwith a byte order mark and an \u00e9 accent": "with a byte order mark and an \u00e9 accent",
+	}
+	for given, want := range cases {
+		if got := OneLine(given); got != want {
+			t.Errorf("OneLine(%q) = %q, want %q", given, got, want)
+		}
+		if got := OneLine(given); !isLine(got) {
+			t.Errorf("OneLine(%q) = %q, which isn't one line", given, got)
+		}
+	}
+}
+
+// TestWriterWritesAReasonAsOneLine has the writer make a skipped step's reason one line, take the root out of it,
+// and shorten it to its bound, so the record it writes reads back.
+func TestWriterWritesAReasonAsOneLine(t *testing.T) {
+	t.Parallel()
+	for _, recordForm := range forms {
+		t.Run(recordForm.name, func(t *testing.T) {
+			t.Parallel()
+			var output bytes.Buffer
+			writer := recordForm.newWriter(&output)
+			writer.SetRoots("/work/example")
+			for _, object := range []Object{
+				Begin{Verb: VerbVerify, Project: "example"},
+				StepStarted{Name: "Assemble", Phase: PhasePackage},
+				StepEnded{Name: "Assemble", Phase: PhasePackage, Outcome: StepSkipped, Reason: new("stage\nbuild, see /work/example/stage.txt")},
+				StepEnded{Name: "Upload", Phase: PhasePublish, Outcome: StepSkipped, Reason: new(strings.Repeat("r", 500))},
+				End{Outcome: OutcomePassed},
+			} {
+				if failure := writer.Write(object); failure != nil {
+					t.Fatalf("writing %s: %v", object.Type(), failure)
+				}
+			}
+			if failure := writer.Close(); failure != nil {
+				t.Fatal(failure)
+			}
+			read, failure := recordForm.read(&output, ReadOptions{})
+			if failure != nil || read.Answer != AnswerRead {
+				t.Fatalf("the record doesn't read: %v %v", failure, read.Refusal)
+			}
+			assembled := read.Objects[2].Object.(StepEnded)
+			if assembled.Reason == nil || *assembled.Reason != "stage build, see stage.txt" {
+				t.Errorf("Assemble's reason is %v, want one line with the root taken out", assembled.Reason)
+			}
+			uploaded := read.Objects[3].Object.(StepEnded)
+			if uploaded.Reason == nil || utf8.RuneCountInString(*uploaded.Reason) != textBound || !strings.HasSuffix(*uploaded.Reason, "[cut from 500 characters]") {
+				t.Errorf("Upload's reason is %v, want it cut to %d characters, saying so", uploaded.Reason, textBound)
+			}
+		})
+	}
+}
+
 func TestWriterCutsALargeObjectIntoFrames(t *testing.T) {
 	t.Parallel()
 	lines := make([]string, 30)
@@ -487,6 +550,7 @@ func TestWriterRefusesWhatAReaderWould(t *testing.T) {
 		{name: "NegativeSeconds", before: []Object{begin, started}, object: StepEnded{Name: "Tests", Phase: PhaseTest, Outcome: StepPassed, Seconds: -1}, reason: ReasonValueNotInSet, field: "seconds"},
 		{name: "SecondsNotFinite", before: []Object{begin, started}, object: StepEnded{Name: "Tests", Phase: PhaseTest, Outcome: StepPassed, Seconds: math.Inf(1)}, reason: ReasonValueNotInSet, field: "seconds"},
 		{name: "PartNotANumber", before: []Object{begin, started}, object: StepEnded{Name: "Tests", Phase: PhaseTest, Outcome: StepPassed, Seconds: 1, Parts: []Part{{Name: "a", Seconds: math.NaN()}}}, reason: ReasonValueNotInSet, field: "parts.0.seconds"},
+		{name: "ReasonOnAStepThatPassed", before: []Object{begin, started}, object: StepEnded{Name: "Tests", Phase: PhaseTest, Outcome: StepPassed, Seconds: 1, Reason: new("skipped")}, reason: ReasonFieldUnknown, field: "reason"},
 		{name: "MeasuredWithoutAValue", before: []Object{begin}, object: Metric{Name: "m", Unit: "s", Better: BetterLower, Measured: MeasurementMeasured}, reason: ReasonFieldMissing, field: "value"},
 		{name: "UnchangedWithAValue", before: []Object{begin}, object: Metric{Name: "m", Value: new(1.0), Unit: "s", Better: BetterLower, Measured: MeasurementUnchanged}, reason: ReasonFieldUnknown, field: "value"},
 		{name: "CountPastWhatAFloatHolds", before: []Object{begin}, object: Count{Name: "c", Value: maximumCount + 1}, reason: ReasonValueNotInSet, field: "value"},

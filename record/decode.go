@@ -32,6 +32,7 @@ func decodeObject(objectType ObjectType, object *jsonValue, text []byte) Object 
 			Phase:   Phase(object.member("phase").text),
 			Outcome: StepOutcome(object.member("outcome").text),
 			Seconds: object.member("seconds").float(),
+			Reason:  optionalText(object.member("reason")),
 		}
 		if parts := object.member("parts"); parts != nil {
 			ended.Parts = make([]Part, 0, len(parts.items))
