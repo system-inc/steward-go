@@ -3,6 +3,7 @@ package gotest
 import (
 	"bytes"
 	"context"
+	"embed"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,37 +17,73 @@ import (
 	"github.com/system-inc/steward-go/steward"
 )
 
+// recordedGeneratorTests are what `go test -json` printed, with go 1.27.4, for a package example.com/fixture/parser
+// whose TestGolden writes testdata/golden/case.golden under -update-golden and checks it otherwise, beside TestCases
+// with one subtest a, TestSkips that skips, and TestTagged in a file behind a build constraint the run leaves out:
+//
+//   - pass.jsonl: TestGolden passed, as it does when it writes and when the tree is what it writes
+//   - cached.jsonl: the same pass, replayed from go's test cache
+//   - drift.jsonl: TestGolden failed on a golden file that differs, and go test exited 1
+//   - misspelled.jsonl: -run '^TestGoldne$', which matches no test
+//   - tagged.jsonl: -run '^TestTagged$', whose file the build left out
+//   - subtest.jsonl: -run '^TestCases$/^b$', a subtest TestCases never runs
+//   - subtestpass.jsonl: -run '^TestCases$/^a$', the subtest that runs and passes
+//   - skips.jsonl: -run '^TestSkips$'
+//   - undeclared.jsonl: -args -update-goldens, a flag the test doesn't declare, which the test binary refuses and go
+//     test exits 1; the flag usage the binary printed after its first line is left out
+//
+//go:embed testdata/test_generator
+var recordedGeneratorTests embed.FS
+
 // goldenFile is the one golden file the fake go test writes and checks, relative to the root.
 const goldenFile = "parser/testdata/golden/case.golden"
 
-// fakeGoldenGo is a ToolRunner that starts nothing: go is found under /fake/bin, and each go test is the golden test,
-// which writes goldenFile as golden holds it when handed -update-golden, and otherwise exits 1 when the file differs.
-// It notes the arguments of each go it was handed.
+// fakeGoldenGo is a ToolRunner that starts nothing: go is found under /fake/bin, and each go test says a recording
+// of a real one on standard output. With replay unset it is the golden test: handed -update-golden it writes
+// goldenFile as golden holds it and says pass.jsonl, and otherwise it says pass.jsonl when the file holds golden and
+// drift.jsonl, exiting 1, when it doesn't. With replay set, every go test says that recording, exits replayExit and
+// writes nothing. It notes the arguments of each go it was handed.
 type fakeGoldenGo struct {
-	golden string
-	mutex  sync.Mutex
-	asked  [][]string
+	golden     string
+	replay     string
+	replayExit int
+	mutex      sync.Mutex
+	asked      [][]string
 }
 
-func (fake *fakeGoldenGo) runner() steward.ToolRunner {
+func (fake *fakeGoldenGo) runner(t *testing.T) steward.ToolRunner {
+	say := func(command steward.ToolCommand, recording string, exit int) (steward.ToolExit, error) {
+		contents, failure := recordedGeneratorTests.ReadFile("testdata/test_generator/" + recording + ".jsonl")
+		if failure != nil {
+			t.Errorf("reading the recorded %s: %v", recording, failure)
+			return steward.ToolExit{Code: -1}, failure
+		}
+		_, _ = command.StandardOutput.Write(contents)
+		return steward.ToolExit{Code: exit}, nil
+	}
 	return steward.ToolRunner{
 		Find: func(name string) (string, error) { return "/fake/bin/" + name, nil },
 		Run: func(_ context.Context, command steward.ToolCommand) (steward.ToolExit, error) {
 			fake.mutex.Lock()
 			fake.asked = append(fake.asked, slices.Clone(command.Arguments))
 			fake.mutex.Unlock()
+			if fake.replay != "" {
+				return say(command, fake.replay, fake.replayExit)
+			}
 			file := filepath.Join(command.Directory, filepath.FromSlash(goldenFile))
 			if slices.Contains(command.Arguments, "-update-golden") {
 				if failure := os.MkdirAll(filepath.Dir(file), 0o755); failure != nil {
 					return steward.ToolExit{Code: -1}, failure
 				}
-				return steward.ToolExit{}, os.WriteFile(file, []byte(fake.golden), 0o644)
+				if failure := os.WriteFile(file, []byte(fake.golden), 0o644); failure != nil {
+					return steward.ToolExit{Code: -1}, failure
+				}
+				return say(command, "pass", 0)
 			}
 			if have, failure := os.ReadFile(file); failure != nil || string(have) != fake.golden {
-				_, _ = command.StandardOutput.Write([]byte("--- FAIL: TestGolden\n"))
-				return steward.ToolExit{Code: 1}, nil
+				return say(command, "drift", 1)
 			}
-			return steward.ToolExit{}, nil
+			return say(command, "pass", 0)
 		},
 	}
 }
@@ -92,21 +129,31 @@ func runGoldenGenerators(t *testing.T, root string, command string, fake *fakeGo
 		Variables:        map[string]string{},
 		WorkingDirectory: root,
 		Now:              func() time.Time { return start.Add(time.Duration(ticks.Add(1)) * time.Millisecond) },
-		Tools:            fake.runner(),
+		Tools:            fake.runner(t),
 	})
 	return generatorsRan{exit: exit, log: standardOutput.Bytes(), stderr: standardError.String()}
 }
 
-// said is the report's Findings and Failures, each said in a line, in the order written.
-func (ran generatorsRan) said(t *testing.T) []string {
+// objects are the report's objects, in the order written.
+func (ran generatorsRan) objects(t *testing.T) []report.Object {
 	t.Helper()
 	read, failure := report.ReadLog(bytes.NewReader(ran.log), report.ReadOptions{Exit: new(ran.exit)})
 	if failure != nil || read.Answer != report.AnswerRead {
 		t.Fatalf("the report doesn't read: %v %v", failure, read.Refusal)
 	}
-	said := []string{}
+	objects := []report.Object{}
 	for _, object := range read.Objects {
-		switch written := object.Object.(type) {
+		objects = append(objects, object.Object)
+	}
+	return objects
+}
+
+// said is the report's Findings and Failures, each said in a line, in the order written.
+func (ran generatorsRan) said(t *testing.T) []string {
+	t.Helper()
+	said := []string{}
+	for _, object := range ran.objects(t) {
+		switch written := object.(type) {
 		case report.Finding:
 			said = append(said, "Finding "+*written.File+" "+written.Rule)
 		case report.Failure:
@@ -114,6 +161,21 @@ func (ran generatorsRan) said(t *testing.T) []string {
 		}
 	}
 	return said
+}
+
+// failure is the report's one Failure, which the test fails without.
+func (ran generatorsRan) failure(t *testing.T) report.Failure {
+	t.Helper()
+	failures := []report.Failure{}
+	for _, object := range ran.objects(t) {
+		if failure, isFailure := object.(report.Failure); isFailure {
+			failures = append(failures, failure)
+		}
+	}
+	if len(failures) != 1 {
+		t.Fatalf("the report holds %d Failures, want 1: %+v", len(failures), failures)
+	}
+	return failures[0]
 }
 
 func expectLines(t *testing.T, what string, got []string, want ...string) {
@@ -124,7 +186,8 @@ func expectLines(t *testing.T, what string, got []string, want ...string) {
 }
 
 // TestGoTestGeneratorRunsTheTestWithItsFlagAndChecksWithout writes in place with the test and its flag, uncached, and
-// checks with the same test alone, which a person reruns as it stands, each in the root.
+// checks with the same test alone, each as go test -json in the root, read by the generator's own RunTool; a person
+// reruns the check without -json.
 func TestGoTestGeneratorRunsTheTestWithItsFlagAndChecksWithout(t *testing.T) {
 	t.Parallel()
 	owns := []string{"parser/testdata/golden"}
@@ -134,16 +197,17 @@ func TestGoTestGeneratorRunsTheTestWithItsFlagAndChecksWithout(t *testing.T) {
 	if generator.Name != "parser golden files" || !slices.Equal(generator.Owns, []string{"parser/testdata/golden"}) {
 		t.Errorf("the generator is named %q and owns %q, want what it was given, kept apart from the caller's slice", generator.Name, generator.Owns)
 	}
-	if generator.Write != nil || generator.InPlace == nil || generator.Check == nil {
-		t.Fatalf("the generator has Write %v, InPlace %v and Check %v, want a tool in place with a check", generator.Write != nil, generator.InPlace, generator.Check)
+	if generator.Write != nil || generator.InPlace == nil || generator.Check == nil || generator.RunTool == nil {
+		t.Fatalf("the generator has Write %v, InPlace %v, Check %v and RunTool %v, want a tool in place with a check, run by its own RunTool",
+			generator.Write != nil, generator.InPlace, generator.Check, generator.RunTool != nil)
 	}
 	for _, tool := range []struct {
 		name      string
 		tool      *steward.Tool
 		arguments []string
 	}{
-		{"InPlace", generator.InPlace, []string{"test", "./parser", "-run", "^TestGolden$", "-count=1", "-args", "-update-golden"}},
-		{"Check", generator.Check, []string{"test", "./parser", "-run", "^TestGolden$"}},
+		{"InPlace", generator.InPlace, []string{"test", "./parser", "-run", "^TestGolden$", "-json", "-count=1", "-args", "-update-golden"}},
+		{"Check", generator.Check, []string{"test", "./parser", "-run", "^TestGolden$", "-json"}},
 	} {
 		if tool.tool.Name != "go" || !slices.Equal(tool.tool.Arguments, tool.arguments) || tool.tool.Directory != "" ||
 			tool.tool.Variables != nil || tool.tool.Unset != nil {
@@ -155,7 +219,7 @@ func TestGoTestGeneratorRunsTheTestWithItsFlagAndChecksWithout(t *testing.T) {
 	}
 
 	subtest := GoTestGenerator("cases", "./parser/cases", "TestGolden/n=1.5", "update", []string{"cases"})
-	if want := []string{"test", "./parser/cases", "-run", `^TestGolden$/^n=1\.5$`, "-count=1", "-args", "-update"}; subtest.InPlace == nil || !slices.Equal(subtest.InPlace.Arguments, want) {
+	if want := []string{"test", "./parser/cases", "-run", `^TestGolden$/^n=1\.5$`, "-json", "-count=1", "-args", "-update"}; subtest.InPlace == nil || !slices.Equal(subtest.InPlace.Arguments, want) {
 		t.Errorf("the subtest's InPlace is %+v, want go %q", subtest.InPlace, want)
 	}
 	if want := `go test ./parser/cases -run '^TestGolden$/^n=1\.5$'`; subtest.Rerun != want {
@@ -202,16 +266,17 @@ func TestGoTestGeneratorRefusesWhatItCannotRun(t *testing.T) {
 	}
 }
 
-// TestGoTestGeneratorThroughGenerateAndVerify fails verify on a golden file that drifted with the check alone,
-// writing nothing, has generate rewrite it with the test and its flag alone, and then passes both.
+// TestGoTestGeneratorThroughGenerateAndVerify fails verify on a golden file that drifted with the check alone, with
+// the test's own words and the rerun, writing nothing; has generate rewrite it with the test and its flag alone; and
+// then passes both, a check go replays from its cache among them.
 func TestGoTestGeneratorThroughGenerateAndVerify(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	writeFixture(t, root, goldenFile, "old\n")
 	fake := &fakeGoldenGo{golden: "new\n"}
 	generator := GoTestGenerator("parser golden files", "./parser", "TestGolden", "update-golden", []string{"parser/testdata/golden"})
-	written := "go test ./parser -run ^TestGolden$ -count=1 -args -update-golden"
-	checked := "go test ./parser -run ^TestGolden$"
+	written := "go test ./parser -run ^TestGolden$ -json -count=1 -args -update-golden"
+	checked := "go test ./parser -run ^TestGolden$ -json"
 
 	drifted := runGoldenGenerators(t, root, "verify", fake, generator)
 	if drifted.exit != 1 {
@@ -219,6 +284,13 @@ func TestGoTestGeneratorThroughGenerateAndVerify(t *testing.T) {
 	}
 	expectLines(t, "verify's findings and failures", drifted.said(t),
 		"Failure the check of the generator parser golden files exited 1, so the tree isn't what it makes; run generate to write its files again")
+	failure := drifted.failure(t)
+	expectLines(t, "the check's lines", failure.Lines,
+		`    golden_test.go:21: testdata/golden/case.golden holds "old\n", want "new\n"`,
+		"--- FAIL: TestGolden (0.00s)", "FAIL", "FAIL\texample.com/fixture/parser\t0.114s")
+	if failure.Rerun == nil || *failure.Rerun != "go test ./parser -run '^TestGolden$'" {
+		t.Errorf("the check's rerun is %v, want the generator's", failure.Rerun)
+	}
 	expectLines(t, "verify's go commands", fake.commands(), checked)
 	expectGolden(t, root, "old\n")
 
@@ -238,7 +310,83 @@ func TestGoTestGeneratorThroughGenerateAndVerify(t *testing.T) {
 		expectLines(t, command+"'s findings and failures", steady.said(t))
 	}
 	expectLines(t, "the steady go commands", fake.commands(), checked, written)
+
+	replayed := runGoldenGenerators(t, root, "verify", &fakeGoldenGo{replay: "cached"}, generator)
+	if replayed.exit != 0 {
+		t.Errorf("verify on a check go replayed exited %d, want 0:\n%s", replayed.exit, replayed.stderr)
+	}
 	expectGolden(t, root, "new\n")
+}
+
+// TestGoTestGeneratorFailsATestThatDidNotRun fails the generator, on generate and verify alike, when go test exits 0
+// without the named test and each level of it running and passing: a test misspelled, one a build constraint left
+// out, a subtest that never ran, a test that skipped. Each Failure names the level that didn't run, with the rerun,
+// and the tree is left as it was. A subtest that ran and passed passes both.
+func TestGoTestGeneratorFailsATestThatDidNotRun(t *testing.T) {
+	t.Parallel()
+	notRun := func(test string) string {
+		return "go test ran no test named " + test + " in ./parser, and exited 0 having judged and written nothing; a test renamed, misspelled or left out by a build constraint isn't run"
+	}
+	for _, unran := range []struct {
+		name   string
+		test   string
+		replay string
+		says   string
+	}{
+		{"Misspelled", "TestGoldne", "misspelled", notRun("TestGoldne")},
+		{"LeftOutByABuildConstraint", "TestTagged", "tagged", notRun("TestTagged")},
+		{"SubtestNeverRan", "TestCases/b", "subtest", notRun("TestCases/b")},
+		{"Skipped", "TestSkips", "skips", "TestSkips skipped in ./parser, and a test that skips judges and writes nothing"},
+		{"SubtestThatRan", "TestCases/a", "subtestpass", ""},
+	} {
+		t.Run(unran.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeFixture(t, root, goldenFile, "kept\n")
+			generator := GoTestGenerator("parser golden files", "./parser", unran.test, "update-golden", []string{"parser/testdata/golden"})
+			for _, command := range []struct {
+				name   string
+				failed string
+			}{
+				{"generate", "Failure the generator parser golden files failed: "},
+				{"verify", "Failure the check of the generator parser golden files failed: "},
+			} {
+				ran := runGoldenGenerators(t, root, command.name, &fakeGoldenGo{replay: unran.replay}, generator)
+				if unran.says == "" {
+					if ran.exit != 0 {
+						t.Errorf("%s exited %d, want 0:\n%s", command.name, ran.exit, ran.stderr)
+					}
+					expectLines(t, command.name+"'s findings and failures", ran.said(t))
+					continue
+				}
+				if ran.exit != 1 {
+					t.Errorf("%s exited %d, want 1:\n%s", command.name, ran.exit, ran.stderr)
+				}
+				expectLines(t, command.name+"'s findings and failures", ran.said(t), command.failed+unran.says)
+				if failure := ran.failure(t); failure.Rerun == nil || *failure.Rerun != "go test ./parser -run "+shellCommand(testRunPattern(unran.test)) {
+					t.Errorf("%s's Failure has rerun %v, want the generator's", command.name, failure.Rerun)
+				}
+			}
+			expectGolden(t, root, "kept\n")
+		})
+	}
+}
+
+// TestGoTestGeneratorFailsAFlagTheTestDoesNotDeclare fails generate when the test doesn't declare the flag, which the
+// test binary refuses, with the binary's own words in the Failure's lines and the tree left as it was.
+func TestGoTestGeneratorFailsAFlagTheTestDoesNotDeclare(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeFixture(t, root, goldenFile, "kept\n")
+	generator := GoTestGenerator("parser golden files", "./parser", "TestGolden", "update-goldens", []string{"parser/testdata/golden"})
+	ran := runGoldenGenerators(t, root, "generate", &fakeGoldenGo{replay: "undeclared", replayExit: 1}, generator)
+	if ran.exit != 1 {
+		t.Errorf("generate exited %d, want 1:\n%s", ran.exit, ran.stderr)
+	}
+	expectLines(t, "generate's findings and failures", ran.said(t), "Failure the generator parser golden files failed: go exited 1")
+	expectLines(t, "the Failure's lines", ran.failure(t).Lines,
+		"flag provided but not defined: -update-goldens", "FAIL\texample.com/fixture/parser\t0.068s")
+	expectGolden(t, root, "kept\n")
 }
 
 // expectGolden checks that the golden file holds want.

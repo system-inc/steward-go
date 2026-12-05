@@ -37,6 +37,11 @@ type Generator struct {
 	Check *Tool
 	// Rerun is the command a person runs to see the generator fail alone, empty when it has none.
 	Rerun string
+	// RunTool, when set, runs InPlace and Check in place of Context.RunTool, for a tool whose exit alone can't say
+	// whether it did its work, such as a go test that exits 0 having run no test. It runs the tool through the
+	// Context's RunTool and answers its result, whose Output it may put in words a person reads, with RunTool's own
+	// error; or a GeneratorFailure, when the tool exited 0 without doing its work, which fails the generator.
+	RunTool func(stepContext *Context, tool Tool) (ToolResult, error)
 }
 
 // GeneratorFailure is what a generator's Write answers when the generator itself failed, such as a tool that
@@ -127,8 +132,8 @@ func CheckGenerators(stepContext *Context, generators []Generator) error {
 }
 
 // checkGeneratorsDeclared holds a list of generators to what a Generator says: each named once, owning at least
-// one path relative to the root and none another owns, with Write or InPlace and not both, and InPlace only
-// beside a Check.
+// one path relative to the root and none another owns, with Write or InPlace and not both, InPlace only beside a
+// Check, and RunTool only beside InPlace.
 func checkGeneratorsDeclared(generators []Generator) error {
 	names := map[string]bool{}
 	type ownedBy struct {
@@ -152,6 +157,8 @@ func checkGeneratorsDeclared(generators []Generator) error {
 			// Without a Check, verify could judge it only by running it, and a check that rewrote the tree it
 			// judges would be worse than none.
 			return fmt.Errorf("the generator %s writes only in place and has no Check, so verify couldn't judge it without rewriting the tree", generator.Name)
+		case generator.RunTool != nil && generator.InPlace == nil:
+			return fmt.Errorf("the generator %s has a RunTool and no InPlace tool, so nothing would run through it", generator.Name)
 		}
 		names[generator.Name] = true
 		for _, path := range generator.Owns {
@@ -272,19 +279,38 @@ func generatorFailed(stepContext *Context, generator Generator, output string, w
 }
 
 // runGeneratorCheck runs a generator's own Check, which writes nothing, and records a Failure naming the
-// generator when it exits other than 0.
+// generator, with its rerun, when it exits other than 0 or its RunTool says it did no work.
 func runGeneratorCheck(stepContext *Context, generator Generator) (bool, error) {
-	result, failure := stepContext.RunTool(*generator.Check)
-	if failure != nil {
+	result, failure := runGeneratorTool(stepContext, generator, *generator.Check)
+	var generatorFailure *GeneratorFailure
+	checkFailure := report.Failure{}
+	switch {
+	case failure != nil && stepContext.Err() != nil:
+		// A check the deadline ended judged nothing, whatever its RunTool made of it.
 		return false, failure
-	}
-	if !result.Failed() {
+	case errors.As(failure, &generatorFailure):
+		checkFailure.Message = fmt.Sprintf("the check of the generator %s failed: %s", generator.Name, generatorFailure.Message)
+		checkFailure.Lines = generatorFailure.Lines
+	case failure != nil:
+		return false, failure
+	case !result.Failed():
 		return false, nil
+	default:
+		checkFailure.Message = fmt.Sprintf("the check of the generator %s exited %d, so the tree isn't what it makes; run generate to write its files again", generator.Name, result.ExitCode)
+		checkFailure.Lines = result.Lines()
 	}
-	return true, stepContext.Failure(report.Failure{
-		Message: fmt.Sprintf("the check of the generator %s exited %d, so the tree isn't what it makes; run generate to write its files again", generator.Name, result.ExitCode),
-		Lines:   result.Lines(),
-	})
+	if generator.Rerun != "" {
+		checkFailure.Rerun = new(generator.Rerun)
+	}
+	return true, stepContext.Failure(checkFailure)
+}
+
+// runGeneratorTool runs one of a generator's tools, through the generator's own RunTool when it has one.
+func runGeneratorTool(stepContext *Context, generator Generator, tool Tool) (ToolResult, error) {
+	if generator.RunTool != nil {
+		return generator.RunTool(stepContext, tool)
+	}
+	return stepContext.RunTool(tool)
 }
 
 // compareGenerated compares what a generator made in output against the tree, writing nothing: a Finding with
@@ -426,7 +452,7 @@ func writeInPlace(stepContext *Context, generator Generator, output string) (wri
 		}
 	}()
 
-	result, failure := stepContext.RunTool(*generator.InPlace)
+	result, failure := runGeneratorTool(stepContext, generator, *generator.InPlace)
 	if failure != nil {
 		return failure
 	}
