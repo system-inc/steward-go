@@ -34,10 +34,10 @@ func layLine(t *testing.T, gitDirectory string, count int, first int64) []string
 	return line
 }
 
-// countedHistory opens gitDirectory's history with a counter on its object reads.
-func countedHistory(t *testing.T, gitDirectory string) (history, *atomic.Int64) {
+// countedWalk opens gitDirectory's commits for a walk, with a counter on its object reads.
+func countedWalk(t *testing.T, gitDirectory string) (commitWalk, *atomic.Int64) {
 	t.Helper()
-	read, failure := readHistory(gitDirectory)
+	read, failure := readCommitWalk(gitDirectory)
 	if failure != nil {
 		t.Fatal(failure)
 	}
@@ -50,7 +50,7 @@ func countedHistory(t *testing.T, gitDirectory string) (history, *atomic.Int64) 
 // took.
 func expectBrought(t *testing.T, gitDirectory string, candidate string, base string, want ...string) int64 {
 	t.Helper()
-	read, reads := countedHistory(t, gitDirectory)
+	read, reads := countedWalk(t, gitDirectory)
 	brought, failure := broughtCommits(read, candidate, base)
 	if failure != nil {
 		t.Fatalf("the walk from %s against %s: %v", candidate, base, failure)
@@ -69,7 +69,7 @@ func expectBrought(t *testing.T, gitDirectory string, candidate string, base str
 // wantWhole, and answers the reads it took.
 func expectHolds(t *testing.T, gitDirectory string, base string, candidate string, want bool, wantWhole bool) int64 {
 	t.Helper()
-	read, reads := countedHistory(t, gitDirectory)
+	read, reads := countedWalk(t, gitDirectory)
 	held, wholeHistory, failure := read.holds(base, candidate)
 	if failure != nil {
 		t.Fatalf("whether %s holds %s: %v", base, candidate, failure)
@@ -252,7 +252,7 @@ func TestTheWalkStopsAtAShallowEdge(t *testing.T) {
 	t.Run("NotShallow", func(t *testing.T) {
 		t.Parallel()
 		gitDirectory, _, candidate, base, branch := lay(t)
-		read, _ := countedHistory(t, gitDirectory)
+		read, _ := countedWalk(t, gitDirectory)
 		if _, failure := broughtCommits(read, candidate, base); failure == nil || !strings.Contains(failure.Error(), missing) {
 			t.Errorf("the walk answered %v, want an error naming the parent %s it can't read", failure, missing)
 		}
@@ -269,7 +269,7 @@ func TestTheWalkRefusesACommitWithNoTime(t *testing.T) {
 	gitDirectory := t.TempDir()
 	base := writeLoose(t, gitDirectory, objectCommit, commitAt("main: the base", 1000))
 	untimed := writeLoose(t, gitDirectory, objectCommit, []byte(strings.Replace(string(commitAt("area: a change", 1000, base)), "> 1000 +0000\n\n", "> never +0000\n\n", 1)))
-	read, _ := countedHistory(t, gitDirectory)
+	read, _ := countedWalk(t, gitDirectory)
 	if _, failure := broughtCommits(read, untimed, base); failure == nil || !strings.Contains(failure.Error(), "no committer time") {
 		t.Errorf("the walk answered %v, want an error saying the commit holds no committer time", failure)
 	}
