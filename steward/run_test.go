@@ -1360,3 +1360,19 @@ func TestBeginNamesTheCommit(t *testing.T) {
 		})
 	}
 }
+
+// TestAProjectDeclaresNoVariableTheLibraryReads refuses, exit 2 and naming it, a project that declares among its inputs
+// a variable the library reads itself, a STEWARD_ one or one its helpers read, since every declaration names those and
+// a project reads them through the library.
+func TestAProjectDeclaresNoVariableTheLibraryReads(t *testing.T) {
+	t.Parallel()
+	for _, input := range []string{"GOFLAGS", "STEWARD_EVENT"} {
+		project := verifyProject(step(&journal{}, "Tests", report.PhaseTest, nil))
+		project.Inputs = []string{"EXAMPLE_ROOT", input}
+		result := runCommand(t, project, setup{arguments: []string{"verify"}})
+		expectExit(t, result, 2)
+		if !strings.Contains(result.stderr, "the project declares the input "+input+", which the library reads itself") {
+			t.Errorf("declaring %s was answered:\n%s", input, result.stderr)
+		}
+	}
+}

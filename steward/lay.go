@@ -68,15 +68,16 @@ func (run *commandRun) writeDeclaration(accepted bool, commit *string) error {
 	return problem
 }
 
-// laySource is where this run's lay is derived from: the project's root, the commit the run judges, and the git
-// directory STEWARD_HISTORY names, or the checkout's own when it is unset.
+// laySource is where this run's lay is derived from: the project's root, the commit the run judges, the git
+// directory STEWARD_HISTORY names, or the checkout's own when it is unset, and the run's GOFLAGS.
 func (run *commandRun) laySource(commit *string) LaySource {
+	goFlags, _ := run.environment.variable("GOFLAGS")
 	root := run.environment.WorkingDirectory
 	gitDirectory, _ := gitDirectoryOf(root)
 	if run.inputs.History != nil {
 		gitDirectory = historyGitDirectory(root, *run.inputs.History)
 	}
-	return LaySource{Root: root, Commit: commit, GitDirectory: gitDirectory, GoFlags: run.environment.Variables["GOFLAGS"]}
+	return LaySource{Root: root, Commit: commit, GitDirectory: gitDirectory, GoFlags: goFlags}
 }
 
 // describeLay says a declaration's lay, when it holds one. A lay may hold thousands of modules, so it is said by how

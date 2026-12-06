@@ -235,13 +235,13 @@ func (run *commandRun) execute() report.Outcome {
 		defer run.stopMachineRead()
 		run.machineRead = startMachineRead(machineContext, run.environment.Machine, run.project)
 	}
-	inputs, inputProblem := readInputs(run.environment.Variables, run.environment.WorkingDirectory)
+	inputs, inputProblem := readInputs(run.environment)
 	run.inputs = inputs
 	// The commit judged is the runner's candidate when it names one, and otherwise the checkout's own HEAD,
 	// absent when it can't be read rather than guessed. A candidate set but unreadable is refused below, and
 	// the checkout's HEAD was never what the runner asked to judge, so Begin names neither.
 	commit := inputs.Candidate
-	if _, candidateSet := run.environment.Variables[VariableCandidate]; !candidateSet {
+	if _, candidateSet := run.environment.variable(VariableCandidate); !candidateSet {
 		commit = readHead(run.environment.WorkingDirectory)
 	}
 	// The steward was built from the base when the runner says so, and otherwise from the code it judges. Inputs

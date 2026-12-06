@@ -36,8 +36,9 @@ type Project struct {
 	// no other command reads the pins, and a lay it can't derive, or one the declaration can't hold, refuses explain,
 	// naming why. Nil declares none, as does a derived lay whose Lay is nil.
 	Lay func(LaySource) (DerivedLay, error)
-	// Inputs are the variables the project reads beyond the STEWARD_ ones, such as a toolchain's root. A step
-	// reads one through Context.Variable, which reads no variable this list doesn't name.
+	// Inputs are the variables the project reads beyond the STEWARD_ ones and those the library's own helpers read,
+	// such as a toolchain's root. A step reads one through Context.Variable, which reads no variable this list doesn't
+	// name. The library names its own in every declaration, so a project that declares one of them is refused.
 	Inputs []string
 	// Metrics are every metric the project measures. A step's Metric must be one of them, with the same
 	// unit and direction, so a number compared across runs always means the same thing.
@@ -118,6 +119,14 @@ type Environment struct {
 	// cause is then context.DeadlineExceeded. Nil is context.WithTimeout's clock, as a real run's is. A test hands
 	// one it ends itself, so the deadline passes when the test says, never when a busy machine's clock does.
 	Deadline func(parent context.Context, length time.Duration) (context.Context, context.CancelFunc)
+}
+
+// variable reads one variable of the environment by its name, the one way the library reads a variable it names, so
+// TestTheDeclarationNamesEveryVariableTheLibraryReads finds every such read and holds it to the declaration's inputs.
+// Its name is a constant at every call but Context.Variable's, whose names the project declares.
+func (environment Environment) variable(name string) (string, bool) {
+	value, set := environment.Variables[name]
+	return value, set
 }
 
 // FromProcess reads the Environment of the running process. It is the only place this package reads the
