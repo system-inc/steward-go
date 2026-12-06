@@ -3,7 +3,6 @@
 // project's is. Run it from the repository's root:
 //
 //	go run ./command/steward verify
-//	go run ./command/steward generate
 //	go run ./command/steward explain
 package main
 
@@ -25,26 +24,22 @@ const nodeVersion = "24.14.1"
 
 // project is this repository as its steward declares it. Explain comes from the library.
 var project = steward.Project{
-	Name:       "steward",
+	Name:       "steward-go",
 	Toolchains: map[string]string{"go": goVersion, "node": nodeVersion},
 	ToolchainVersions: map[string]steward.VersionCommand{
 		"node": {Name: "node", Arguments: []string{"--version"}},
 	},
 	Verify: &steward.Command{Steps: []steward.Step{
-		{Name: "Toolchain", Phase: report.PhasePreflight, Run: checkToolchain, Description: toolchainDescription},
-		{Name: "Format", Phase: report.PhasePreflight, Run: checkFormat, Description: "every Go module is laid out as gofmt lays it out"},
-		{Name: "Dashes", Phase: report.PhasePreflight, Run: checkDashes, Description: "no file outside the fixtures holds an em-dash or an en-dash"},
+		{Name: "Toolchain", Phase: report.PhasePreflight, Run: checkToolchain, Description: "the go on the path is the version every module is judged with"},
+		{Name: "Format", Phase: report.PhasePreflight, Run: checkFormat, Description: "every Go file of this repository's own is laid out as gofmt lays it out"},
+		{Name: "Dashes", Phase: report.PhasePreflight, Run: checkDashes, Description: "no file of this repository's own holds an em-dash or an en-dash"},
 		{Name: "Node", Phase: report.PhasePreflight, Run: checkNode, Description: "the node on the path is the version release's npm launcher is tested with"},
 		{Name: "Build", Phase: report.PhaseBuild, Run: buildModules, Description: "every Go module builds, so a compile error stops the run before the tests"},
 		{Name: "Vet", Phase: report.PhaseCheck, Run: vetModules, Description: "go vet finds nothing in any module"},
-		{Name: "Fixtures", Phase: report.PhaseCheck, Run: checkFixtures, Description: "every conformance fixture is what the case that writes it writes"},
-		{Name: "Names", Phase: report.PhaseCheck, Run: checkNames, Description: "no file names a project that uses this library"},
-		{Name: "Tests", Phase: report.PhaseTest, Run: runTests, Description: "the library's tests pass with the race detector"},
+		{Name: "Fixtures", Phase: report.PhaseCheck, Run: checkFixtures, Description: "libraries/nexus is checked out at the commit this repository pins, the contract and the golden reports as that commit holds them"},
+		{Name: "Names", Phase: report.PhaseCheck, Run: checkNames, Description: "no file of this repository's own names a project that uses this library"},
+		{Name: "Tests", Phase: report.PhaseTest, Run: runTests, Description: "the library's tests pass with the race detector, nexus's golden reports among them"},
 		{Name: "Launcher", Phase: report.PhaseTest, Run: runLauncherTests, Description: "release's npm launcher passes its tests under the pinned node"},
-	}},
-	Generate: &steward.Command{Steps: []steward.Step{
-		{Name: "Toolchain", Phase: report.PhasePreflight, Run: checkToolchain, Description: toolchainDescription},
-		{Name: "Fixtures", Phase: report.PhaseBuild, Run: generateFixtures, Description: "writes every conformance fixture again, and removes any no case writes"},
 	}},
 }
 
@@ -57,9 +52,6 @@ func buildModules(stepContext *steward.Context) error {
 func vetModules(stepContext *steward.Context) error {
 	return gotest.VetModules(stepContext, gotest.ModulesPlan{})
 }
-
-// toolchainDescription says what the Toolchain step checks, the same on every standard command that runs it.
-const toolchainDescription = "the go on the path is the version every module is judged with"
 
 func main() {
 	os.Exit(steward.Run(project, os.Args[1:], steward.FromProcess()))

@@ -176,6 +176,19 @@ func (builder *objectBuilder) texts(name string, values []string, bound int) {
 	builder.buffer = append(builder.buffer, ']')
 }
 
+// exactTexts writes an array of text held to a grammar, each as it was given, as exact writes one.
+func (builder *objectBuilder) exactTexts(name string, values []string) {
+	builder.key(name)
+	builder.buffer = append(builder.buffer, '[')
+	for index, value := range values {
+		if index > 0 {
+			builder.buffer = append(builder.buffer, ',')
+		}
+		builder.buffer = appendString(builder.buffer, value)
+	}
+	builder.buffer = append(builder.buffer, ']')
+}
+
 // textMap writes an object of text to text, keys in sorted order so the same map is always the same text.
 func (builder *objectBuilder) textMap(name string, values map[string]string) {
 	child := builder.child(name)
@@ -203,8 +216,9 @@ func shorten(value string, bound int) string {
 	return value[:cut] + marker
 }
 
-// OneLine is text as contract/Report.md's line holds it, as the writer makes it: each run of control characters,
-// format characters and line or paragraph separators made one space, and a run at either end dropped.
+// OneLine is text as libraries/nexus/source/steward/contract/Report.md's line holds it, as the writer makes it: each
+// run of control characters, format characters and line or paragraph separators made one space, and a run at either end
+// dropped.
 func OneLine(text string) string {
 	var builder strings.Builder
 	pendingSpace := false
@@ -278,6 +292,12 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 		builder.exact("command", string(value.Command))
 		builder.text("project", value.Project, textBound)
 		builder.optionalExact("commit", value.Commit)
+		builder.optionalExact("base", value.Base)
+		builder.optionalExact("builtFrom", value.BuiltFrom)
+		if value.Steps != nil {
+			// Each name is written as a StepStarted writes it, so a step asked reads the same as the step that ran.
+			builder.texts("steps", value.Steps, textBound)
+		}
 	case Machine:
 		builder.optionalText("model", value.Model, textBound)
 		builder.optionalText("chip", value.Chip, textBound)
@@ -418,6 +438,21 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 			events.nested(declared.Name, fields)
 		}
 		builder.nested("events", events)
+		if value.BuiltFromBase {
+			builder.exact("builtFrom", "Base")
+		}
+		if value.Lay != nil {
+			// A lay names files and modules a runner lays exactly, so its text is written as given, never cut: a module
+			// cut short would name another, and the reader's check refuses one past its bound instead.
+			lay := builder.child("lay")
+			lay.exactTexts("paths", value.Lay.Paths)
+			lay.objects("modules", len(value.Lay.Modules), func(index int, module *objectBuilder) {
+				module.exact("system", string(value.Lay.Modules[index].System))
+				module.exact("name", value.Lay.Modules[index].Name)
+				module.exact("version", value.Lay.Modules[index].Version)
+			})
+			builder.nested("lay", lay)
+		}
 	case Landing:
 		builder.exact("tree", value.Tree)
 		builder.text("message", value.Message, messageBound)

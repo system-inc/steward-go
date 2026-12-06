@@ -13,7 +13,7 @@ import (
 // Event is why a steward runs, as a runner says it in STEWARD_EVENT.
 type Event string
 
-// The events of contract/Commands.md, Inputs.
+// The events of libraries/nexus/source/steward/contract/Commands.md, Inputs.
 const (
 	// EventLand judges a candidate before it lands.
 	EventLand Event = "Land"
@@ -28,7 +28,7 @@ const (
 // Replay says whether a step may replay a verdict that was kept, as a runner says it in STEWARD_REPLAY.
 type Replay string
 
-// The replays of contract/Commands.md, Inputs.
+// The replays of libraries/nexus/source/steward/contract/Commands.md, Inputs.
 const (
 	// ReplayKept lets a step replay what a landed or base run kept, and is the replay when none is given.
 	ReplayKept Replay = "Kept"

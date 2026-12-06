@@ -6,14 +6,20 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
 )
 
-// isSetAside says whether a directory holds what isn't the project's own: git's.
-func isSetAside(name string) bool {
-	return name == ".git"
+// nexusDirectory is the nexus submodule, relative to the project's root, pinned at one commit. It holds the contract
+// (source/steward/contract) and the golden reports report's tests read.
+const nexusDirectory = "libraries/nexus"
+
+// isSetAside says whether a directory, by its path relative to the root with forward slashes, holds what isn't the
+// project's own: git's, and nexus, another repository's tree, pinned here and judged there.
+func isSetAside(relative string) bool {
+	return path.Base(relative) == ".git" || relative == nexusDirectory
 }
 
 // projectFiles are every regular file under the project's root but what isSetAside sets aside, relative to the root
@@ -21,21 +27,22 @@ func isSetAside(name string) bool {
 // is judged before it can be committed.
 func projectFiles(root string) ([]string, error) {
 	var files []string
-	failure := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkFailure error) error {
+	failure := filepath.WalkDir(root, func(walked string, entry fs.DirEntry, walkFailure error) error {
 		if walkFailure != nil {
 			return walkFailure
 		}
-		if entry.IsDir() && isSetAside(entry.Name()) {
+		relative, relativeFailure := filepath.Rel(root, walked)
+		if relativeFailure != nil {
+			return relativeFailure
+		}
+		relative = filepath.ToSlash(relative)
+		if entry.IsDir() && isSetAside(relative) {
 			return filepath.SkipDir
 		}
 		if !entry.Type().IsRegular() {
 			return nil
 		}
-		relative, relativeFailure := filepath.Rel(root, path)
-		if relativeFailure != nil {
-			return relativeFailure
-		}
-		files = append(files, filepath.ToSlash(relative))
+		files = append(files, relative)
 		return nil
 	})
 	if failure != nil {

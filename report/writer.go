@@ -39,10 +39,10 @@ func NewFileWriter(destination io.Writer) *Writer {
 	return &Writer{destination: destination, state: newReportState(nil)}
 }
 
-// SetRoots has the writer take each of roots out of every free text it writes from here on, as
-// RelativeToRoots does: the project's root, and any other spelling of it such as the path its links resolve
-// to. A path under a root reads relative to it, as contract/Report.md's Text asks of every text, whichever
-// code built the text. Fields held to a grammar, such as a Finding's file, are written as given.
+// SetRoots has the writer take each of roots out of every free text it writes from here on, as RelativeToRoots does:
+// the project's root, and any other spelling of it such as the path its links resolve to. A path under a root reads
+// relative to it, as libraries/nexus/source/steward/contract/Report.md's Text asks of every text, whichever code built
+// the text. Fields held to a grammar, such as a Finding's file, are written as given.
 func (writer *Writer) SetRoots(roots ...string) {
 	writer.mutex.Lock()
 	defer writer.mutex.Unlock()

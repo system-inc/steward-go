@@ -91,7 +91,8 @@ var refusedLinePrefixes = []refusedLinePrefix{
 	{refused: "steward-record-end:", contract: endLinePrefix},
 }
 
-// exitOutcomes are the exit codes contract/Commands.md names. Every other code reads as not good.
+// exitOutcomes are the exit codes libraries/nexus/source/steward/contract/Commands.md names. Every other code reads as
+// not good.
 var exitOutcomes = map[int]Outcome{
 	0:   OutcomePassed,
 	1:   OutcomeFailed,
