@@ -116,6 +116,27 @@ const (
 	MeasurementNotQuiet Measurement = "NotQuiet"
 )
 
+// RunEvent is why a steward ran, as a runner says it in STEWARD_EVENT and Begin names it.
+type RunEvent string
+
+// The events of libraries/nexus/source/steward/contract/Commands.md, Inputs, in the order it lists them.
+const (
+	// RunEventLand judges a candidate before it lands.
+	RunEventLand RunEvent = "Land"
+	// RunEventProof judges a candidate for a merge that may never land: it keeps only the verdicts, and lands, pushes
+	// and ships nothing.
+	RunEventProof RunEvent = "Proof"
+	// RunEventFill judges the base itself, to warm what's kept. It measures nothing and lands nothing.
+	RunEventFill RunEvent = "Fill"
+	// RunEventPush runs after a change landed.
+	RunEventPush RunEvent = "Push"
+	// RunEventAsk is a run asked for by hand, and the event when none is given.
+	RunEventAsk RunEvent = "Ask"
+)
+
+// RunEvents are every event, in the order Commands.md lists them, the order a refusal names them in.
+var RunEvents = []RunEvent{RunEventLand, RunEventProof, RunEventFill, RunEventPush, RunEventAsk}
+
 // FieldType is the type a declaration says one of an event's fields holds.
 type FieldType string
 
@@ -145,6 +166,9 @@ type Begin struct {
 	// twice. Nil on a run of every step, so a report of some steps never reads as a whole verify. The reader and the
 	// writer hold them to their shape; a steward's run doesn't name steps yet.
 	Steps []string
+	// Event is STEWARD_EVENT, why the steward ran. Nil when the runner set none, or when the run was refused for an
+	// input it couldn't read. A Proof names itself here, so no reader mistakes it for a land's green.
+	Event *RunEvent
 }
 
 // Machine is what the steward read from the machine it ran on, never what it was told. A fact it

@@ -8,16 +8,16 @@ import (
 	"github.com/system-inc/steward-go/report"
 )
 
-// FirstParentStepName names the steward's own step that holds a Land's candidate to its base. A project's own
-// step may not take it, since a report holds each step name once.
+// FirstParentStepName names the steward's own step that holds a Land's or a Proof's candidate to its base. A project's
+// own step may not take it, since a report holds each step name once.
 const FirstParentStepName = "FirstParent"
 
 // firstParentDescription says what the FirstParent step checks, for --help and explain's declaration, and that
 // it is the library's own rather than the project's.
-const firstParentDescription = "the library's own step, run on Land with STEWARD_BASE set and on no other run: the candidate's first parent is that base"
+const firstParentDescription = "the library's own step, run on Land or Proof with STEWARD_BASE set and on no other run: the candidate's first parent is that base"
 
-// firstParentStep is the step the library runs on Land with a base, first in Preflight: the merge the runner laid
-// is judged only when the candidate is that merge, so a tree laid on anything but the base fails rather than being
+// firstParentStep is the step the library runs on Land or Proof with a base, first in Preflight: the merge the runner
+// laid is judged only when the candidate is that merge, so a tree laid on anything but the base fails rather than being
 // judged as though it were the merge.
 func firstParentStep() Step {
 	return Step{Name: FirstParentStepName, Phase: report.PhasePreflight, Description: firstParentDescription, Run: checkFirstParent}

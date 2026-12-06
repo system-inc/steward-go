@@ -234,6 +234,7 @@ var objectShapes = map[ObjectType]*kind{
 		field{name: "base", kind: commitKind, presence: optional},
 		field{name: "builtFrom", kind: commitKind, presence: optional},
 		field{name: "steps", kind: stepsAskedKind, presence: optional},
+		field{name: "event", kind: enumerationKind("Land", "Proof", "Fill", "Push", "Ask"), presence: optional},
 	),
 	TypeMachine: shapeKind(
 		field{name: "model", kind: plainText, presence: optional},

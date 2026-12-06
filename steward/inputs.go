@@ -6,23 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/system-inc/steward-go/report"
-)
-
-// Event is why a steward runs, as a runner says it in STEWARD_EVENT.
-type Event string
-
-// The events of libraries/nexus/source/steward/contract/Commands.md, Inputs.
-const (
-	// EventLand judges a candidate before it lands.
-	EventLand Event = "Land"
-	// EventFill judges the base itself, to warm what's kept. It measures nothing and lands nothing.
-	EventFill Event = "Fill"
-	// EventPush runs after a change landed.
-	EventPush Event = "Push"
-	// EventAsk is a run asked for by hand, and the event when none is given.
-	EventAsk Event = "Ask"
 )
 
 // Replay says whether a step may replay a verdict that was kept, as a runner says it in STEWARD_REPLAY.
@@ -75,7 +61,8 @@ var stewardVariables = []string{
 // except Event, whose absence means Ask, Replay, whose absence means Kept, and BuiltFrom, whose absence means
 // Candidate.
 type Inputs struct {
-	Event Event
+	// Event is why the steward runs, one of report.RunEvents.
+	Event report.RunEvent
 	// Candidate is the full commit to judge when it isn't the checkout's own HEAD, 40 lowercase hex digits.
 	Candidate *string
 	// Base is the full commit the candidate is judged against, the base's tip the runner laid it onto, 40
@@ -90,8 +77,8 @@ type Inputs struct {
 	// when the runner handed none, or handed it empty to say there is none: a step says so rather than
 	// comparing with nothing.
 	Baseline json.RawMessage
-	// Cache is a directory the steward may keep across runs on this machine. On Land and Ask it may be a
-	// copy that dies with the run, so nothing written there is expected to be there next time. Under
+	// Cache is a directory the steward may keep across runs on this machine. On Land, Proof and Ask it may be a
+	// layer or a copy the runner drops, so nothing written there is expected to be there next time. Under
 	// ReplayNone a step reads nothing from it, and still writes it as the event's rule says.
 	Cache *string
 	// Replay says whether a step may replay a verdict that was kept: ReplayKept, or ReplayNone for a run
@@ -105,14 +92,12 @@ type Inputs struct {
 // readInputs reads every STEWARD_ variable by its grammar. A variable set but unreadable is refused,
 // naming it, and never read as unset.
 func readInputs(variables map[string]string, workingDirectory string) (Inputs, error) {
-	inputs := Inputs{Event: EventAsk, Replay: ReplayKept, BuiltFrom: BuiltFromCandidate}
+	inputs := Inputs{Event: report.RunEventAsk, Replay: ReplayKept, BuiltFrom: BuiltFromCandidate}
 	if value, set := variables[VariableEvent]; set {
-		switch Event(value) {
-		case EventLand, EventFill, EventPush, EventAsk:
-			inputs.Event = Event(value)
-		default:
-			return Inputs{}, fmt.Errorf("%s is %q, and an event is Land, Fill, Push or Ask", VariableEvent, value)
+		if !slices.Contains(report.RunEvents, report.RunEvent(value)) {
+			return Inputs{}, fmt.Errorf("%s is %q, and an event is Land, Proof, Fill, Push or Ask", VariableEvent, value)
 		}
+		inputs.Event = report.RunEvent(value)
 	}
 	if value, set := variables[VariableCandidate]; set {
 		if !isLowercaseHex(value, 40) {

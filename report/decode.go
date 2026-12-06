@@ -18,6 +18,9 @@ func decodeObject(objectType ObjectType, object *jsonValue, text []byte) Object 
 		if steps := object.member("steps"); steps != nil {
 			begin.Steps = texts(steps)
 		}
+		if event := object.member("event"); event != nil {
+			begin.Event = new(RunEvent(event.text))
+		}
 		return begin
 	case TypeMachine:
 		return Machine{

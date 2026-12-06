@@ -10,7 +10,8 @@
                 "format": "StewardReport",
                 "version": 1,
                 "command": "Verify",
-                "project": "example"
+                "project": "example",
+                "event": "Land"
             },
             {
                 "type": "StepStarted",

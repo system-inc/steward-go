@@ -11,7 +11,8 @@
                 "version": 1,
                 "command": "Verify",
                 "project": "example",
-                "base": "fedcba9876543210fedcba9876543210fedcba98"
+                "base": "fedcba9876543210fedcba9876543210fedcba98",
+                "event": "Push"
             },
             {
                 "type": "StepStarted",

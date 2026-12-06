@@ -66,7 +66,7 @@ func typedObjects(result Result) []Object {
 
 func greenVerifyReport() []Object {
 	return []Object{
-		Begin{Command: CommandVerify, Project: "example", Commit: new(exampleCommit)},
+		Begin{Command: CommandVerify, Project: "example", Commit: new(exampleCommit), Event: new(RunEventLand)},
 		Machine{
 			Model:                  new("Mac16,9"),
 			Chip:                   new("Apple M4 Max"),
@@ -563,6 +563,8 @@ func TestWriterRefusesWhatAReaderWould(t *testing.T) {
 		{name: "StepUnknown", before: []Object{begin}, object: Count{Name: "c", Step: new("Nowhere")}, reason: ReasonStepUnknown, field: "step"},
 		{name: "StepsThatOverlap", before: []Object{begin, started}, object: StepStarted{Name: "Build", Phase: PhaseBuild}, reason: ReasonStepOverlaps},
 		{name: "LandingOutsideVerify", before: []Object{Begin{Command: CommandMeasure, Project: "example"}}, object: Landing{Tree: exampleCommit, Message: "m"}, reason: ReasonObjectMisplaced},
+		{name: "LandingInAProof", before: []Object{Begin{Command: CommandVerify, Project: "example", Event: new(RunEventProof)}}, object: Landing{Tree: exampleCommit, Message: "m"}, reason: ReasonObjectMisplaced},
+		{name: "EventOutsideItsSet", object: Begin{Command: CommandVerify, Project: "example", Event: new(RunEvent("Merge"))}, reason: ReasonValueNotInSet, field: "event"},
 		{name: "DeclarationOutsideExplain", before: []Object{begin}, object: Declaration{}, reason: ReasonObjectMisplaced},
 		{name: "ObjectAfterEnd", before: []Object{begin, End{Outcome: OutcomePassed, Seconds: 1}}, object: Count{Name: "c"}, reason: ReasonObjectMisplaced},
 	}

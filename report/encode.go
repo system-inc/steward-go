@@ -298,6 +298,9 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 			// Each name is written as a StepStarted writes it, so a step asked reads the same as the step that ran.
 			builder.texts("steps", value.Steps, TextBound)
 		}
+		if value.Event != nil {
+			builder.exact("event", string(*value.Event))
+		}
 	case Machine:
 		builder.optionalText("model", value.Model, TextBound)
 		builder.optionalText("chip", value.Chip, TextBound)

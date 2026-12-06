@@ -14,7 +14,8 @@
                 "steps": [
                     "Stamp",
                     "Tests"
-                ]
+                ],
+                "event": "Land"
             },
             {
                 "type": "StepStarted",

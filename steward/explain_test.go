@@ -52,7 +52,7 @@ func described(step steward.Step, description string) steward.Step {
 var firstParentDeclared = report.DeclaredStep{
 	Name:        steward.FirstParentStepName,
 	Phase:       report.PhasePreflight,
-	Description: new("the library's own step, run on Land with STEWARD_BASE set and on no other run: the candidate's first parent is that base"),
+	Description: new("the library's own step, run on Land or Proof with STEWARD_BASE set and on no other run: the candidate's first parent is that base"),
 }
 
 // TestHelpSaysTheSteps lists a command's steps in the order they run under --help, each with its description, as
@@ -61,7 +61,7 @@ func TestHelpSaysTheSteps(t *testing.T) {
 	t.Parallel()
 	result := runCommand(t, explainedProject(), setup{arguments: []string{"verify", "--help"}})
 	expectExit(t, result, 0)
-	for _, words := range []string{"Steps, in order:\n  Preflight  FirstParent  the library's own step, run on Land with STEWARD_BASE set and on no other run: the candidate's first parent is that base\n" +
+	for _, words := range []string{"Steps, in order:\n  Preflight  FirstParent  the library's own step, run on Land or Proof with STEWARD_BASE set and on no other run: the candidate's first parent is that base\n" +
 		"  Build      Compile      builds every package\n  Test       Tests\n  Test       Reader\n"} {
 		if !strings.Contains(result.stdout, words) {
 			t.Errorf("verify --help doesn't say %q:\n%s", words, result.stdout)
@@ -209,6 +209,28 @@ func TestExplainSaysWhyAStepWasSkipped(t *testing.T) {
 	expectExit(t, explained, 0)
 	if !strings.Contains(explained.stdout, "Assemble (Package): Skipped, not judged: this run's stage is build\n") {
 		t.Errorf("explain doesn't say why Assemble was skipped:\n%s", explained.stdout)
+	}
+}
+
+// TestExplainSaysTheEvent says the event a report's Begin names first, so a proof is never read as a land, and says
+// none for a report whose Begin names none.
+func TestExplainSaysTheEvent(t *testing.T) {
+	t.Parallel()
+	project := verifyProject(step(&journal{}, "Tests", report.PhaseTest, nil))
+	for _, row := range []struct {
+		variables map[string]string
+		says      string
+	}{
+		{map[string]string{"STEWARD_EVENT": "Proof"}, "Verify of example on Proof: Passed"},
+		{map[string]string{}, "Verify of example: Passed"},
+	} {
+		directory := t.TempDir()
+		expectExit(t, runCommand(t, project, setup{arguments: []string{"verify", "--report", "run.jsonl"}, variables: row.variables, directory: directory}), 0)
+		explained := runCommand(t, project, setup{arguments: []string{"explain", "run.jsonl"}, directory: directory})
+		expectExit(t, explained, 0)
+		if !strings.Contains(explained.stdout, row.says) {
+			t.Errorf("explain doesn't say %q:\n%s", row.says, explained.stdout)
+		}
 	}
 }
 
