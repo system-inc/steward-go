@@ -233,11 +233,17 @@ func (run *commandRun) execute() report.Outcome {
 	if _, candidateSet := run.environment.Variables[VariableCandidate]; !candidateSet {
 		commit = readHead(run.environment.WorkingDirectory)
 	}
-	run.write(report.Begin{Command: run.command, Project: run.project.Name, Commit: commit})
+	// The steward was built from the base when the runner says so, and otherwise from the code it judges. Inputs
+	// that didn't read name no build, so Begin names the commit judged, as a build from the candidate would.
+	builtFrom := commit
+	if inputs.BuiltFrom == BuiltFromBase {
+		builtFrom = inputs.Base
+	}
+	run.write(report.Begin{Command: run.command, Project: run.project.Name, Commit: commit, Base: inputs.Base, BuiltFrom: builtFrom})
 	if run.command == report.CommandExplain {
 		run.write(declarationOf(run.project))
 	}
-	for _, problem := range []error{run.invocation.commandProblem, run.invocation.argumentProblem, validateProject(run.project), inputProblem} {
+	for _, problem := range []error{run.invocation.commandProblem, run.invocation.argumentProblem, validateProject(run.project), inputProblem, run.builtFromProblem()} {
 		if problem != nil {
 			fmt.Fprintf(run.environment.StandardError, "steward %s: refused: %s\n", run.invocation.word, problem)
 			run.because(problem.Error())
@@ -248,6 +254,16 @@ func (run *commandRun) execute() report.Outcome {
 		return run.explain()
 	}
 	return run.runSteps()
+}
+
+// builtFromProblem refuses a run of a command with steps for a project whose steward must be built from the base when
+// the runner didn't build it from the base, so a change can't exempt itself by building the steward that judges it.
+// Explain judges nothing and is how a runner learns the project needs a base build, so it is never refused for this.
+func (run *commandRun) builtFromProblem() error {
+	if run.command == report.CommandExplain || !run.project.BuiltFromBase || run.inputs.BuiltFrom == BuiltFromBase {
+		return nil
+	}
+	return fmt.Errorf("this project's steward must be built from the base, and %s isn't Base", VariableBuiltFrom)
 }
 
 // runSteps runs the command's steps in phase order, failing fast: once a step fails, refuses, is held or

@@ -1,0 +1,32 @@
+{
+    "description": "A steward built from the base names the base and, as the commit it was built from, the base again in Begin, beside the commit it judged.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {
+        "STEWARD_BUILT_FROM": "Base",
+        "STEWARD_BASE": "fedcba9876543210fedcba9876543210fedcba98",
+        "STEWARD_CANDIDATE": "0123456789abcdef0123456789abcdef01234567"
+    },
+    "terminal": false,
+    "files": {}
+}

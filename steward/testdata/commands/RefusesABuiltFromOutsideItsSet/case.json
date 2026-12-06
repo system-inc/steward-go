@@ -1,0 +1,30 @@
+{
+    "description": "STEWARD_BUILT_FROM set to a word outside Candidate and Base is refused, never read as unset, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {
+        "STEWARD_BUILT_FROM": "Head"
+    },
+    "terminal": false,
+    "files": {}
+}

@@ -1,0 +1,29 @@
+{
+    "description": "explain judges nothing and is how a runner learns a project needs a base build, so a project whose steward must be built from the base is explained with no STEWARD_BUILT_FROM, its Declaration saying builtFrom Base, exit 0.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        },
+        "builtFrom": "Base"
+    },
+    "arguments": [
+        "explain"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

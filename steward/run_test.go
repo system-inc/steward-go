@@ -174,6 +174,9 @@ func TestRefusals(t *testing.T) {
 		{name: "ReplayEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_REPLAY": ""}, says: "STEWARD_REPLAY", report: true},
 		{name: "CacheMissing", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_CACHE": "kept"}, says: "STEWARD_CACHE", report: true},
 		{name: "TaskEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_TASK": ""}, says: "STEWARD_TASK", report: true},
+		{name: "BuiltFromOutsideItsSet", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BUILT_FROM": "Head"}, says: `STEWARD_BUILT_FROM is "Head", and a build is Candidate or Base`, report: true},
+		{name: "BuiltFromEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BUILT_FROM": ""}, says: "STEWARD_BUILT_FROM", report: true},
+		{name: "BuiltFromBaseWithoutABase", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BUILT_FROM": "Base", "STEWARD_CANDIDATE": exampleCommit}, says: "STEWARD_BUILT_FROM is Base and STEWARD_BASE is unset", report: true},
 		{
 			name: "HistoryAFile", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_HISTORY": "history"}, says: "STEWARD_HISTORY", report: true,
 			prepare: func(t *testing.T, directory string) {
@@ -243,6 +246,93 @@ func TestProjectRefusedForItsDeclaration(t *testing.T) {
 			expectExit(t, result, 2)
 			if !strings.Contains(result.stderr, refused.says) {
 				t.Errorf("standard error doesn't say %q:\n%s", refused.says, result.stderr)
+			}
+		})
+	}
+	if len(kept.list()) > 0 {
+		t.Errorf("ran %v", kept.list())
+	}
+}
+
+// baseBuiltProject holds every command that runs steps, each with one step that notes it ran, and says its steward
+// must be built from the base.
+func baseBuiltProject(kept *journal) steward.Project {
+	return steward.Project{
+		Name:          "example",
+		BuiltFromBase: true,
+		Verify:        &steward.Command{Steps: []steward.Step{step(kept, "Tests", report.PhaseTest, nil)}},
+		Measure:       &steward.Command{Steps: []steward.Step{step(kept, "Speed", report.PhaseMeasure, nil)}},
+		Release:       &steward.Command{Steps: []steward.Step{step(kept, "Package", report.PhasePackage, nil)}},
+		Generate:      &steward.Command{Steps: []steward.Step{step(kept, "Generators", report.PhaseBuild, nil)}},
+	}
+}
+
+// TestBuiltFromBase refuses, exit 2 and before any step, every command with steps of a project whose steward must be
+// built from the base when STEWARD_BUILT_FROM isn't Base, absent or Candidate, its Begin naming the commit judged as
+// the build; built from the base, each runs, its Begin naming the base as the build.
+func TestBuiltFromBase(t *testing.T) {
+	t.Parallel()
+	commands := [][]string{{"verify"}, {"measure"}, {"release", "--version", "1.0.0"}, {"generate"}}
+	builds := []struct {
+		name      string
+		variables map[string]string
+		exit      int
+		builtFrom string
+	}{
+		{name: "Unset", variables: map[string]string{"STEWARD_BASE": exampleBase, "STEWARD_CANDIDATE": exampleCommit}, exit: 2, builtFrom: exampleCommit},
+		{name: "Candidate", variables: map[string]string{"STEWARD_BUILT_FROM": "Candidate", "STEWARD_BASE": exampleBase, "STEWARD_CANDIDATE": exampleCommit}, exit: 2, builtFrom: exampleCommit},
+		{name: "Base", variables: map[string]string{"STEWARD_BUILT_FROM": "Base", "STEWARD_BASE": exampleBase, "STEWARD_CANDIDATE": exampleCommit}, exit: 0, builtFrom: exampleBase},
+	}
+	for _, arguments := range commands {
+		for _, build := range builds {
+			t.Run(arguments[0]+"/"+build.name, func(t *testing.T) {
+				t.Parallel()
+				kept := &journal{}
+				result := runCommand(t, baseBuiltProject(kept), setup{arguments: arguments, variables: build.variables})
+				expectExit(t, result, build.exit)
+				read := readLog(t, result)
+				begin := read.Objects[0].Object.(report.Begin)
+				if describedCommit(begin.Commit) != exampleCommit || describedCommit(begin.Base) != exampleBase || describedCommit(begin.BuiltFrom) != build.builtFrom {
+					t.Errorf("Begin names commit %s, base %s, built from %s", describedCommit(begin.Commit), describedCommit(begin.Base), describedCommit(begin.BuiltFrom))
+				}
+				refused := strings.Contains(result.stderr, "this project's steward must be built from the base, and STEWARD_BUILT_FROM isn't Base")
+				if build.exit == 2 && (!refused || len(kept.list()) > 0 || len(read.Objects) != 2) {
+					t.Errorf("refused %t, ran %v, report %v; want refused before any step\nstderr:\n%s", refused, kept.list(), describe(read), result.stderr)
+				}
+				if build.exit == 0 && (refused || len(kept.list()) != 1) {
+					t.Errorf("refused %t, ran %v; want the step run\nstderr:\n%s", refused, kept.list(), result.stderr)
+				}
+			})
+		}
+	}
+}
+
+// TestBuiltFromBaseRefusedAfterTheRest refuses a run for an argument, the project's own declaration or an input
+// before it refuses the run for its build, the order every steward of the contract refuses in, so a run refused for
+// several things gives the same first reason whichever language its steward is in.
+func TestBuiltFromBaseRefusedAfterTheRest(t *testing.T) {
+	t.Parallel()
+	kept := &journal{}
+	malformed := baseBuiltProject(kept)
+	malformed.Verify = &steward.Command{Steps: []steward.Step{step(kept, "Tests", report.PhaseTest, nil), step(kept, "Tests", report.PhaseTest, nil)}}
+	cases := []struct {
+		name      string
+		project   steward.Project
+		arguments []string
+		variables map[string]string
+		says      string
+	}{
+		{name: "Argument", project: baseBuiltProject(kept), arguments: []string{"verify", "--fast"}, says: `"--fast"`},
+		{name: "Declaration", project: malformed, arguments: []string{"verify"}, says: `two steps "Tests"`},
+		{name: "Input", project: baseBuiltProject(kept), arguments: []string{"verify"}, variables: map[string]string{"STEWARD_REPLAY": "Sometimes"}, says: "STEWARD_REPLAY"},
+	}
+	for _, refused := range cases {
+		t.Run(refused.name, func(t *testing.T) {
+			t.Parallel()
+			result := runCommand(t, refused.project, setup{arguments: refused.arguments, variables: refused.variables})
+			expectExit(t, result, 2)
+			if !strings.Contains(result.stderr, refused.says) || strings.Contains(result.stderr, "must be built from the base") {
+				t.Errorf("standard error doesn't give %q alone as the reason:\n%s", refused.says, result.stderr)
 			}
 		})
 	}
