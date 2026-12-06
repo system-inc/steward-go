@@ -883,7 +883,7 @@ func TestLanding(t *testing.T) {
 		answers := make(chan error, 1)
 		result := runCommand(t, landingProject(answers, false), setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_EVENT": "Land"}})
 		expectExit(t, result, 0)
-		if failure := <-answers; failure != nil {
+		if failure := answered(t, answers, result); failure != nil {
 			t.Fatalf("a landing on Land answered %v", failure)
 		}
 		expectReport(t, readLog(t, result),
@@ -895,7 +895,7 @@ func TestLanding(t *testing.T) {
 		answers := make(chan error, 1)
 		result := runCommand(t, landingProject(answers, true), setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_EVENT": "Land"}})
 		expectExit(t, result, 1)
-		<-answers
+		answered(t, answers, result)
 		for _, line := range describe(readLog(t, result)) {
 			if strings.HasPrefix(line, "Landing") {
 				t.Errorf("a failed run landed: %v", describe(readLog(t, result)))
@@ -908,7 +908,7 @@ func TestLanding(t *testing.T) {
 			answers := make(chan error, 1)
 			result := runCommand(t, landingProject(answers, false), setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_EVENT": event}})
 			expectExit(t, result, 0)
-			if failure := <-answers; failure == nil || !strings.Contains(failure.Error(), "only a Land event lands") {
+			if failure := answered(t, answers, result); failure == nil || !strings.Contains(failure.Error(), "only a Land event lands") {
 				t.Errorf("a landing on %s answered %v", event, failure)
 			}
 			expectReport(t, readLog(t, result), "Begin Verify", "Started Stamp", "Ended Stamp Passed", "Started Tests", "Ended Tests Passed", "End Passed")
@@ -1029,7 +1029,7 @@ func TestRemoveGenerated(t *testing.T) {
 		"Ended Tables Passed", "End Failed",
 	)
 	for range 2 {
-		if failure := <-answers; failure == nil {
+		if failure := answered(t, answers, drifted); failure == nil {
 			t.Error("a directory, or a path outside the root, was taken as a generated file to remove")
 		}
 	}
@@ -1044,15 +1044,16 @@ func TestRemoveGenerated(t *testing.T) {
 	expectExit(t, steady, 0)
 	expectReport(t, readLog(t, steady), "Begin Generate", "Started Tables", "Ended Tables Passed", "End Passed")
 	for range 2 {
-		<-answers
+		answered(t, answers, steady)
 	}
 
 	verifying := steward.Project{Name: "example", Verify: &steward.Command{Steps: []steward.Step{step(&journal{}, "Tests", report.PhaseTest, func(stepContext *steward.Context) error {
 		answers <- stepContext.RemoveGenerated("kept/b.txt")
 		return nil
 	})}}}
-	expectExit(t, runCommand(t, verifying, setup{arguments: []string{"verify"}, directory: directory}), 0)
-	if failure := <-answers; failure == nil || !strings.Contains(failure.Error(), "only generate removes") {
+	verified := runCommand(t, verifying, setup{arguments: []string{"verify"}, directory: directory})
+	expectExit(t, verified, 0)
+	if failure := answered(t, answers, verified); failure == nil || !strings.Contains(failure.Error(), "only generate removes") {
 		t.Errorf("verify removing a generated file answered %v", failure)
 	}
 }
@@ -1105,12 +1106,17 @@ func TestGeneratedStaysUnderTheRoot(t *testing.T) {
 			return nil
 		})}},
 	}
-	expectExit(t, runCommand(t, project, setup{arguments: []string{"generate"}}), 0)
-	expectExit(t, runCommand(t, project, setup{arguments: []string{"verify"}}), 0)
-	for range 3 {
-		if failure := <-answers; failure == nil {
-			t.Error("a generated file outside the root, or on verify, was written")
+	generated := runCommand(t, project, setup{arguments: []string{"generate"}})
+	expectExit(t, generated, 0)
+	for range 2 {
+		if failure := answered(t, answers, generated); failure == nil {
+			t.Error("a generated file outside the root was written")
 		}
+	}
+	verified := runCommand(t, project, setup{arguments: []string{"verify"}})
+	expectExit(t, verified, 0)
+	if failure := answered(t, answers, verified); failure == nil {
+		t.Error("a generated file was written on verify")
 	}
 }
 
@@ -1242,7 +1248,7 @@ func TestMetricsAndEventsMatchTheirDeclaration(t *testing.T) {
 	result := runCommand(t, project, setup{arguments: []string{"measure"}})
 	expectExit(t, result, 0)
 	for index, wantTaken := range []bool{true, false, false, true, false, false} {
-		if failure := <-answers; (failure == nil) != wantTaken {
+		if failure := answered(t, answers, result); (failure == nil) != wantTaken {
 			t.Errorf("answer %d was %v", index+1, failure)
 		}
 	}
@@ -1299,7 +1305,7 @@ func TestBaselineMustBeJSON(t *testing.T) {
 	}))
 	result := runCommand(t, project, setup{arguments: []string{"verify"}})
 	expectExit(t, result, 0)
-	if failure := <-answers; failure == nil {
+	if failure := answered(t, answers, result); failure == nil {
 		t.Error("a function was taken as a baseline")
 	}
 	readLog(t, result)
