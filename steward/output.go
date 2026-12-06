@@ -6,18 +6,22 @@ import (
 	"sync"
 )
 
-// lineGuard is standard output, shared by the steps' own text, each step's line and the report's frames.
-// A frame is found only at the start of a line, so a step that printed half a line would hide the next
-// frame from every reader and lose the report. The guard remembers whether the last byte written ended
-// a line, and its lineStart view ends any open line before it writes.
+// lineGuard is standard output and standard error, as the steward writes them. A frame is found only at the start of
+// a line, and a runner often reads both streams joined into one log, so a step, or a program a step ran, that left
+// half a line on either stream would hide the next frame from every reader and lose the report. The guard remembers
+// whether the last byte written to each stream ended a line, and its lineStart view ends any open line before it
+// writes. Standard error is written through its standardErrorView, so the guard sees where its last line stands.
 type lineGuard struct {
 	mutex       sync.Mutex
 	destination io.Writer
 	midLine     bool
+	// standardError is the stream standardErrorView writes to, and errorMidLine whether its last byte ended a line.
+	standardError io.Writer
+	errorMidLine  bool
 }
 
-func newLineGuard(destination io.Writer) *lineGuard {
-	return &lineGuard{destination: destination}
+func newLineGuard(destination io.Writer, standardError io.Writer) *lineGuard {
+	return &lineGuard{destination: destination, standardError: standardError}
 }
 
 // Write writes the steps' own text as it is given.
@@ -36,19 +40,21 @@ func (guard *lineGuard) write(text []byte) (int, error) {
 }
 
 // lineStart is the view of standard output that always starts on a fresh line: the steps' lines and the
-// report's frames are written through it, each in one call, so nothing lands inside them.
+// report's frames are written through it, each in one call, so nothing lands inside them. Either stream left
+// mid-line is ended by a newline on standard output, which ends the line in a joined log too.
 type lineStart struct {
 	guard *lineGuard
 }
 
-// Write ends any line the steps left open, then writes text.
+// Write ends any line left open on either stream, then writes text.
 func (start lineStart) Write(text []byte) (int, error) {
 	start.guard.mutex.Lock()
 	defer start.guard.mutex.Unlock()
-	if start.guard.midLine {
+	if start.guard.midLine || start.guard.errorMidLine {
 		if _, failure := start.guard.write([]byte{'\n'}); failure != nil {
 			return 0, failure
 		}
+		start.guard.errorMidLine = false
 	}
 	return start.guard.write(text)
 }

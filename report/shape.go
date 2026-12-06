@@ -42,9 +42,9 @@ const (
 
 // objectCountBounds are how many objects of a type a report may hold.
 var objectCountBounds = map[ObjectType]int{
-	TypeFailure:   400,
-	TypeFinding:   10000,
-	TypeUnitEnded: 100000,
+	TypeFailure:   100,
+	TypeFinding:   1000,
+	TypeUnitEnded: 10000,
 }
 
 type kindForm int
