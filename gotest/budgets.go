@@ -21,8 +21,8 @@ import (
 // time says the box's wait for a core as much as the code's, so it can't say whether the code is slow: the step ends
 // NotNow, exit 75, and the run goes to a quieter box, where the same budget can judge it. A box whose load is unknown,
 // since the plan hands no sampler or no read of it answered while the unit ran, is never called quiet, so a unit past
-// its budget there is NotNow too, never red: a project whose boxes are Macs, where performance's DefaultSampler reads
-// nothing, hands RunTests a sampler of its own, or its budgets can never fail a step. A unit that failed is red
+// its budget there is NotNow too, never red: a project whose boxes are Macs hands RunTests a sampler that fills Load,
+// such as performance.LoadSampler, or its budgets can never fail a step. A unit that failed is red
 // whatever its time, so a budget never turns a failure into NotNow, and go test's own -timeout stays the outer bound
 // of every unit, with a budget or without.
 
@@ -258,14 +258,16 @@ func (runner *testsRunner) judgeBudgets(samples []loadSample) error {
 			continue
 		}
 		load := loadPerCore(samples, timed, cores)
-		took := fmt.Sprintf("%s took %.2fs, past its budget of %ss", timed.said(), timed.seconds,
-			strconv.FormatFloat(timed.budget.Seconds, 'f', -1, 64))
+		budget := strconv.FormatFloat(timed.budget.Seconds, 'f', -1, 64)
+		took := fmt.Sprintf("%s took %.2fs, past its budget of %ss", timed.said(), timed.seconds, budget)
+		// A NotNow says how far over each unit ran, its time against its budget, beside the load it ran under.
+		against := fmt.Sprintf("%s took %.2fs against %ss", timed.said(), timed.seconds, budget)
 		if load == nil {
-			loaded = append(loaded, took+" with the load unknown")
+			loaded = append(loaded, against+", load unknown")
 			continue
 		}
 		if *load > QuietLoadPerCore {
-			loaded = append(loaded, fmt.Sprintf("%s at %.2f load a core", took, *load))
+			loaded = append(loaded, fmt.Sprintf("%s, at %.2f load a core", against, *load))
 			if highest == nil || *load > *highest {
 				highest = load
 			}

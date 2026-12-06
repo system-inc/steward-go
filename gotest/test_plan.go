@@ -84,8 +84,8 @@ type Plan struct {
 	Budgets []UnitBudget
 	// Sampler reads the box's load for Budgets, again and again while the tests run. Nil leaves the load unknown, and
 	// a box whose load is unknown is never called quiet, so a unit past its budget ends the run NotNow and never red,
-	// as the step says on its standard output. A project whose boxes are Macs, where performance's DefaultSampler
-	// reads nothing, hands one of its own, or its budgets can never fail a step.
+	// as the step says on its standard output. A project whose boxes are Macs hands one that fills Load, such as
+	// performance.LoadSampler, since performance.DefaultSampler is refused there, or its budgets can never fail a step.
 	Sampler performance.Sampler
 	// CountOnce gives every go test -count=1, so no result is replayed from Go's test cache: the run for a cache that
 	// can't be trusted. Unset, a package whose inputs didn't change replays, unless the run's STEWARD_REPLAY is None,

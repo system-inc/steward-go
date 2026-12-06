@@ -137,9 +137,9 @@ func (red stoppedAtRed) Error() string {
 // does, its load a core or that it is unknown, and each unit past its budget with its time against its budget.
 // Either way every unit is held as it reported. A unit replayed from Go's test cache, skipped or failed is never held
 // to a budget, and a red run judges none, so a budget never turns a failure into NotNow. A box whose load is unknown
-// is never called quiet: a plan with no Sampler, one whose every read failed while a unit ran, or a Mac's, which
-// performance's DefaultSampler refuses, can end NotNow and never red, and says so, so a project whose boxes are Macs
-// hands a Sampler of its own or its budgets never fail a step.
+// is never called quiet: a plan with no Sampler, or one whose every read failed while a unit ran, can end NotNow and
+// never red, and says so, so a project whose boxes are Macs, where performance.DefaultSampler is refused, hands a
+// Sampler that fills Load, such as performance.LoadSampler, or its budgets never fail a step.
 //
 // A run whose STEWARD_REPLAY is None reads nothing kept, and Go's test cache is a kept verdict, so every go test of
 // it runs as Plan.CountOnce runs it, -count=1, whatever the plan says.

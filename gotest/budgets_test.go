@@ -150,7 +150,7 @@ func TestAUnitPastItsBudgetOnALoadedBoxIsNotNow(t *testing.T) {
 	}{
 		{"loaded", new(24.0), "not now, said Tests: units ran past their budgets on Test Chip 1 loaded at 3.00 a core, " +
 			"past the 1.00 a quiet box carries, so their times can't say whether the code is slow, and a quieter box " +
-			"judges them: " + alphaPackage + " took 45.20s, past its budget of 30s at 3.00 load a core"},
+			"judges them: " + alphaPackage + " took 45.20s against 30s, at 3.00 load a core"},
 	} {
 		result := runOnTestBox(t, Plan{Module: fixtureModule, Packages: []string{alphaPackage},
 			Budgets: []UnitBudget{{Unit: alphaPackage, Seconds: 30}}, Sampler: steadyLoad(test.load)}, alphaSlowed(t), 0)
@@ -215,7 +215,7 @@ func TestALoadUnknownIsNeverQuiet(t *testing.T) {
 			Budgets: []UnitBudget{{Unit: alphaPackage, Seconds: 30}}, Sampler: test.sampler}, alphaSlowed(t), 0)
 		reason := "not now, said Tests: units ran past their budgets on Test Chip 1 with its load unknown, which is " +
 			"never called quiet, so their times can't say whether the code is slow, and a quieter box judges them: " +
-			alphaPackage + " took 45.20s, past its budget of 30s with the load unknown"
+			alphaPackage + " took 45.20s against 30s, load unknown"
 		if result.exit != 75 || result.endReason() != reason {
 			t.Errorf("%s: the run exited %d saying %q, want 75 saying %q", test.name, result.exit, result.endReason(), reason)
 		}
@@ -225,6 +225,22 @@ func TestALoadUnknownIsNeverQuiet(t *testing.T) {
 		if strings.Contains(result.beforeUnits, said) != (test.sampler == nil) {
 			t.Errorf("%s: the step's output says %q only without a sampler:\n%s", test.name, said, result.beforeUnits)
 		}
+	}
+}
+
+// TestANotNowSaysHowFarOverEachUnitRan holds a NotNow's words to every unit past its budget, each its time against
+// its budget, beside the box and its load unknown, since the plan hands no sampler.
+func TestANotNowSaysHowFarOverEachUnitRan(t *testing.T) {
+	t.Parallel()
+	result := runOnTestBox(t, Plan{Module: fixtureModule, Packages: []string{alphaPackage},
+		Races: []RaceToken{{Package: alphaPackage}}, Budgets: []UnitBudget{{Unit: alphaPackage, Seconds: 30},
+			{Unit: alphaPackage + " -race", Seconds: 41.5}}}, alphaSlowed(t), 0)
+	reason := "not now, said Tests: units ran past their budgets on Test Chip 1 with its load unknown, which is never " +
+		"called quiet, so their times can't say whether the code is slow, and a quieter box judges them: " +
+		alphaPackage + " took 45.20s against 30s, load unknown; " + alphaPackage + " -race took 45.20s against 41.5s, " +
+		"load unknown"
+	if result.exit != 75 || result.endReason() != reason {
+		t.Errorf("the run exited %d saying %q, want 75 saying %q", result.exit, result.endReason(), reason)
 	}
 }
 

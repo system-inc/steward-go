@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"math"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -159,6 +161,66 @@ func TestTheDefaultSamplerReadsTheLoadFromProcLoadavg(t *testing.T) {
 		if failure != nil || sample.BusyCores != 8 || load != test.want {
 			t.Errorf("%s: the read answered %v busy cores, load %s, %v, want 8 busy cores, load %s", test.name, sample.BusyCores,
 				load, failure, test.want)
+		}
+	}
+}
+
+// recordedLoadavg is the sysctl vm.loadavg a Mac of 16 cores answered through syscall.Sysctl, its last zero byte
+// trimmed as Sysctl trims one: loads of 18574, 16971 and 21675 over a scale of 2048, sysctl's { 9.07 8.29 10.58 }.
+var recordedLoadavg = []byte{142, 72, 0, 0, 75, 66, 0, 0, 171, 84, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0}
+
+// TestTheLoadSamplerReadsTheLoadOnDarwinAndLinux holds LoadSampler to the one-minute load each system keeps: on darwin
+// the sysctl vm.loadavg, its struct decoded whether or not Sysctl trimmed its last zero byte, and on linux
+// /proc/loadavg, each read after an interval, with no busy cores read. A read too short to hold the struct, a scale of
+// zero, and a system it reads nothing of are refused before anything waits, never read as a load.
+func TestTheLoadSamplerReadsTheLoadOnDarwinAndLinux(t *testing.T) {
+	t.Parallel()
+	sysctl := func(raw []byte) func(string) ([]byte, error) {
+		return func(name string) ([]byte, error) {
+			if name != "vm.loadavg" {
+				return nil, fmt.Errorf("no sysctl %s on the test Mac", name)
+			}
+			return raw, nil
+		}
+	}
+	zeroScale := append(slices.Clone(recordedLoadavg[:16]), 0, 0, 0, 0, 0, 0, 0, 0)
+	for _, test := range []struct {
+		name    string
+		files   MachineFiles
+		load    float64
+		refused string
+	}{
+		{"darwin, its last byte trimmed", MachineFiles{System: "darwin", Sysctl: sysctl(recordedLoadavg)}, 18574.0 / 2048, ""},
+		{"darwin, whole", MachineFiles{System: "darwin", Sysctl: sysctl(append(slices.Clone(recordedLoadavg), 0))}, 18574.0 / 2048, ""},
+		{"linux", newRecordedFiles("linux", map[string][]string{"/proc/loadavg": {"19.20 12.04 9.87 25/1203 48211\n"}}).files(), 19.2, ""},
+		{"darwin, a short read", MachineFiles{System: "darwin", Sysctl: sysctl(recordedLoadavg[:20])}, 0,
+			"the machine's load can't be read on darwin"},
+		{"darwin, a scale of zero", MachineFiles{System: "darwin", Sysctl: sysctl(zeroScale)}, 0,
+			"the machine's load can't be read on darwin"},
+		{"darwin, no sysctl", MachineFiles{System: "darwin", ReadFile: func(string) ([]byte, error) { return nil, fs.ErrNotExist }}, 0,
+			"the machine's load can't be read on darwin"},
+		{"another system", MachineFiles{System: "plan9", Sysctl: sysctl(recordedLoadavg)}, 0,
+			"the machine's load can't be read on plan9"},
+	} {
+		clock := newFakeClock()
+		sampler, failure := LoadSampler(test.files, clock.clock())
+		if test.refused != "" {
+			if failure == nil || !strings.HasPrefix(failure.Error(), test.refused) {
+				t.Errorf("%s: the sampler answered %v, want refused saying %q", test.name, failure, test.refused)
+			}
+			continue
+		}
+		if failure != nil {
+			t.Fatalf("%s: the sampler was refused: %v", test.name, failure)
+		}
+		sample, failure := sampler(t.Context())
+		if failure != nil || sample.Load == nil || *sample.Load != test.load || !math.IsNaN(sample.BusyCores) ||
+			sample.Seconds != 2 || clock.waits != 1 {
+			t.Errorf("%s: the read answered %+v, %v after %d waits, want load %v, no busy cores, over 2 seconds after one",
+				test.name, sample, failure, clock.waits, test.load)
+		}
+		if _, took := read(t.Context(), sampler, 16); took {
+			t.Errorf("%s: a measurement took a sample of the load alone as a read of its busy cores", test.name)
 		}
 	}
 }
