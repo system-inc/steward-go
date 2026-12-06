@@ -143,7 +143,7 @@ type goModule struct {
 
 // readGoMod reads a go.mod's module directive and its replace directives, and refuses one that names no module.
 func readGoMod(file string, content []byte) (goModule, error) {
-	directives, failure := parseGoModFile(file, content)
+	directives, failure := parseGoModFile(file, content, goModFileGrammar)
 	if failure != nil {
 		return goModule{}, failure
 	}
@@ -179,7 +179,7 @@ type goWork struct {
 // readGoWork reads a go.work's use and replace directives. A module it uses outside the project's root, or at a path
 // outside the grammar a runner lays a path by, is refused, since no box lays it.
 func readGoWork(content []byte) (goWork, error) {
-	directives, failure := parseGoModFile(goWorkPath, content)
+	directives, failure := parseGoModFile(goWorkPath, content, goWorkFileGrammar)
 	if failure != nil {
 		return goWork{}, failure
 	}
@@ -208,8 +208,11 @@ func readGoWork(content []byte) (goWork, error) {
 	return work, nil
 }
 
-// readGoReplace reads a replace directive, `path [version] => newPath [newVersion]`. A replacement with no version is
-// a directory, as the go command reads one.
+// readGoReplace reads a replace directive, `path [version] => newPath [newVersion]`, as the go command reads one: a
+// replacement with no version is a directory, and one with a version is a module. A replacement with no version that
+// isn't a directory path, and a directory given a version, are refused, as the go command refuses them. A directory
+// is read from the directory of the file that names it, and one outside the project's root, or outside the grammar a
+// runner lays a path by, is refused, since no box lays it.
 func readGoReplace(file string, directive goModDirective) (goReplace, error) {
 	words := []string{}
 	for _, argument := range directive.arguments {
@@ -231,7 +234,34 @@ func readGoReplace(file string, directive goModDirective) (goReplace, error) {
 	if after == 2 {
 		replace.newVersion = words[arrow+2]
 	}
+	isDirectory := isGoDirectoryPath(replace.newPath)
+	switch {
+	case after == 1 && !isDirectory:
+		return goReplace{}, fmt.Errorf("%s line %d replaces %s with %q, which has no version and isn't a directory, one starting with ./, ../ or /", file, directive.line, replace.path, replace.newPath)
+	case after == 2 && isDirectory:
+		return goReplace{}, fmt.Errorf("%s line %d replaces %s with the directory %q at a version, and a directory has none", file, directive.line, replace.path, replace.newPath)
+	case isDirectory:
+		// path.Join reads a rooted path as one more part, so a rooted one is outside the root before it is joined.
+		resolved := path.Join(path.Dir(file), replace.newPath)
+		if strings.HasPrefix(replace.newPath, "/") || resolved != "." && !report.IsLayPath(resolved) {
+			return goReplace{}, fmt.Errorf("%s line %d replaces %s with the directory %q, outside the project's root or the grammar a runner lays a path by", file, directive.line, replace.path, replace.newPath)
+		}
+	}
 	return replace, nil
+}
+
+// isGoDirectoryPath says whether a replacement is a directory, as the go command decides it: `.` or `..` or a path
+// starting with either and a separator, a rooted path, or one starting with a drive letter, in either system's
+// separators, since a go.mod moves between them.
+func isGoDirectoryPath(replacement string) bool {
+	for _, prefix := range []string{"./", `.\`, "../", `..\`, "/", `\`} {
+		if strings.HasPrefix(replacement, prefix) {
+			return true
+		}
+	}
+	hasDriveLetter := len(replacement) >= 2 && replacement[1] == ':' &&
+		('A' <= replacement[0] && replacement[0] <= 'Z' || 'a' <= replacement[0] && replacement[0] <= 'z')
+	return replacement == "." || replacement == ".." || hasDriveLetter
 }
 
 // readGoSum reads every module version a go.sum names, as the go command reads one: each line not blank holds a
@@ -254,6 +284,9 @@ func readGoSum(file string, content []byte) ([]report.LayModule, error) {
 		}
 		if failure := checkLayModuleText(place, "version", laid.Version); failure != nil {
 			return nil, failure
+		}
+		if !strings.HasPrefix(laid.Version, "v") || strings.Contains(laid.Version, "/") {
+			return nil, fmt.Errorf("%s names the version %q, which isn't a module version: one starts with v and holds no slash", place, fields[1])
 		}
 		modules = append(modules, laid)
 	}
@@ -278,11 +311,31 @@ type goModDirective struct {
 // goModPunctuation are the characters the go command reads as a token of their own.
 const goModPunctuation = "()[]{},"
 
+// goModGrammar is the verbs a go.mod or go.work holds, as the go command's modfile reads them: the verb of each
+// directive it knows, and the verbs that may open a block.
+type goModGrammar struct {
+	verbs      []string
+	blockVerbs []string
+}
+
+// The verbs of a go.mod and of a go.work. A verb outside them is refused, as the go command refuses it, rather than
+// passed over, since a misspelled replace passed over would lay a module the go command never fetches.
+var (
+	goModFileGrammar = goModGrammar{
+		verbs:      []string{"module", "go", "toolchain", "godebug", "require", "exclude", "replace", "retract", "tool", "ignore"},
+		blockVerbs: []string{"module", "godebug", "require", "exclude", "replace", "retract", "tool", "ignore"},
+	}
+	goWorkFileGrammar = goModGrammar{
+		verbs:      []string{"go", "toolchain", "godebug", "use", "replace"},
+		blockVerbs: []string{"godebug", "use", "replace"},
+	}
+)
+
 // parseGoModFile reads a go.mod or go.work into its directives by the go command's grammar: words split by space,
 // `//` comments to the end of a line, words in double quotes with Go's escapes or in backquotes, and blocks that open
-// with `verb (` and close with `)` on a line of its own. It refuses a line that doesn't read, naming the file and the
-// line, and a block left open.
-func parseGoModFile(file string, content []byte) ([]goModDirective, error) {
+// with `verb (` and close with `)` on a line of its own. It refuses a line that doesn't read, a verb or a block the
+// grammar doesn't hold, and a block left open, naming the file and the line.
+func parseGoModFile(file string, content []byte, grammar goModGrammar) ([]goModDirective, error) {
 	directives := []goModDirective{}
 	block, blockLine := "", 0
 	for index, line := range strings.Split(string(content), "\n") {
@@ -298,7 +351,12 @@ func parseGoModFile(file string, content []byte) ([]goModDirective, error) {
 			directives = append(directives, goModDirective{verb: block, arguments: tokens, line: index + 1})
 		case tokens[0].punctuation:
 			return nil, fmt.Errorf("%s line %d starts with %q, not a directive", file, index+1, tokens[0].text)
+		case !slices.Contains(grammar.verbs, tokens[0].text):
+			return nil, fmt.Errorf("%s line %d holds the directive %q, which the go command doesn't know", file, index+1, tokens[0].text)
 		case len(tokens) == 2 && tokens[1].punctuation && tokens[1].text == "(":
+			if !slices.Contains(grammar.blockVerbs, tokens[0].text) {
+				return nil, fmt.Errorf("%s line %d opens a %s block, and the go command reads none", file, index+1, tokens[0].text)
+			}
 			block, blockLine = tokens[0].text, index+1
 		default:
 			directives = append(directives, goModDirective{verb: tokens[0].text, arguments: tokens[1:], line: index + 1})
@@ -310,7 +368,8 @@ func parseGoModFile(file string, content []byte) ([]goModDirective, error) {
 	return directives, nil
 }
 
-// goModTokens splits one line of a go.mod or go.work into its tokens.
+// goModTokens splits one line of a go.mod or go.work into its tokens. Only a space, a tab and a carriage return part
+// them, as the go command's lexer reads them, and any other space is refused rather than read as a separator.
 func goModTokens(line string) ([]goModToken, error) {
 	tokens := []goModToken{}
 	rest := strings.TrimSuffix(line, "\r")
@@ -319,7 +378,7 @@ func goModTokens(line string) ([]goModToken, error) {
 		switch {
 		case strings.HasPrefix(rest, "//"):
 			return tokens, nil
-		case unicode.IsSpace(character):
+		case isGoModSeparator(character):
 			rest = rest[width:]
 		case strings.ContainsRune(goModPunctuation, character):
 			tokens = append(tokens, goModToken{text: string(character), punctuation: true})
@@ -335,11 +394,12 @@ func goModTokens(line string) ([]goModToken, error) {
 			}
 			tokens = append(tokens, goModToken{text: word})
 			rest = rest[end+1:]
-		case character == utf8.RuneError || !unicode.IsPrint(character):
+		case character == utf8.RuneError || unicode.IsSpace(character) || !unicode.IsPrint(character):
 			return nil, fmt.Errorf("it holds the character %q, which no word may", character)
 		default:
+			// A word ends where a character that is no part of one starts, as the go command's isIdent says.
 			end := strings.IndexFunc(rest, func(next rune) bool {
-				return unicode.IsSpace(next) || strings.ContainsRune(goModPunctuation, next)
+				return strings.ContainsRune(goModPunctuation, next) || unicode.IsSpace(next) || !unicode.IsPrint(next)
 			})
 			if end < 0 {
 				end = len(rest)
@@ -352,6 +412,11 @@ func goModTokens(line string) ([]goModToken, error) {
 		}
 	}
 	return tokens, nil
+}
+
+// isGoModSeparator is a character that parts the tokens of a go.mod or go.work line.
+func isGoModSeparator(character rune) bool {
+	return character == ' ' || character == '\t' || character == '\r'
 }
 
 // closingQuote is the index of the quote that closes the quoted word text starts with, -1 when none does: a

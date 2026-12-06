@@ -134,7 +134,7 @@ func TestGoLayOfAWorkspace(t *testing.T) {
 		"go.work.sum":           "example.com/delta v1.0.0/go.mod h1:six=\n",
 		"go.mod":                singleGoMod,
 		"go.sum":                singleGoSum,
-		"tools/generate/go.mod": "module example.com/project/tools/generate\n\nrequire example.com/project v1.0.0\n",
+		"tools/generate/go.mod": "module example.com/project/tools/generate\n\nrequire example.com/project v1.0.0\n\n// The project at the root, read from this go.mod's directory.\nreplace example.com/project => ../..\n",
 		"tools/generate/go.sum": "example.com/project v1.0.0 h1:seven=\nexample.com/project v1.0.0/go.mod h1:eight=\nexample.com/alpha v1.2.0/go.mod h1:two=\n",
 		// A module beside the workspace it doesn't use is no part of it.
 		"unused/go.mod": "module example.com/unused\n",
@@ -145,11 +145,25 @@ func TestGoLayOfAWorkspace(t *testing.T) {
 		goModules("example.com/alpha v1.2.0", "example.com/beta v0.3.1", "example.com/delta v1.0.0", "example.com/gamma v0.0.0-20251201000000-abcdefabcdef"))
 }
 
+// TestGoLayOfAWorkspaceWithoutTheRoot leaves out the root's go.mod and go.sum when the go.work doesn't use the root,
+// since the go command at the root builds the workspace and never reads them.
+func TestGoLayOfAWorkspaceWithoutTheRoot(t *testing.T) {
+	t.Parallel()
+	root := layGoFilesAt(t, map[string]string{
+		"go.work":      "use ./tools\n",
+		"go.mod":       singleGoMod,
+		"go.sum":       singleGoSum,
+		"tools/go.mod": "module example.com/project/tools\n",
+		"tools/go.sum": "example.com/delta v1.0.0 h1:six=\n",
+	})
+	expectLay(t, root, []string{"go.work", "tools/go.mod", "tools/go.sum"}, goModules("example.com/delta v1.0.0"))
+}
+
 // TestGoLayOfReplacedModules lays no module a directory replaces, nor one another module's version replaces, and lays
 // that version as go.sum names it, whether the go.mod or the go.work replaces it, one version or every one.
 func TestGoLayOfReplacedModules(t *testing.T) {
 	t.Parallel()
-	goMod := "module example.com/project\n\nreplace example.com/old v1.0.0 => example.com/new v1.2.0\n\nreplace example.com/local => ../local\n\nreplace (\n\texample.com/every => example.com/every v2.0.0\n\t\"example.com/kept\" v1.0.0 => example.com/kept v1.1.0\n)\n"
+	goMod := "module example.com/project\n\nreplace example.com/old v1.0.0 => example.com/new v1.2.0\n\nreplace example.com/local => ./local\n\nreplace (\n\texample.com/every => example.com/every v2.0.0\n\t\"example.com/kept\" v1.0.0 => example.com/kept v1.1.0\n)\n"
 	goSum := strings.Join([]string{
 		"example.com/old v1.0.0/go.mod h1:a=",
 		"example.com/old v1.1.0/go.mod h1:b=",
@@ -223,6 +237,17 @@ func TestGoLayRefusesWhatItCantDeriveWhole(t *testing.T) {
 		{"WorkUsesARootedPath", map[string]string{"go.work": "use /elsewhere\n"}, "go.work line 1 uses the module \"/elsewhere\""},
 		{"WorkUsesNoModule", map[string]string{"go.work": "use ./tools\n"}, "go.work uses the module tools, which holds no go.mod"},
 		{"WorkModNamesNoModule", map[string]string{"go.work": "use ./tools\n", "tools/go.mod": "go 1.27\n"}, "tools/go.mod names no module"},
+		{"ReplaceDirectoryAboveTheRoot", map[string]string{"go.mod": module + "replace example.com/a => ../../elsewhere\n"}, "go.mod line 2 replaces example.com/a with the directory \"../../elsewhere\", outside the project's root"},
+		{"ReplaceDirectoryAboveTheRootFromAModule", map[string]string{"go.work": "use ./tools\n", "tools/go.mod": module + "replace example.com/a => ../../elsewhere\n"}, "tools/go.mod line 2 replaces example.com/a with the directory \"../../elsewhere\", outside the project's root"},
+		{"ReplaceRootedDirectory", map[string]string{"go.mod": module + "replace example.com/a => /elsewhere\n"}, "go.mod line 2 replaces example.com/a with the directory \"/elsewhere\", outside the project's root"},
+		{"ReplaceModuleWithNoVersion", map[string]string{"go.mod": module + "replace example.com/a => example.com/b\n"}, "go.mod line 2 replaces example.com/a with \"example.com/b\", which has no version and isn't a directory"},
+		{"ReplaceDirectoryAtAVersion", map[string]string{"go.mod": module + "replace example.com/a => ./local v1.0.0\n"}, "go.mod line 2 replaces example.com/a with the directory \"./local\" at a version"},
+		{"ModUnknownVerb", map[string]string{"go.mod": module + "replce example.com/a => ./local\n"}, "go.mod line 2 holds the directive \"replce\", which the go command doesn't know"},
+		{"ModUnknownBlock", map[string]string{"go.mod": module + "go (\n\t1.27\n)\n"}, "go.mod line 2 opens a go block, and the go command reads none"},
+		{"WorkUnknownVerb", map[string]string{"go.work": "use .\nrequire example.com/a v1.0.0\n", "go.mod": module}, "go.work line 2 holds the directive \"require\", which the go command doesn't know"},
+		{"ModSpaceOtherThanASCII", map[string]string{"go.mod": "module\u00a0example.com/project\n"}, "go.mod line 1: it holds the character"},
+		{"SumGoModTwice", map[string]string{"go.mod": module, "go.sum": "example.com/alpha v1.2.0/go.mod/go.mod h1:one=\n"}, "go.sum line 1 names the version \"v1.2.0/go.mod/go.mod\", which isn't a module version"},
+		{"SumVersionWithNoV", map[string]string{"go.mod": module, "go.sum": "example.com/alpha 1.2.0 h1:one=\n"}, "go.sum line 1 names the version \"1.2.0\", which isn't a module version"},
 		{"SubmoduleAboveTheRoot", map[string]string{".gitmodules": "[submodule \"up\"]\n\tpath = ../outside\n"}, ".gitmodules names the submodule \"../outside\", a path outside the grammar"},
 		{"GitmodulesThatDoesntRead", map[string]string{".gitmodules": "[submodule \"up\"]\n\tpath = \"vendor\n"}, ".gitmodules doesn't read as git reads it"},
 	}
