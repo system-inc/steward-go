@@ -86,7 +86,8 @@ type candidateHistory struct {
 }
 
 // readCandidateHistory finds the candidate and its history: STEWARD_CANDIDATE, or the checkout's HEAD when that is
-// unset, in STEWARD_HISTORY's repository, or the checkout's when that is unset. Either missing is a refusal.
+// unset, in STEWARD_HISTORY's repository, or the checkout's when that is unset. Either missing is a refusal, but for a
+// candidate STEWARD_HISTORY's repository is behind on, which holds the run.
 func readCandidateHistory(stepContext *Context) (candidateHistory, error) {
 	candidate := stepContext.Inputs.Candidate
 	if candidate == nil {
@@ -98,6 +99,9 @@ func readCandidateHistory(stepContext *Context) (candidateHistory, error) {
 	gitDirectory, source, found := stepGitDirectory(stepContext)
 	if !found {
 		return candidateHistory{}, Refuse(fmt.Sprintf("the checkout holds no git directory and %s is unset, so the candidate %s can't be read", VariableHistory, *candidate))
+	}
+	if behind := candidateBehind(stepContext.WorkingDirectory, stepContext.Inputs.History, *candidate); behind != nil {
+		return candidateHistory{}, behind
 	}
 	return candidateHistory{candidate: *candidate, gitDirectory: gitDirectory, source: source}, nil
 }

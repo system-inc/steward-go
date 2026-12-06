@@ -20,9 +20,13 @@ const libraryModule = "github.com/system-inc/steward-go"
 
 // wholesaleReaders are the functions that hand the whole environment on rather than read a variable of it by name:
 // FromProcess builds the Environment from the process's, RunTool hands a tool the run's variables, the machine's reads
-// and gotest's RunGoWithVariables start a program with the process's own, and submit's Command and preflightCheck hand
-// the author's to the preflight kit's own run. A variable is named only where it is read by name, so these read none.
-var wholesaleReaders = []string{"FromProcess", "runMachineCommand", "Context.RunTool", "RunGoWithVariables", "Command", "preflightCheck"}
+// and gotest's RunGoWithVariables start a program with the process's own, submit's Command and preflightCheck hand
+// the author's to the preflight kit's own run, and entry's Problems hands the process's own, every STEWARD_ variable
+// left out, to the entry it runs. A variable is named only where it is read by name, so these read none.
+var wholesaleReaders = []string{
+	"FromProcess", "runMachineCommand", "Context.RunTool", "RunGoWithVariables", "Command", "preflightCheck",
+	"Problems",
+}
 
 // TestTheDeclarationNamesEveryVariableTheLibraryReads type-checks every package of the library from its source, finds
 // each read of the environment by name, and holds the names read to the ones every declaration names before the

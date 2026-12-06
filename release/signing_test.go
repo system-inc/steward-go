@@ -19,14 +19,19 @@ var signingInputs = SigningInputs{IdentityVariable: "SIGNING_IDENTITY", NotaryPr
 
 // inSigningStep runs work as a release's one step with every signing variable declared, and only those in variables
 // set, since inStep declares only what it sets and a variable read undeclared panics rather than reading as unset.
-func inSigningStep(t *testing.T, root string, tools *fakeTools, variables map[string]string, work func(stepContext *steward.Context) error) ran {
-	t.Helper()
+// flags are handed after the version.
+func inSigningStep(
+	test *testing.T, root string, tools *fakeTools, variables map[string]string,
+	work func(stepContext *steward.Context) error, flags ...string,
+) ran {
+	test.Helper()
 	project := steward.Project{
 		Name:    "fixture",
 		Inputs:  signingInputs.variables(),
 		Release: &steward.Command{Steps: []steward.Step{{Name: "Work", Phase: report.PhaseBuild, Run: work}}},
 	}
-	return runCommand(t, project, root, tools, variables, "release", "--version", "1.2.3")
+	arguments := append([]string{"release", "--version", "1.2.3"}, flags...)
+	return runCommand(test, project, root, tools, variables, arguments...)
 }
 
 // codesignWorld answers codesign, ditto and notarytool as a Mac would, each part of it changeable by a test.
@@ -88,7 +93,10 @@ func signingRoot(t *testing.T) string {
 	return t.TempDir()
 }
 
-func TestReadSigningRefusesWithNoIdentity(t *testing.T) {
+// TestReadSigningHoldsWithNoIdentity holds a release on a box the runner handed no identity, NotNow, since it would
+// publish what it never signed, and skips the step on a dry run, saying the box holds no signing key.
+func TestReadSigningHoldsWithNoIdentity(test *testing.T) {
+	test.Parallel()
 	for _, unset := range []struct {
 		name      string
 		variables map[string]string
@@ -96,15 +104,27 @@ func TestReadSigningRefusesWithNoIdentity(t *testing.T) {
 		{"unset", map[string]string{"NOTARY_PROFILE": "notary"}},
 		{"empty", map[string]string{"SIGNING_IDENTITY": "", "NOTARY_PROFILE": "notary"}},
 	} {
-		result := inSigningStep(t, t.TempDir(), &fakeTools{}, unset.variables, func(stepContext *steward.Context) error {
+		work := func(stepContext *steward.Context) error {
 			_, failure := ReadSigning(stepContext, signingInputs)
 			return failure
-		})
-		if result.exit != 2 {
-			t.Errorf("an identity %s exits %d, want 2, refused", unset.name, result.exit)
 		}
-		if want := "refused by Work: the release signs its Mac binaries, and SIGNING_IDENTITY names no identity to sign with"; result.reason() != want {
-			t.Errorf("an identity %s gives the reason %q, want %q", unset.name, result.reason(), want)
+		result := inSigningStep(test, test.TempDir(), &fakeTools{}, unset.variables, work)
+		if result.exit != 75 {
+			test.Errorf("an identity %s exits %d, want 75, held", unset.name, result.exit)
+		}
+		want := "not now, said Work: no signing key on this box: the release signs its Mac binaries, and " +
+			"SIGNING_IDENTITY names no identity to sign with, so it is published from a box that holds one"
+		if result.reason() != want {
+			test.Errorf("an identity %s gives the reason %q, want %q", unset.name, result.reason(), want)
+		}
+		dryRun := inSigningStep(test, test.TempDir(), &fakeTools{}, unset.variables, work, "--dry-run")
+		if got := dryRun.steps(); !slices.Equal(got, []string{"Work Skipped"}) || dryRun.exit != 2 {
+			test.Errorf("an identity %s on a dry run gives %v exiting %d, want Work Skipped, its only step, exiting 2",
+				unset.name, got, dryRun.exit)
+		}
+		wantReason := "no signing key on this box, since SIGNING_IDENTITY names no identity to sign with"
+		if reason := skipReason(dryRun, "Work"); reason != wantReason {
+			test.Errorf("an identity %s on a dry run skips with the reason %q", unset.name, reason)
 		}
 	}
 }
