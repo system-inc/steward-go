@@ -105,7 +105,7 @@ function verifyPlatformPackage(packageDirectory) {
         fail(sumsPath + ' is missing, so ' + platformPackage + " can't be checked against the release. Reinstall " + name + '.');
     }
     // Lines name files from the directory holding the packages, the package's name without its scope, which is how
-    // node_modules lays a scope out.
+    // node_modules arranges a scope.
     const directoryName = platformPackage.slice(packageScope.length + 1);
     const expected = [];
     for (const line of sums.split('\n')) {

@@ -134,10 +134,10 @@ var listingModule = map[string]string{
 	"inner/inner.go": "package inner\n",
 }
 
-// layListingModule writes listingModule under a temporary directory of the test's own, its symbolic links followed,
+// writeListingModule writes listingModule under a temporary directory of the test's own, its symbolic links followed,
 // and answers its root, spelled with forward slashes as go list's paths are compared here, and the listing go list
 // printed for it there.
-func layListingModule(t *testing.T) (string, string) {
+func writeListingModule(t *testing.T) (string, string) {
 	t.Helper()
 	module := filepath.ToSlash(resolvedTemporaryDirectory(t))
 	for name, contents := range listingModule {
@@ -253,7 +253,7 @@ func (recording *recordingReads) reads() fileReads {
 // cache. A workspace brings its go.work and go.work.sum.
 func TestRecordBuildInputsReadsWhatTheBuildReads(t *testing.T) {
 	t.Parallel()
-	module, listing := layListingModule(t)
+	module, listing := writeListingModule(t)
 	fake := &fakeGo{listing: listing, workspace: "off"}
 	recording := &recordingReads{}
 	opened, recordError := recordBuild(filepath.FromSlash(module), []string{"-tags", "planted", "-test", "."}, fake.run, recording.reads())
@@ -304,7 +304,7 @@ func TestRecordBuildInputsReadsWhatTheBuildReads(t *testing.T) {
 // on go list or go env failing, with go's own error, and on a listing that isn't a stream of objects.
 func TestRecordBuildInputsRefusesWhatItCannotRead(t *testing.T) {
 	t.Parallel()
-	module, listing := layListingModule(t)
+	module, listing := writeListingModule(t)
 	if removeError := os.Remove(filepath.Join(module, "data.txt")); removeError != nil {
 		t.Fatal(removeError)
 	}
@@ -333,7 +333,7 @@ func TestRecordBuildInputsRefusesWhatItCannotRead(t *testing.T) {
 // many tests ask, answering the same count each time, and fails the test that asks when the recording failed.
 func TestRecordBuildInputsRecordsOncePerProcess(t *testing.T) {
 	t.Parallel()
-	module, listing := layListingModule(t)
+	module, listing := writeListingModule(t)
 	fake := &fakeGo{listing: listing, workspace: "off"}
 	first := RecordBuildInputs(t, module, fake.run, ".")
 	second := RecordBuildInputs(t, module, fake.run, ".")

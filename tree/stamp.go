@@ -56,9 +56,9 @@ const (
 	stampedGitEntry  stampedKind = "GitEntry"
 )
 
-// StampListing stamps tree, a laid tree whose `git ls-tree -r -t -z --full-tree` output is listing: every tracked file
-// by its blob's id (ObjectTime), and every directory and the root by the names and kinds in it (DirectoryTimes), the
-// directories last and deepest first, since stamping a file leaves its directory's time alone but nothing else may
+// StampListing stamps tree, a tree on disk whose `git ls-tree -r -t -z --full-tree` output is listing: every tracked
+// file by its blob's id (ObjectTime), and every directory and the root by the names and kinds in it (DirectoryTimes),
+// the directories last and deepest first, since stamping a file leaves its directory's time alone but nothing else may
 // touch a directory once it is stamped. A symbolic link and a submodule's gitlink are left as they are: the link's own
 // time is the link's, and a submodule is a tree of its own, stamped by its own call.
 //
@@ -96,7 +96,7 @@ func StampListing(tree string, listing string, differing []string) error {
 		return strings.Count(second.path, "/") - strings.Count(first.path, "/")
 	})
 	// The tree's own .git, a worktree's file naming its git directory or a repository's directory, is written whenever
-	// the tree is laid, and git never tracks it, so it is stamped at GitEntryTime, before the root: a test that lists
+	// the tree is, and git never tracks it, so it is stamped at GitEntryTime, before the root: a test that lists
 	// the root reads its stat, and one that finds the repository opens it. A .git written anew for each run would rerun
 	// every test that reads the root, on an identical tree.
 	for _, stamped := range slices.Concat(
@@ -119,7 +119,7 @@ func StampListing(tree string, listing string, differing []string) error {
 		if changeError := changeTime(place, when); changeError != nil {
 			if stamped.kind != stampedFile && errors.Is(changeError, os.ErrNotExist) {
 				// A directory git tracks only through files that aren't checked out has nothing on disk to stamp, and
-				// a tree laid without a .git of its own has none.
+				// a tree written without a .git of its own has none.
 				continue
 			}
 			return fmt.Errorf("stamping %s: %w", stamped.path, changeError)

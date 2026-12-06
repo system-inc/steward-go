@@ -133,7 +133,7 @@ func orderedPassJobs(plan Plan, pass Pass) []testJob {
 	return jobs
 }
 
-// WavePasses lays named tests out as ordered passes from what each waits on, waits naming each test's owners: a test
+// WavePasses sets named tests out as ordered passes from what each waits on, waits naming each test's owners: a test
 // with no owner among tests goes in the first wave, and each other in the wave after its last owner's, so every wave
 // runs once the ones before it have ended. An owner that isn't among tests is left out, since nothing in this run
 // builds it and the test finds it or fails naming it. Waves are named "<prefix> 1", "<prefix> 2" and on, each test in
@@ -142,7 +142,7 @@ func WavePasses(prefix string, tests []NamedTest, waits map[NamedTest][]NamedTes
 	present := map[NamedTest]bool{}
 	for _, test := range tests {
 		if present[test] {
-			return nil, fmt.Errorf("gotest: %s is named twice among the tests to lay in waves", test)
+			return nil, fmt.Errorf("gotest: %s is named twice among the tests to set out in waves", test)
 		}
 		present[test] = true
 	}

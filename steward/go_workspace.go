@@ -20,8 +20,8 @@ const (
 )
 
 // GoWorkspace is which modules the go command builds at a Go project's root, read from the root's go.work and go.mod.
-// GoLay derives a lay from it and gotest.Modules the modules a step judges, so the two never disagree about what the
-// project's modules are.
+// GoInstall derives an install from it and gotest.Modules the modules a step judges, so the two never disagree about
+// what the project's modules are.
 type GoWorkspace struct {
 	// HasWorkFile says the root holds a go.work, so the go command at the root builds in workspace mode.
 	HasWorkFile bool
@@ -58,12 +58,12 @@ type GoWorkspaceModule struct {
 // are refused, as the go command refuses them. A file that can't be read is refused, naming the file and never the
 // machine's path to it.
 func ReadGoWorkspace(root string) (GoWorkspace, error) {
-	content, hasWorkFile, failure := readLayFile(root, goWorkPath)
+	content, hasWorkFile, failure := readInstallFile(root, goWorkPath)
 	if failure != nil {
 		return GoWorkspace{}, failure
 	}
 	if !hasWorkFile {
-		_, hasGoMod, failure := readLayFile(root, goModName)
+		_, hasGoMod, failure := readInstallFile(root, goModName)
 		if failure != nil {
 			return GoWorkspace{}, failure
 		}
@@ -165,7 +165,7 @@ func vendorsByDefault(root string, versionFile string, inWorkspace bool) (bool, 
 	case !information.IsDir():
 		return false, nil
 	}
-	content, _, failure := readLayFile(root, versionFile)
+	content, _, failure := readInstallFile(root, versionFile)
 	if failure != nil {
 		return false, failure
 	}

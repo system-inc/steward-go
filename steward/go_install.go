@@ -21,28 +21,29 @@ const (
 	goWorkSumPath = "go.work.sum"
 )
 
-// GoLay derives a Go project's lay (libraries/nexus/source/steward/contract/Commands.md, explain, The lay) from its
-// own pins, never a hand-written list. A project hands it to its Project's Lay, and explain calls it as it runs.
+// GoInstall derives a Go project's install (libraries/nexus/source/steward/contract/Commands.md, explain, The install)
+// from its own pins, never a hand-written list. A project hands it to its Project's Install, and explain calls it as it
+// runs.
 //
 // With no go.work, it reads the go.mod and go.sum at the root; with one, the go.work, its go.work.sum, and the go.mod
 // and go.sum of each module the workspace uses, since the go command at the root builds the workspace, and never the
 // root's own when the workspace doesn't use it; ReadGoWorkspace holds that rule, which gotest.Modules reads too. Its
 // modules are every module and version those go.sum files name, by a module's zip line or only its go.mod line, since
-// an offline go command needs the go.mod of every module in its graph and a runner lays a module by name and version. A
-// module the workspace uses is built from its directory and isn't laid, and nor is a module a replace directive
-// replaces: by a directory, which is the project's own files, or by another module's version, which the go command
-// fetches and checks against go.sum in its place, so that version is laid as go.sum names it. Every other directive,
-// the go and toolchain versions among them, lays nothing; the toolchains are the declaration's own. A project the go
-// command builds from vendor/ alone, as GoWorkspace.BuildsFromVendor decides it from the files and source's GOFLAGS,
-// fetches no module, so its go.sum files are read for nothing and lay none, and vendor/modules.txt, which names what
-// vendor/ holds, is among the paths instead.
+// an offline go command needs the go.mod of every module in its graph and a runner installs a module by name and
+// version. A module the workspace uses is built from its directory and isn't installed, and nor is a module a replace
+// directive replaces: by a directory, which is the project's own files, or by another module's version, which the go
+// command fetches and checks against go.sum in its place, so that version is installed as go.sum names it. Every other
+// directive, the go and toolchain versions among them, installs nothing; the toolchains are the declaration's own. A
+// project the go command builds from vendor/ alone, as GoWorkspace.BuildsFromVendor decides it from the files and
+// source's GOFLAGS, fetches no module, so its go.sum files are read for nothing and install none, and
+// vendor/modules.txt, which names what vendor/ holds, is among the paths instead.
 //
 // Beside them are the submodules the .gitmodules at the root names, each at the commit the judged commit's tree pins it
 // at, and the submodules each of those pins in turn, read from its own .gitmodules at that commit. A submodule whose
-// git directory isn't here is laid at its pin, and named in UnreadBeneath, since what it pins beneath wasn't read. The
-// lay's paths are the files it read that exist. A file that can't be read or doesn't parse is refused, naming the file
-// and never the machine's path to it.
-func GoLay(source LaySource) (DerivedLay, error) {
+// git directory isn't here is installed at its pin, and named in UnreadBeneath, since what it pins beneath wasn't read.
+// The install's paths are the files it read that exist. A file that can't be read or doesn't parse is refused, naming
+// the file and never the machine's path to it.
+func GoInstall(source InstallSource) (DerivedInstall, error) {
 	paths := []string{}
 	sums := []string{}
 	replaces := []goReplace{}
@@ -50,38 +51,38 @@ func GoLay(source LaySource) (DerivedLay, error) {
 	workspaceModules := map[string]bool{}
 	workspace, failure := ReadGoWorkspace(source.Root)
 	if failure != nil {
-		return DerivedLay{}, failure
+		return DerivedInstall{}, failure
 	}
 	vendored, failure := workspace.BuildsFromVendor(source.GoFlags)
 	if failure != nil {
-		return DerivedLay{}, failure
+		return DerivedInstall{}, failure
 	}
 	if workspace.HasWorkFile {
 		paths = append(paths, goWorkPath)
 		workReplaces, failure := goWorkReplaces(workspace.directives)
 		if failure != nil {
-			return DerivedLay{}, failure
+			return DerivedInstall{}, failure
 		}
 		replaces = append(replaces, workReplaces...)
 		sums = append(sums, goWorkSumPath)
 	}
 	for _, module := range workspace.Modules {
 		// A directory above the root, or rooted anywhere else, leaves a part of its go.mod's path outside the grammar.
-		if workspace.HasWorkFile && (module.Directory == "" || !report.IsLayPath(path.Join(path.Clean(module.Use), goModName))) {
-			return DerivedLay{}, fmt.Errorf("%s line %d uses the module %q, outside the project's root or the grammar a runner lays a path by", goWorkPath, module.Line, module.Use)
+		if workspace.HasWorkFile && (module.Directory == "" || !report.IsInstallPath(path.Join(path.Clean(module.Use), goModName))) {
+			return DerivedInstall{}, fmt.Errorf("%s line %d uses the module %q, outside the project's root or the grammar a runner copies a path by", goWorkPath, module.Line, module.Use)
 		}
 		modPath := path.Join(module.Directory, goModName)
-		content, found, failure := readLayFile(source.Root, modPath)
+		content, found, failure := readInstallFile(source.Root, modPath)
 		if failure != nil {
-			return DerivedLay{}, failure
+			return DerivedInstall{}, failure
 		}
 		if !found {
-			return DerivedLay{}, fmt.Errorf("%s uses the module %s, which holds no %s", goWorkPath, module.Directory, goModName)
+			return DerivedInstall{}, fmt.Errorf("%s uses the module %s, which holds no %s", goWorkPath, module.Directory, goModName)
 		}
 		paths = append(paths, modPath)
 		goMod, failure := readGoMod(modPath, content)
 		if failure != nil {
-			return DerivedLay{}, failure
+			return DerivedInstall{}, failure
 		}
 		if workspace.HasWorkFile {
 			workspaceModules[goMod.path] = true
@@ -91,21 +92,21 @@ func GoLay(source LaySource) (DerivedLay, error) {
 	}
 	if vendored {
 		// The build reads every module from vendor/, which the checkout holds, and fetches none, so no go.sum is read
-		// and none of the modules it names is laid.
+		// and none of the modules it names is installed.
 		sums = []string{}
-		_, found, failure := readLayFile(source.Root, goVendorModulesPath)
+		_, found, failure := readInstallFile(source.Root, goVendorModulesPath)
 		if failure != nil {
-			return DerivedLay{}, failure
+			return DerivedInstall{}, failure
 		}
 		if found {
 			paths = append(paths, goVendorModulesPath)
 		}
 	}
-	modules := []report.LayModule{}
+	modules := []report.InstallModule{}
 	for _, sumPath := range sums {
-		content, found, failure := readLayFile(source.Root, sumPath)
+		content, found, failure := readInstallFile(source.Root, sumPath)
 		if failure != nil {
-			return DerivedLay{}, failure
+			return DerivedInstall{}, failure
 		}
 		if !found {
 			continue
@@ -113,27 +114,27 @@ func GoLay(source LaySource) (DerivedLay, error) {
 		paths = append(paths, sumPath)
 		summed, failure := readGoSum(sumPath, content)
 		if failure != nil {
-			return DerivedLay{}, failure
+			return DerivedInstall{}, failure
 		}
-		for _, laid := range summed {
-			if !workspaceModules[laid.Name] && !isReplacedAway(replaces, laid) {
-				modules = append(modules, laid)
+		for _, module := range summed {
+			if !workspaceModules[module.Name] && !isReplacedAway(replaces, module) {
+				modules = append(modules, module)
 			}
 		}
 	}
-	submodules, found, failure := layGitModules(source)
+	submodules, found, failure := installGitModules(source)
 	if failure != nil {
-		return DerivedLay{}, failure
+		return DerivedInstall{}, failure
 	}
 	if found {
 		paths = append(paths, gitModulesPath)
 		modules = append(modules, submodules.modules...)
 	}
-	lay, failure := finishedLay(paths, modules)
+	install, failure := finishedInstall(paths, modules)
 	if failure != nil {
-		return DerivedLay{}, failure
+		return DerivedInstall{}, failure
 	}
-	return DerivedLay{Lay: lay, UnreadBeneath: submodules.unreadBeneath}, nil
+	return DerivedInstall{Install: install, UnreadBeneath: submodules.unreadBeneath}, nil
 }
 
 // goReplace is one replace directive: the module it replaces, at one version or, when version is empty, at every
@@ -147,20 +148,20 @@ type goReplace struct {
 
 // isReplacedAway says whether a replace directive replaces a module version go.sum names, so the go command never
 // fetches it. A version that is itself what a replace fetches in another's place is never replaced away.
-func isReplacedAway(replaces []goReplace, laid report.LayModule) bool {
+func isReplacedAway(replaces []goReplace, module report.InstallModule) bool {
 	replaced := false
 	for _, replace := range replaces {
-		if replace.newVersion != "" && replace.newPath == laid.Name && replace.newVersion == laid.Version {
+		if replace.newVersion != "" && replace.newPath == module.Name && replace.newVersion == module.Version {
 			return false
 		}
-		if replace.path == laid.Name && (replace.version == "" || replace.version == laid.Version) {
+		if replace.path == module.Name && (replace.version == "" || replace.version == module.Version) {
 			replaced = true
 		}
 	}
 	return replaced
 }
 
-// goModule is what a go.mod says that a lay reads: its module's path and its replace directives.
+// goModule is what a go.mod says that an install reads: its module's path and its replace directives.
 type goModule struct {
 	path     string
 	replaces []goReplace
@@ -214,7 +215,7 @@ func goWorkReplaces(directives []goModDirective) ([]goReplace, error) {
 // replacement with no version is a directory, and one with a version is a module. A replacement with no version that
 // isn't a directory path, and a directory given a version, are refused, as the go command refuses them. A directory
 // is read from the directory of the file that names it, and one outside the project's root, or outside the grammar a
-// runner lays a path by, is refused, since no box lays it.
+// runner copies a path by, is refused, since no box installs it.
 func readGoReplace(file string, directive goModDirective) (goReplace, error) {
 	words := []string{}
 	for _, argument := range directive.arguments {
@@ -245,8 +246,8 @@ func readGoReplace(file string, directive goModDirective) (goReplace, error) {
 	case isDirectory:
 		// path.Join reads a rooted path as one more part, so a rooted one is outside the root before it is joined.
 		resolved := path.Join(path.Dir(file), replace.newPath)
-		if strings.HasPrefix(replace.newPath, "/") || resolved != "." && !report.IsLayPath(resolved) {
-			return goReplace{}, fmt.Errorf("%s line %d replaces %s with the directory %q, outside the project's root or the grammar a runner lays a path by", file, directive.line, replace.path, replace.newPath)
+		if strings.HasPrefix(replace.newPath, "/") || resolved != "." && !report.IsInstallPath(resolved) {
+			return goReplace{}, fmt.Errorf("%s line %d replaces %s with the directory %q, outside the project's root or the grammar a runner copies a path by", file, directive.line, replace.path, replace.newPath)
 		}
 	}
 	return replace, nil
@@ -268,9 +269,9 @@ func isGoDirectoryPath(replacement string) bool {
 
 // readGoSum reads every module version a go.sum names, as the go command reads one: each line not blank holds a
 // module, its version, ending /go.mod for a line of its go.mod alone, and a hash. A line that doesn't is refused,
-// naming the file and the line, since a lay that passed over it would leave a box without the module.
-func readGoSum(file string, content []byte) ([]report.LayModule, error) {
-	modules := []report.LayModule{}
+// naming the file and the line, since an install that passed over it would leave a box without the module.
+func readGoSum(file string, content []byte) ([]report.InstallModule, error) {
+	modules := []report.InstallModule{}
 	for index, line := range strings.Split(string(content), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
@@ -280,17 +281,17 @@ func readGoSum(file string, content []byte) ([]report.LayModule, error) {
 		if len(fields) != 3 {
 			return nil, fmt.Errorf("%s holds %d fields, and a line holds a module, its version and a hash", place, len(fields))
 		}
-		laid := report.LayModule{System: report.ModuleSystemGo, Name: fields[0], Version: strings.TrimSuffix(fields[1], "/"+goModName)}
-		if failure := checkLayModuleText(place, "name", laid.Name); failure != nil {
+		module := report.InstallModule{System: report.ModuleSystemGo, Name: fields[0], Version: strings.TrimSuffix(fields[1], "/"+goModName)}
+		if failure := checkInstallModuleText(place, "name", module.Name); failure != nil {
 			return nil, failure
 		}
-		if failure := checkLayModuleText(place, "version", laid.Version); failure != nil {
+		if failure := checkInstallModuleText(place, "version", module.Version); failure != nil {
 			return nil, failure
 		}
-		if !strings.HasPrefix(laid.Version, "v") || strings.Contains(laid.Version, "/") {
+		if !strings.HasPrefix(module.Version, "v") || strings.Contains(module.Version, "/") {
 			return nil, fmt.Errorf("%s names the version %q, which isn't a module version: one starts with v and holds no slash", place, fields[1])
 		}
-		modules = append(modules, laid)
+		modules = append(modules, module)
 	}
 	return modules, nil
 }
@@ -321,7 +322,7 @@ type goModGrammar struct {
 }
 
 // The verbs of a go.mod and of a go.work. A verb outside them is refused, as the go command refuses it, rather than
-// passed over, since a misspelled replace passed over would lay a module the go command never fetches.
+// passed over, since a misspelled replace passed over would install a module the go command never fetches.
 var (
 	goModFileGrammar = goModGrammar{
 		verbs:      []string{"module", "go", "toolchain", "godebug", "require", "exclude", "replace", "retract", "tool", "ignore"},

@@ -88,8 +88,8 @@ type Tool struct {
 	Directory string
 	// UnderTest says the tool runs the candidate's own code as the thing under test, such as a build or a test run of
 	// it, so it runs in the tree Context.TreeUnderTest opens: built from the base, with STEWARD_CANDIDATE naming the
-	// candidate, the candidate's tree, laid read-only, since the checkout holds the base's; on any other run the
-	// project's root, as without it. A tree that can't be laid answers its refusal or hold, as CandidateTree's does,
+	// candidate, the candidate's tree, copied read-only, since the checkout holds the base's; on any other run the
+	// project's root, as without it. A tree that can't be copied answers its refusal or hold, as CandidateTree's does,
 	// and the tool isn't run. A tool that only reads the steward's own settings leaves it unset, so on a run built from
 	// the base it reads the checkout's, which are landed code.
 	UnderTest bool
@@ -182,8 +182,8 @@ func (result ToolResult) Lines() []string {
 // lines. The program is stopped when the standard command's deadline passes.
 //
 // A program that isn't on the path holds the run NotNow (75), naming it: a toolchain or tool the box lacks is the
-// box's gap, since another box may hold it (libraries/nexus/source/steward/contract/Commands.md, The lay), never the
-// request's refusal or the change's red. A run whose Environment was handed no ToolRunner is refused, since that is
+// box's gap, since another box may hold it (libraries/nexus/source/steward/contract/Commands.md, The install), never
+// the request's refusal or the change's red. A run whose Environment was handed no ToolRunner is refused, since that is
 // the steward's own wiring. A program that ran and exited with another code than 0 is no error: the result says it
 // failed, and the step words why. Only a program that couldn't be started, or a deadline, answers an error.
 //
@@ -192,10 +192,11 @@ func (result ToolResult) Lines() []string {
 // was said, and the result's HeldOutput says so. It never signals what the program left running: the runner
 // stops only the program it started, and only when the deadline passes.
 //
-// While a generator with no Check is judged in a scratch tree laid from the candidate, the tool runs under that
+// While a generator with no Check is judged in a scratch tree copied from the candidate, the tool runs under that
 // tree in place of the project's root, whoever asks, the generator's own RunTool among them, and the tree's path is
 // taken out of what it says as the root's is, so its words name paths relative to the tree it ran in. A Tool marked
-// UnderTest runs in the tree under test the same way, which on a run built from the base is the candidate's laid tree.
+// UnderTest runs in the tree under test the same way, which on a run built from the base is the candidate's copied
+// tree.
 func (stepContext *Context) RunTool(tool Tool) (ToolResult, error) {
 	run := stepContext.run
 	if run.environment.Tools.Find == nil || run.environment.Tools.Run == nil {
@@ -216,7 +217,7 @@ func (stepContext *Context) RunTool(tool Tool) (ToolResult, error) {
 	roots := run.roots
 	switch root := stepContext.toolsRootNow(); {
 	case root != "":
-		// A generator judged in a scratch tree runs every tool there, its tree laid from the candidate already.
+		// A generator judged in a scratch tree runs every tool there, its tree copied from the candidate already.
 		directory = root
 		roots = append(rootsOf(root), run.roots...)
 	case tool.UnderTest:
@@ -526,8 +527,8 @@ func sameWriter(first io.Writer, second io.Writer) (same bool) {
 	return first == second
 }
 
-// workFileOutsideTree says why a tool's variables can't run it in the candidate's laid tree, empty when they can: a
-// `GOWORK` naming a go.work by its path names one outside that tree, which is laid fresh, and go would build the
+// workFileOutsideTree says why a tool's variables can't run it in the candidate's copied tree, empty when they can: a
+// `GOWORK` naming a go.work by its path names one outside that tree, which is copied fresh, and go would build the
 // modules that file uses, the checkout's, in place of the candidate's, so the run would judge the base. `GOWORK` unset,
 // empty or off leaves go to find the tree's own go.work, or none.
 func workFileOutsideTree(variables []string) string {

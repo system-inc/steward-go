@@ -444,17 +444,17 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 		if value.BuiltFromBase {
 			builder.exact("builtFrom", "Base")
 		}
-		if value.Lay != nil {
-			// A lay names files and modules a runner lays exactly, so its text is written as given, never cut: a module
-			// cut short would name another, and the reader's check refuses one past its bound instead.
-			lay := builder.child("lay")
-			lay.exactTexts("paths", value.Lay.Paths)
-			lay.objects("modules", len(value.Lay.Modules), func(index int, module *objectBuilder) {
-				module.exact("system", string(value.Lay.Modules[index].System))
-				module.exact("name", value.Lay.Modules[index].Name)
-				module.exact("version", value.Lay.Modules[index].Version)
+		if value.Install != nil {
+			// An install names files and modules a runner installs exactly, so its text is written as given, never cut:
+			// a module cut short would name another, and the reader's check refuses one past its bound instead.
+			install := builder.child("install")
+			install.exactTexts("paths", value.Install.Paths)
+			install.objects("modules", len(value.Install.Modules), func(index int, module *objectBuilder) {
+				module.exact("system", string(value.Install.Modules[index].System))
+				module.exact("name", value.Install.Modules[index].Name)
+				module.exact("version", value.Install.Modules[index].Version)
 			})
-			builder.nested("lay", lay)
+			builder.nested("install", install)
 		}
 	case Landing:
 		builder.exact("tree", value.Tree)

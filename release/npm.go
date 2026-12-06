@@ -47,7 +47,7 @@ type Npm struct {
 	// DispatcherFiles are files or directories only the dispatcher carries, relative to the project's root.
 	DispatcherFiles []string
 	// Output is the directory the packages are staged in, relative to the project's root: each package's directory
-	// is its name without the scope, as node_modules lays a scope out, and the tarballs npm packs are beside them.
+	// is its name without the scope, as node_modules arranges a scope, and the tarballs npm packs are beside them.
 	Output string
 }
 

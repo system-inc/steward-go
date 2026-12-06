@@ -50,7 +50,7 @@ func deflated(t *testing.T, text []byte) []byte {
 	return buffer.Bytes()
 }
 
-// writeLoose lays a loose object of kind and content in a git directory's store, and answers its name.
+// writeLoose writes a loose object of kind and content in a git directory's store, and answers its name.
 func writeLoose(t *testing.T, gitDirectory string, kind objectKind, content []byte) string {
 	t.Helper()
 	name := objectName(kind, content)
@@ -58,7 +58,7 @@ func writeLoose(t *testing.T, gitDirectory string, kind objectKind, content []by
 	return name
 }
 
-// writeLooseAs lays a loose file under name holding header then content deflated, whatever name the content has.
+// writeLooseAs writes a loose file under name holding header then content deflated, whatever name the content has.
 func writeLooseAs(t *testing.T, gitDirectory string, name string, header []byte, content []byte) {
 	t.Helper()
 	path := filepath.Join(gitDirectory, "objects", name[:2], name[2:])
@@ -70,18 +70,18 @@ func writeLooseAs(t *testing.T, gitDirectory string, name string, header []byte,
 	}
 }
 
-// packEntry is one entry a test lays in a pack: a whole object, or a delta of a base at an earlier entry of the
+// packEntry is one entry a test writes in a pack: a whole object, or a delta of a base at an earlier entry of the
 // same pack (offsetBase, its index) or of a base named anywhere (referenceBase).
 type packEntry struct {
 	kind    objectKind
 	content []byte
 	// name is the object the entry stands for, in the index, and the content a delta builds.
 	name string
-	// delta, when set, is laid in place of content, of the base offsetBase or referenceBase names.
+	// delta, when set, is written in place of content, of the base offsetBase or referenceBase names.
 	delta         []byte
 	offsetBase    int
 	referenceBase string
-	// distance, when set, is laid as the offset delta's distance in place of the true one.
+	// distance, when set, is written as the offset delta's distance in place of the true one.
 	distance *uint64
 }
 
@@ -138,7 +138,7 @@ func deltaOf(base []byte, target []byte, copied int) []byte {
 	return delta
 }
 
-// writePack lays a pack of entries and its version 2 index in a git directory's store. largeOffsets puts every
+// writePack writes a pack of entries and its version 2 index in a git directory's store. largeOffsets puts every
 // offset in the index's table of large offsets, as git does for one past two gigabytes, so that path is read too.
 func writePack(t *testing.T, gitDirectory string, entries []packEntry, largeOffsets bool) {
 	t.Helper()
@@ -267,7 +267,7 @@ func incompressible(size int) []byte {
 	return content[:size]
 }
 
-// TestReadsAPackedCommit reads commits from a pack: one whole, one an offset delta of it laid past a blob that puts
+// TestReadsAPackedCommit reads commits from a pack: one whole, one an offset delta of it written past a blob that puts
 // its base more than one byte's distance back, and one a reference delta of that delta, so a chain of both kinds is
 // followed, through an index with small offsets and one with large.
 func TestReadsAPackedCommit(t *testing.T) {
@@ -324,26 +324,26 @@ func TestRefusesWhatDoesntRead(t *testing.T) {
 	treeLine := len("tree ") + 40 + 1
 	cases := []struct {
 		name   string
-		lay    func(t *testing.T, gitDirectory string) string
+		write  func(t *testing.T, gitDirectory string) string
 		saying string
 	}{
-		{name: "Missing", saying: "no loose object and no pack holds it", lay: func(t *testing.T, gitDirectory string) string {
+		{name: "Missing", saying: "no loose object and no pack holds it", write: func(t *testing.T, gitDirectory string) string {
 			writeLoose(t, gitDirectory, objectCommit, commitText("Another"))
 			return mergeName
 		}},
-		{name: "NotACommit", saying: "is a blob", lay: func(t *testing.T, gitDirectory string) string {
+		{name: "NotACommit", saying: "is a blob", write: func(t *testing.T, gitDirectory string) string {
 			return writeLoose(t, gitDirectory, objectBlob, []byte("hello\n"))
 		}},
-		{name: "ContentIsAnothers", saying: "holds content whose name is", lay: func(t *testing.T, gitDirectory string) string {
+		{name: "ContentIsAnothers", saying: "holds content whose name is", write: func(t *testing.T, gitDirectory string) string {
 			other := commitText("Another", exampleBaseB)
 			writeLooseAs(t, gitDirectory, mergeName, []byte(fmt.Sprintf("commit %d\x00", len(other))), other)
 			return mergeName
 		}},
-		{name: "SizeDisagrees", saying: "says 1 bytes", lay: func(t *testing.T, gitDirectory string) string {
+		{name: "SizeDisagrees", saying: "says 1 bytes", write: func(t *testing.T, gitDirectory string) string {
 			writeLooseAs(t, gitDirectory, mergeName, []byte("commit 1\x00"), merge)
 			return mergeName
 		}},
-		{name: "NotDeflated", saying: "isn't deflated", lay: func(t *testing.T, gitDirectory string) string {
+		{name: "NotDeflated", saying: "isn't deflated", write: func(t *testing.T, gitDirectory string) string {
 			path := filepath.Join(gitDirectory, "objects", mergeName[:2], mergeName[2:])
 			if failure := os.MkdirAll(filepath.Dir(path), 0o755); failure != nil {
 				t.Fatal(failure)
@@ -353,10 +353,10 @@ func TestRefusesWhatDoesntRead(t *testing.T) {
 			}
 			return mergeName
 		}},
-		{name: "NotACommitsContent", saying: "doesn't start with its tree", lay: func(t *testing.T, gitDirectory string) string {
+		{name: "NotACommitsContent", saying: "doesn't start with its tree", write: func(t *testing.T, gitDirectory string) string {
 			return writeLoose(t, gitDirectory, objectCommit, []byte("parent "+exampleBaseA+"\n\nNo tree\n"))
 		}},
-		{name: "IndexOfAnotherVersion", saying: "isn't a pack index of version 2", lay: func(t *testing.T, gitDirectory string) string {
+		{name: "IndexOfAnotherVersion", saying: "isn't a pack index of version 2", write: func(t *testing.T, gitDirectory string) string {
 			writePack(t, gitDirectory, []packEntry{{kind: objectCommit, content: merge, name: mergeName}}, false)
 			indexes, _ := filepath.Glob(filepath.Join(gitDirectory, "objects", "pack", "*.idx"))
 			index, failure := os.ReadFile(indexes[0])
@@ -369,19 +369,19 @@ func TestRefusesWhatDoesntRead(t *testing.T) {
 			}
 			return mergeName
 		}},
-		{name: "ReferenceDeltaOfItself", saying: "deeper than", lay: func(t *testing.T, gitDirectory string) string {
+		{name: "ReferenceDeltaOfItself", saying: "deeper than", write: func(t *testing.T, gitDirectory string) string {
 			writePack(t, gitDirectory, []packEntry{
 				{name: mergeName, delta: deltaOf(merge, merge, treeLine), referenceBase: mergeName},
 			}, false)
 			return mergeName
 		}},
-		{name: "OffsetDeltaOfItself", saying: "which is no earlier entry", lay: func(t *testing.T, gitDirectory string) string {
+		{name: "OffsetDeltaOfItself", saying: "which is no earlier entry", write: func(t *testing.T, gitDirectory string) string {
 			writePack(t, gitDirectory, []packEntry{
 				{name: mergeName, delta: deltaOf(merge, merge, treeLine), distance: new(uint64(0))},
 			}, false)
 			return mergeName
 		}},
-		{name: "DeltaOfAMissingBase", saying: "the base ", lay: func(t *testing.T, gitDirectory string) string {
+		{name: "DeltaOfAMissingBase", saying: "the base ", write: func(t *testing.T, gitDirectory string) string {
 			writePack(t, gitDirectory, []packEntry{
 				{name: mergeName, delta: deltaOf(merge, merge, treeLine), referenceBase: exampleBaseB},
 			}, false)
@@ -392,7 +392,7 @@ func TestRefusesWhatDoesntRead(t *testing.T) {
 		t.Run(given.name, func(t *testing.T) {
 			t.Parallel()
 			gitDirectory := t.TempDir()
-			commit := given.lay(t, gitDirectory)
+			commit := given.write(t, gitDirectory)
 			expectUnreadable(t, gitDirectory, commit, given.saying)
 		})
 	}

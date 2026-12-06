@@ -9,12 +9,12 @@ import (
 	"github.com/system-inc/steward-go/tree"
 )
 
-// LaidTreeObjects is every path of listing, a tree's `git ls-tree -r -t -z` output with or without --full-tree, its
+// TreeObjects is every path of listing, a tree's `git ls-tree -r -t -z` output with or without --full-tree, its
 // submodules' gitlinks among them, by its mode, type and object as git lists them, `100644 blob <id>`, `040000 tree
 // <id>` or `160000 commit <id>`: what a run keeps in its record (RerunRecord.Tree) so the next can say which path a
 // rerun's test log read changed since, by its object, as the tree package stamps each file by its object. A line that
 // isn't a mode, a type, an id and a path is refused (tree.ParseListing).
-func LaidTreeObjects(listing string) (map[string]string, error) {
+func TreeObjects(listing string) (map[string]string, error) {
 	entries, parseError := tree.ParseListing(listing)
 	if parseError != nil {
 		return nil, parseError
@@ -27,7 +27,7 @@ func LaidTreeObjects(listing string) (map[string]string, error) {
 }
 
 // readsNamed is what CauseOfRerun names a rerun reread: ReadsChanged of its log, once the last run's record holds the
-// laid tree and this run read its own; nil when either is missing, so a record without the tree, or a tree that
+// tree under test and this run read its own; nil when either is missing, so a record without the tree, or a tree that
 // couldn't be read, names nothing rather than every path the log holds as changed.
 func readsNamed(log []string, directory string, root string, last *RerunRecord, now map[string]string) []string {
 	if last == nil || last.Tree == nil || now == nil {
@@ -36,8 +36,8 @@ func readsNamed(log []string, directory string, root string, last *RerunRecord, 
 	return ReadsChanged(log, directory, root, last.Tree, now)
 }
 
-// ReadsChanged is each path of the tree laid at root that log, a package's test log (TestReads), says its test read
-// and whose key moved between last and now, the tree's objects at the last run and at this one (LaidTreeObjects), in
+// ReadsChanged is each path of the tree under test at root that log, a package's test log (TestReads), says its test
+// read and whose key moved between last and now, the tree's objects at the last run and at this one (TreeObjects), in
 // the order it read them, each once. A path is keyed as go test's key reads it (cmd/go's computeTestInputsID), against
 // a tree the tree package stamped:
 //
@@ -104,14 +104,14 @@ func ReadsChanged(log []string, directory string, root string, last map[string]s
 	return changed
 }
 
-// isDirectoryObject reports whether a laid tree's object is a directory on disk: a tree, or a submodule's gitlink,
-// which a checkout lays as one.
+// isDirectoryObject reports whether an object of the tree under test is a directory on disk: a tree, or a submodule's
+// gitlink, which a checkout writes as one.
 func isDirectoryObject(object string) bool {
 	fields := strings.Fields(object)
 	return len(fields) == 3 && (fields[1] == "tree" || fields[1] == "commit")
 }
 
-// directoryEntries is each directory of a laid tree's objects, the root as ".", by the entries it holds, each by its
+// directoryEntries is each directory of a tree's objects, the root as ".", by the entries it holds, each by its
 // whole path and its object.
 func directoryEntries(objects map[string]string) map[string]map[string]string {
 	entries := map[string]map[string]string{}

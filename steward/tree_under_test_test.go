@@ -44,7 +44,7 @@ func (tools *treeReadingTools) runner() ToolRunner {
 // with its own, answering the root and the candidate.
 func underTestCheckout(t *testing.T) (root string, candidate string) {
 	t.Helper()
-	root, _, candidate = candidateCheckout(t, map[string]laidFile{"which.txt": regular("candidate\n")})
+	root, _, candidate = candidateCheckout(t, map[string]committedFile{"which.txt": regular("candidate\n")})
 	if failure := os.WriteFile(filepath.Join(root, "which.txt"), []byte("base\n"), 0o644); failure != nil {
 		t.Fatal(failure)
 	}
@@ -59,10 +59,10 @@ func runUnderTest(t *testing.T, root string, variables map[string]string, tools 
 	return runVerifyStepIn(t, "verify", root, variables, tools.runner(), temporary, project)
 }
 
-// TestAToolUnderTestRunsInTheCandidatesTreeWhenBuiltFromTheBase runs a tool marked UnderTest in the candidate's laid
+// TestAToolUnderTestRunsInTheCandidatesTreeWhenBuiltFromTheBase runs a tool marked UnderTest in the candidate's copied
 // tree when the steward was built from the base, since the checkout holds the base's tree, while a tool not marked
-// runs in the checkout, and TreeUnderTest opens the laid tree. The laid tree's path is taken out of what the tool says
-// and out of the report and standard error, as the project's root is.
+// runs in the checkout, and TreeUnderTest opens the copied tree. The copied tree's path is taken out of what the tool
+// says and out of the report and standard error, as the project's root is.
 func TestAToolUnderTestRunsInTheCandidatesTreeWhenBuiltFromTheBase(t *testing.T) {
 	t.Parallel()
 	root, candidate := underTestCheckout(t)
@@ -96,18 +96,18 @@ func TestAToolUnderTestRunsInTheCandidatesTreeWhenBuiltFromTheBase(t *testing.T)
 	})
 	expectScratchRun(t, ran, 1, "Started Tests", "Failure", "Ended Tests Failed", "End Failed")
 	if len(ran.failures) != 1 || ran.failures[0] != "named which.txt" {
-		t.Errorf("the report's Failure says %q, want the laid tree's path taken out", ran.failures)
+		t.Errorf("the report's Failure says %q, want the copied tree's path taken out", ran.failures)
 	}
 	if !strings.Contains(ran.stderr, "Tests failed: named which.txt") || strings.Contains(ran.stderr, temporary) {
-		t.Errorf("standard error names the laid tree's path, or doesn't say the Failure:\n%s", ran.stderr)
+		t.Errorf("standard error names the copied tree's path, or doesn't say the Failure:\n%s", ran.stderr)
 	}
 	if len(tools.directories) != 2 || !strings.HasPrefix(tools.directories[0], temporary) || tools.directories[1] != root {
-		t.Errorf("the tools ran in %q, want the laid tree under %s, then the checkout %s", tools.directories, temporary, root)
+		t.Errorf("the tools ran in %q, want the copied tree under %s, then the checkout %s", tools.directories, temporary, root)
 	}
 }
 
 // TestAToolUnderTestRunsInTheCheckoutWhenBuiltFromTheCandidate runs a tool marked UnderTest in the checkout when the
-// steward was built from the candidate, since the checkout then holds the candidate's tree, and lays nothing.
+// steward was built from the candidate, since the checkout then holds the candidate's tree, and copies nothing.
 func TestAToolUnderTestRunsInTheCheckoutWhenBuiltFromTheCandidate(t *testing.T) {
 	t.Parallel()
 	root, candidate := underTestCheckout(t)
@@ -139,15 +139,15 @@ func TestAToolUnderTestRunsInTheCheckoutWhenBuiltFromTheCandidate(t *testing.T) 
 			})
 			expectScratchRun(t, ran, 0, "Started Tests", "Ended Tests Passed", "End Passed")
 			if entries, failure := os.ReadDir(temporary); failure != nil || len(entries) != 0 {
-				t.Errorf("the run made %d entries in its temporary directory, %v, want none laid", len(entries), failure)
+				t.Errorf("the run made %d entries in its temporary directory, %v, want none copied", len(entries), failure)
 			}
 		})
 	}
 }
 
-// TestAToolUnderTestIsRefusedWhenTheCandidateCantBeLaid refuses the run, naming the candidate, when a tool marked
+// TestAToolUnderTestIsRefusedWhenTheCandidateCantBeCopied refuses the run, naming the candidate, when a tool marked
 // UnderTest asks for a candidate the history doesn't hold, and runs no tool.
-func TestAToolUnderTestIsRefusedWhenTheCandidateCantBeLaid(t *testing.T) {
+func TestAToolUnderTestIsRefusedWhenTheCandidateCantBeCopied(t *testing.T) {
 	t.Parallel()
 	root, _ := underTestCheckout(t)
 	missing := "2222222222222222222222222222222222222222"
@@ -157,14 +157,14 @@ func TestAToolUnderTestIsRefusedWhenTheCandidateCantBeLaid(t *testing.T) {
 		_, failure := stepContext.RunTool(Tool{Name: "go", UnderTest: true})
 		return failure
 	})
-	expectLayRefusedSaying(t, ran, missing)
+	expectCopyRefusedSaying(t, ran, missing)
 	if len(tools.directories) != 0 {
 		t.Errorf("a tool ran in %q, want none", tools.directories)
 	}
 }
 
 // TestAGoWorkspaceIsReadThroughTheRoot refuses a go.work, a go.mod or a vendor directory that is a link leading out of
-// the project's root, naming the file and reading nothing outside, since a candidate's laid tree holds every read the
+// the project's root, naming the file and reading nothing outside, since a candidate's copied tree holds every read the
 // steward makes to it, while a link inside the root reads.
 func TestAGoWorkspaceIsReadThroughTheRoot(t *testing.T) {
 	t.Parallel()
@@ -219,8 +219,8 @@ func TestAGoWorkspaceIsReadThroughTheRoot(t *testing.T) {
 }
 
 // TestAToolUnderTestRefusesAWorkFileByPath refuses a tool marked UnderTest whose `GOWORK` names a go.work by its path,
-// when it would run in the candidate's laid tree, since go would build that file's modules, the checkout's, and judge
-// the base; `GOWORK` off runs it, and so does a path on a run that lays nothing.
+// when it would run in the candidate's copied tree, since go would build that file's modules, the checkout's, and judge
+// the base; `GOWORK` off runs it, and so does a path on a run that copies nothing.
 func TestAToolUnderTestRefusesAWorkFileByPath(t *testing.T) {
 	t.Parallel()
 	root, candidate := underTestCheckout(t)
@@ -230,9 +230,9 @@ func TestAToolUnderTestRefusesAWorkFileByPath(t *testing.T) {
 		work      string
 		exit      int
 	}{
-		"a path, laid":   {variables: builtFromBase, work: filepath.Join(root, "go.work"), exit: 2},
-		"off, laid":      {variables: builtFromBase, work: "off", exit: 0},
-		"a path, unlaid": {variables: map[string]string{VariableCandidate: candidate}, work: filepath.Join(root, "go.work"), exit: 0},
+		"a path, copied":     {variables: builtFromBase, work: filepath.Join(root, "go.work"), exit: 2},
+		"off, copied":        {variables: builtFromBase, work: "off", exit: 0},
+		"a path, not copied": {variables: map[string]string{VariableCandidate: candidate}, work: filepath.Join(root, "go.work"), exit: 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -254,9 +254,9 @@ func TestAToolUnderTestRefusesAWorkFileByPath(t *testing.T) {
 // generatorCheckout is a checkout whose working tree holds the base's generated file, gen/out.txt as the generator
 // makes it, and whose history holds a candidate whose gen/out.txt is candidateOut, with which.txt in each saying whose
 // tree it is.
-func generatorCheckout(t *testing.T, candidateOut laidFile) (root string, candidate string) {
+func generatorCheckout(t *testing.T, candidateOut committedFile) (root string, candidate string) {
 	t.Helper()
-	root, _, candidate = candidateCheckout(t, map[string]laidFile{"which.txt": regular("candidate\n"), "gen/out.txt": candidateOut})
+	root, _, candidate = candidateCheckout(t, map[string]committedFile{"which.txt": regular("candidate\n"), "gen/out.txt": candidateOut})
 	for name, content := range map[string]string{"which.txt": "base\n", "gen/out.txt": "made\n"} {
 		if failure := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755); failure != nil {
 			t.Fatal(failure)

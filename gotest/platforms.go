@@ -80,7 +80,7 @@ var cgoSettings = []string{"1", "0"}
 
 // ListAcrossPlatforms lists the packages patterns match, run from directory through run, RunGoWithVariables for the
 // go on the path, as the union over platforms: a map of a project's packages and their files, or the files a job must
-// lay, holds on every platform the project builds for only when a file behind `//go:build windows` or named
+// copy, holds on every platform the project builds for only when a file behind `//go:build windows` or named
 // `_linux_arm64.go` is in it wherever it was written. It answers each package once, by import path, in import path
 // order, with each file list the union over every listing that holds the package (PlatformPackage), and a package
 // only some platforms build is there with those platforms alone.

@@ -15,7 +15,7 @@ import (
 // checkout and what lies inside .git.
 func TestOffTheStampNamesWhatMoved(t *testing.T) {
 	t.Parallel()
-	tree := layFixedTree(t)
+	tree := writeFixedTree(t)
 	if stampError := StampListing(tree, fixedListing, []string{"source/a.go"}); stampError != nil {
 		t.Fatal(stampError)
 	}

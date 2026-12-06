@@ -69,7 +69,7 @@ func checkFormat(stepContext *steward.Context) error {
 		}
 		for _, file := range listed {
 			unformatted = append(unformatted, file)
-			if failure := stepContext.Finding(report.Finding{File: new(file), Rule: "Gofmt", Message: "isn't laid out as gofmt lays it out"}); failure != nil {
+			if failure := stepContext.Finding(report.Finding{File: new(file), Rule: "Gofmt", Message: "isn't formatted as gofmt formats it"}); failure != nil {
 				return failure
 			}
 		}
@@ -89,7 +89,7 @@ func checkFormat(stepContext *steward.Context) error {
 		return nil
 	}
 	return stepContext.Fail(report.Failure{
-		Message: "gofmt would lay out " + counted(len(unformatted), "file", "files") + " differently; gofmt -w fixes each",
+		Message: "gofmt would format " + counted(len(unformatted), "file", "files") + " differently; gofmt -w fixes each",
 		Lines:   unformatted,
 		Rerun:   new(shellCommand(append([]string{"gofmt", "-d"}, unformatted...)...)),
 	})

@@ -58,9 +58,9 @@ var stewardVariables = []string{
 
 // libraryVariables are the variables the library's own helpers read from the environment beyond the STEWARD_ ones,
 // sorted, so every declaration names them as inputs beside the STEWARD_ ones and the project's own: GOFLAGS, which
-// GoLay reads for whether a project builds from vendor/, and the variables gotest's helpers read in a project's test
-// binary, the ones that change what a go build produces and GO111MODULE. A project reads them through those helpers
-// and never declares them itself. TestTheDeclarationNamesEveryVariableTheLibraryReads holds this list to the
+// GoInstall reads for whether a project builds from vendor/, and the variables gotest's helpers read in a project's
+// test binary, the ones that change what a go build produces and GO111MODULE. A project reads them through those
+// helpers and never declares them itself. TestTheDeclarationNamesEveryVariableTheLibraryReads holds this list to the
 // library's reads both ways, so a read added without naming it here, or a name kept here that nothing reads, fails.
 var libraryVariables = []string{
 	"CGO_ENABLED", "GO111MODULE", "GOAMD64", "GOARCH", "GOARM64", "GOEXPERIMENT", "GOFLAGS", "GOOS", "GOTOOLCHAIN", "GOWORK",
@@ -75,7 +75,7 @@ type Inputs struct {
 	Event report.RunEvent
 	// Candidate is the full commit to judge when it isn't the checkout's own HEAD, 40 lowercase hex digits.
 	Candidate *string
-	// Base is the full commit the candidate is judged against, the base's tip the runner laid it onto, 40
+	// Base is the full commit the candidate is judged against, the base's tip the runner merged it onto, 40
 	// lowercase hex digits. Nil when the runner handed none, and a step that needs one refuses, naming
 	// STEWARD_BASE, rather than guess one such as HEAD^.
 	Base *string
@@ -87,9 +87,12 @@ type Inputs struct {
 	// when the runner handed none, or handed it empty to say there is none: a step says so rather than
 	// comparing with nothing.
 	Baseline json.RawMessage
-	// Cache is a directory the steward may keep across runs on this machine. On Land, Proof and Ask it may be a
-	// layer or a copy the runner drops, so nothing written there is expected to be there next time. Under
-	// ReplayNone a step reads nothing from it, and still writes it as the event's rule says.
+	// Cache is a directory the steward may keep across runs on this machine, keyed by every input each entry read, so
+	// what a run writes is kept, red or green: on Land, Fill and Proof the kind's shared content-keyed cache, or a
+	// layer over it for an author outside the project's; on Ask a copy that dies with the run; on Push the kept cache
+	// itself. A step expects nothing it writes to be there next time. Verdicts are apart from it: a verdict a step
+	// replays comes from the runner's recorder, never from what a candidate wrote here. Under ReplayNone a step reads
+	// nothing from it, and still writes it as the event's rule says.
 	Cache *string
 	// Replay says whether a step may replay a verdict that was kept: ReplayKept, or ReplayNone for a run
 	// that reads nothing kept and runs every unit.

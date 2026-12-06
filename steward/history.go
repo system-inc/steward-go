@@ -21,10 +21,10 @@ import (
 // history, so a step returns that error as a refusal, through Refuse, never as a pass and never as a failure of the
 // change. What a commit itself records, such as a path that names nothing, is an answer and not an error.
 //
-// To lay a commit's tree in a directory, as a scratch copy to build or judge from, list Tree(commit, "") and take its
+// To copy a commit's tree into a directory, as scratch to build or judge from, list Tree(commit, "") and take its
 // entries in order, which puts each directory before what it holds. Make a directory for each ModeDirectory entry;
 // write each ModeRegular and ModeExecutable entry's Blob(entry.Object) as a file, 0644 or 0755; make each ModeSymlink
-// entry a symlink whose target is its Blob's bytes, and follow none while laying, since a target is the change's own
+// entry a symlink whose target is its Blob's bytes, and follow none while copying, since a target is the change's own
 // words; and make each ModeGitlink entry an empty directory, as git's own checkout leaves a submodule it wasn't asked
 // to fill. Blob reads one object for each file by the name the listing gave, where File would read the trees on its
 // path again.

@@ -63,10 +63,10 @@ type commandRun struct {
 	started     time.Time
 	// roots are the project's root as the machine spells it, taken out of every text the run writes or says.
 	roots []string
-	// laidRoots are the candidate's laid tree as the machine spells it, once a step has laid it, taken out of every text
-	// as roots are. rootsMutex guards them, since a step lays the tree from its own goroutine.
-	rootsMutex sync.Mutex
-	laidRoots  []string
+	// copiedRoots are the candidate's copied tree as the machine spells it, once a step has copied it, taken out of
+	// every text as roots are. rootsMutex guards them, since a step copies the tree from its own goroutine.
+	rootsMutex  sync.Mutex
+	copiedRoots []string
 
 	// mutex guards what steps hand back from their own goroutines.
 	mutex            sync.Mutex
@@ -97,13 +97,13 @@ type commandRun struct {
 	stopMachineRead context.CancelFunc
 	// machine is the Machine written, nil while none is: set once before any step starts, and only read after.
 	machine *report.Machine
-	// declared is the Declaration an explain run wrote, so the words it says hold the same lay as its report.
+	// declared is the Declaration an explain run wrote, so the words it says hold the same install as its report.
 	declared *report.Declaration
-	// unreadBeneath are the submodules the declared lay holds at their pin whose own submodules weren't read, for
+	// unreadBeneath are the submodules the declared install holds at their pin whose own submodules weren't read, for
 	// explain to name.
-	unreadBeneath []report.LayModule
-	// candidateTree is the candidate's tree, laid on the first step that asks for it and removed as the run ends.
-	candidateTree candidateTreeLay
+	unreadBeneath []report.InstallModule
+	// candidateTree is the candidate's tree, copied on the first step that asks for it and removed as the run ends.
+	candidateTree candidateTreeCopy
 }
 
 // because keeps the first reason a run ended without judging, and later ones only on standard error.
@@ -167,7 +167,7 @@ func Run(project Project, arguments []string, environment Environment) int {
 	}
 	outcome := run.execute()
 	if failure := run.candidateTree.remove(); failure != nil {
-		fmt.Fprintf(environment.StandardError, "steward %s: the candidate's laid tree couldn't be removed: %v\n", parsed.word, unwrapPath(failure))
+		fmt.Fprintf(environment.StandardError, "steward %s: the candidate's copied tree couldn't be removed: %v\n", parsed.word, unwrapPath(failure))
 	}
 	if outcome == report.OutcomePassed && run.reportFailure != nil {
 		outcome = report.OutcomeFailed
@@ -211,20 +211,20 @@ func (run *commandRun) relative(text string) string {
 	return plain(report.RelativeToRoots(text, run.textRoots()...))
 }
 
-// textRoots are every root taken out of a text the run writes or says: the candidate's laid tree's once it is laid,
+// textRoots are every root taken out of a text the run writes or says: the candidate's copied tree's once it is copied,
 // then the project's.
 func (run *commandRun) textRoots() []string {
 	run.rootsMutex.Lock()
 	defer run.rootsMutex.Unlock()
-	return append(slices.Clone(run.laidRoots), run.roots...)
+	return append(slices.Clone(run.copiedRoots), run.roots...)
 }
 
-// addLaidRoots takes the candidate's laid tree out of every text the run writes or says from now on, in the report and
-// on standard error alike, as the project's root is: a tool run in the tree names its files by the tree's path, as a
-// panic's trace does, and neither names a path of the machine's.
-func (run *commandRun) addLaidRoots(roots []string) {
+// addCopiedRoots takes the candidate's copied tree out of every text the run writes or says from now on, in the report
+// and on standard error alike, as the project's root is: a tool run in the tree names its files by the tree's path, as
+// a panic's trace does, and neither names a path of the machine's.
+func (run *commandRun) addCopiedRoots(roots []string) {
 	run.rootsMutex.Lock()
-	run.laidRoots = append(run.laidRoots, roots...)
+	run.copiedRoots = append(run.copiedRoots, roots...)
 	run.rootsMutex.Unlock()
 	run.writer.SetRoots(run.textRoots()...)
 }
@@ -535,8 +535,8 @@ func (run *commandRun) runStep(commandContext context.Context, step Step) report
 	var refused *refusal
 	var held *notNow
 	var skip *skipped
-	// A candidate's tree that couldn't be laid ends the step as its own refusal or hold would, even when the step went
-	// on without returning it, since the tree it would have judged was never laid.
+	// A candidate's tree that couldn't be copied ends the step as its own refusal or hold would, even when the step
+	// went on without returning it, since the tree it would have judged was never copied.
 	if heldBack := stepContext.heldBackNow(); heldBack != nil && !errors.As(failure, &refused) && !errors.As(failure, &held) {
 		failure = heldBack
 	}

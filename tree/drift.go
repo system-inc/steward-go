@@ -17,7 +17,7 @@ func OffTheStamp(tree string, git Git) ([]string, error) {
 	return OffTheStampListing(tree, listing)
 }
 
-// OffTheStampListing walks tree, a laid tree whose `git ls-tree -r -t -z --full-tree` output is listing, and names
+// OffTheStampListing walks tree, a tree on disk whose `git ls-tree -r -t -z --full-tree` output is listing, and names
 // every path off the stamp, which is what is left for Go's test cache to see moving once a tree is stamped: `untracked
 // <path>` for an entry the listing doesn't hold, a build's output or a test's scratch, its directory once with nothing
 // beneath it named; and `moved <path> <time>` for a tracked file, directory, the root or .git whose time isn't the

@@ -17,8 +17,8 @@ const FirstParentStepName = "FirstParent"
 const firstParentDescription = "the library's own step, run on Land or Proof with STEWARD_BASE set and on no other run: the candidate's first parent is that base"
 
 // firstParentStep is the step the library runs on Land or Proof with a base, first in Preflight: the merge the runner
-// laid is judged only when the candidate is that merge, so a tree laid on anything but the base fails rather than being
-// judged as though it were the merge.
+// made is judged only when the candidate is that merge, so a candidate made on anything but the base fails rather than
+// being judged as though it were the merge.
 func firstParentStep() Step {
 	return Step{Name: FirstParentStepName, Phase: report.PhasePreflight, Description: firstParentDescription, Run: checkFirstParent}
 }
@@ -56,10 +56,10 @@ func checkFirstParent(stepContext *Context) error {
 		return Refuse(fmt.Sprintf("the candidate %s can't be read from %s: %v", judged.candidate, judged.source, failure))
 	}
 	if parent == nil {
-		return fmt.Errorf("the candidate %s has no parent, and %s is %s, so it isn't a merge laid on the base", judged.candidate, VariableBase, *inputs.Base)
+		return fmt.Errorf("the candidate %s has no parent, and %s is %s, so it isn't a merge made on the base", judged.candidate, VariableBase, *inputs.Base)
 	}
 	if *parent != *inputs.Base {
-		return fmt.Errorf("the candidate %s has the first parent %s, and %s is %s, so it isn't the merge laid on the base", judged.candidate, *parent, VariableBase, *inputs.Base)
+		return fmt.Errorf("the candidate %s has the first parent %s, and %s is %s, so it isn't the merge made on the base", judged.candidate, *parent, VariableBase, *inputs.Base)
 	}
 	return nil
 }

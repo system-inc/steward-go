@@ -12,10 +12,10 @@ import (
 	"time"
 )
 
-// layFixedTree writes fixedListing's tree under a temporary directory of the test's own, as a checkout lays it: its
+// writeFixedTree writes fixedListing's tree under a temporary directory of the test's own, as a checkout writes it: its
 // files, the executable among them, its symbolic link, a submodule's checkout holding a file of its own, a .git
 // directory holding a file, and an untracked scratch.txt at the root. It answers the tree's root.
-func layFixedTree(t *testing.T) string {
+func writeFixedTree(t *testing.T) string {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("NTFS keeps a time only to 100 nanoseconds, so a stamp's nanoseconds don't survive there, and a symbolic link needs a privilege")
@@ -60,7 +60,7 @@ func modified(t *testing.T, tree string, name string) time.Time {
 // differing, is passed over; a tracked file with nothing on disk that doesn't differ is refused, naming it.
 func TestStampListingStampsATreeOnDisk(t *testing.T) {
 	t.Parallel()
-	tree := layFixedTree(t)
+	tree := writeFixedTree(t)
 	// An hour ago, so a path the stamp leaves alone reads apart from one it stamped now.
 	anHourAgo := time.Now().Add(-time.Hour).Truncate(time.Second)
 	for _, name := range []string{"source/a.go", "module", "scratch.txt"} {
@@ -133,7 +133,7 @@ func (fake *fakeGit) git(directory string, arguments ...string) (string, error) 
 // it does when an entry needed updating, is no failure, and a diff that fails stamps nothing.
 func TestStampAsksGitAndLeavesWhatDiffers(t *testing.T) {
 	t.Parallel()
-	tree := layFixedTree(t)
+	tree := writeFixedTree(t)
 	fake := &fakeGit{answers: map[string]fakeAnswer{
 		"update-index": {failure: errors.New("exit status 1")},
 		"diff-index":   {output: "source/a.go\x00"},
@@ -166,7 +166,7 @@ func TestStampAsksGitAndLeavesWhatDiffers(t *testing.T) {
 	}
 
 	failing := &fakeGit{answers: map[string]fakeAnswer{"diff-index": {failure: errors.New("no HEAD")}, "ls-tree": {output: fixedListing}}}
-	fresh := layFixedTree(t)
+	fresh := writeFixedTree(t)
 	before := modified(t, fresh, "go.mod")
 	if _, stampError := Stamp(fresh, failing.git); stampError == nil || !strings.Contains(stampError.Error(), "no HEAD") {
 		t.Errorf("a failing diff answered %v, want its error", stampError)
@@ -180,7 +180,7 @@ func TestStampAsksGitAndLeavesWhatDiffers(t *testing.T) {
 // time, from a listing of the root alone, which reads the root as the recursive listing does.
 func TestStampRootPutsTheRootsStampBack(t *testing.T) {
 	t.Parallel()
-	tree := layFixedTree(t)
+	tree := writeFixedTree(t)
 	if stampError := StampListing(tree, fixedListing, nil); stampError != nil {
 		t.Fatal(stampError)
 	}

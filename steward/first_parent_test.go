@@ -70,9 +70,9 @@ func runStepsWithFirstParent(t *testing.T, root string, variables map[string]str
 	return ran
 }
 
-// laidCheckout is a checkout whose .git holds HEAD at head, when head isn't empty, and an objects directory a test
-// lays commits in.
-func laidCheckout(t *testing.T, head string) (root string, gitDirectory string) {
+// writeCheckout is a checkout whose .git holds HEAD at head, when head isn't empty, and an objects directory a test
+// writes commits in.
+func writeCheckout(t *testing.T, head string) (root string, gitDirectory string) {
 	t.Helper()
 	root = t.TempDir()
 	gitDirectory = filepath.Join(root, ".git")
@@ -122,14 +122,14 @@ func TestFirstParentPassesOnTheMerge(t *testing.T) {
 	merge := commitText("Merge", exampleBaseA, exampleBaseB)
 	t.Run("Candidate", func(t *testing.T) {
 		t.Parallel()
-		root, gitDirectory := laidCheckout(t, "")
+		root, gitDirectory := writeCheckout(t, "")
 		candidate := writeLoose(t, gitDirectory, objectCommit, merge)
 		ran := runWithFirstParent(t, root, map[string]string{"STEWARD_EVENT": "Land", "STEWARD_BASE": exampleBaseA, "STEWARD_CANDIDATE": candidate})
 		expectObjects(t, ran, firstParentPassed...)
 	})
 	t.Run("CheckoutsHead", func(t *testing.T) {
 		t.Parallel()
-		root, gitDirectory := laidCheckout(t, objectName(objectCommit, merge))
+		root, gitDirectory := writeCheckout(t, objectName(objectCommit, merge))
 		writeLoose(t, gitDirectory, objectCommit, merge)
 		ran := runWithFirstParent(t, root, map[string]string{"STEWARD_EVENT": "Land", "STEWARD_BASE": exampleBaseA})
 		expectObjects(t, ran, firstParentPassed...)
@@ -158,7 +158,7 @@ func TestFirstParentPassesOnTheMerge(t *testing.T) {
 // themselves, since FirstParent judges where the candidate sits and never the project, so the run judged nothing.
 func TestFirstParentJudgesNoProject(t *testing.T) {
 	t.Parallel()
-	root, gitDirectory := laidCheckout(t, "")
+	root, gitDirectory := writeCheckout(t, "")
 	candidate := writeLoose(t, gitDirectory, objectCommit, commitText("Merge", exampleBaseA, exampleBaseB))
 	skipping := func(*Context) error { return Skip("this run's stage is build") }
 	ran := runStepsWithFirstParent(t, root, map[string]string{"STEWARD_EVENT": "Land", "STEWARD_BASE": exampleBaseA, "STEWARD_CANDIDATE": candidate}, []Step{
@@ -178,7 +178,7 @@ func TestFirstParentJudgesNoProject(t *testing.T) {
 // since FirstParent judges where the candidate sits and never the project, so the part judged nothing.
 func TestFirstParentAloneJudgesNothing(t *testing.T) {
 	t.Parallel()
-	root, gitDirectory := laidCheckout(t, "")
+	root, gitDirectory := writeCheckout(t, "")
 	candidate := writeLoose(t, gitDirectory, objectCommit, commitText("Merge", exampleBaseA, exampleBaseB))
 	passing := func(*Context) error { return nil }
 	ran := runStepsWithFirstParent(t, root, map[string]string{"STEWARD_EVENT": "Land", "STEWARD_BASE": exampleBaseA, "STEWARD_CANDIDATE": candidate}, []Step{
@@ -190,9 +190,9 @@ func TestFirstParentAloneJudgesNothing(t *testing.T) {
 	}
 }
 
-// TestFirstParentFailsAMislaidTree fails a Land whose candidate's first parent isn't STEWARD_BASE, a second parent
-// that is the base included, and one whose candidate has no parent, with a Failure naming both commits.
-func TestFirstParentFailsAMislaidTree(t *testing.T) {
+// TestFirstParentFailsACandidateMadeOffTheBase fails a Land whose candidate's first parent isn't STEWARD_BASE, a second
+// parent that is the base included, and one whose candidate has no parent, with a Failure naming both commits.
+func TestFirstParentFailsACandidateMadeOffTheBase(t *testing.T) {
 	t.Parallel()
 	for _, given := range []struct {
 		name   string
@@ -204,7 +204,7 @@ func TestFirstParentFailsAMislaidTree(t *testing.T) {
 	} {
 		t.Run(given.name, func(t *testing.T) {
 			t.Parallel()
-			root, gitDirectory := laidCheckout(t, "")
+			root, gitDirectory := writeCheckout(t, "")
 			candidate := writeLoose(t, gitDirectory, objectCommit, given.commit)
 			ran := runWithFirstParent(t, root, map[string]string{"STEWARD_EVENT": "Land", "STEWARD_BASE": exampleBaseA, "STEWARD_CANDIDATE": candidate})
 			expectObjects(t, ran, firstParentFailed...)
@@ -236,7 +236,7 @@ func TestFirstParentRefusesWhatItCantRead(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			if given.withGit {
-				root, _ = laidCheckout(t, given.head)
+				root, _ = writeCheckout(t, given.head)
 			}
 			variables := map[string]string{"STEWARD_EVENT": "Land", "STEWARD_BASE": exampleBaseA}
 			if given.candidate != "" {

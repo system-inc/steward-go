@@ -153,7 +153,7 @@ func checkNotHeldByBase(stepContext *Context) error {
 	if candidateCommit.tree == baseCommit.tree {
 		return fmt.Errorf("the candidate %s has the tree of the base %s, so landing it changes nothing: every change it makes is on the base already", judged.candidate, base)
 	}
-	// A candidate laid on the base has it as a parent, and no commit is an ancestor of its own parent, so there is
+	// A candidate made on the base has it as a parent, and no commit is an ancestor of its own parent, so there is
 	// nothing to walk.
 	if slices.Contains(candidateCommit.parents, base) {
 		return nil

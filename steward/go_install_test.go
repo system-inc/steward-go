@@ -15,8 +15,8 @@ import (
 	"github.com/system-inc/steward-go/report"
 )
 
-// layGoFiles writes each file under root, by its path with forward slashes, making the directories it needs.
-func layGoFiles(t *testing.T, root string, files map[string]string) {
+// writeGoFiles writes each file under root, by its path with forward slashes, making the directories it needs.
+func writeGoFiles(t *testing.T, root string, files map[string]string) {
 	t.Helper()
 	for file, content := range files {
 		full := filepath.Join(root, filepath.FromSlash(file))
@@ -32,9 +32,9 @@ func layGoFiles(t *testing.T, root string, files map[string]string) {
 // twoPins is a .gitmodules naming two submodules, one under a directory, as git writes one.
 const twoPins = "[submodule \"structure\"]\n\tpath = libraries/structure\n\turl = https://example.com/structure.git\n[submodule \"vendor\"]\n\tpath = vendor\n\turl = https://example.com/vendor.git\n"
 
-// layGoProject lays a checkout whose HEAD is a commit whose tree pins libraries/structure at exampleBaseA and vendor
-// at exampleBaseB, with files written at its root, and answers its root.
-func layGoProject(t *testing.T, files map[string]string) string {
+// writeGoProject writes a checkout whose HEAD is a commit whose tree pins libraries/structure at exampleBaseA and
+// vendor at exampleBaseB, with files written at its root, and answers its root.
+func writeGoProject(t *testing.T, files map[string]string) string {
 	t.Helper()
 	root := pinnedCheckout(t, func(gitDirectory string) []gitTreeEntry {
 		return withGitmodules(t, gitDirectory, twoPins,
@@ -42,47 +42,47 @@ func layGoProject(t *testing.T, files map[string]string) string {
 			gitTreeEntry{mode: gitlinkMode, name: "vendor", object: exampleBaseB},
 		)
 	})
-	layGoFiles(t, root, files)
+	writeGoFiles(t, root, files)
 	return root
 }
 
-// sourceOf is the lay source of the checkout at root, its commit and git directory read as explain reads them.
-func sourceOf(root string) LaySource {
+// sourceOf is the install source of the checkout at root, its commit and git directory read as explain reads them.
+func sourceOf(root string) InstallSource {
 	gitDirectory, _ := gitDirectoryOf(root)
-	return LaySource{Root: root, Commit: readHead(root), GitDirectory: gitDirectory}
+	return InstallSource{Root: root, Commit: readHead(root), GitDirectory: gitDirectory}
 }
 
-// goModules are Go lay modules, each given as `name version`.
-func goModules(namedVersions ...string) []report.LayModule {
-	modules := []report.LayModule{}
+// goModules are Go install modules, each given as `name version`.
+func goModules(namedVersions ...string) []report.InstallModule {
+	modules := []report.InstallModule{}
 	for _, namedVersion := range namedVersions {
 		name, version, _ := strings.Cut(namedVersion, " ")
-		modules = append(modules, report.LayModule{System: report.ModuleSystemGo, Name: name, Version: version})
+		modules = append(modules, report.InstallModule{System: report.ModuleSystemGo, Name: name, Version: version})
 	}
 	return modules
 }
 
-// expectLay derives the lay of the project at root and holds it to the paths and modules wanted.
-func expectLay(t *testing.T, root string, paths []string, modules []report.LayModule) {
+// expectInstall derives the install of the project at root and holds it to the paths and modules wanted.
+func expectInstall(t *testing.T, root string, paths []string, modules []report.InstallModule) {
 	t.Helper()
-	derived, failure := GoLay(sourceOf(root))
+	derived, failure := GoInstall(sourceOf(root))
 	if failure != nil {
 		t.Fatalf("deriving refused: %v", failure)
 	}
-	lay := derived.Lay
-	if !reflect.DeepEqual(lay.Paths, paths) {
-		t.Errorf("the lay's paths are\n  %v\nwant\n  %v", lay.Paths, paths)
+	install := derived.Install
+	if !reflect.DeepEqual(install.Paths, paths) {
+		t.Errorf("the install's paths are\n  %v\nwant\n  %v", install.Paths, paths)
 	}
-	if !reflect.DeepEqual(lay.Modules, modules) {
-		t.Errorf("the lay's modules are\n  %v\nwant\n  %v", lay.Modules, modules)
+	if !reflect.DeepEqual(install.Modules, modules) {
+		t.Errorf("the install's modules are\n  %v\nwant\n  %v", install.Modules, modules)
 	}
 }
 
-// expectLayRefused derives the lay of the project at root and holds it to a refusal saying words, never the
+// expectInstallRefused derives the install of the project at root and holds it to a refusal saying words, never the
 // machine's path to the root.
-func expectLayRefused(t *testing.T, root string, words string) {
+func expectInstallRefused(t *testing.T, root string, words string) {
 	t.Helper()
-	derived, failure := GoLay(sourceOf(root))
+	derived, failure := GoInstall(sourceOf(root))
 	if failure == nil {
 		t.Fatalf("deriving didn't refuse, and answered %+v", derived)
 	}
@@ -99,39 +99,39 @@ const singleGoMod = "module example.com/project\n\ngo 1.27\n\ntoolchain go1.27.4
 
 const singleGoSum = "example.com/alpha v1.2.0 h1:one=\nexample.com/alpha v1.2.0/go.mod h1:two=\n\nexample.com/beta v0.3.1 h1:three=\r\nexample.com/beta v0.3.1/go.mod h1:four=\nexample.com/gamma v0.0.0-20251201000000-abcdefabcdef/go.mod h1:five=\n"
 
-// TestGoLayOfOneModule lays every module version go.sum names once, whether by its zip line or its go.mod line alone,
-// sorted, beside the submodules each at the commit the judged commit pins it at; the go and toolchain directives lay
-// nothing.
-func TestGoLayOfOneModule(t *testing.T) {
+// TestGoInstallOfOneModule installs every module version go.sum names once, whether by its zip line or its go.mod line
+// alone, sorted, beside the submodules each at the commit the judged commit pins it at; the go and toolchain directives
+// install nothing.
+func TestGoInstallOfOneModule(t *testing.T) {
 	t.Parallel()
-	root := layGoProject(t, map[string]string{"go.mod": singleGoMod, "go.sum": singleGoSum, ".gitmodules": twoPins})
-	expectLay(t, root, []string{".gitmodules", "go.mod", "go.sum"}, append([]report.LayModule{
+	root := writeGoProject(t, map[string]string{"go.mod": singleGoMod, "go.sum": singleGoSum, ".gitmodules": twoPins})
+	expectInstall(t, root, []string{".gitmodules", "go.mod", "go.sum"}, append([]report.InstallModule{
 		{System: report.ModuleSystemGit, Name: "libraries/structure", Version: exampleBaseA},
 		{System: report.ModuleSystemGit, Name: "vendor", Version: exampleBaseB},
 	}, goModules("example.com/alpha v1.2.0", "example.com/beta v0.3.1", "example.com/gamma v0.0.0-20251201000000-abcdefabcdef")...))
 }
 
-// TestGoLayNamesOnlyTheFilesItRead lays nothing for a root with no go.mod, and a module with no go.sum lays no
-// module.
-func TestGoLayNamesOnlyTheFilesItRead(t *testing.T) {
+// TestGoInstallNamesOnlyTheFilesItRead installs nothing for a root with no go.mod, and a module with no go.sum installs
+// no module.
+func TestGoInstallNamesOnlyTheFilesItRead(t *testing.T) {
 	t.Parallel()
-	expectLay(t, t.TempDir(), []string{}, []report.LayModule{})
-	expectLay(t, layGoFilesAt(t, map[string]string{"go.mod": "module example.com/project\n"}), []string{"go.mod"}, []report.LayModule{})
+	expectInstall(t, t.TempDir(), []string{}, []report.InstallModule{})
+	expectInstall(t, writeGoFilesAt(t, map[string]string{"go.mod": "module example.com/project\n"}), []string{"go.mod"}, []report.InstallModule{})
 }
 
-// layGoFilesAt lays files at a fresh root with no checkout, and answers it.
-func layGoFilesAt(t *testing.T, files map[string]string) string {
+// writeGoFilesAt writes files at a fresh root with no checkout, and answers it.
+func writeGoFilesAt(t *testing.T, files map[string]string) string {
 	t.Helper()
 	root := t.TempDir()
-	layGoFiles(t, root, files)
+	writeGoFiles(t, root, files)
 	return root
 }
 
-// TestGoLayOfAWorkspace reads the go.work, its go.work.sum, and each module it uses, and lays no module the
+// TestGoInstallOfAWorkspace reads the go.work, its go.work.sum, and each module it uses, and installs no module the
 // workspace builds from its directory, though another's go.sum names it.
-func TestGoLayOfAWorkspace(t *testing.T) {
+func TestGoInstallOfAWorkspace(t *testing.T) {
 	t.Parallel()
-	root := layGoFilesAt(t, map[string]string{
+	root := writeGoFilesAt(t, map[string]string{
 		"go.work":               "go 1.27\n\nuse (\n\t.\n\t\"./tools/generate\" // the generators\n)\n",
 		"go.work.sum":           "example.com/delta v1.0.0/go.mod h1:six=\n",
 		"go.mod":                singleGoMod,
@@ -142,30 +142,30 @@ func TestGoLayOfAWorkspace(t *testing.T) {
 		"unused/go.mod": "module example.com/unused\n",
 		"unused/go.sum": "example.com/epsilon v1.0.0 h1:nine=\n",
 	})
-	expectLay(t, root,
+	expectInstall(t, root,
 		[]string{"go.mod", "go.sum", "go.work", "go.work.sum", "tools/generate/go.mod", "tools/generate/go.sum"},
 		goModules("example.com/alpha v1.2.0", "example.com/beta v0.3.1", "example.com/delta v1.0.0", "example.com/gamma v0.0.0-20251201000000-abcdefabcdef"))
 }
 
-// TestGoLayOfAWorkspaceWithoutTheRoot leaves out the root's go.mod and go.sum when the go.work doesn't use the root,
-// since the go command at the root builds the workspace and never reads them.
-func TestGoLayOfAWorkspaceWithoutTheRoot(t *testing.T) {
+// TestGoInstallOfAWorkspaceWithoutTheRoot leaves out the root's go.mod and go.sum when the go.work doesn't use the
+// root, since the go command at the root builds the workspace and never reads them.
+func TestGoInstallOfAWorkspaceWithoutTheRoot(t *testing.T) {
 	t.Parallel()
-	root := layGoFilesAt(t, map[string]string{
+	root := writeGoFilesAt(t, map[string]string{
 		"go.work":      "use ./tools\n",
 		"go.mod":       singleGoMod,
 		"go.sum":       singleGoSum,
 		"tools/go.mod": "module example.com/project/tools\n",
 		"tools/go.sum": "example.com/delta v1.0.0 h1:six=\n",
 	})
-	expectLay(t, root, []string{"go.work", "tools/go.mod", "tools/go.sum"}, goModules("example.com/delta v1.0.0"))
+	expectInstall(t, root, []string{"go.work", "tools/go.mod", "tools/go.sum"}, goModules("example.com/delta v1.0.0"))
 }
 
-// TestGoLayOfAVendoredProject lays no module from go.sum for a project the go command builds from vendor/ alone, with
-// vendor/modules.txt among its paths, and lays go.sum's modules for one it builds from modules, each as
+// TestGoInstallOfAVendoredProject installs no module from go.sum for a project the go command builds from vendor/
+// alone, with vendor/modules.txt among its paths, and installs go.sum's modules for one it builds from modules, each as
 // cmd/go/internal/modload's setDefaultBuildMod decides: a -mod flag in GOFLAGS, the last one, first, then a vendor
 // directory under a go version of 1.14 or later whose modules.txt was written for the mode the build runs in.
-func TestGoLayOfAVendoredProject(t *testing.T) {
+func TestGoInstallOfAVendoredProject(t *testing.T) {
 	t.Parallel()
 	goMod := func(version string) string {
 		if version == "" {
@@ -176,7 +176,7 @@ func TestGoLayOfAVendoredProject(t *testing.T) {
 	goSum := "example.com/alpha v1.2.0 h1:one=\nexample.com/alpha v1.2.0/go.mod h1:two=\n"
 	moduleVendor := "# example.com/alpha v1.2.0\n## explicit\nexample.com/alpha\n"
 	workspaceVendor := "## workspace\n" + moduleVendor
-	vendoredPaths, moduleLay := []string{"go.mod", "vendor/modules.txt"}, goModules("example.com/alpha v1.2.0")
+	vendoredPaths, moduleInstall := []string{"go.mod", "vendor/modules.txt"}, goModules("example.com/alpha v1.2.0")
 	for _, row := range []struct {
 		name     string
 		files    map[string]string
@@ -195,19 +195,19 @@ func TestGoLayOfAVendoredProject(t *testing.T) {
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
-			derived, failure := GoLay(LaySource{Root: layGoFilesAt(t, row.files), GoFlags: row.goFlags})
+			derived, failure := GoInstall(InstallSource{Root: writeGoFilesAt(t, row.files), GoFlags: row.goFlags})
 			if failure != nil {
 				t.Fatalf("deriving refused: %v", failure)
 			}
-			wantPaths, wantModules := vendoredPaths, []report.LayModule{}
+			wantPaths, wantModules := vendoredPaths, []report.InstallModule{}
 			if _, hasModulesFile := row.files["vendor/modules.txt"]; !hasModulesFile {
 				wantPaths = []string{"go.mod"}
 			}
 			if !row.vendored {
-				wantPaths, wantModules = []string{"go.mod", "go.sum"}, moduleLay
+				wantPaths, wantModules = []string{"go.mod", "go.sum"}, moduleInstall
 			}
-			if !reflect.DeepEqual(derived.Lay.Paths, wantPaths) || !reflect.DeepEqual(derived.Lay.Modules, wantModules) {
-				t.Errorf("laid %v and %v, want %v and %v", derived.Lay.Paths, derived.Lay.Modules, wantPaths, wantModules)
+			if !reflect.DeepEqual(derived.Install.Paths, wantPaths) || !reflect.DeepEqual(derived.Install.Modules, wantModules) {
+				t.Errorf("installed %v and %v, want %v and %v", derived.Install.Paths, derived.Install.Modules, wantPaths, wantModules)
 			}
 		})
 	}
@@ -220,16 +220,16 @@ func TestGoLayOfAVendoredProject(t *testing.T) {
 	}{{workspaceVendor, true}, {moduleVendor, false}} {
 		files := maps.Clone(workspace)
 		files["vendor/modules.txt"] = row.vendor
-		derived, failure := GoLay(LaySource{Root: layGoFilesAt(t, files)})
+		derived, failure := GoInstall(InstallSource{Root: writeGoFilesAt(t, files)})
 		if failure != nil {
 			t.Fatalf("deriving refused: %v", failure)
 		}
-		wantPaths, wantModules := []string{"go.mod", "go.work", "vendor/modules.txt"}, []report.LayModule{}
+		wantPaths, wantModules := []string{"go.mod", "go.work", "vendor/modules.txt"}, []report.InstallModule{}
 		if !row.vendored {
 			wantPaths, wantModules = []string{"go.mod", "go.sum", "go.work", "go.work.sum"}, goModules("example.com/alpha v1.2.0", "example.com/delta v1.0.0")
 		}
-		if !reflect.DeepEqual(derived.Lay.Paths, wantPaths) || !reflect.DeepEqual(derived.Lay.Modules, wantModules) {
-			t.Errorf("a workspace with %q laid %v and %v, want %v and %v", row.vendor, derived.Lay.Paths, derived.Lay.Modules, wantPaths, wantModules)
+		if !reflect.DeepEqual(derived.Install.Paths, wantPaths) || !reflect.DeepEqual(derived.Install.Modules, wantModules) {
+			t.Errorf("a workspace with %q installed %v and %v, want %v and %v", row.vendor, derived.Install.Paths, derived.Install.Modules, wantPaths, wantModules)
 		}
 	}
 
@@ -239,28 +239,28 @@ func TestGoLayOfAVendoredProject(t *testing.T) {
 		"-mod":         "GOFLAGS holds -mod with no value",
 		`'-ldflags=-s`: "GOFLAGS holds a ' quote that isn't closed",
 	} {
-		if _, failure := GoLay(LaySource{Root: layGoFilesAt(t, map[string]string{"go.mod": goMod("1.21")}), GoFlags: goFlags}); failure == nil || !strings.Contains(failure.Error(), says) {
+		if _, failure := GoInstall(InstallSource{Root: writeGoFilesAt(t, map[string]string{"go.mod": goMod("1.21")}), GoFlags: goFlags}); failure == nil || !strings.Contains(failure.Error(), says) {
 			t.Errorf("GOFLAGS %q answered %v, want a refusal saying %q", goFlags, failure, says)
 		}
 	}
-	if _, failure := GoLay(LaySource{Root: layGoFilesAt(t, workspace), GoFlags: "-mod=mod"}); failure == nil || !strings.Contains(failure.Error(), "in a workspace the go command takes only readonly or vendor") {
+	if _, failure := GoInstall(InstallSource{Root: writeGoFilesAt(t, workspace), GoFlags: "-mod=mod"}); failure == nil || !strings.Contains(failure.Error(), "in a workspace the go command takes only readonly or vendor") {
 		t.Errorf("-mod=mod in a workspace answered %v", failure)
 	}
 }
 
-// TestExplainHandsGoLayTheRunsGoFlags derives the lay with the GOFLAGS the run was handed, so a vendored project whose
-// runner builds it with -mod=mod lays go.sum's modules.
-func TestExplainHandsGoLayTheRunsGoFlags(t *testing.T) {
+// TestExplainHandsGoInstallTheRunsGoFlags derives the install with the GOFLAGS the run was handed, so a vendored
+// project whose runner builds it with -mod=mod installs go.sum's modules.
+func TestExplainHandsGoInstallTheRunsGoFlags(t *testing.T) {
 	t.Parallel()
-	root := layGoFilesAt(t, map[string]string{
+	root := writeGoFilesAt(t, map[string]string{
 		"go.mod":             "module example.com/project\n\ngo 1.21\n\nrequire example.com/alpha v1.2.0\n",
 		"go.sum":             "example.com/alpha v1.2.0 h1:one=\n",
 		"vendor/modules.txt": "# example.com/alpha v1.2.0\n## explicit\nexample.com/alpha\n",
 	})
-	for goFlags, want := range map[string][]report.LayModule{"": {}, "-mod=mod": goModules("example.com/alpha v1.2.0")} {
-		ran := runExplain(t, root, map[string]string{"GOFLAGS": goFlags}, GoLay)
-		if lay := declaredLay(t, ran); ran.exit != 0 || lay == nil || !reflect.DeepEqual(lay.Modules, want) {
-			t.Errorf("explain with GOFLAGS %q exited %d declaring %+v, want the modules %v\n%s", goFlags, ran.exit, lay, want, ran.stderr)
+	for goFlags, want := range map[string][]report.InstallModule{"": {}, "-mod=mod": goModules("example.com/alpha v1.2.0")} {
+		ran := runExplain(t, root, map[string]string{"GOFLAGS": goFlags}, GoInstall)
+		if install := declaredInstall(t, ran); ran.exit != 0 || install == nil || !reflect.DeepEqual(install.Modules, want) {
+			t.Errorf("explain with GOFLAGS %q exited %d declaring %+v, want the modules %v\n%s", goFlags, ran.exit, install, want, ran.stderr)
 		}
 	}
 }
@@ -280,9 +280,10 @@ func TestGoFlagsAndVersionsReadAsTheGoCommandReadsThem(t *testing.T) {
 	}
 }
 
-// TestGoLayOfReplacedModules lays no module a directory replaces, nor one another module's version replaces, and lays
-// that version as go.sum names it, whether the go.mod or the go.work replaces it, one version or every one.
-func TestGoLayOfReplacedModules(t *testing.T) {
+// TestGoInstallOfReplacedModules installs no module a directory replaces, nor one another module's version replaces,
+// and installs that version as go.sum names it, whether the go.mod or the go.work replaces it, one version or every
+// one.
+func TestGoInstallOfReplacedModules(t *testing.T) {
 	t.Parallel()
 	goMod := "module example.com/project\n\nreplace example.com/old v1.0.0 => example.com/new v1.2.0\n\nreplace example.com/local => ./local\n\nreplace (\n\texample.com/every => example.com/every v2.0.0\n\t\"example.com/kept\" v1.0.0 => example.com/kept v1.1.0\n)\n"
 	goSum := strings.Join([]string{
@@ -297,44 +298,45 @@ func TestGoLayOfReplacedModules(t *testing.T) {
 		"example.com/kept v1.1.0 h1:i=",
 		"example.com/held v1.0.0 h1:j=",
 	}, "\n")
-	expectLay(t, layGoFilesAt(t, map[string]string{"go.mod": goMod, "go.sum": goSum}), []string{"go.mod", "go.sum"},
+	expectInstall(t, writeGoFilesAt(t, map[string]string{"go.mod": goMod, "go.sum": goSum}), []string{"go.mod", "go.sum"},
 		goModules("example.com/every v2.0.0", "example.com/held v1.0.0", "example.com/kept v1.1.0", "example.com/new v1.2.0", "example.com/old v1.1.0"))
-	workspace := layGoFilesAt(t, map[string]string{
+	workspace := writeGoFilesAt(t, map[string]string{
 		"go.work": "use .\nreplace example.com/held => ./held\n",
 		"go.mod":  "module example.com/project\n",
 		"go.sum":  "example.com/held v1.0.0 h1:j=\nexample.com/other v1.0.0 h1:k=\n",
 	})
-	expectLay(t, workspace, []string{"go.mod", "go.sum", "go.work"}, goModules("example.com/other v1.0.0"))
+	expectInstall(t, workspace, []string{"go.mod", "go.sum", "go.work"}, goModules("example.com/other v1.0.0"))
 }
 
-// TestGoLayReadsThePinsFromTheCommit lays each submodule at the commit the judged commit's tree pins, never at what
-// its checkout holds, and refuses a submodule its tree pins nothing at, and submodules when the commit can't be read.
-func TestGoLayReadsThePinsFromTheCommit(t *testing.T) {
+// TestGoInstallReadsThePinsFromTheCommit installs each submodule at the commit the judged commit's tree pins, never at
+// what its checkout holds, and refuses a submodule its tree pins nothing at, and submodules when the commit can't be
+// read.
+func TestGoInstallReadsThePinsFromTheCommit(t *testing.T) {
 	t.Parallel()
-	// The submodule's own checkout is at another commit, which the lay never reads. Its git directory is kept apart
-	// from the modules directory, where the lay would read the submodules it pins.
-	root := layGoProject(t, map[string]string{".gitmodules": twoPins, "vendor/.git": "gitdir: ../.git/checkouts/vendor\n"})
-	layGoFiles(t, root, map[string]string{".git/checkouts/vendor/HEAD": strings.Repeat("d4", 20) + "\n"})
-	expectLay(t, root, []string{".gitmodules"}, []report.LayModule{
+	// The submodule's own checkout is at another commit, which the install never reads. Its git directory is kept apart
+	// from the modules directory, where the install would read the submodules it pins.
+	root := writeGoProject(t, map[string]string{".gitmodules": twoPins, "vendor/.git": "gitdir: ../.git/checkouts/vendor\n"})
+	writeGoFiles(t, root, map[string]string{".git/checkouts/vendor/HEAD": strings.Repeat("d4", 20) + "\n"})
+	expectInstall(t, root, []string{".gitmodules"}, []report.InstallModule{
 		{System: report.ModuleSystemGit, Name: "libraries/structure", Version: exampleBaseA},
 		{System: report.ModuleSystemGit, Name: "vendor", Version: exampleBaseB},
 	})
 
-	missing := layGoProject(t, map[string]string{".gitmodules": twoPins + "[submodule \"missing\"]\n\tpath = libraries/missing\n"})
-	expectLayRefused(t, missing, ".gitmodules names the submodule libraries/missing, and the commit "+*readHead(missing)+" pins none there")
-	file := layGoProject(t, map[string]string{".gitmodules": twoPins + "[submodule \"readme\"]\n\tpath = README.md\n"})
-	expectLayRefused(t, file, ".gitmodules names the submodule README.md, and the commit "+*readHead(file)+" pins none there")
+	missing := writeGoProject(t, map[string]string{".gitmodules": twoPins + "[submodule \"missing\"]\n\tpath = libraries/missing\n"})
+	expectInstallRefused(t, missing, ".gitmodules names the submodule libraries/missing, and the commit "+*readHead(missing)+" pins none there")
+	file := writeGoProject(t, map[string]string{".gitmodules": twoPins + "[submodule \"readme\"]\n\tpath = README.md\n"})
+	expectInstallRefused(t, file, ".gitmodules names the submodule README.md, and the commit "+*readHead(file)+" pins none there")
 
-	unread := layGoProject(t, map[string]string{".gitmodules": twoPins})
-	derived, failure := GoLay(LaySource{Root: unread, Commit: nil, GitDirectory: filepath.Join(unread, ".git")})
+	unread := writeGoProject(t, map[string]string{".gitmodules": twoPins})
+	derived, failure := GoInstall(InstallSource{Root: unread, Commit: nil, GitDirectory: filepath.Join(unread, ".git")})
 	if failure == nil || !strings.Contains(failure.Error(), "the judged commit can't be read") {
 		t.Errorf("deriving with no commit answered %+v, %v", derived, failure)
 	}
 }
 
-// layCommit lays a commit in the repository whose git directory is gitDirectory, on a tree of the entries given beside
-// a .gitmodules holding gitmodules when it isn't empty, and answers the commit.
-func layCommit(t *testing.T, gitDirectory string, gitmodules string, entries ...gitTreeEntry) string {
+// writeCommit writes a commit in the repository whose git directory is gitDirectory, on a tree of the entries given
+// beside a .gitmodules holding gitmodules when it isn't empty, and answers the commit.
+func writeCommit(t *testing.T, gitDirectory string, gitmodules string, entries ...gitTreeEntry) string {
 	t.Helper()
 	if gitmodules != "" {
 		entries = append(entries, gitTreeEntry{mode: "100644", name: ".gitmodules", object: writeLoose(t, gitDirectory, objectBlob, []byte(gitmodules))})
@@ -347,79 +349,80 @@ func layCommit(t *testing.T, gitDirectory string, gitmodules string, entries ...
 // under.
 const structurePin = "[submodule \"structure\"]\n\tpath = libraries/structure\n"
 
-// layNestedProject lays a checkout whose .gitmodules names libraries/structure, pinned at the commit structure lays
-// in that submodule's git directory, and answers its root.
-func layNestedProject(t *testing.T, structure func(gitDirectory string) string) string {
+// writeNestedProject writes a checkout whose .gitmodules names libraries/structure, pinned at the commit structure
+// writes in that submodule's git directory, and answers its root.
+func writeNestedProject(t *testing.T, structure func(gitDirectory string) string) string {
 	t.Helper()
 	root := pinnedCheckout(t, func(gitDirectory string) []gitTreeEntry {
 		pinned := structure(filepath.Join(gitDirectory, "modules", "structure"))
 		return withGitmodules(t, gitDirectory, structurePin,
 			directoryOf(t, gitDirectory, "libraries", gitTreeEntry{mode: gitlinkMode, name: "structure", object: pinned}))
 	})
-	layGoFiles(t, root, map[string]string{".gitmodules": structurePin})
+	writeGoFiles(t, root, map[string]string{".gitmodules": structurePin})
 	return root
 }
 
-// TestGoLayReadsNestedSubmodules lays the submodules a submodule pins, read from its .gitmodules at its pinned commit
-// through its git directory, kept under its parent's by its name, a name holding a slash among them, each level down
-// in turn, and lays a submodule whose git directory is missing at its pin with nothing beneath it, naming it unread.
-func TestGoLayReadsNestedSubmodules(t *testing.T) {
+// TestGoInstallReadsNestedSubmodules installs the submodules a submodule pins, read from its .gitmodules at its pinned
+// commit through its git directory, kept under its parent's by its name, a name holding a slash among them, each level
+// down in turn, and installs a submodule whose git directory is missing at its pin with nothing beneath it, naming it
+// unread.
+func TestGoInstallReadsNestedSubmodules(t *testing.T) {
 	t.Parallel()
 	var structure, nexus string
-	root := layNestedProject(t, func(gitDirectory string) string {
+	root := writeNestedProject(t, func(gitDirectory string) string {
 		nexusDirectory := filepath.Join(gitDirectory, "modules", "libraries", "nexus")
-		nexus = layCommit(t, nexusDirectory, "[submodule \"deep\"]\n\tpath = deep\n", gitTreeEntry{mode: gitlinkMode, name: "deep", object: exampleGitlink})
-		structure = layCommit(t, gitDirectory, "[submodule \"libraries/nexus\"]\n\tpath = libraries/nexus\n",
+		nexus = writeCommit(t, nexusDirectory, "[submodule \"deep\"]\n\tpath = deep\n", gitTreeEntry{mode: gitlinkMode, name: "deep", object: exampleGitlink})
+		structure = writeCommit(t, gitDirectory, "[submodule \"libraries/nexus\"]\n\tpath = libraries/nexus\n",
 			directoryOf(t, gitDirectory, "libraries", gitTreeEntry{mode: gitlinkMode, name: "nexus", object: nexus}))
 		return structure
 	})
-	expectLay(t, root, []string{".gitmodules"}, []report.LayModule{
+	expectInstall(t, root, []string{".gitmodules"}, []report.InstallModule{
 		{System: report.ModuleSystemGit, Name: "libraries/structure", Version: structure},
 		{System: report.ModuleSystemGit, Name: "libraries/structure/libraries/nexus", Version: nexus},
 		{System: report.ModuleSystemGit, Name: "libraries/structure/libraries/nexus/deep", Version: exampleGitlink},
 	})
-	derived, _ := GoLay(sourceOf(root))
-	unread := []report.LayModule{{System: report.ModuleSystemGit, Name: "libraries/structure/libraries/nexus/deep", Version: exampleGitlink}}
+	derived, _ := GoInstall(sourceOf(root))
+	unread := []report.InstallModule{{System: report.ModuleSystemGit, Name: "libraries/structure/libraries/nexus/deep", Version: exampleGitlink}}
 	if !reflect.DeepEqual(derived.UnreadBeneath, unread) {
 		t.Errorf("the submodules unread beneath are %+v, want %+v", derived.UnreadBeneath, unread)
 	}
 }
 
-// TestGoLayRefusesNestedSubmodulesItCantLay refuses, naming why, a nested submodule's path that climbs out of its
-// parent, a nested submodule its parent's commit pins nothing at, a submodule pinned at a commit its git directory
+// TestGoInstallRefusesNestedSubmodulesItCantInstall refuses, naming why, a nested submodule's path that climbs out of
+// its parent, a nested submodule its parent's commit pins nothing at, a submodule pinned at a commit its git directory
 // doesn't hold, a submodule whose name git refuses, a submodule whose git directory is a repository it sits within,
-// and submodules nested past the levels a lay reads.
-func TestGoLayRefusesNestedSubmodulesItCantLay(t *testing.T) {
+// and submodules nested past the levels an install reads.
+func TestGoInstallRefusesNestedSubmodulesItCantInstall(t *testing.T) {
 	t.Parallel()
-	escaping := layNestedProject(t, func(gitDirectory string) string {
-		return layCommit(t, gitDirectory, "[submodule \"up\"]\n\tpath = ../up\n")
+	escaping := writeNestedProject(t, func(gitDirectory string) string {
+		return writeCommit(t, gitDirectory, "[submodule \"up\"]\n\tpath = ../up\n")
 	})
-	expectLayRefused(t, escaping, "libraries/structure/.gitmodules names the submodule \"../up\", a path outside the submodule libraries/structure")
+	expectInstallRefused(t, escaping, "libraries/structure/.gitmodules names the submodule \"../up\", a path outside the submodule libraries/structure")
 	var unpinnedCommit string
-	unpinned := layNestedProject(t, func(gitDirectory string) string {
-		unpinnedCommit = layCommit(t, gitDirectory, "[submodule \"missing\"]\n\tpath = missing\n")
+	unpinned := writeNestedProject(t, func(gitDirectory string) string {
+		unpinnedCommit = writeCommit(t, gitDirectory, "[submodule \"missing\"]\n\tpath = missing\n")
 		return unpinnedCommit
 	})
-	expectLayRefused(t, unpinned, "libraries/structure/.gitmodules names the submodule missing, and the commit "+unpinnedCommit+" pins none there")
-	unfetched := layGoProject(t, map[string]string{".gitmodules": twoPins, ".git/modules/vendor/objects/info/packs": ""})
-	expectLayRefused(t, unfetched, "the submodule vendor is pinned at "+exampleBaseB+", which can't be read from its git directory")
-	misnamed := layGoProject(t, map[string]string{".gitmodules": "[submodule \"../outside\"]\n\tpath = vendor\n"})
-	expectLayRefused(t, misnamed, "the submodule vendor is named \"../outside\", which git refuses")
+	expectInstallRefused(t, unpinned, "libraries/structure/.gitmodules names the submodule missing, and the commit "+unpinnedCommit+" pins none there")
+	unfetched := writeGoProject(t, map[string]string{".gitmodules": twoPins, ".git/modules/vendor/objects/info/packs": ""})
+	expectInstallRefused(t, unfetched, "the submodule vendor is pinned at "+exampleBaseB+", which can't be read from its git directory")
+	misnamed := writeGoProject(t, map[string]string{".gitmodules": "[submodule \"../outside\"]\n\tpath = vendor\n"})
+	expectInstallRefused(t, misnamed, "the submodule vendor is named \"../outside\", which git refuses")
 
 	// The vendor submodule's git directory is the project's own, so it sits within itself.
-	within := layGoProject(t, map[string]string{".gitmodules": twoPins})
+	within := writeGoProject(t, map[string]string{".gitmodules": twoPins})
 	if failure := os.MkdirAll(filepath.Join(within, ".git", "modules"), 0o755); failure != nil {
 		t.Fatal(failure)
 	}
 	if failure := os.Symlink(filepath.Join(within, ".git"), filepath.Join(within, ".git", "modules", "vendor")); failure != nil {
 		t.Fatal(failure)
 	}
-	expectLayRefused(t, within, "the submodule vendor is a repository it sits within, a cycle")
+	expectInstallRefused(t, within, "the submodule vendor is a repository it sits within, a cycle")
 
 	for _, row := range []struct {
 		levels int
 		says   string
-	}{{submoduleNestingDeepest, ""}, {submoduleNestingDeepest + 1, "names submodules 9 levels down, past the 8 a lay reads"}} {
+	}{{submoduleNestingDeepest, ""}, {submoduleNestingDeepest + 1, "names submodules 9 levels down, past the 8 an install reads"}} {
 		root := pinnedCheckout(t, func(gitDirectory string) []gitTreeEntry {
 			// Each level's repository is kept under the one above's modules directory, by the name n.
 			directories := []string{gitDirectory}
@@ -432,28 +435,28 @@ func TestGoLayRefusesNestedSubmodulesItCantLay(t *testing.T) {
 				if level < row.levels {
 					gitmodules, entries = "[submodule \"n\"]\n\tpath = n\n", []gitTreeEntry{{mode: gitlinkMode, name: "n", object: pinned}}
 				}
-				pinned = layCommit(t, directories[level], gitmodules, entries...)
+				pinned = writeCommit(t, directories[level], gitmodules, entries...)
 			}
 			return withGitmodules(t, gitDirectory, "[submodule \"n\"]\n\tpath = n\n", gitTreeEntry{mode: gitlinkMode, name: "n", object: pinned})
 		})
-		layGoFiles(t, root, map[string]string{".gitmodules": "[submodule \"n\"]\n\tpath = n\n"})
+		writeGoFiles(t, root, map[string]string{".gitmodules": "[submodule \"n\"]\n\tpath = n\n"})
 		if row.says != "" {
-			expectLayRefused(t, root, row.says)
+			expectInstallRefused(t, root, row.says)
 			continue
 		}
-		derived, failure := GoLay(sourceOf(root))
-		if failure != nil || len(derived.Lay.Modules) != submoduleNestingDeepest {
-			t.Errorf("submodules %d levels deep laid %+v, %v, want one module a level", row.levels, derived, failure)
+		derived, failure := GoInstall(sourceOf(root))
+		if failure != nil || len(derived.Install.Modules) != submoduleNestingDeepest {
+			t.Errorf("submodules %d levels deep installed %+v, %v, want one module a level", row.levels, derived, failure)
 		}
 	}
 }
 
-// TestGoLayRefusesWhatItCantDeriveWhole refuses, naming the file and never the machine's path, a file it can't read,
-// one that doesn't parse, a lay past its bounds, and a path outside the grammar a runner lays a path by.
-func TestGoLayRefusesWhatItCantDeriveWhole(t *testing.T) {
+// TestGoInstallRefusesWhatItCantDeriveWhole refuses, naming the file and never the machine's path, a file it can't
+// read, one that doesn't parse, an install past its bounds, and a path outside the grammar a runner copies a path by.
+func TestGoInstallRefusesWhatItCantDeriveWhole(t *testing.T) {
 	t.Parallel()
 	pastBound := strings.Builder{}
-	for index := range report.LayModulesBound + 1 {
+	for index := range report.InstallModulesBound + 1 {
 		fmt.Fprintf(&pastBound, "example.com/module%d v1.0.0 h1:x=\n", index)
 	}
 	module := "module example.com/project\n"
@@ -466,7 +469,7 @@ func TestGoLayRefusesWhatItCantDeriveWhole(t *testing.T) {
 		{"SumLineOfTwoFields", map[string]string{"go.mod": module, "go.sum": "example.com/alpha v1.2.0 h1:one=\nexample.com/beta v0.3.1\n"}, "go.sum line 2 holds 2 fields"},
 		{"SumLineOfNoVersion", map[string]string{"go.mod": module, "go.sum": "example.com/alpha /go.mod h1:one=\n"}, "go.sum line 1 names a module whose version is empty"},
 		{"SumNamePastBound", map[string]string{"go.mod": module, "go.sum": "example.com/" + strings.Repeat("a", report.TextBound) + " v1.0.0 h1:one=\n"}, "go.sum line 1 names a module whose name is empty, holds a control character, or is past 400 characters"},
-		{"ModulesPastBound", map[string]string{"go.mod": module, "go.sum": pastBound.String()}, "the lay holds 8193 modules, past the 8192 it may"},
+		{"ModulesPastBound", map[string]string{"go.mod": module, "go.sum": pastBound.String()}, "the install holds 8193 modules, past the 8192 it may"},
 		{"ModNamesNoModule", map[string]string{"go.mod": "go 1.27\n"}, "go.mod names no module"},
 		{"ModBlockLeftOpen", map[string]string{"go.mod": module + "require (\n\texample.com/alpha v1.2.0\n"}, "go.mod line 2 opens a require block that is never closed"},
 		{"ModQuoteLeftOpen", map[string]string{"go.mod": "module \"example.com/project\n"}, "go.mod line 1: a quoted word isn't closed on its line"},
@@ -493,26 +496,26 @@ func TestGoLayRefusesWhatItCantDeriveWhole(t *testing.T) {
 	for _, refused := range cases {
 		t.Run(refused.name, func(t *testing.T) {
 			t.Parallel()
-			expectLayRefused(t, layGoProject(t, refused.files), refused.says)
+			expectInstallRefused(t, writeGoProject(t, refused.files), refused.says)
 		})
 	}
 }
 
-// TestFinishedLayHoldsItsBounds sorts a lay's paths and modules with none repeated, and refuses one past its bound
-// of paths.
-func TestFinishedLayHoldsItsBounds(t *testing.T) {
+// TestFinishedInstallHoldsItsBounds sorts an install's paths and modules with none repeated, and refuses one past its
+// bound of paths.
+func TestFinishedInstallHoldsItsBounds(t *testing.T) {
 	t.Parallel()
-	lay, failure := finishedLay([]string{"go.sum", "go.mod", "go.sum"}, goModules("example.com/b v1.0.0", "example.com/a v2.0.0", "example.com/a v1.0.0", "example.com/b v1.0.0"))
-	if failure != nil || !reflect.DeepEqual(lay.Paths, []string{"go.mod", "go.sum"}) ||
-		!reflect.DeepEqual(lay.Modules, goModules("example.com/a v1.0.0", "example.com/a v2.0.0", "example.com/b v1.0.0")) {
-		t.Errorf("finished %+v, %v", lay, failure)
+	install, failure := finishedInstall([]string{"go.sum", "go.mod", "go.sum"}, goModules("example.com/b v1.0.0", "example.com/a v2.0.0", "example.com/a v1.0.0", "example.com/b v1.0.0"))
+	if failure != nil || !reflect.DeepEqual(install.Paths, []string{"go.mod", "go.sum"}) ||
+		!reflect.DeepEqual(install.Modules, goModules("example.com/a v1.0.0", "example.com/a v2.0.0", "example.com/b v1.0.0")) {
+		t.Errorf("finished %+v, %v", install, failure)
 	}
 	paths := []string{}
-	for index := range report.LayPathsBound + 1 {
+	for index := range report.InstallPathsBound + 1 {
 		paths = append(paths, fmt.Sprintf("module%d/go.mod", index))
 	}
-	if _, failure := finishedLay(paths, nil); failure == nil || !strings.Contains(failure.Error(), "the lay names 513 paths, past the 512 it may") {
-		t.Errorf("finishing a lay past its paths answered %v", failure)
+	if _, failure := finishedInstall(paths, nil); failure == nil || !strings.Contains(failure.Error(), "the install names 513 paths, past the 512 it may") {
+		t.Errorf("finishing an install past its paths answered %v", failure)
 	}
 }
 
@@ -524,11 +527,11 @@ type explainRun struct {
 	stderr string
 }
 
-// runExplain runs explain, with the arguments given after it, of a project whose lay is derived by lay, in the
+// runExplain runs explain, with the arguments given after it, of a project whose install is derived by install, in the
 // checkout at root with the variables given, and reads its report.
-func runExplain(t *testing.T, root string, variables map[string]string, lay func(LaySource) (DerivedLay, error), arguments ...string) explainRun {
+func runExplain(t *testing.T, root string, variables map[string]string, install func(InstallSource) (DerivedInstall, error), arguments ...string) explainRun {
 	t.Helper()
-	project := Project{Name: "example", Lay: lay, Verify: &Command{Steps: []Step{{Name: "Tests", Phase: report.PhaseTest, Run: func(*Context) error { return nil }}}}}
+	project := Project{Name: "example", Install: install, Verify: &Command{Steps: []Step{{Name: "Tests", Phase: report.PhaseTest, Run: func(*Context) error { return nil }}}}}
 	var standardOutput, standardError bytes.Buffer
 	var ticks atomic.Int64
 	start := time.Date(2026, time.December, 5, 12, 0, 0, 0, time.UTC)
@@ -546,8 +549,8 @@ func runExplain(t *testing.T, root string, variables map[string]string, lay func
 	return explainRun{exit: exit, read: read, stdout: standardOutput.String(), stderr: standardError.String()}
 }
 
-// declaredLay is the lay an explain run's Declaration holds, nil when it holds none.
-func declaredLay(t *testing.T, ran explainRun) *report.Lay {
+// declaredInstall is the install an explain run's Declaration holds, nil when it holds none.
+func declaredInstall(t *testing.T, ran explainRun) *report.Install {
 	t.Helper()
 	if len(ran.read.Objects) < 2 {
 		t.Fatalf("the report holds %d objects", len(ran.read.Objects))
@@ -556,57 +559,58 @@ func declaredLay(t *testing.T, ran explainRun) *report.Lay {
 	if !isDeclaration {
 		t.Fatalf("the report's second object is a %s", ran.read.Objects[1].Object.Type())
 	}
-	return declaration.Lay
+	return declaration.Install
 }
 
-// TestExplainWritesTheLay derives the lay as explain runs, from the checkout's root and its HEAD, writes it in the
-// Declaration, and says it in words, with a line for each submodule laid at its pin whose git directory isn't here.
-func TestExplainWritesTheLay(t *testing.T) {
+// TestExplainWritesTheInstall derives the install as explain runs, from the checkout's root and its HEAD, writes it in
+// the Declaration, and says it in words, with a line for each submodule installed at its pin whose git directory isn't
+// here.
+func TestExplainWritesTheInstall(t *testing.T) {
 	t.Parallel()
-	root := layGoProject(t, map[string]string{"go.mod": singleGoMod, "go.sum": singleGoSum, ".gitmodules": twoPins})
-	ran := runExplain(t, root, nil, GoLay)
+	root := writeGoProject(t, map[string]string{"go.mod": singleGoMod, "go.sum": singleGoSum, ".gitmodules": twoPins})
+	ran := runExplain(t, root, nil, GoInstall)
 	if ran.exit != 0 {
 		t.Fatalf("explain exited %d:\n%s", ran.exit, ran.stderr)
 	}
-	want, _ := GoLay(sourceOf(root))
-	if lay := declaredLay(t, ran); !reflect.DeepEqual(lay, want.Lay) {
-		t.Errorf("the Declaration's lay is %+v, want %+v", lay, want.Lay)
+	want, _ := GoInstall(sourceOf(root))
+	if install := declaredInstall(t, ran); !reflect.DeepEqual(install, want.Install) {
+		t.Errorf("the Declaration's install is %+v, want %+v", install, want.Install)
 	}
 	// Neither submodule is fetched here, so what each pins beneath wasn't read, and explain says so of each.
-	said := "\nIts lay: 2 Git, 3 Go modules, derived from .gitmodules, go.mod, go.sum.\n" +
-		"libraries/structure is laid at " + exampleBaseA + "; what it pins beneath wasn't read, since it isn't fetched here.\n" +
-		"vendor is laid at " + exampleBaseB + "; what it pins beneath wasn't read, since it isn't fetched here.\n"
+	said := "\nIts install: 2 Git, 3 Go modules, derived from .gitmodules, go.mod, go.sum.\n" +
+		"libraries/structure is installed at " + exampleBaseA + "; what it pins beneath wasn't read, since it isn't fetched here.\n" +
+		"vendor is installed at " + exampleBaseB + "; what it pins beneath wasn't read, since it isn't fetched here.\n"
 	if !strings.Contains(ran.stdout, said) {
-		t.Errorf("explain doesn't say the lay and what it didn't read:\n%s", ran.stdout)
+		t.Errorf("explain doesn't say the install and what it didn't read:\n%s", ran.stdout)
 	}
 }
 
-// TestExplainRefusesALayItCantDerive refuses explain, naming why, for a lay that can't be derived or that the
-// Declaration can't hold, and its Declaration holds no lay rather than a guess or a cut one. A run refused for its
+// TestExplainRefusesAnInstallItCantDerive refuses explain, naming why, for an install that can't be derived or that the
+// Declaration can't hold, and its Declaration holds no install rather than a guess or a cut one. A run refused for its
 // arguments derives nothing.
-func TestExplainRefusesALayItCantDerive(t *testing.T) {
+func TestExplainRefusesAnInstallItCantDerive(t *testing.T) {
 	t.Parallel()
-	unsorted := func(LaySource) (DerivedLay, error) {
-		return DerivedLay{Lay: &report.Lay{Paths: []string{"go.sum", "go.mod"}, Modules: []report.LayModule{}}}, nil
+	unsorted := func(InstallSource) (DerivedInstall, error) {
+		return DerivedInstall{Install: &report.Install{Paths: []string{"go.sum", "go.mod"}, Modules: []report.InstallModule{}}}, nil
 	}
 	cases := []struct {
-		name string
-		lay  func(LaySource) (DerivedLay, error)
-		says string
+		name    string
+		install func(InstallSource) (DerivedInstall, error)
+		says    string
 	}{
-		{"Underived", GoLay, "steward explain: refused: the lay can't be derived: go.sum line 1 holds 2 fields"},
-		{"Unheld", unsorted, "steward explain: refused: the declaration can't hold the lay: report refused: ValueNotInSet"},
+		{"Underived", GoInstall, "steward explain: refused: the install can't be derived: go.sum line 1 holds 2 fields"},
+		{"Unheld", unsorted, "steward explain: refused: the declaration can't hold the install: report refused: ValueNotInSet"},
 	}
 	for _, refused := range cases {
 		t.Run(refused.name, func(t *testing.T) {
 			t.Parallel()
-			root := layGoProject(t, map[string]string{"go.mod": "module example.com/project\n", "go.sum": "example.com/alpha v1.2.0\n"})
-			ran := runExplain(t, root, nil, refused.lay)
+			root := writeGoProject(t, map[string]string{"go.mod": "module example.com/project\n", "go.sum": "example.com/alpha v1.2.0\n"})
+			ran := runExplain(t, root, nil, refused.install)
 			if ran.exit != 2 || !strings.Contains(ran.stderr, refused.says) {
 				t.Errorf("explain exited %d saying\n%s\nwant 2 saying %q", ran.exit, ran.stderr, refused.says)
 			}
-			if lay := declaredLay(t, ran); lay != nil {
-				t.Errorf("the Declaration holds the lay %+v", lay)
+			if install := declaredInstall(t, ran); install != nil {
+				t.Errorf("the Declaration holds the install %+v", install)
 			}
 			if outcome := ran.read.Objects[len(ran.read.Objects)-1].Object.(report.End).Outcome; outcome != report.OutcomeRefused {
 				t.Errorf("explain ended %s", outcome)
@@ -614,30 +618,30 @@ func TestExplainRefusesALayItCantDerive(t *testing.T) {
 		})
 	}
 	derived := false
-	ran := runExplain(t, t.TempDir(), nil, func(LaySource) (DerivedLay, error) {
+	ran := runExplain(t, t.TempDir(), nil, func(InstallSource) (DerivedInstall, error) {
 		derived = true
-		return DerivedLay{Lay: &report.Lay{Paths: []string{}, Modules: []report.LayModule{}}}, nil
+		return DerivedInstall{Install: &report.Install{Paths: []string{}, Modules: []report.InstallModule{}}}, nil
 	}, "one", "two")
-	if ran.exit != 2 || derived || declaredLay(t, ran) != nil {
-		t.Errorf("a refused explain exited %d, derived %t, and declared %+v", ran.exit, derived, declaredLay(t, ran))
+	if ran.exit != 2 || derived || declaredInstall(t, ran) != nil {
+		t.Errorf("a refused explain exited %d, derived %t, and declared %+v", ran.exit, derived, declaredInstall(t, ran))
 	}
 }
 
-// TestExplainReadsThePinsFromTheHistory derives the lay with the commit and the history the runner names, so a root
-// laid with no history of its own still has its submodules' pins read.
+// TestExplainReadsThePinsFromTheHistory derives the install with the commit and the history the runner names, so a root
+// written with no history of its own still has its submodules' pins read.
 func TestExplainReadsThePinsFromTheHistory(t *testing.T) {
 	t.Parallel()
-	history := layGoProject(t, nil)
-	root := layGoFilesAt(t, map[string]string{".gitmodules": twoPins})
-	ran := runExplain(t, root, map[string]string{"STEWARD_HISTORY": history, "STEWARD_CANDIDATE": *readHead(history)}, GoLay)
+	history := writeGoProject(t, nil)
+	root := writeGoFilesAt(t, map[string]string{".gitmodules": twoPins})
+	ran := runExplain(t, root, map[string]string{"STEWARD_HISTORY": history, "STEWARD_CANDIDATE": *readHead(history)}, GoInstall)
 	if ran.exit != 0 {
 		t.Fatalf("explain exited %d:\n%s", ran.exit, ran.stderr)
 	}
-	want := []report.LayModule{
+	want := []report.InstallModule{
 		{System: report.ModuleSystemGit, Name: "libraries/structure", Version: exampleBaseA},
 		{System: report.ModuleSystemGit, Name: "vendor", Version: exampleBaseB},
 	}
-	if lay := declaredLay(t, ran); lay == nil || !reflect.DeepEqual(lay.Modules, want) {
-		t.Errorf("the Declaration's lay is %+v, want the modules %+v", lay, want)
+	if install := declaredInstall(t, ran); install == nil || !reflect.DeepEqual(install.Modules, want) {
+		t.Errorf("the Declaration's install is %+v, want the modules %+v", install, want)
 	}
 }

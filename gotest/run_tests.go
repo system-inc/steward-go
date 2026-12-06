@@ -149,8 +149,8 @@ func (red stoppedAtRed) Error() string {
 // Plan.replaysNothing says why. A run whose replay is Kept hands go the plan's environment over the run's as given.
 //
 // Every go test runs as a steward.Tool marked UnderTest, in the tree steward.Context.TreeUnderTest opens, with the
-// plan's Directory relative to it: built from the base, the candidate's laid tree, never the checkout, which holds the
-// base's. That tree is read-only, so a test that writes into its own package's directory fails there.
+// plan's Directory relative to it: built from the base, the candidate's copied tree, never the checkout, which holds
+// the base's. That tree is read-only, so a test that writes into its own package's directory fails there.
 //
 // The step's own Context bounds everything: at its deadline every go test is stopped, and RunTests answers the
 // deadline's error. A red answers an error saying it, beside its Failures. A plan that doesn't read answers an error

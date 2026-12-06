@@ -101,7 +101,7 @@ func (tools *directoryTools) runner() steward.ToolRunner {
 
 // TestBuiltFromTheBaseTheStepsJudgeTheCandidate runs each of this steward's steps that judges the project's own files
 // on a run built from the base, where the checkout holds the base's tree: the dash and name checks read the candidate's
-// files, and gofmt, go test and node run in the candidate's laid tree. Built from the candidate, each judges the
+// files, and gofmt, go test and node run in the candidate's copied tree. Built from the candidate, each judges the
 // checkout.
 func TestBuiltFromTheBaseTheStepsJudgeTheCandidate(t *testing.T) {
 	t.Parallel()
