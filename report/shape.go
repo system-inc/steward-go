@@ -15,7 +15,9 @@ import (
 // fails, so every implementation names the same one.
 
 const (
-	textBound            = 400
+	// TextBound is how many characters a text field holds when the contract gives it no bound of its own, a lay
+	// module's name and version among them.
+	TextBound            = 400
 	messageBound         = 4000
 	whyBound             = 200
 	linesBound           = 30
@@ -29,8 +31,10 @@ const (
 	refusedFormat = "StewardRecord"
 	// stepsAskedBound is how many steps a run of named steps may ask, as Begin's steps names them.
 	stepsAskedBound = 256
-	layPathsBound   = 512
-	layModulesBound = 8192
+	// LayPathsBound and LayModulesBound are how many paths and modules a lay holds, so a steward deriving one holds
+	// it to the bounds a reader does.
+	LayPathsBound   = 512
+	LayModulesBound = 8192
 	// layPathBytes and layPathParts bound a lay path's grammar, the one a runner lays a path by.
 	layPathBytes = 128
 	layPathParts = 12
@@ -138,7 +142,7 @@ func textKind(bound int) *kind {
 }
 
 func grammarKind(valid func(string) bool) *kind {
-	return &kind{form: formText, bound: textBound, valid: valid}
+	return &kind{form: formText, bound: TextBound, valid: valid}
 }
 
 func enumerationKind(members ...string) *kind {
@@ -163,7 +167,7 @@ var (
 	// layPathPartPattern is one part of a lay path: 1 to 64 bytes of letters, digits, `.`, `_` and `-`.
 	layPathPartPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
-	plainText        = textKind(textBound)
+	plainText        = textKind(TextBound)
 	messageText      = textKind(messageBound)
 	secondsKind      = &kind{form: formSeconds}
 	countKind        = &kind{form: formCount}
@@ -179,7 +183,7 @@ var (
 	stepOutcomeKind  = enumerationKind("Passed", "Failed", "Skipped", "Replayed")
 	betterKind       = enumerationKind("Lower", "Higher")
 	textToText       = mapKind(plainText, plainText, 0)
-	layPathKind      = grammarKind(isLayPath)
+	layPathKind      = grammarKind(IsLayPath)
 
 	// stepsAskedKind is Begin's steps: the steps a run of named steps was asked, at least one and none twice.
 	stepsAskedKind = &kind{
@@ -197,7 +201,7 @@ var (
 	layPathsKind = &kind{
 		form:  formArray,
 		item:  layPathKind,
-		bound: layPathsBound,
+		bound: LayPathsBound,
 		follows: func(items []*jsonValue, index int) bool {
 			return index == 0 || items[index-1].text < items[index].text
 		},
@@ -212,7 +216,7 @@ var (
 			field{name: "name", kind: plainText, presence: dependent},
 			field{name: "version", kind: plainText, presence: dependent},
 		),
-		bound: layModulesBound,
+		bound: LayModulesBound,
 		follows: func(items []*jsonValue, index int) bool {
 			return index == 0 || compareModules(items[index-1], items[index]) < 0
 		},
@@ -519,7 +523,7 @@ func checkValue(expected *kind, value *jsonValue, path string) *finding {
 	case formEventFieldValue:
 		switch value.kind {
 		case jsonString:
-			if utf8.RuneCountInString(value.text) > textBound {
+			if utf8.RuneCountInString(value.text) > TextBound {
 				return fieldFinding(ReasonFieldPastBound, path)
 			}
 		case jsonNumber:
@@ -731,9 +735,9 @@ func hasDriveLetter(path string) bool {
 	return (letter >= 'A' && letter <= 'Z') || (letter >= 'a' && letter <= 'z')
 }
 
-// isLayPath holds a path to the grammar a runner lays a path by: at most 128 bytes in at most 12 parts split on `/`,
+// IsLayPath holds a path to the grammar a runner lays a path by: at most 128 bytes in at most 12 parts split on `/`,
 // each part 1 to 64 bytes of letters, digits, `.`, `_` and `-`, and never `.` or `..`.
-func isLayPath(path string) bool {
+func IsLayPath(path string) bool {
 	if len(path) > layPathBytes {
 		return false
 	}

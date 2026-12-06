@@ -76,7 +76,7 @@ func (builder *objectBuilder) optionalText(name string, value *string, bound int
 func (builder *objectBuilder) optionalLine(name string, value *string) {
 	if value != nil {
 		builder.key(name)
-		builder.buffer = appendString(builder.buffer, shorten(OneLine(RelativeToRoots(*value, builder.encoder.roots...)), textBound))
+		builder.buffer = appendString(builder.buffer, shorten(OneLine(RelativeToRoots(*value, builder.encoder.roots...)), TextBound))
 	}
 }
 
@@ -161,7 +161,7 @@ func (builder *objectBuilder) toolLines(name string, lines []string) {
 	for index, line := range lines {
 		relative[index] = RelativeToRoots(line, builder.encoder.roots...)
 	}
-	builder.texts(name, FailureLines(relative), textBound)
+	builder.texts(name, FailureLines(relative), TextBound)
 }
 
 func (builder *objectBuilder) texts(name string, values []string, bound int) {
@@ -193,7 +193,7 @@ func (builder *objectBuilder) exactTexts(name string, values []string) {
 func (builder *objectBuilder) textMap(name string, values map[string]string) {
 	child := builder.child(name)
 	for _, key := range slices.Sorted(maps.Keys(values)) {
-		child.text(builder.encoder.free(key, textBound), values[key], textBound)
+		child.text(builder.encoder.free(key, TextBound), values[key], TextBound)
 	}
 	builder.nested(name, child)
 }
@@ -247,7 +247,7 @@ func FailureLines(lines []string) []string {
 	}
 	bounded := make([]string, len(lines))
 	for index, line := range lines {
-		bounded[index] = shorten(line, textBound)
+		bounded[index] = shorten(line, TextBound)
 	}
 	return bounded
 }
@@ -290,36 +290,36 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 		builder.exact("format", stewardReportFormat)
 		builder.count("version", stewardReportVersion)
 		builder.exact("command", string(value.Command))
-		builder.text("project", value.Project, textBound)
+		builder.text("project", value.Project, TextBound)
 		builder.optionalExact("commit", value.Commit)
 		builder.optionalExact("base", value.Base)
 		builder.optionalExact("builtFrom", value.BuiltFrom)
 		if value.Steps != nil {
 			// Each name is written as a StepStarted writes it, so a step asked reads the same as the step that ran.
-			builder.texts("steps", value.Steps, textBound)
+			builder.texts("steps", value.Steps, TextBound)
 		}
 	case Machine:
-		builder.optionalText("model", value.Model, textBound)
-		builder.optionalText("chip", value.Chip, textBound)
+		builder.optionalText("model", value.Model, TextBound)
+		builder.optionalText("chip", value.Chip, TextBound)
 		builder.optionalCount("cores", value.Cores)
 		builder.optionalCount("memoryBytes", value.MemoryBytes)
-		builder.optionalText("os", value.OperatingSystem, textBound)
-		builder.optionalText("osVersion", value.OperatingSystemVersion, textBound)
+		builder.optionalText("os", value.OperatingSystem, TextBound)
+		builder.optionalText("osVersion", value.OperatingSystemVersion, TextBound)
 		builder.optionalNumber("load", value.Load)
 		if value.Toolchains != nil {
 			builder.textMap("toolchains", value.Toolchains)
 		}
 	case StepStarted:
-		builder.text("name", value.Name, textBound)
+		builder.text("name", value.Name, TextBound)
 		builder.exact("phase", string(value.Phase))
 	case StepEnded:
-		builder.text("name", value.Name, textBound)
+		builder.text("name", value.Name, TextBound)
 		builder.exact("phase", string(value.Phase))
 		builder.exact("outcome", string(value.Outcome))
 		builder.number("seconds", value.Seconds)
 		if value.Parts != nil {
 			builder.objects("parts", len(value.Parts), func(index int, child *objectBuilder) {
-				child.text("name", value.Parts[index].Name, textBound)
+				child.text("name", value.Parts[index].Name, TextBound)
 				child.number("seconds", value.Parts[index].Seconds)
 				if value.Parts[index].Beside {
 					child.key("beside")
@@ -329,8 +329,8 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 		}
 		builder.optionalLine("reason", value.Reason)
 	case UnitEnded:
-		builder.text("step", value.Step, textBound)
-		builder.text("name", value.Name, textBound)
+		builder.text("step", value.Step, TextBound)
+		builder.text("name", value.Name, TextBound)
 		builder.exact("outcome", string(value.Outcome))
 		builder.number("seconds", value.Seconds)
 		builder.optionalText("why", value.Why, whyBound)
@@ -342,43 +342,43 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 		}
 		if value.Slowest != nil {
 			slowest := builder.child("slowest")
-			slowest.text("name", value.Slowest.Name, textBound)
+			slowest.text("name", value.Slowest.Name, TextBound)
 			slowest.number("seconds", value.Slowest.Seconds)
 			builder.nested("slowest", slowest)
 		}
 	case Count:
-		builder.text("name", value.Name, textBound)
+		builder.text("name", value.Name, TextBound)
 		builder.count("value", value.Value)
-		builder.optionalText("step", value.Step, textBound)
+		builder.optionalText("step", value.Step, TextBound)
 	case Metric:
-		builder.text("name", value.Name, textBound)
+		builder.text("name", value.Name, TextBound)
 		builder.optionalNumber("value", value.Value)
-		builder.text("unit", value.Unit, textBound)
+		builder.text("unit", value.Unit, TextBound)
 		builder.exact("better", string(value.Better))
 		builder.exact("measured", string(value.Measured))
 	case Finding:
-		builder.text("step", value.Step, textBound)
+		builder.text("step", value.Step, TextBound)
 		builder.optionalExact("file", value.File)
 		builder.optionalCount("line", value.Line)
 		builder.optionalCount("column", value.Column)
-		builder.text("rule", value.Rule, textBound)
+		builder.text("rule", value.Rule, TextBound)
 		builder.text("message", value.Message, messageBound)
 		builder.toolLines("lines", value.Lines)
 	case Failure:
-		builder.text("step", value.Step, textBound)
-		builder.optionalText("where", value.Where, textBound)
-		builder.optionalText("test", value.Test, textBound)
+		builder.text("step", value.Step, TextBound)
+		builder.optionalText("where", value.Where, TextBound)
+		builder.optionalText("test", value.Test, TextBound)
 		builder.optionalExact("file", value.File)
 		builder.optionalCount("line", value.Line)
 		builder.text("message", value.Message, messageBound)
 		builder.toolLines("lines", value.Lines)
-		builder.optionalText("rerun", value.Rerun, textBound)
+		builder.optionalText("rerun", value.Rerun, TextBound)
 	case Artifact:
-		builder.text("step", value.Step, textBound)
+		builder.text("step", value.Step, TextBound)
 		builder.exact("name", value.Name)
 		builder.count("bytes", value.Bytes)
 		builder.exact("sha256", value.Sha256)
-		builder.optionalText("where", value.Where, textBound)
+		builder.optionalText("where", value.Where, TextBound)
 	case Baseline:
 		builder.key("value")
 		if len(value.Value) == 0 {
@@ -399,7 +399,7 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 			fieldPath := joinPath(fields.path, eventField.Name)
 			switch fieldValue := eventField.Value.(type) {
 			case EventString:
-				fields.buffer = appendString(fields.buffer, encoder.free(string(fieldValue), textBound))
+				fields.buffer = appendString(fields.buffer, encoder.free(string(fieldValue), TextBound))
 			case EventNumber:
 				fields.buffer = fields.appendNumber(fields.buffer, float64(fieldValue), fieldPath)
 			case EventBoolean:
@@ -415,18 +415,18 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 		for _, declared := range value.Commands {
 			command := commands.child(string(declared.Command))
 			command.objects("steps", len(declared.Steps), func(index int, step *objectBuilder) {
-				step.text("name", declared.Steps[index].Name, textBound)
+				step.text("name", declared.Steps[index].Name, TextBound)
 				step.exact("phase", string(declared.Steps[index].Phase))
-				step.optionalText("description", declared.Steps[index].Description, textBound)
+				step.optionalText("description", declared.Steps[index].Description, TextBound)
 			})
 			commands.nested(string(declared.Command), command)
 		}
 		builder.nested("commands", commands)
 		builder.textMap("toolchains", value.Toolchains)
-		builder.texts("inputs", value.Inputs, textBound)
+		builder.texts("inputs", value.Inputs, TextBound)
 		builder.objects("metrics", len(value.Metrics), func(index int, metric *objectBuilder) {
-			metric.text("name", value.Metrics[index].Name, textBound)
-			metric.text("unit", value.Metrics[index].Unit, textBound)
+			metric.text("name", value.Metrics[index].Name, TextBound)
+			metric.text("unit", value.Metrics[index].Unit, TextBound)
 			metric.exact("better", string(value.Metrics[index].Better))
 		})
 		events := builder.child("events")
@@ -458,7 +458,7 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 		builder.text("message", value.Message, messageBound)
 		if value.MeasureSkipped != nil {
 			builder.objects("measureSkipped", len(value.MeasureSkipped), func(index int, skipped *objectBuilder) {
-				skipped.text("step", value.MeasureSkipped[index].Step, textBound)
+				skipped.text("step", value.MeasureSkipped[index].Step, TextBound)
 				// Written as a StepEnded's reason is, so the same reason reads the same in both.
 				skipped.optionalLine("reason", &value.MeasureSkipped[index].Reason)
 			})

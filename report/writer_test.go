@@ -457,8 +457,8 @@ func TestWriterWritesAReasonAsOneLine(t *testing.T) {
 				t.Errorf("Assemble's reason is %v, want one line with the root taken out", assembled.Reason)
 			}
 			uploaded := read.Objects[3].Object.(StepEnded)
-			if uploaded.Reason == nil || utf8.RuneCountInString(*uploaded.Reason) != textBound || !strings.HasSuffix(*uploaded.Reason, "[cut from 500 characters]") {
-				t.Errorf("Upload's reason is %v, want it cut to %d characters, saying so", uploaded.Reason, textBound)
+			if uploaded.Reason == nil || utf8.RuneCountInString(*uploaded.Reason) != TextBound || !strings.HasSuffix(*uploaded.Reason, "[cut from 500 characters]") {
+				t.Errorf("Upload's reason is %v, want it cut to %d characters, saying so", uploaded.Reason, TextBound)
 			}
 		})
 	}

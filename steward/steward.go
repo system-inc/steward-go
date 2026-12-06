@@ -31,6 +31,11 @@ type Project struct {
 	// Go, declared and not named here, is asked by `go env GOVERSION`; any other toolchain not named here
 	// isn't asked, and the Machine leaves it out.
 	ToolchainVersions map[string]VersionCommand
+	// Lay derives what a box holds before the job starts (libraries/nexus/source/steward/contract/Commands.md,
+	// explain, The lay) from the project's own pins, through a function such as GoLay. Explain calls it as it runs, so
+	// no other command reads the pins, and a lay it can't derive, or one the declaration can't hold, refuses explain,
+	// naming why. Nil declares none, as does a nil lay.
+	Lay func(LaySource) (*report.Lay, error)
 	// Inputs are the variables the project reads beyond the STEWARD_ ones, such as a toolchain's root. A step
 	// reads one through Context.Variable, which reads no variable this list doesn't name.
 	Inputs []string
