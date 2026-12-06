@@ -73,15 +73,16 @@ func TestRunToolRefusesWithoutARunner(t *testing.T) {
 	}
 }
 
-// TestRunToolRefusesAToolNotOnThePath refuses the run, naming the tool, rather than failing it, since nothing
-// was judged.
-func TestRunToolRefusesAToolNotOnThePath(t *testing.T) {
+// TestRunToolHoldsAToolNotOnThePath holds the run NotNow, naming the tool, rather than refusing or failing it, since
+// a tool the box lacks is the box's gap and another box may hold it.
+func TestRunToolHoldsAToolNotOnThePath(t *testing.T) {
 	t.Parallel()
 	fake := &fakeTools{missing: []string{"gofmt"}, does: func(context.Context, steward.ToolCommand) (steward.ToolExit, error) { return steward.ToolExit{}, nil }}
 	seen := make(chan steward.ToolResult, 1)
 	result := runCommand(t, toolProject(steward.Tool{Name: "gofmt", Arguments: []string{"-l", "."}}, seen), setup{arguments: []string{"verify"}, tools: fake.runner()})
-	expectExit(t, result, 2)
-	if !strings.Contains(result.stderr, "gofmt isn't on the path, and this steward needs it") {
+	expectExit(t, result, 75)
+	expectReport(t, readLog(t, result), "Begin Verify", "Started Vet", "Ended Vet Skipped", "End NotNow")
+	if !strings.Contains(result.stderr, "gofmt isn't on the path, and this steward needs it: the box's gap") {
 		t.Errorf("standard error doesn't name the tool:\n%s", result.stderr)
 	}
 	if len(fake.commands()) != 0 {
