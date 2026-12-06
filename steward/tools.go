@@ -173,10 +173,11 @@ func (result ToolResult) Lines() []string {
 // root taken out, so a person reading the log sees why, and its end is kept in the result for a Failure's
 // lines. The program is stopped when the standard command's deadline passes.
 //
-// A program that isn't on the path refuses the run, naming it, since nothing was judged; so does a run whose
-// Environment was handed no ToolRunner. A program that ran and exited with another code than 0 is no error:
-// the result says it failed, and the step words why. Only a program that couldn't be started, or a deadline,
-// answers an error.
+// A program that isn't on the path holds the run NotNow (75), naming it: a toolchain or tool the box lacks is the
+// box's gap, since another box may hold it (libraries/nexus/source/steward/contract/Commands.md, The lay), never the
+// request's refusal or the change's red. A run whose Environment was handed no ToolRunner is refused, since that is
+// the steward's own wiring. A program that ran and exited with another code than 0 is no error: the result says it
+// failed, and the step words why. Only a program that couldn't be started, or a deadline, answers an error.
 //
 // Once the program exits, RunTool waits for its output to end for at most the tool's HeldOutputBound, since a
 // program it left running may hold that output open without end. Past the bound it stops reading, keeps what
@@ -200,7 +201,7 @@ func (stepContext *Context) RunTool(tool Tool) (ToolResult, error) {
 	}
 	program, failure := run.environment.Tools.Find(tool.Name)
 	if failure != nil {
-		return ToolResult{}, Refuse(fmt.Sprintf("%s isn't on the path, and this steward needs it", tool.Name))
+		return ToolResult{}, NotNow(fmt.Sprintf("%s isn't on the path, and this steward needs it: the box's gap", tool.Name))
 	}
 	directory := stepContext.WorkingDirectory
 	roots := run.roots
