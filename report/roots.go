@@ -2,11 +2,11 @@ package report
 
 import "strings"
 
-// RelativeToRoots takes each root, an absolute path such as the project's root, out of text: a path under a
-// root is written relative to it, and the root itself as `.`, so text a steward builds holds no path on its
-// machine (contract/Report.md, Text). A root is taken out only where it stands as a whole path, so a sibling
-// that starts with the same letters, such as /work/project-old beside /work/project, and a longer path that
-// ends with them are left as they are. An empty root, and `/` alone, are no root and take nothing out.
+// RelativeToRoots takes each root, an absolute path such as the project's root, out of text: a path under a root is
+// written relative to it, and the root itself as `.`, so text a steward builds holds no path on its machine
+// (libraries/nexus/source/steward/contract/Report.md, Text). A root is taken out only where it stands as a whole path,
+// so a sibling that starts with the same letters, such as /work/project-old beside /work/project, and a longer path
+// that ends with them are left as they are. An empty root, and `/` alone, are no root and take nothing out.
 func RelativeToRoots(text string, roots ...string) string {
 	for _, root := range roots {
 		text = relativeToRoot(text, strings.TrimRight(root, `/\`))

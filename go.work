@@ -5,5 +5,4 @@ go 1.27
 use (
 	.
 	./command/steward
-	./conformance/generator
 )

@@ -8,11 +8,17 @@ import "encoding/json"
 func decodeObject(objectType ObjectType, object *jsonValue, text []byte) Object {
 	switch objectType {
 	case TypeBegin:
-		return Begin{
-			Command: Command(object.member("command").text),
-			Project: object.member("project").text,
-			Commit:  optionalText(object.member("commit")),
+		begin := Begin{
+			Command:   Command(object.member("command").text),
+			Project:   object.member("project").text,
+			Commit:    optionalText(object.member("commit")),
+			Base:      optionalText(object.member("base")),
+			BuiltFrom: optionalText(object.member("builtFrom")),
 		}
+		if steps := object.member("steps"); steps != nil {
+			begin.Steps = texts(steps)
+		}
+		return begin
 	case TypeMachine:
 		return Machine{
 			Model:                  optionalText(object.member("model")),
@@ -180,6 +186,18 @@ func decodeDeclaration(object *jsonValue) Declaration {
 			declared.Fields = append(declared.Fields, DeclaredField{Name: declaredField.key, Type: FieldType(declaredField.value.text)})
 		}
 		declaration.Events = append(declaration.Events, declared)
+	}
+	declaration.BuiltFromBase = object.member("builtFrom") != nil
+	if lay := object.member("lay"); lay != nil {
+		modules := lay.member("modules")
+		declaration.Lay = &Lay{Paths: texts(lay.member("paths")), Modules: make([]LayModule, 0, len(modules.items))}
+		for _, module := range modules.items {
+			declaration.Lay.Modules = append(declaration.Lay.Modules, LayModule{
+				System:  ModuleSystem(module.member("system").text),
+				Name:    module.member("name").text,
+				Version: module.member("version").text,
+			})
+		}
 	}
 	return declaration
 }

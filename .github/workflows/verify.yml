@@ -27,6 +27,14 @@ jobs:
         with:
           ref: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.pull_request.number) || github.sha }}
           persist-credentials: false
+          submodules: false
+
+      # Report's tests read nexus's golden reports, pinned at libraries/nexus. Nexus is public, so it is fetched over
+      # https with no secret: .gitmodules names it by ssh for people who push, and this one command reads that address
+      # as https. It is checked out at the commit this repository pins, and verify's Fixtures step holds it there.
+      - name: nexus
+        run: |
+          git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init libraries/nexus
 
       # The versions are command/steward/main.go's goVersion and nodeVersion, which the Toolchain step holds the
       # machine to; a different one here fails that step by name. Node runs only release's npm launcher's tests.

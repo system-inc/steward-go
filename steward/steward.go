@@ -1,6 +1,6 @@
-// Package steward is the skeleton every project's steward runs on: the standard commands of contract/Commands.md,
-// their arguments, inputs, exit codes, step order and report, so a project's own command/steward/main.go holds
-// only its own steps and calls Run.
+// Package steward is the skeleton every project's steward runs on: the standard commands of
+// libraries/nexus/source/steward/contract/Commands.md, their arguments, inputs, exit codes, step order and report, so a
+// project's own command/steward/main.go holds only its own steps and calls Run.
 //
 //	func main() {
 //		os.Exit(steward.Run(project, os.Args[1:], steward.FromProcess()))

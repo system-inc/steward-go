@@ -29,16 +29,25 @@ const anyText = "<any>"
 // rather than hanging the suite.
 const deadlineGuard = time.Minute
 
-// TestCommandConformance holds Run to every case under conformance/commands: a project built from the case's script,
-// run with its command line and environment, must leave the exit, the report, the files and the frames the case
-// expects. It also checks that it ran as many cases as there are directories, since a directory it didn't read
-// is a test that passes too easily.
-func TestCommandConformance(t *testing.T) {
+// commandCasesDirectory holds the command cases, relative to this package's directory: one directory each.
+const commandCasesDirectory = "testdata/commands"
+
+// TestCommandCases holds Run to every case under testdata/commands: a project built from the case's script, run with
+// its command line and environment, must leave the exit, the report, the files and the frames the case expects. These
+// are Go's own cases, kept as data and maintained by hand, each a rule of
+// libraries/nexus/source/steward/contract/Commands.md as this implementation keeps it. It also checks that it ran as
+// many cases as there are directories, since a directory it didn't read is a test that passes too easily.
+//
+// A case directory holds case.json, what the steward is run with, and expected.json, what the run must leave, in the
+// shapes commandCaseFile and commandExpected read, each field refused when it isn't theirs. Two things belong to the
+// machine rather than the case and are taken out of both sides first: every Machine object and every seconds field.
+// In expected.json the text <any> matches any text that isn't empty, for wording the contract leaves to the
+// implementation.
+func TestCommandCases(t *testing.T) {
 	t.Parallel()
-	casesDirectory := findCommandCases(t)
-	entries, failure := os.ReadDir(casesDirectory)
+	entries, failure := os.ReadDir(commandCasesDirectory)
 	if failure != nil {
-		t.Fatalf("reading %s: %v", casesDirectory, failure)
+		t.Fatalf("reading %s: %v", commandCasesDirectory, failure)
 	}
 	var caseNames []string
 	for _, entry := range entries {
@@ -47,7 +56,7 @@ func TestCommandConformance(t *testing.T) {
 		}
 	}
 	if len(caseNames) == 0 {
-		t.Fatalf("no cases under %s", casesDirectory)
+		t.Fatalf("no cases under %s", commandCasesDirectory)
 	}
 
 	var ran atomic.Int64
@@ -57,7 +66,7 @@ func TestCommandConformance(t *testing.T) {
 		for _, caseName := range caseNames {
 			t.Run(caseName, func(t *testing.T) {
 				t.Parallel()
-				if !commandCaseAgrees(t, filepath.Join(casesDirectory, caseName)) {
+				if !commandCaseAgrees(t, filepath.Join(commandCasesDirectory, caseName)) {
 					differingMutex.Lock()
 					differing = append(differing, caseName)
 					differingMutex.Unlock()
@@ -73,29 +82,6 @@ func TestCommandConformance(t *testing.T) {
 	if len(differing) > 0 {
 		slices.Sort(differing)
 		t.Errorf("%d of %d cases differ: %v", len(differing), len(caseNames), differing)
-	}
-}
-
-// findCommandCases walks up from the package's directory to the repository holding the contract, so the test finds
-// the cases wherever the repository sits.
-func findCommandCases(t *testing.T) string {
-	t.Helper()
-	directory, failure := os.Getwd()
-	if failure != nil {
-		t.Fatalf("finding the working directory: %v", failure)
-	}
-	for {
-		cases := filepath.Join(directory, "conformance", "commands")
-		if information, statFailure := os.Stat(cases); statFailure == nil && information.IsDir() {
-			if _, contractFailure := os.Stat(filepath.Join(directory, "contract", "Commands.md")); contractFailure == nil {
-				return cases
-			}
-		}
-		parent := filepath.Dir(directory)
-		if parent == directory {
-			t.Fatal("no conformance/commands beside contract/Commands.md above the package's directory")
-		}
-		directory = parent
 	}
 }
 
@@ -214,8 +200,8 @@ func commandCaseAgrees(t *testing.T, caseDirectory string) bool {
 	return agrees
 }
 
-// decodeStrictly reads a JSON file into value, refusing a field value doesn't name, so a misspelled fixture
-// fails rather than reading as absent.
+// decodeStrictly reads a JSON file into value, refusing a field value doesn't name, so a misspelled case fails
+// rather than reading as absent.
 func decodeStrictly(path string, value any) error {
 	text, failure := os.ReadFile(path)
 	if failure != nil {
@@ -578,7 +564,7 @@ func hasFrames(output string) bool {
 	return false
 }
 
-// answerAsValue gives a reader's result in the report fixtures' expected.json shape, as a JSON value.
+// answerAsValue gives a reader's result as a case's expected report holds it, as a JSON value.
 func answerAsValue(result report.Result) (any, error) {
 	answer := map[string]any{"answer": string(result.Answer)}
 	if result.Answer == report.AnswerRefused {

@@ -1,7 +1,7 @@
-// Package report holds a steward's report, version 1 of contract/Report.md: the typed objects every
-// standard command prints, a writer that frames them onto a log or lines them into a file, and a reader that
-// answers every report the way the contract says, Read or Refused, so a terminal, a continuous integration
-// service and a merge queue all read the same lines the same way.
+// Package report holds a steward's report, version 1 of libraries/nexus/source/steward/contract/Report.md: the typed
+// objects every standard command prints, a writer that frames them onto a log or lines them into a file, and a reader
+// that answers every report the way the contract says, Read or Refused, so a terminal, a continuous integration service
+// and a merge queue all read the same lines the same way.
 package report
 
 import "encoding/json"
@@ -41,7 +41,7 @@ type Object interface {
 // Command is the standard command a report was printed by.
 type Command string
 
-// The five standard commands of contract/Commands.md.
+// The five standard commands of libraries/nexus/source/steward/contract/Commands.md.
 const (
 	CommandVerify   Command = "Verify"
 	CommandMeasure  Command = "Measure"
@@ -84,7 +84,7 @@ const (
 // Outcome is a command's whole outcome, the one its exit code names.
 type Outcome string
 
-// The outcomes of a command, each with its exit code in contract/Commands.md.
+// The outcomes of a command, each with its exit code in libraries/nexus/source/steward/contract/Commands.md.
 const (
 	OutcomePassed   Outcome = "Passed"
 	OutcomeFailed   Outcome = "Failed"
@@ -135,6 +135,17 @@ type Begin struct {
 	// Commit is what the steward judged, read from the checkout, as 40 lowercase hex digits. Nil when the
 	// steward couldn't read one.
 	Commit *string
+	// Base is STEWARD_BASE, the commit the candidate is judged against, as 40 lowercase hex digits. Nil when the runner
+	// set none. The reader and the writer hold it to its shape; a steward's run doesn't set it yet.
+	Base *string
+	// BuiltFrom is the commit the steward itself was built from, as 40 lowercase hex digits: the base when
+	// STEWARD_BUILT_FROM is Base, otherwise the commit. Nil when the steward can't read it. The reader and the writer
+	// hold it to its shape; a steward's run doesn't set it yet.
+	BuiltFrom *string
+	// Steps are, on a Verify run of named steps, the steps asked in the order they ran: at least one, at most 256, none
+	// twice. Nil on a run of every step, so a report of some steps never reads as a whole verify. The reader and the
+	// writer hold them to their shape; a steward's run doesn't name steps yet.
+	Steps []string
 }
 
 // Machine is what the steward read from the machine it ran on, never what it was told. A fact it
@@ -321,7 +332,47 @@ type Declaration struct {
 	Metrics []DeclaredMetric
 	// Events are the project's own events, at most 32.
 	Events []DeclaredEvent
+	// BuiltFromBase says the project's steward must be built from the base, so a change can't exempt itself, written
+	// as `builtFrom` `Base`. False when either build will do. The reader and the writer hold it; a steward doesn't
+	// declare it yet.
+	BuiltFromBase bool
+	// Lay is what a box holds before the job starts, so the steward builds and runs offline. Nil when the project
+	// declares none. The reader and the writer hold it to its shape; a steward doesn't derive one yet.
+	Lay *Lay
 }
+
+// Lay is what a box holds before the job starts. Both lists are sorted by code points with none repeated, the
+// modules by system, then name, then version, so the same lay is always the same text; the writer writes them as
+// given, never cut, and refuses a lay a reader would.
+type Lay struct {
+	// Paths are the files the lay was derived from, such as go.mod, go.sum and a lockfile, each in the grammar a
+	// runner lays a path by: at most 128 bytes in at most 12 parts of letters, digits, `.`, `_` and `-`. At most 512.
+	Paths []string
+	// Modules are every module the closure holds. At most 8,192.
+	Modules []LayModule
+}
+
+// LayModule is one module of a lay's closure, with its exact version.
+type LayModule struct {
+	System ModuleSystem
+	// Name is the module as its system names it; a Git module's is its path in the tree, in a lay path's grammar.
+	Name string
+	// Version is the module's exact version; a Git module's is the commit it is pinned at.
+	Version string
+}
+
+// ModuleSystem is the system a lay names a module from.
+type ModuleSystem string
+
+// The module systems of a lay.
+const (
+	// ModuleSystemGo is a module as go.sum names it, its version as Go writes it.
+	ModuleSystemGo ModuleSystem = "Go"
+	// ModuleSystemNpm is a package as the lockfile names it, at its exact version.
+	ModuleSystemNpm ModuleSystem = "Npm"
+	// ModuleSystemGit is a submodule, named by its path in the tree, at the commit it is pinned at.
+	ModuleSystemGit ModuleSystem = "Git"
+)
 
 // DeclaredCommand is one standard command a project holds, with its steps in the order they run.
 type DeclaredCommand struct {

@@ -15,7 +15,8 @@ import (
 	"github.com/system-inc/steward-go/report"
 )
 
-// phaseOrder is the order a command runs its phases in, contract/Commands.md's Steps and their order.
+// phaseOrder is the order a command runs its phases in, libraries/nexus/source/steward/contract/Commands.md's Steps and
+// their order.
 var phaseOrder = []report.Phase{
 	report.PhasePrepare,
 	report.PhasePreflight,
@@ -33,7 +34,7 @@ func phaseIndex(phase report.Phase) int {
 	return slices.Index(phaseOrder, phase)
 }
 
-// exitCodes are each outcome's exit code, contract/Commands.md's Exit codes.
+// exitCodes are each outcome's exit code, libraries/nexus/source/steward/contract/Commands.md's Exit codes.
 var exitCodes = map[report.Outcome]int{
 	report.OutcomePassed:   0,
 	report.OutcomeFailed:   1,

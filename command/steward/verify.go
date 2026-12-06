@@ -3,17 +3,14 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"path"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/system-inc/steward-go/gotest"
 	"github.com/system-inc/steward-go/report"
 	"github.com/system-inc/steward-go/steward"
 )
-
-// generatorDirectory is the conformance generator's module, relative to the project's root.
-const generatorDirectory = "conformance/generator"
 
 // checkToolchain refuses the run unless the go on the path is the version the project declares, since a verdict
 // from another toolchain would be a different judge's. gofmt comes with go, and the Format step that runs it is
@@ -34,17 +31,27 @@ func checkToolchain(stepContext *steward.Context) error {
 	return nil
 }
 
-// checkFormat holds every Go module to gofmt. gofmt is run from the root with the module as its argument, so
-// the files it lists are already relative to the root.
+// checkFormat holds every Go file of each module to gofmt, the files projectFiles lists, so what it sets aside is
+// judged by its own repository and not here. gofmt is run from the root with the files as its arguments, so the files
+// it lists are already relative to the root.
 func checkFormat(stepContext *steward.Context) error {
 	modules, failure := gotest.Modules(stepContext.WorkingDirectory)
 	if failure != nil {
 		return failure
 	}
+	files, failure := projectFiles(stepContext.WorkingDirectory)
+	if failure != nil {
+		return failure
+	}
 	var unformatted []string
 	for _, module := range modules {
+		moduleFiles := goFilesOf(files, module)
+		// gofmt handed no file reads standard input, so a module with no Go file of its own is left out.
+		if len(moduleFiles) == 0 {
+			continue
+		}
 		var standardOutput bytes.Buffer
-		result, failure := stepContext.RunTool(steward.Tool{Name: "gofmt", Arguments: []string{"-l", module}, StandardOutput: &standardOutput})
+		result, failure := stepContext.RunTool(steward.Tool{Name: "gofmt", Arguments: append([]string{"-l"}, moduleFiles...), StandardOutput: &standardOutput})
 		if failure != nil {
 			return failure
 		}
@@ -68,7 +75,7 @@ func checkFormat(stepContext *steward.Context) error {
 				Where:   new(module),
 				Message: "gofmt couldn't read every file of " + module,
 				Lines:   result.Lines(),
-				Rerun:   new(shellCommand("gofmt", "-l", module)),
+				Rerun:   new(shellCommand(append([]string{"gofmt", "-l"}, moduleFiles...)...)),
 			}); failure != nil {
 				return failure
 			}
@@ -84,19 +91,27 @@ func checkFormat(stepContext *steward.Context) error {
 	})
 }
 
+// goFilesOf are the Go files among files, relative to the root, that lie in the module directory given.
+func goFilesOf(files []string, module string) []string {
+	var goFiles []string
+	for _, file := range files {
+		if path.Ext(file) == ".go" && (module == gotest.RootModule || strings.HasPrefix(file, module+"/")) {
+			goFiles = append(goFiles, file)
+		}
+	}
+	return goFiles
+}
+
 // dashPattern is an em-dash or an en-dash, spelled by code point so this file holds neither.
 var dashPattern = regexp.MustCompile(`[\x{2013}\x{2014}]`)
 
-// dashesKeptIn are where dashes belong: the conformance fixtures hold them on purpose, since a reader must
-// read every character a report may carry.
-var dashesKeptIn = []string{"conformance/report/", "conformance/commands/"}
-
-// dashesRerun finds every dash outside the fixtures from the root, in bash or zsh, spelling each dash in its
+// dashesRerun finds every dash in the project's own files from the root, in bash or zsh, spelling each dash in its
 // UTF-8 bytes so the command holds neither.
-const dashesRerun = `grep -rn -e $'\xe2\x80\x93' -e $'\xe2\x80\x94' --exclude-dir=.git . | grep -v -e '^./conformance/report/' -e '^./conformance/commands/'`
+const dashesRerun = `grep -rn -e $'\xe2\x80\x93' -e $'\xe2\x80\x94' --exclude-dir=.git . | grep -v '^./` + nexusDirectory + `/'`
 
-// checkDashes refuses an em-dash or an en-dash in any file outside the fixtures. Readers clock them as written
-// by a machine and stop reading, so this repository writes with commas and periods instead.
+// checkDashes refuses an em-dash or an en-dash in any of the project's own files. Readers clock them as written by a
+// machine and stop reading, so this repository writes with commas and periods instead. Nexus's golden reports hold
+// dashes on purpose, since a reader must read every character a report may carry, and nexus is set aside.
 func checkDashes(stepContext *steward.Context) error {
 	files, failure := projectFiles(stepContext.WorkingDirectory)
 	if failure != nil {
@@ -104,9 +119,6 @@ func checkDashes(stepContext *steward.Context) error {
 	}
 	var found []string
 	for _, file := range files {
-		if slices.ContainsFunc(dashesKeptIn, func(kept string) bool { return strings.HasPrefix(file, kept) }) {
-			continue
-		}
 		content, failure := readFile(stepContext.WorkingDirectory, file)
 		if failure != nil {
 			return failure
@@ -128,7 +140,7 @@ func checkDashes(stepContext *steward.Context) error {
 		return nil
 	}
 	return stepContext.Fail(report.Failure{
-		Message: "found an em-dash or an en-dash on " + counted(len(found), "line", "lines") + " outside the conformance fixtures",
+		Message: "found an em-dash or an en-dash on " + counted(len(found), "line", "lines"),
 		Lines:   found,
 		Rerun:   new(dashesRerun),
 	})
@@ -141,8 +153,9 @@ var projectWords = []string{"co" + "here", "lo" + "om", "ada" + "mic", "za" + "c
 // projectWordsPattern finds any of projectWords as a whole word, in any case.
 var projectWordsPattern = regexp.MustCompile(`(?i)\b(?:` + strings.Join(projectWords, "|") + `)\b`)
 
-// checkNames refuses a file that names a project using the library, since a library that knows its users
-// grows rules for them that no other project can read.
+// checkNames refuses a file of the project's own that names a project using the library, since a library that knows
+// its users grows rules for them that no other project can read. Nexus is set aside: its contract lists the readers
+// of the format by name, and nexus's own rules judge it.
 func checkNames(stepContext *steward.Context) error {
 	files, failure := projectFiles(stepContext.WorkingDirectory)
 	if failure != nil {
@@ -173,6 +186,6 @@ func checkNames(stepContext *steward.Context) error {
 	return stepContext.Fail(report.Failure{
 		Message: "found a project that uses this library named on " + counted(len(found), "line", "lines"),
 		Lines:   found,
-		Rerun:   new(shellCommand("grep", "-rniwE", strings.Join(projectWords, "|"), "--exclude-dir=.git", ".")),
+		Rerun:   new(shellCommand("grep", "-rniwE", strings.Join(projectWords, "|"), "--exclude-dir=.git", ".") + " | grep -v '^./" + nexusDirectory + "/'"),
 	})
 }

@@ -1,0 +1,3 @@
+[submodule "libraries/nexus"]
+	path = libraries/nexus
+	url = git@github.com:system-inc/nexus.git
