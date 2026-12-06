@@ -292,7 +292,7 @@ func (stepContext *Context) Landing(tree string, message string) error {
 	if run.command != report.CommandVerify {
 		return errors.New("steward: only verify lands a change")
 	}
-	if run.inputs.Event != EventLand {
+	if run.inputs.Event != report.RunEventLand {
 		return fmt.Errorf("steward: only a Land event lands a change, and this run's event is %s", run.inputs.Event)
 	}
 	if len(run.invocation.steps) > 0 {

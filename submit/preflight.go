@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/system-inc/steward-go/report"
 	"github.com/system-inc/steward-go/steward"
 )
 
@@ -125,7 +126,7 @@ func kitVariables(process map[string]string, laid merged) map[string]string {
 			variables[name] = value
 		}
 	}
-	variables[steward.VariableEvent] = string(steward.EventLand)
+	variables[steward.VariableEvent] = string(report.RunEventLand)
 	variables[steward.VariableCandidate] = laid.merge
 	variables[steward.VariableBase] = laid.onto
 	return variables

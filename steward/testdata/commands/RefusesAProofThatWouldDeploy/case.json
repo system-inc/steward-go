@@ -1,0 +1,35 @@
+{
+    "description": "On a Proof, a verify that would run a Deploy step is refused before any step runs, naming the step, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    },
+                    {
+                        "name": "Ship",
+                        "phase": "Deploy",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {
+        "STEWARD_EVENT": "Proof"
+    },
+    "terminal": false,
+    "files": {}
+}

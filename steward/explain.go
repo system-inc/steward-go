@@ -16,9 +16,9 @@ import (
 // declarationOf is what the project checks and needs, as explain's report holds it. Its inputs name every STEWARD_
 // variable, since Run reads each of them strictly before any step, then each variable the library's own helpers read
 // (libraryVariables), and then the project's own. Each command's steps hold the library's FirstParent, since any
-// command that runs steps may run on Land with a base, and a report that shows a step the declaration never named would
-// leave a person asking where it came from; its description says it is the library's and when it runs. It says
-// builtFrom Base when the project's steward must be built from the base.
+// command that runs steps may run on Land or Proof with a base, and a report that shows a step the declaration never
+// named would leave a person asking where it came from; its description says it is the library's and when it runs. It
+// says builtFrom Base when the project's steward must be built from the base.
 func declarationOf(project Project) report.Declaration {
 	declaration := report.Declaration{
 		Toolchains:    project.Toolchains,
@@ -270,6 +270,10 @@ func describeRead(words *strings.Builder, result report.Result) {
 	}
 
 	fmt.Fprintf(words, "%s of %s", begin.Command, plain(begin.Project))
+	// The event is said first, so a person never takes a proof for a land.
+	if begin.Event != nil {
+		fmt.Fprintf(words, " on %s", *begin.Event)
+	}
 	if begin.Commit != nil {
 		fmt.Fprintf(words, " at %s", *begin.Commit)
 	}

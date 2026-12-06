@@ -13,7 +13,8 @@
                 "project": "example",
                 "commit": "0123456789abcdef0123456789abcdef01234567",
                 "base": "fedcba9876543210fedcba9876543210fedcba98",
-                "builtFrom": "0123456789abcdef0123456789abcdef01234567"
+                "builtFrom": "0123456789abcdef0123456789abcdef01234567",
+                "event": "Land"
             },
             {
                 "type": "StepStarted",

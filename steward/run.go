@@ -250,13 +250,22 @@ func (run *commandRun) execute() report.Outcome {
 	if inputs.BuiltFrom == BuiltFromBase {
 		builtFrom = inputs.Base
 	}
-	// The FirstParent step exists only on Land with a base: on any other run there is no merge to hold the
+	// Begin names the event the runner set, so a proof's report never reads as a land's. One the inputs couldn't be
+	// read for is named nowhere, as the base isn't, since the inputs read in its place are none.
+	var event *report.RunEvent
+	if _, eventSet := run.environment.variable(VariableEvent); eventSet && inputProblem == nil {
+		event = &inputs.Event
+	}
+	// The FirstParent step exists only on Land or Proof with a base: on any other run there is no merge to hold the
 	// candidate to.
 	var steps []Step
 	if run.held != nil {
-		steps = orderedSteps(run.held, run.inputs.Event == EventLand && run.inputs.Base != nil)
+		steps = orderedSteps(run.held, (run.inputs.Event == report.RunEventLand || run.inputs.Event == report.RunEventProof) && run.inputs.Base != nil)
 	}
-	problems := []error{run.invocation.commandProblem, run.invocation.argumentProblem, validateProject(run.project), inputProblem, run.builtFromProblem(), run.askedProblem(steps)}
+	problems := []error{
+		run.invocation.commandProblem, run.invocation.argumentProblem, validateProject(run.project), inputProblem, run.builtFromProblem(),
+		run.askedProblem(steps), run.proofProblem(steps),
+	}
 	// Every problem a run is refused for before any step is known before Begin is written, so Begin names the steps
 	// asked, in the order they run, only on a run that goes on to run them: what a refused run was asked may not be a
 	// list a report can hold.
@@ -268,7 +277,7 @@ func (run *commandRun) execute() report.Outcome {
 			}
 		}
 	}
-	run.write(report.Begin{Command: run.command, Project: run.project.Name, Commit: commit, Base: inputs.Base, BuiltFrom: builtFrom, Steps: asked})
+	run.write(report.Begin{Command: run.command, Project: run.project.Name, Commit: commit, Base: inputs.Base, BuiltFrom: builtFrom, Steps: asked, Event: event})
 	if run.command == report.CommandExplain {
 		problems = append(problems, run.writeDeclaration(errors.Join(problems...) == nil, commit))
 	}
@@ -296,18 +305,44 @@ func (run *commandRun) builtFromProblem() error {
 }
 
 // askedProblem refuses a --step naming a step this run doesn't hold: the library's own FirstParent holds only on Land
-// with a base, so naming it on any other run is refused like any other name the verify doesn't hold.
+// or Proof with a base, so naming it on any other run is refused like any other name the verify doesn't hold.
 func (run *commandRun) askedProblem(steps []Step) error {
 	for _, name := range run.invocation.steps {
 		if slices.ContainsFunc(steps, func(step Step) bool { return step.Name == name }) {
 			continue
 		}
 		if name == FirstParentStepName {
-			return fmt.Errorf("--%s %s names the library's own step, which runs only on Land with %s set, and this run is not one", flagStep, name, VariableBase)
+			return fmt.Errorf("--%s %s names the library's own step, which runs only on Land or Proof with %s set, and this run is not one", flagStep, name, VariableBase)
 		}
 		return fmt.Errorf("--%s %q names no step %s holds", flagStep, name, run.invocation.word)
 	}
 	return nil
+}
+
+// proofProblem refuses a Proof that would run a step that ships, one of the Publish or Deploy phase, naming the first
+// in the order the steps run: a proof judges a merge that may never land, so it never pushes and never writes the
+// base's history. A step the run won't run refuses nothing: one a verify of named steps didn't ask, or a dry run's
+// Publish.
+func (run *commandRun) proofProblem(steps []Step) error {
+	if run.inputs.Event != report.RunEventProof {
+		return nil
+	}
+	for _, step := range steps {
+		switch {
+		case step.Phase != report.PhasePublish && step.Phase != report.PhaseDeploy:
+			// The step ships nothing.
+		case len(run.invocation.steps) > 0 && !slices.Contains(run.invocation.steps, step.Name), run.publishesNothing(step):
+			// The run won't run the step.
+		default:
+			return fmt.Errorf("%s is Proof, which never pushes or releases, and %s is a step of the %s phase, which ships", VariableEvent, step.Name, step.Phase)
+		}
+	}
+	return nil
+}
+
+// publishesNothing says whether step is the Publish of a release's dry run, which is skipped rather than run.
+func (run *commandRun) publishesNothing(step Step) bool {
+	return run.command == report.CommandRelease && step.Phase == report.PhasePublish && run.isDryRun()
 }
 
 // runSteps runs the command's steps, already in phase order, failing fast: once a step fails, refuses, is held or
@@ -332,9 +367,9 @@ func (run *commandRun) runSteps(steps []Step) report.Outcome {
 				recorded = "after the run failed at " + run.failedAt
 			}
 			run.skip(step, "an earlier step ended the run", recorded)
-		case run.inputs.Event == EventFill && step.Phase == report.PhaseMeasure:
+		case run.inputs.Event == report.RunEventFill && step.Phase == report.PhaseMeasure:
 			run.skip(step, "a fill measures nothing", "")
-		case run.command == report.CommandRelease && step.Phase == report.PhasePublish && run.isDryRun():
+		case run.publishesNothing(step):
 			run.skip(step, "a dry run publishes nothing", "")
 		case commandContext.Err() != nil:
 			fmt.Fprintf(run.environment.StandardError, "steward %s: the deadline of %s passed before %s began\n", run.invocation.word, run.held.Deadline, plain(step.Name))

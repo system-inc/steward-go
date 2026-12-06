@@ -1,0 +1,37 @@
+{
+    "description": "On a Proof, a verify of named steps that doesn't ask its Deploy step is not refused: the step it won't run ships nothing, and is Skipped, not asked.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    },
+                    {
+                        "name": "Ship",
+                        "phase": "Deploy",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify",
+        "--step",
+        "Tests"
+    ],
+    "variables": {
+        "STEWARD_EVENT": "Proof"
+    },
+    "terminal": false,
+    "files": {}
+}

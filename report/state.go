@@ -9,9 +9,12 @@ import (
 // to give the answer once the report ends. The writer keeps one too and admits each object through it,
 // so a report it writes reads back as Read by construction.
 type reportState struct {
-	declaration   *EventDeclaration
-	objectCount   int
-	command       string
+	declaration *EventDeclaration
+	objectCount int
+	command     string
+	// event is the event Begin names, empty when it names none. A Landing follows only a Land's Begin, or one naming
+	// none.
+	event         string
 	typeCounts    map[ObjectType]int
 	openStep      *stepKey
 	started       map[string]bool
@@ -81,7 +84,8 @@ func (state *reportState) checkPlace(object *jsonValue, objectType ObjectType) *
 		(objectType == TypeBaseline && state.seenBaseline) ||
 		(isExplainSecond && objectType != TypeDeclaration) ||
 		(objectType == TypeDeclaration && !isExplainSecond) ||
-		(objectType == TypeLanding && (state.seenLanding || state.command != string(CommandVerify) || state.openStep != nil || state.landingHeld))
+		(objectType == TypeLanding && (state.seenLanding || state.command != string(CommandVerify) || (state.event != "" && state.event != string(RunEventLand)) ||
+			state.openStep != nil || state.landingHeld))
 	if misplaced {
 		return &finding{reason: ReasonObjectMisplaced}
 	}
@@ -189,6 +193,9 @@ func (state *reportState) accept(object *jsonValue, objectType ObjectType, text 
 	switch objectType {
 	case TypeBegin:
 		state.command = object.member("command").text
+		if event := object.member("event"); event != nil {
+			state.event = event.text
+		}
 	case TypeMachine:
 		state.seenMachine = true
 	case TypeBaseline:

@@ -1,0 +1,41 @@
+{
+    "description": "On a Proof, a verify whose Measure step skipped still passes, since a measurement never holds back a verify's verdict.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    },
+                    {
+                        "name": "Speed",
+                        "phase": "Measure",
+                        "does": [
+                            {
+                                "Skip": {
+                                    "reason": "the machine wasn't quiet"
+                                }
+                            }
+                        ]
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {
+        "STEWARD_EVENT": "Proof"
+    },
+    "terminal": false,
+    "files": {}
+}

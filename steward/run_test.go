@@ -180,7 +180,7 @@ func TestRefusals(t *testing.T) {
 		{name: "StepEmpty", arguments: []string{"verify", "--step="}, says: "--step was given an empty value", report: true},
 		{name: "StepOutsideVerify", arguments: []string{"release", "--version", "1.0.0", "--step", "Package"}, says: `release doesn't take the argument "--step"`, report: true},
 		{name: "StepTwiceBesideHelp", arguments: []string{"verify", "--step", "Tests", "--step", "Tests", "--help"}, says: `--step "Tests" was given twice`, report: true},
-		{name: "FirstParentStepOffLand", arguments: []string{"verify", "--step", "FirstParent"}, variables: map[string]string{"STEWARD_EVENT": "Land"}, says: "--step FirstParent names the library's own step, which runs only on Land with STEWARD_BASE set", report: true},
+		{name: "FirstParentStepOffLand", arguments: []string{"verify", "--step", "FirstParent"}, variables: map[string]string{"STEWARD_EVENT": "Land"}, says: "--step FirstParent names the library's own step, which runs only on Land or Proof with STEWARD_BASE set", report: true},
 		{name: "BuiltFromOutsideItsSet", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BUILT_FROM": "Head"}, says: `STEWARD_BUILT_FROM is "Head", and a build is Candidate or Base`, report: true},
 		{name: "BuiltFromEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BUILT_FROM": ""}, says: "STEWARD_BUILT_FROM", report: true},
 		{name: "BuiltFromBaseWithoutABase", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BUILT_FROM": "Base", "STEWARD_CANDIDATE": exampleCommit}, says: "STEWARD_BUILT_FROM is Base and STEWARD_BASE is unset", report: true},
@@ -860,7 +860,8 @@ func TestFillSkipsMeasure(t *testing.T) {
 	}
 }
 
-// TestLanding writes a landing only on a Land event, after the last step, once every step passed.
+// TestLanding writes a landing only on a Land event, after the last step, once every step passed. On any other event,
+// a Proof among them, the step that asks for one is answered an error.
 func TestLanding(t *testing.T) {
 	t.Parallel()
 	tree := strings.Repeat("ab", 20)
@@ -902,7 +903,7 @@ func TestLanding(t *testing.T) {
 			}
 		}
 	})
-	for _, event := range []string{"Ask", "Push", "Fill"} {
+	for _, event := range []string{"Ask", "Push", "Fill", "Proof"} {
 		t.Run("On"+event, func(t *testing.T) {
 			t.Parallel()
 			answers := make(chan error, 1)
@@ -912,6 +913,60 @@ func TestLanding(t *testing.T) {
 				t.Errorf("a landing on %s answered %v", event, failure)
 			}
 			expectReport(t, readLog(t, result), "Begin Verify", "Started Stamp", "Ended Stamp Passed", "Started Tests", "Ended Tests Passed", "End Passed")
+		})
+	}
+}
+
+// TestProofShipsNothing refuses a Proof, exit 2 and naming the step, before any step runs, when the run would run a
+// step of the Publish or Deploy phase, and refuses nothing for such a step the run won't run: one a verify of named
+// steps didn't ask, or a dry run's Publish. Another event with the same steps is no refusal.
+func TestProofShipsNothing(t *testing.T) {
+	t.Parallel()
+	proof := map[string]string{"STEWARD_EVENT": "Proof"}
+	shippingProject := func(kept *journal) steward.Project {
+		project := releaseProject(kept)
+		project.Verify = &steward.Command{Steps: []steward.Step{step(kept, "Tests", report.PhaseTest, nil), step(kept, "Ship", report.PhaseDeploy, nil)}}
+		return project
+	}
+	for _, refused := range []struct {
+		name      string
+		arguments []string
+		says      string
+	}{
+		{"Deploy", []string{"verify"}, "STEWARD_EVENT is Proof, which never pushes or releases, and Ship is a step of the Deploy phase, which ships"},
+		{"Publish", []string{"release", "--version", "1.0.0"}, "STEWARD_EVENT is Proof, which never pushes or releases, and Publish is a step of the Publish phase, which ships"},
+	} {
+		t.Run(refused.name, func(t *testing.T) {
+			t.Parallel()
+			kept := &journal{}
+			result := runCommand(t, shippingProject(kept), setup{arguments: refused.arguments, variables: proof})
+			expectExit(t, result, 2)
+			if !strings.Contains(result.stderr, refused.says) {
+				t.Errorf("standard error doesn't say %q:\n%s", refused.says, result.stderr)
+			}
+			if len(kept.list()) > 0 {
+				t.Errorf("ran %v before refusing", kept.list())
+			}
+		})
+	}
+	for _, accepted := range []struct {
+		name      string
+		arguments []string
+		variables map[string]string
+		ran       []string
+	}{
+		{"DeployNotAsked", []string{"verify", "--step", "Tests"}, proof, []string{"Tests"}},
+		{"PublishOfADryRun", []string{"release", "--version", "1.0.0", "--dry-run"}, proof, []string{"Compile", "Package"}},
+		{"DeployOnLand", []string{"verify"}, map[string]string{"STEWARD_EVENT": "Land"}, []string{"Tests", "Ship"}},
+	} {
+		t.Run(accepted.name, func(t *testing.T) {
+			t.Parallel()
+			kept := &journal{}
+			result := runCommand(t, shippingProject(kept), setup{arguments: accepted.arguments, variables: accepted.variables})
+			expectExit(t, result, 0)
+			if !slices.Equal(kept.list(), accepted.ran) {
+				t.Errorf("ran %v, want %v", kept.list(), accepted.ran)
+			}
 		})
 	}
 }
@@ -1179,7 +1234,7 @@ func TestInputsReachTheStep(t *testing.T) {
 	}})
 	expectExit(t, result, 0)
 	inputs := <-seen
-	if inputs.Event != steward.EventPush || *inputs.Candidate != exampleCommit || *inputs.Task != "finish the reader" ||
+	if inputs.Event != report.RunEventPush || *inputs.Candidate != exampleCommit || *inputs.Task != "finish the reader" ||
 		string(inputs.Baseline) != `{"build":41.2}` || *inputs.Cache != "cache" || inputs.History != nil ||
 		inputs.Base == nil || *inputs.Base != exampleBase || inputs.Replay != steward.ReplayNone {
 		t.Errorf("the step saw %+v", inputs)
@@ -1196,7 +1251,7 @@ func TestInputsReachTheStep(t *testing.T) {
 		return nil
 	}))
 	expectExit(t, runCommand(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BASELINE": ""}}), 0)
-	if inputs := <-seen; inputs.Event != steward.EventAsk || inputs.Baseline != nil || inputs.Candidate != nil ||
+	if inputs := <-seen; inputs.Event != report.RunEventAsk || inputs.Baseline != nil || inputs.Candidate != nil ||
 		inputs.Base != nil || inputs.Replay != steward.ReplayKept {
 		t.Errorf("with nothing given the step saw %+v", inputs)
 	}
@@ -1222,7 +1277,7 @@ func TestInputsAreReadOnce(t *testing.T) {
 	)
 	result := runCommand(t, project, setup{arguments: []string{"verify"}, variables: variables})
 	expectExit(t, result, 0)
-	if inputs := <-seen; inputs.Base == nil || *inputs.Base != exampleBase || inputs.Replay != steward.ReplayKept || inputs.Event != steward.EventAsk {
+	if inputs := <-seen; inputs.Base == nil || *inputs.Base != exampleBase || inputs.Replay != steward.ReplayKept || inputs.Event != report.RunEventAsk {
 		t.Errorf("a later step saw %+v, want the base, the replay and the event as the run began", inputs)
 	}
 }
