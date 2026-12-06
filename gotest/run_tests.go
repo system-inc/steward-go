@@ -128,18 +128,20 @@ func (red stoppedAtRed) Error() string {
 // too, since the plan names a test that isn't there, and a pin of another platform is set aside and said on the
 // step's standard output.
 //
-// A plan's Budgets are judged once every go test has ended, and only of a run nothing else ended, through the box's
-// load the plan's Sampler reads again and again while the tests run. Each unit or top-level test with a budget that
-// ran and passed is held to it by test2json's elapsed, the highest load a core carried while it ran, by the samples
-// whose seconds met its own, and QuietLoadPerCore: within its budget it is nothing; past it on a quiet box it is a
-// Failure naming it, its budget, its time and the load, and the run is red, answering an error saying it; past it on
-// a loaded box, or one whose load is unknown, the answer is steward.NotNow naming the box as the report's Machine
-// does, its load a core or that it is unknown, and each unit past its budget with its time against its budget.
-// Either way every unit is held as it reported. A unit replayed from Go's test cache, skipped or failed is never held
-// to a budget, and a red run judges none, so a budget never turns a failure into NotNow. A box whose load is unknown
-// is never called quiet: a plan with no Sampler, or one whose every read failed while a unit ran, can end NotNow and
-// never red, and says so, so a project whose boxes are Macs, where performance.DefaultSampler is refused, hands a
-// Sampler that fills Load, such as performance.LoadSampler, or its budgets never fail a step.
+// A plan's Budgets are judged once every go test has ended, and only of a run nothing else ended, by the box's load
+// the plan's Sampler reads once before the first go test starts and once after the last pass ends. Quiet is judged at
+// the start, since the run's own load isn't the box's gap. Each unit or top-level test with a budget that ran and
+// passed is held to it by test2json's elapsed: within its budget it is nothing; past it on a box that started at or
+// under QuietLoadPerCore it is a Failure naming it, its budget, its time and the load, and the run is red, answering
+// an error saying it; past it on a box that started loaded, or whose load at the start is unknown, or that got busy
+// during the run, its load at the end past QuietLoadPerCore and more than GotBusyFactor times the start's, the answer
+// is steward.NotNow naming the box as the report's Machine does and why, and each unit past its budget with its time
+// against its budget. Either way every unit is held as it reported. A unit replayed from Go's test cache, skipped or
+// failed is never held to a budget, and a red run judges none, so a budget never turns a failure into NotNow. A box
+// whose load at the start is unknown is never called quiet: a plan with no Sampler, or one whose read failed, can end
+// NotNow and never red, and says so, so a project whose boxes are Macs, where performance.DefaultSampler is refused,
+// hands a Sampler that fills Load, such as performance.LoadSampler, or its budgets never fail a step. Both reads are
+// written as the Metrics LoadMetrics declares, when the project declares them, and said in a line when it doesn't.
 //
 // A run whose STEWARD_REPLAY is None reads nothing kept, and Go's test cache is a kept verdict, so every go test of
 // it runs as Plan.CountOnce runs it, -count=1, whatever the plan says.
@@ -165,10 +167,8 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 	if said := budgetsSaid(plan); said != "" {
 		_, _ = fmt.Fprint(stepContext.StandardOutput, said)
 	}
-	var watch *loadWatch
-	if runner.budgets != nil && plan.Sampler != nil {
-		watch = watchLoad(stepContext, plan.Sampler)
-	}
+	cores := coresOf(stepContext.Machine())
+	startLoad := readLoad(stepContext, plan.Sampler, cores)
 	for _, pass := range passes {
 		if runner.isStopped() {
 			break
@@ -185,7 +185,8 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 		}
 		jobs.Wait()
 	}
-	samples := watch.stop()
+	endLoad := readLoad(stepContext, plan.Sampler, cores)
+	runner.writeLoads(startLoad, endLoad)
 
 	runner.mutex.Lock()
 	defer runner.mutex.Unlock()
@@ -208,7 +209,7 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 	// Budgets are judged only of a run nothing else ended, so a red is red whatever any unit's time.
 	var budgetsJudged error
 	if !runner.isStoppedHeld() {
-		budgetsJudged = runner.judgeBudgets(samples)
+		budgetsJudged = runner.judgeBudgets(startLoad, endLoad)
 	}
 	runs, runIndexes := runner.runs(passes)
 	ran := TestsRan{Runs: runs, Units: []TestUnit{}, Red: runner.red, written: &atomic.Bool{}}

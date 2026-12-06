@@ -189,6 +189,8 @@ type planOptions struct {
 	output    *lockedBuffer
 	variables map[string]string
 	machine   steward.MachineReader
+	// metrics are the Metrics the project declares.
+	metrics []report.DeclaredMetric
 }
 
 // runPlan runs plan as the one Test step of a verify, its go tests through fake, writes its units with no RerunReport,
@@ -207,7 +209,7 @@ func runPlanWith(t *testing.T, plan Plan, fake *fakeTestGo, options planOptions)
 	if standardOutput == nil {
 		standardOutput = &lockedBuffer{}
 	}
-	project := steward.Project{Name: "fixture", Verify: &steward.Command{Steps: []steward.Step{{
+	project := steward.Project{Name: "fixture", Metrics: options.metrics, Verify: &steward.Command{Steps: []steward.Step{{
 		Name:  "Tests",
 		Phase: report.PhaseTest,
 		Run: func(stepContext *steward.Context) error {

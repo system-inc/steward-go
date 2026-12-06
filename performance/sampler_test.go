@@ -171,8 +171,10 @@ var recordedLoadavg = []byte{142, 72, 0, 0, 75, 66, 0, 0, 171, 84, 0, 0, 0, 0, 0
 
 // TestTheLoadSamplerReadsTheLoadOnDarwinAndLinux holds LoadSampler to the one-minute load each system keeps: on darwin
 // the sysctl vm.loadavg, its struct decoded whether or not Sysctl trimmed its last zero byte, and on linux
-// /proc/loadavg, each read after an interval, with no busy cores read. A read too short to hold the struct, a scale of
-// zero, and a system it reads nothing of are refused before anything waits, never read as a load.
+// /proc/loadavg, each read at once, with no busy cores read, over the minute the load average spans. A read whose
+// context has already ended still answers, since a read that waited on nothing never meets the end. A read too short
+// to hold the struct, a scale of zero, and a system it reads nothing of are refused before anything waits, never read
+// as a load.
 func TestTheLoadSamplerReadsTheLoadOnDarwinAndLinux(t *testing.T) {
 	t.Parallel()
 	sysctl := func(raw []byte) func(string) ([]byte, error) {
@@ -202,8 +204,7 @@ func TestTheLoadSamplerReadsTheLoadOnDarwinAndLinux(t *testing.T) {
 		{"another system", MachineFiles{System: "plan9", Sysctl: sysctl(recordedLoadavg)}, 0,
 			"the machine's load can't be read on plan9"},
 	} {
-		clock := newFakeClock()
-		sampler, failure := LoadSampler(test.files, clock.clock())
+		sampler, failure := LoadSampler(test.files)
 		if test.refused != "" {
 			if failure == nil || !strings.HasPrefix(failure.Error(), test.refused) {
 				t.Errorf("%s: the sampler answered %v, want refused saying %q", test.name, failure, test.refused)
@@ -213,11 +214,13 @@ func TestTheLoadSamplerReadsTheLoadOnDarwinAndLinux(t *testing.T) {
 		if failure != nil {
 			t.Fatalf("%s: the sampler was refused: %v", test.name, failure)
 		}
-		sample, failure := sampler(t.Context())
+		ended, end := context.WithCancel(t.Context())
+		end()
+		sample, failure := sampler(ended)
 		if failure != nil || sample.Load == nil || *sample.Load != test.load || !math.IsNaN(sample.BusyCores) ||
-			sample.Seconds != 2 || clock.waits != 1 {
-			t.Errorf("%s: the read answered %+v, %v after %d waits, want load %v, no busy cores, over 2 seconds after one",
-				test.name, sample, failure, clock.waits, test.load)
+			sample.Seconds != 60 {
+			t.Errorf("%s: the read answered %+v, %v, want load %v, no busy cores, over 60 seconds, at once", test.name,
+				sample, failure, test.load)
 		}
 		if _, took := read(t.Context(), sampler, 16); took {
 			t.Errorf("%s: a measurement took a sample of the load alone as a read of its busy cores", test.name)

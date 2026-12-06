@@ -50,6 +50,9 @@ const procLoadAveragePath = "/proc/loadavg"
 // scale. On a 64-bit Mac the struct is 24 bytes, the scale at 16 after 4 bytes of padding, little-endian.
 const sysctlLoadAverage = "vm.loadavg"
 
+// loadAverageSpan is the span of the one-minute load average readLoad reads.
+const loadAverageSpan = time.Minute
+
 // procStatCore is a line of /proc/stat for one CPU of its own: cpu0, cpu1 and on.
 var procStatCore = regexp.MustCompile(`^cpu[0-9]+\s`)
 
@@ -146,26 +149,24 @@ func readLoad(files MachineFiles) *float64 {
 }
 
 // LoadSampler is a sampler of the machine's load alone, on linux from /proc/loadavg and on darwin from the sysctl
-// vm.loadavg, each read once an interval has passed, for a judge of the load such as a go test's budgets. It reads no
-// busy cores, so each sample's BusyCores is NaN, which a measurement refuses as no read at all: handed to a
-// measurement, it never reads a machine as quiet. A read whose load can't be read fails. It reads the load once
-// before it answers, so a system it reads nothing of, or one whose read fails, is refused before anything waits on it.
-func LoadSampler(files MachineFiles, clock Clock) (Sampler, error) {
+// vm.loadavg, for a judge of the load such as a go test's budgets. It reads at once, with no interval before the
+// read: the one-minute load average is the system's own average over the last minute, so a wait adds time and nothing
+// to the reading, and each sample's Seconds is the minute it spans. It reads no busy cores, so each sample's BusyCores
+// is NaN, which a measurement refuses as no read at all: handed to a measurement, it never reads a machine as quiet. A
+// read whose load can't be read fails. It reads the load once before it answers, so a system it reads nothing of, or
+// one whose read fails, is refused before anything waits on it.
+func LoadSampler(files MachineFiles) (Sampler, error) {
 	files = files.orRunning()
 	if readLoad(files) == nil {
 		return nil, fmt.Errorf("the machine's load can't be read on %s, where this package reads /proc/loadavg on linux "+
 			"and the sysctl %s on darwin", files.System, sysctlLoadAverage)
 	}
-	return func(sampling context.Context) (Sample, error) {
-		started := clock.now()
-		if failure := clock.wait(sampling, DefaultInterval); failure != nil {
-			return Sample{}, failure
-		}
+	return func(context.Context) (Sample, error) {
 		load := readLoad(files)
 		if load == nil {
 			return Sample{}, fmt.Errorf("the machine's load can't be read on %s", files.System)
 		}
-		return Sample{BusyCores: math.NaN(), Seconds: clock.now().Sub(started).Seconds(), Load: load}, nil
+		return Sample{BusyCores: math.NaN(), Seconds: loadAverageSpan.Seconds(), Load: load}, nil
 	}, nil
 }
 

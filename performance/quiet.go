@@ -20,9 +20,10 @@ type Sample struct {
 	Load *float64
 }
 
-// Sampler reads the machine once, as iostat's report over a couple of seconds does, so one read spans its own
-// seconds. A project may hand its own; one that hands none reads DefaultSampler, which reads the system's own files and
-// runs no program. A read that fails is skipped, and a run with no read at all can't be read as quiet.
+// Sampler reads the machine once, and one read spans its own seconds: DefaultSampler's a couple of seconds, as
+// iostat's report does, and LoadSampler's the minute a load average spans, read at once. A project may hand its own;
+// one that hands none reads DefaultSampler, which reads the system's own files and runs no program. A read that fails
+// is skipped, and a run with no read at all can't be read as quiet.
 type Sampler func(sampling context.Context) (Sample, error)
 
 // Quiet is how a run judges that its machine was quiet enough to trust a number. Holding the machine helps, and is

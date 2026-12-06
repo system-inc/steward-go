@@ -8,28 +8,50 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/system-inc/steward-go/performance"
 	"github.com/system-inc/steward-go/report"
 	"github.com/system-inc/steward-go/steward"
 )
 
-// A unit's budget is how long it takes on the project's reference machine, and it is judged by the box's load while
-// it ran. Past its budget on a quiet box, the code is slower, and the step fails. Past it on a loaded box, the unit's
-// time says the box's wait for a core as much as the code's, so it can't say whether the code is slow: the step ends
-// NotNow, exit 75, and the run goes to a quieter box, where the same budget can judge it. A box whose load is unknown,
-// since the plan hands no sampler or no read of it answered while the unit ran, is never called quiet, so a unit past
-// its budget there is NotNow too, never red: a project whose boxes are Macs hands RunTests a sampler that fills Load,
-// such as performance.LoadSampler, or its budgets can never fail a step. A unit that failed is red
-// whatever its time, so a budget never turns a failure into NotNow, and go test's own -timeout stays the outer bound
-// of every unit, with a budget or without.
+// A unit's budget is how long it takes on the project's reference machine, and it is judged by the box's load as the
+// run started. Quiet is judged at the start, because the run's own load isn't the box's gap: go test runs as many
+// packages side by side as the box has cores, and each test binary can use every core, so a long suite on an idle box
+// can carry past QuietLoadPerCore by itself, and a load read while it ran would call every box busy. Past its budget
+// on a box that started quiet, the code is slower, and the step fails. Past it on a box that started loaded, the
+// unit's time says the box's wait for a core as much as the code's, so it can't say whether the code is slow: the step
+// ends NotNow, exit 75, and the run goes to a quieter box, where the same budget can judge it. A box that started
+// quiet and got busy during the run, its load as the run ended past QuietLoadPerCore and more than GotBusyFactor
+// times its load at the start, more than the run's own load explains, ends NotNow too. A box whose load at the start
+// is unknown, since the plan hands no sampler or its read answered no load, is never called quiet, so a unit past its
+// budget there is NotNow too, never red: a project whose boxes are Macs hands RunTests a sampler that fills Load, such
+// as performance.LoadSampler, or its budgets can never fail a step. A load unknown at the end changes nothing. A unit
+// that failed is red whatever its time, so a budget never turns a failure into NotNow, and go test's own -timeout
+// stays the outer bound of every unit, with a budget or without.
 
-// QuietLoadPerCore is the most load each of the box's cores may carry while it still reads quiet: the one threshold
-// a budget is judged by. Past it, threads waited for a core, so a unit's time holds the box's wait beside its own
-// work.
+// QuietLoadPerCore is the most load each of the box's cores may carry as the run starts while it still reads quiet:
+// the threshold a budget is judged by. Past it, threads waited for a core, so a unit's time holds the box's wait beside
+// its own work.
 const QuietLoadPerCore = 1.0
+
+// GotBusyFactor is how many times its load at the start a box that started quiet may carry as the run ends, once past
+// QuietLoadPerCore, before it reads as a box that got busy during the run: double. The run's own load lifts the end,
+// and more than double it is something else's too, so a red past a budget there is NotNow instead.
+const GotBusyFactor = 2.0
+
+// The Metrics a run with a sampler writes of the box's load a core, as the run started and as it ended, so a reader
+// sees each run's times beside the load they ran under. They judge nothing.
+var (
+	startLoadMetric = report.DeclaredMetric{Name: "gotest.load.start", Unit: "load per core", Better: report.BetterLower}
+	endLoadMetric   = report.DeclaredMetric{Name: "gotest.load.end", Unit: "load per core", Better: report.BetterLower}
+)
+
+// LoadMetrics are the declarations of the two Metrics a run with a sampler writes, the box's load a core as the run
+// started and as it ended, for a project's Project.Metrics. A project that leaves them out has neither written, and
+// the step says so.
+func LoadMetrics() []report.DeclaredMetric {
+	return []report.DeclaredMetric{startLoadMetric, endLoadMetric}
+}
 
 // UnitBudget is how long one unit, or one top-level test of it, takes on the project's reference machine.
 type UnitBudget struct {
@@ -95,72 +117,58 @@ func checkBudgets(budgets []UnitBudget, passes [][]testJob) error {
 	return nil
 }
 
-// loadSample is one read of the box's load: when it ended, the seconds it spanned before then, and the load.
-type loadSample struct {
-	ended   time.Time
-	seconds float64
-	load    float64
-}
-
-// loadWatch reads the box's load through a sampler again and again on its own goroutine while the tests run.
-type loadWatch struct {
-	cancel  context.CancelFunc
-	done    sync.WaitGroup
-	mutex   sync.Mutex
-	samples []loadSample
-}
-
-// watchLoad reads sampler until stop or parent's end, at least once, so a run that ends before the watch's goroutine
-// starts still asks the sampler, which answers what it can of a read already stopped. A read that failed, or read
-// no load, waits performance.DefaultPause before the next, so a sampler that answers at once never spins.
-func watchLoad(parent context.Context, sampler performance.Sampler) *loadWatch {
-	watching, cancel := context.WithCancel(parent)
-	watch := &loadWatch{cancel: cancel}
-	watch.done.Go(func() {
-		for first := true; first || watching.Err() == nil; first = false {
-			sample, failure := sampler(watching)
-			ended := time.Now()
-			if failure == nil && sample.Load != nil && !math.IsNaN(*sample.Load) && !math.IsInf(*sample.Load, 0) &&
-				*sample.Load >= 0 && !math.IsNaN(sample.Seconds) && !math.IsInf(sample.Seconds, 0) && sample.Seconds > 0 {
-				// A read that answered whole is kept even when the stop came as it answered, since it covers the
-				// seconds it says.
-				watch.mutex.Lock()
-				watch.samples = append(watch.samples, loadSample{ended: ended, seconds: sample.Seconds, load: *sample.Load})
-				watch.mutex.Unlock()
-				continue
-			}
-			if watching.Err() != nil {
-				return
-			}
-			timer := time.NewTimer(performance.DefaultPause)
-			select {
-			case <-timer.C:
-			case <-watching.Done():
-			}
-			timer.Stop()
-		}
-	})
-	return watch
-}
-
-// stop ends the reads and answers every sample read whole. A nil watch read nothing.
-func (watch *loadWatch) stop() []loadSample {
-	if watch == nil {
+// readLoad is the box's load a core by one read of sampler, to hundredths, and nil when there is no sampler or the
+// read failed or read no load, which is never called quiet.
+func readLoad(reading context.Context, sampler performance.Sampler, cores int) *float64 {
+	if sampler == nil {
 		return nil
 	}
-	watch.cancel()
-	watch.done.Wait()
-	watch.mutex.Lock()
-	defer watch.mutex.Unlock()
-	return watch.samples
+	sample, failure := sampler(reading)
+	if failure != nil || sample.Load == nil || math.IsNaN(*sample.Load) || math.IsInf(*sample.Load, 0) || *sample.Load < 0 {
+		return nil
+	}
+	return new(math.Round(*sample.Load/float64(cores)*100) / 100)
 }
 
-// timedUnit is one budgeted unit, or test, that ran and passed, with its time: when its end was read and the seconds
-// test2json says it took before then.
+// coresOf is how many cores the box has, as the report's Machine says, or as Go's runtime knows when it says none.
+func coresOf(machine *report.Machine) int {
+	if machine != nil && machine.Cores != nil && *machine.Cores > 0 {
+		return int(*machine.Cores)
+	}
+	return runtime.NumCPU()
+}
+
+// writeLoads writes the box's load a core as the run started and as it ended, each that was read, as the Metrics
+// LoadMetrics declares, each on its own, so a project that declares one has it written. The Metrics the report
+// refuses, as steward refuses one the project doesn't declare, are named in one line on the step's output with
+// steward's words, and never fail the run, since the Metrics judge nothing.
+func (runner *testsRunner) writeLoads(start *float64, end *float64) {
+	refusedNames, refusals := []string{}, []string{}
+	for _, load := range []struct {
+		declared report.DeclaredMetric
+		value    *float64
+	}{{startLoadMetric, start}, {endLoadMetric, end}} {
+		if load.value == nil {
+			continue
+		}
+		refused := runner.stepContext.Metric(report.Metric{Name: load.declared.Name, Value: load.value,
+			Unit: load.declared.Unit, Better: load.declared.Better, Measured: report.MeasurementMeasured})
+		if refused != nil {
+			refusedNames = append(refusedNames, load.declared.Name)
+			refusals = append(refusals, refused.Error())
+		}
+	}
+	if len(refusedNames) > 0 {
+		_, _ = fmt.Fprintf(runner.stepContext.StandardOutput, "gotest: the box's load a core goes unwritten as %s, "+
+			"which the report refused: %s; a project adds gotest.LoadMetrics() to its Project.Metrics to have it "+
+			"written\n", strings.Join(refusedNames, " and "), strings.Join(refusals, "; "))
+	}
+}
+
+// timedUnit is one budgeted unit, or test, that ran and passed, with the seconds test2json says it took.
 type timedUnit struct {
 	budget     UnitBudget
 	seconds    float64
-	ended      time.Time
 	importPath string
 	invocation *testInvocation
 	shard      *report.Shard
@@ -189,7 +197,7 @@ func (stream *invocationStream) timeTest(event testEvent, account *packageAccoun
 	if !budgeted {
 		return
 	}
-	account.timed = append(account.timed, timedUnit{budget: budget, seconds: event.Elapsed, ended: time.Now(),
+	account.timed = append(account.timed, timedUnit{budget: budget, seconds: event.Elapsed,
 		importPath: event.Package, invocation: stream.invocation})
 }
 
@@ -205,28 +213,9 @@ func (stream *invocationStream) timeUnit(unit report.UnitEnded, importPath strin
 		runner.timed = append(runner.timed, timed)
 	}
 	if budget, budgeted := runner.budgetOf(unit.Name, ""); budgeted {
-		runner.timed = append(runner.timed, timedUnit{budget: budget, seconds: unit.Seconds, ended: time.Now(),
+		runner.timed = append(runner.timed, timedUnit{budget: budget, seconds: unit.Seconds,
 			importPath: importPath, invocation: stream.invocation, shard: unit.Shard})
 	}
-}
-
-// loadPerCore is the highest load a core carried while a unit ran, by every sample whose seconds met the unit's, to
-// hundredths, and nil when no sample met them. Each sample spans its seconds before it ended, and the unit its
-// seconds before its end was read.
-func loadPerCore(samples []loadSample, timed timedUnit, cores int) *float64 {
-	started := timed.ended.Add(-time.Duration(timed.seconds * float64(time.Second)))
-	var highest *float64
-	for _, sample := range samples {
-		sampleStarted := sample.ended.Add(-time.Duration(sample.seconds * float64(time.Second)))
-		if sampleStarted.After(timed.ended) || sample.ended.Before(started) {
-			continue
-		}
-		perCore := math.Round(sample.load/float64(cores)*100) / 100
-		if highest == nil || perCore > *highest {
-			highest = &perCore
-		}
-	}
-	return highest
 }
 
 // pastBudget is a run whose every test passed and some unit ran past its budget on a quiet box.
@@ -238,43 +227,49 @@ func (past pastBudget) Error() string {
 	return past.reason
 }
 
-// judgeBudgets judges each budgeted unit that ran and passed by its time and the box's load while it ran. Within its
-// budget it is nothing. Past it with the box at or under QuietLoadPerCore, it is a Failure naming the unit, its
-// budget, its time and the load, and the run is red. Past it with the box over, or with its load unknown while it
-// ran, since a box unread is never called quiet, it is the box's gap: when nothing is red, the answer is a NotNow
-// naming the box, its load, or that its load is unknown, and each unit past its budget with its time against its
-// budget, and beside a red it is said on the step's standard output. The mutex is held.
-func (runner *testsRunner) judgeBudgets(samples []loadSample) error {
-	machine := runner.stepContext.Machine()
-	cores := runtime.NumCPU()
-	if machine != nil && machine.Cores != nil && *machine.Cores > 0 {
-		cores = int(*machine.Cores)
-	}
-	box := machineSaid(machine)
-	red, loaded := []string{}, []string{}
-	var highest *float64
+// judgeBudgets judges each budgeted unit that ran and passed by its time and the box's load a core as the run started
+// and as it ended. Within its budget it is nothing. Past it on a box that started at or under QuietLoadPerCore and
+// didn't get busy during the run, it is a Failure naming the unit, its budget, its time and the load at the start,
+// and the run is red. Past it on a box that started over, or whose load at the start is unknown, since a box unread is
+// never called quiet, or that got busy during the run, it is the box's gap, and the answer is a NotNow naming the box
+// and why, with each unit past its budget with its time against its budget. The mutex is held.
+func (runner *testsRunner) judgeBudgets(start *float64, end *float64) error {
+	past := []timedUnit{}
 	for _, timed := range runner.timed {
-		if timed.seconds <= timed.budget.Seconds {
-			continue
+		if timed.seconds > timed.budget.Seconds {
+			past = append(past, timed)
 		}
-		load := loadPerCore(samples, timed, cores)
-		budget := strconv.FormatFloat(timed.budget.Seconds, 'f', -1, 64)
-		took := fmt.Sprintf("%s took %.2fs, past its budget of %ss", timed.said(), timed.seconds, budget)
-		// A NotNow says how far over each unit ran, its time against its budget, beside the load it ran under.
-		against := fmt.Sprintf("%s took %.2fs against %ss", timed.said(), timed.seconds, budget)
-		if load == nil {
-			loaded = append(loaded, against+", load unknown")
-			continue
+	}
+	if len(past) == 0 {
+		return nil
+	}
+	box := machineSaid(runner.stepContext.Machine())
+	var gap string
+	switch {
+	case start == nil:
+		gap = box + " with its load unknown as the run started, which is never called quiet"
+	case *start > QuietLoadPerCore:
+		gap = fmt.Sprintf("%s loaded at %.2f a core as the run started, past the %.2f a quiet box carries", box, *start,
+			QuietLoadPerCore)
+	case end != nil && *end > QuietLoadPerCore && *end > GotBusyFactor**start:
+		gap = fmt.Sprintf("%s, which got busy during the run, from %.2f load a core as it started to %.2f as it ended, "+
+			"more than %g times as much", box, *start, *end, GotBusyFactor)
+	}
+	if gap != "" {
+		// A NotNow says how far over each unit ran, its time against its budget.
+		against := []string{}
+		for _, timed := range past {
+			against = append(against, fmt.Sprintf("%s took %.2fs against %ss", timed.said(), timed.seconds,
+				strconv.FormatFloat(timed.budget.Seconds, 'f', -1, 64)))
 		}
-		if *load > QuietLoadPerCore {
-			loaded = append(loaded, fmt.Sprintf("%s, at %.2f load a core", against, *load))
-			if highest == nil || *load > *highest {
-				highest = load
-			}
-			continue
-		}
-		message := fmt.Sprintf("%s on the reference machine, on %s at %.2f load a core, where a quiet box carries at most "+
-			"%.2f", took, box, *load, QuietLoadPerCore)
+		return steward.NotNow(fmt.Sprintf("units ran past their budgets on %s, so their times can't say whether the "+
+			"code is slow, and a quieter box judges them: %s", gap, strings.Join(against, "; ")))
+	}
+	red := []string{}
+	for _, timed := range past {
+		message := fmt.Sprintf("%s took %.2fs, past its budget of %ss on the reference machine, on %s at %.2f load a "+
+			"core as the run started, where a quiet box carries at most %.2f", timed.said(), timed.seconds,
+			strconv.FormatFloat(timed.budget.Seconds, 'f', -1, 64), box, *start, QuietLoadPerCore)
 		red = append(red, message)
 		failure := report.Failure{Where: new(timed.budget.Unit), Message: message,
 			Rerun: new(runner.rerun(timed.invocation, timed.importPath, timed.invocation.run))}
@@ -283,21 +278,6 @@ func (runner *testsRunner) judgeBudgets(samples []loadSample) error {
 			failure.Rerun = new(runner.rerun(timed.invocation, timed.importPath, testRunPattern(timed.budget.Test)))
 		}
 		runner.writeFailure(failure)
-	}
-	loadSaid := "with its load unknown, which is never called quiet"
-	if highest != nil {
-		loadSaid = fmt.Sprintf("loaded at %.2f a core, past the %.2f a quiet box carries", *highest, QuietLoadPerCore)
-	}
-	switch {
-	case len(red) > 0 && len(loaded) > 0:
-		_, _ = fmt.Fprintf(runner.stepContext.StandardOutput, "gotest: beside the red, units ran past their budgets on %s "+
-			"%s: %s\n", box, loadSaid, strings.Join(loaded, "; "))
-	case len(loaded) > 0:
-		return steward.NotNow(fmt.Sprintf("units ran past their budgets on %s %s, so their times can't say whether the "+
-			"code is slow, and a quieter box judges them: %s", box, loadSaid, strings.Join(loaded, "; ")))
-	}
-	if len(red) == 0 {
-		return nil
 	}
 	runner.red = "units ran past their budgets on a quiet box: " + strings.Join(red, "; ")
 	return pastBudget{reason: runner.red}
@@ -321,7 +301,7 @@ func machineSaid(machine *report.Machine) string {
 }
 
 // budgetsHeld is the plan's budgets by what each holds, nil when the plan holds none. A plan with no sampler still
-// has its budgets judged, each against a load unknown.
+// has its budgets judged, against a load unknown.
 func budgetsHeld(plan Plan) map[budgetKey]float64 {
 	if len(plan.Budgets) == 0 {
 		return nil
