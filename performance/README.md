@@ -50,9 +50,11 @@ The note, how the run compared, is printed on the step's output and kept in the 
 
 | System | What it reads |
 |---|---|
-| linux | `/proc/stat`, twice, `DefaultInterval` (two seconds) apart. Its cores are the CPU lines it lists, as a machine's logical CPUs. Busy is the whole machine's ticks across the interval less those spent idle or waiting on a disk, over all of them, of those cores. The guest states are already in user and nice, so they aren't counted twice |
-| darwin | nothing. darwin keeps its CPU ticks behind Mach's `host_processor_info`, which the standard library doesn't reach, and the load average sysctl gives lags what runs by about a minute, too slow to judge a run by. A project on darwin hands its own `Sampler`, such as an `iostat` read |
+| linux | `/proc/stat`, twice, `DefaultInterval` (two seconds) apart. Its cores are the CPU lines it lists, as a machine's logical CPUs. Busy is the whole machine's ticks across the interval less those spent idle or waiting on a disk, over all of them, of those cores. The guest states are already in user and nice, so they aren't counted twice. After the second read, `/proc/loadavg`'s one-minute load is the sample's `Load`, left out when it can't be read: a measurement judges by busy cores alone, and a go test's budgets judge by the load, which goes on past the cores where busy cores stop |
+| darwin | nothing. darwin keeps its CPU ticks behind Mach's `host_processor_info`, which the standard library doesn't reach, and the load average sysctl gives lags what runs by about a minute, too slow to judge a measurement by. A project measuring on darwin hands its own `Sampler`, such as an `iostat` read |
 | any other | nothing |
+
+`LoadSampler` reads the load alone, for a judge of the load such as a go test's budgets: on linux `/proc/loadavg`, and on darwin the sysctl `vm.loadavg`, a `struct loadavg` read through the standard library's `syscall.Sysctl`, its first fixed-point load over its scale. Each read waits `DefaultInterval` first. It reads no busy cores, so each sample's `BusyCores` is NaN, which a measurement refuses as no read: handed to a measurement, it never reads a machine as quiet.
 
 On a system it can't read, or when `/proc/stat` is missing, doesn't parse, or lists other cores than the machine measured says, the run is refused, exit 2, saying why. It is never read as quiet.
 

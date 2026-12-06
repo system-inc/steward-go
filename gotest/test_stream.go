@@ -49,6 +49,9 @@ type packageAccount struct {
 	races      int
 	firstRace  []string
 	insideRace bool
+	// timed are the top-level tests with budgets that ended, kept until the package reports, when they are judged
+	// only if it ran and passed.
+	timed []timedUnit
 }
 
 // read takes one output event of the package into its account.

@@ -128,6 +128,22 @@ func (red stoppedAtRed) Error() string {
 // too, since the plan names a test that isn't there, and a pin of another platform is set aside and said on the
 // step's standard output.
 //
+// A plan's Budgets are judged once every go test has ended, and only of a run nothing else ended, by the box's load
+// the plan's Sampler reads once before the first go test starts and once after the last pass ends. Quiet is judged at
+// the start, since the run's own load isn't the box's gap. Each unit or top-level test with a budget that ran and
+// passed is held to it by test2json's elapsed: within its budget it is nothing; past it on a box that started at or
+// under QuietLoadPerCore it is a Failure naming it, its budget, its time and the load, and the run is red, answering
+// an error saying it; past it on a box that started loaded, or whose load at the start is unknown, the answer is
+// steward.NotNow naming the box as the report's Machine does and its load, and each unit past its budget with its time
+// against its budget. Either way every unit is held as it reported. A unit replayed from Go's test cache, skipped or
+// failed is never held to a budget, and a red run judges none, so a budget never turns a failure into NotNow. A box
+// whose load at the start is unknown is never called quiet: a plan with no Sampler, or one whose read failed, can end
+// NotNow and never red, and says so, so a project whose boxes are Macs, where performance.DefaultSampler is refused,
+// hands a Sampler that fills Load, such as performance.LoadSampler, or its budgets never fail a step. Both reads are
+// written as the Metrics LoadMetrics declares, when the project declares them, and said in a line when it doesn't. The
+// read at the end judges nothing, since it holds the run's own load; it is recorded to learn from real runs whether
+// boxes get busy mid-run.
+//
 // A run whose STEWARD_REPLAY is None reads nothing kept, and Go's test cache is a kept verdict, so every go test of
 // it runs as Plan.CountOnce runs it, -count=1, whatever the plan says.
 //
@@ -139,13 +155,21 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 		plan.CountOnce = true
 	}
 	passes, planError := testPasses(plan)
+	if planError == nil {
+		planError = checkBudgets(plan.Budgets, passes)
+	}
 	if planError != nil {
 		return TestsRan{Runs: []TestRun{}, Units: []TestUnit{}, written: &atomic.Bool{}}, planError
 	}
 	stop, stopAll := context.WithCancelCause(stepContext)
 	defer stopAll(nil)
 	runner := &testsRunner{stepContext: stepContext, plan: plan, stop: stop, stopAll: stopAll, held: map[string]bool{},
-		streams: map[*testInvocation]*invocationStream{}}
+		streams: map[*testInvocation]*invocationStream{}, budgets: budgetsHeld(plan)}
+	if said := budgetsSaid(plan); said != "" {
+		_, _ = fmt.Fprint(stepContext.StandardOutput, said)
+	}
+	cores := coresOf(stepContext.Machine())
+	startLoad := readLoad(stepContext, plan.Sampler, cores)
 	for _, pass := range passes {
 		if runner.isStopped() {
 			break
@@ -162,6 +186,8 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 		}
 		jobs.Wait()
 	}
+	endLoad := readLoad(stepContext, plan.Sampler, cores)
+	runner.writeLoads(startLoad, endLoad)
 
 	runner.mutex.Lock()
 	defer runner.mutex.Unlock()
@@ -181,6 +207,11 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 			}
 		}
 	}
+	// Budgets are judged only of a run nothing else ended, so a red is red whatever any unit's time.
+	var budgetsJudged error
+	if !runner.isStoppedHeld() {
+		budgetsJudged = runner.judgeBudgets(startLoad)
+	}
 	runs, runIndexes := runner.runs(passes)
 	ran := TestsRan{Runs: runs, Units: []TestUnit{}, Red: runner.red, written: &atomic.Bool{}}
 	for _, held := range runner.units {
@@ -195,6 +226,8 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 		return ran, stepContext.Err()
 	case runner.halted != nil:
 		return ran, runner.halted
+	case budgetsJudged != nil:
+		return ran, budgetsJudged
 	case runner.red != "":
 		return ran, stoppedAtRed{reason: runner.red}
 	}
@@ -222,6 +255,10 @@ type testsRunner struct {
 	streams map[*testInvocation]*invocationStream
 	// unwritten is the first object the report didn't take, answered when nothing else went wrong.
 	unwritten error
+	// budgets are the plan's budgets by what each holds, nil when none is judged, and timed every budgeted unit or
+	// test that ran and passed, with its time.
+	budgets map[budgetKey]float64
+	timed   []timedUnit
 }
 
 // heldUnit is a unit read and not yet written, with the package that produced it and the go test it was handed to.
@@ -509,6 +546,7 @@ func (stream *invocationStream) readLine(line []byte) {
 			stream.reported[event.Package] = true
 			delete(stream.accounts, event.Package)
 			stream.sayReported(unit, event.Package)
+			stream.timeUnit(unit, event.Package, account)
 			if event.Action == "fail" {
 				sharded.red = true
 				stream.writeRed(unit.Name, event, account)
@@ -523,6 +561,8 @@ func (stream *invocationStream) readLine(line []byte) {
 		if !slices.Contains(account.failedTests, event.Test) {
 			account.failedTests = append(account.failedTests, event.Test)
 		}
+	case event.Test != "" && !strings.Contains(event.Test, "/") && (event.Action == "pass" || event.Action == "skip"):
+		stream.timeTest(event, account)
 	case event.Test == "" && (event.Action == "pass" || event.Action == "fail" || event.Action == "skip"):
 		stream.reported[event.Package] = true
 		delete(stream.accounts, event.Package)
@@ -540,6 +580,7 @@ func (stream *invocationStream) readLine(line []byte) {
 			unit.Outcome = report.StepPassed
 		}
 		stream.sayReported(unit, event.Package)
+		stream.timeUnit(unit, event.Package, account)
 		if event.Action == "fail" {
 			stream.writeRed(unit.Name, event, account)
 		}
@@ -570,7 +611,7 @@ func (stream *invocationStream) writeRed(unitName string, event testEvent, accou
 			Test:    new(leaf),
 			Message: leaf + " failed in " + unitName + stream.racesSaid(account),
 			Lines:   report.FailureLines(lines),
-			Rerun:   new(stream.rerun(event.Package, testRunPattern(leaf))),
+			Rerun:   new(runner.rerun(stream.invocation, event.Package, testRunPattern(leaf))),
 		})
 	}
 	if rest := len(leaves) - failedTestsShown; rest > 0 {
@@ -578,7 +619,7 @@ func (stream *invocationStream) writeRed(unitName string, event testEvent, accou
 			Where: new(unitName),
 			Message: fmt.Sprintf("and %d more tests failed in %s: %s", rest, unitName,
 				strings.Join(leaves[failedTestsShown:], ", ")),
-			Rerun: new(stream.rerun(event.Package, stream.invocation.run)),
+			Rerun: new(runner.rerun(stream.invocation, event.Package, stream.invocation.run)),
 		})
 	}
 	// A package that failed outside any test, or past its timeout beside a test that failed first, says so itself.
@@ -595,7 +636,7 @@ func (stream *invocationStream) writeRed(unitName string, event testEvent, accou
 			Where:   new(unitName),
 			Message: message + stream.racesSaid(account),
 			Lines:   report.FailureLines(lines),
-			Rerun:   new(stream.rerun(event.Package, stream.invocation.run)),
+			Rerun:   new(runner.rerun(stream.invocation, event.Package, stream.invocation.run)),
 		})
 	}
 	runner.stopAtRed(reason)
@@ -632,20 +673,20 @@ func (stream *invocationStream) racesSaid(account *packageAccount) string {
 	return fmt.Sprintf(" (the race detector reported %d races in it)", account.races)
 }
 
-// rerun is the command that runs one package's tests as this go test ran them, those run selects, or every one when
+// rerun is the command that runs one package's tests as invocation ran them, those run selects, or every one when
 // run is empty: with -race for a race run, and the pass's -skip for a pass that skips some.
-func (stream *invocationStream) rerun(importPath string, run string) string {
+func (runner *testsRunner) rerun(invocation *testInvocation, importPath string, run string) string {
 	arguments := []string{"test"}
-	if stream.invocation.race {
+	if invocation.race {
 		arguments = append(arguments, "-race")
 	}
 	if run != "" {
 		arguments = append(arguments, "-run", run)
 	}
-	if stream.invocation.skip != "" {
-		arguments = append(arguments, "-skip", stream.invocation.skip)
+	if invocation.skip != "" {
+		arguments = append(arguments, "-skip", invocation.skip)
 	}
-	return stream.runner.command(append(arguments, stream.runner.packageArgument(importPath)))
+	return runner.command(append(arguments, runner.packageArgument(importPath)))
 }
 
 // testRunPattern is the -run pattern that matches exactly one test, each level of a subtest matched whole.
