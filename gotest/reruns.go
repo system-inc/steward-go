@@ -26,10 +26,11 @@ type RerunRecord struct {
 	Moved []string `json:"moved"`
 	// Environment is the tests' environment as the caller said it, a line a variable, its name, a space and its value.
 	Environment []string `json:"environment"`
-	// Tree is the laid tree's every path by its object (LaidTreeObjects), so the next run can say which path a rerun's
-	// test log names changed since; nil when it wasn't read, against which nothing is named.
+	// Tree is every path of the tree under test by its object (TreeObjects), so the next run can say which path a
+	// rerun's test log names changed since; nil when it wasn't read, against which nothing is named.
 	Tree map[string]string `json:"tree,omitempty"`
-	// Stamp is the scheme the laid tree's times were stamped by (tree.StampScheme); empty claims nothing about it.
+	// Stamp is the scheme the tree under test's times were stamped by (tree.StampScheme); empty claims nothing about
+	// it.
 	Stamp string `json:"stamp,omitempty"`
 	// RaceBinaries is every race tested package's test binary fingerprint under -race, which the race runs' reruns are
 	// read against; nil when none was read, against which a race run reads no cause.
@@ -38,7 +39,7 @@ type RerunRecord struct {
 
 // RerunInputs is what ExplainReruns reads one run's reruns from.
 type RerunInputs struct {
-	// Tree is the laid tree's root on disk, where go list runs and from which a changed path is named.
+	// Tree is the tree under test's root on disk, where go list runs and from which a changed path is named.
 	Tree string
 	// Go runs the go command: RunGo, or one wired to the tests' own environment, so every compile the listing asks of
 	// it is a hit in the cache the tests filled.
@@ -51,7 +52,7 @@ type RerunInputs struct {
 	Runs []TestRun
 	// Reads are the runs' test logs (TestReads), nil when the folder of their work directories wasn't read.
 	Reads map[string]map[string][]string
-	// Objects are the laid tree's objects (LaidTreeObjects), nil when they weren't read.
+	// Objects are the tree under test's objects (TreeObjects), nil when they weren't read.
 	Objects map[string]string
 	// Last is the record the last run left, nil when there is none or it didn't read.
 	Last *RerunRecord
@@ -105,9 +106,9 @@ type RerunReport struct {
 //   - its test binary changed: the tested package's build id, or one of a package it is built from, isn't the last
 //     run's, so its own code or a package it imports changed, a rerun a change should cause;
 //   - an input it reads changed while its binary didn't: a path its own test log says it opened or statted whose
-//     object in the laid tree isn't the last run's (ReadsChanged), a path the last run's tests left off the stamp, or
-//     a variable of the tests' environment whose value isn't the last run's, named as a candidate, since the record
-//     can't say which package read which;
+//     object in the tree under test isn't the last run's (ReadsChanged), a path the last run's tests left off the
+//     stamp, or a variable of the tests' environment whose value isn't the last run's, named as a candidate, since the
+//     record can't say which package read which;
 //   - unexplained: its binary is the last run's and nothing named moved, the case that says something not yet known.
 //
 // Each run is explained from its own go test's logs, by its work directory, so one shard of a package that replayed
@@ -240,7 +241,7 @@ func TestBinaries(directory string, run Go, packages []string, flags ...string) 
 
 // CauseOfRerun is why ran, a tested package that ran rather than replayed, ran this run, whose test binaries are
 // binaries (TestBinaries), against last, the record the last run left, nil when none was read; environment is the
-// tests' environment as RerunRecord.Environment says it, and changed the laid paths its own test log says it read
+// tests' environment as RerunRecord.Environment says it, and changed the paths its own test log says it read
 // whose object moved since (ReadsChanged). One line, never a guess, chosen in this order: no record; a package this
 // run's listing left out, which has no binary to read a cause from; a binary new since; a binary changed; then each input that moved, the stamp's scheme, the paths it read, the paths the last
 // run's tests left off the stamp and the variables, joined; and unexplained when none did. Past readsChangedShown
@@ -265,7 +266,7 @@ func CauseOfRerun(ran string, binaries map[string]string, last *RerunRecord, env
 	}
 	causes := []string{}
 	if last.Stamp != "" && last.Stamp != tree.StampScheme {
-		causes = append(causes, fmt.Sprintf("the laid tree's stamp changed since the last run, from %q to %q, so the "+
+		causes = append(causes, fmt.Sprintf("the tree under test's stamp changed since the last run, from %q to %q, so the "+
 			"times of the paths it reads moved", last.Stamp, tree.StampScheme))
 	}
 	if len(changed) > 0 {

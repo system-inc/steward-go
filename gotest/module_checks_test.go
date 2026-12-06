@@ -212,8 +212,8 @@ func TestModulesAreTheRootThenEachWorkspaceUse(t *testing.T) {
 }
 
 // TestModulesAreWhatTheGoCommandBuilds lists the root for its own go.mod with no go.work, and leaves it out when a
-// go.work doesn't use it, since the go command at the root then builds the workspace alone. The lay steward.GoLay
-// derives from the same root reads the same rule: the go.mod of each module listed, and none other.
+// go.work doesn't use it, since the go command at the root then builds the workspace alone. The install
+// steward.GoInstall derives from the same root reads the same rule: the go.mod of each module listed, and none other.
 func TestModulesAreWhatTheGoCommandBuilds(t *testing.T) {
 	t.Parallel()
 	alone := t.TempDir()
@@ -231,7 +231,7 @@ func TestModulesAreWhatTheGoCommandBuilds(t *testing.T) {
 			t.Fatal(failure)
 		}
 		expectEqual(t, "the modules", modules, row.want)
-		derived, failure := steward.GoLay(steward.LaySource{Root: row.root})
+		derived, failure := steward.GoInstall(steward.InstallSource{Root: row.root})
 		if failure != nil {
 			t.Fatal(failure)
 		}
@@ -239,13 +239,13 @@ func TestModulesAreWhatTheGoCommandBuilds(t *testing.T) {
 		for _, module := range modules {
 			modulesGoMods = append(modulesGoMods, path.Join(module, "go.mod"))
 		}
-		laidGoMods := []string{}
-		for _, laidPath := range derived.Lay.Paths {
-			if path.Base(laidPath) == "go.mod" {
-				laidGoMods = append(laidGoMods, laidPath)
+		installGoMods := []string{}
+		for _, installPath := range derived.Install.Paths {
+			if path.Base(installPath) == "go.mod" {
+				installGoMods = append(installGoMods, installPath)
 			}
 		}
-		expectEqual(t, "the go.mod files the lay holds", laidGoMods, modulesGoMods)
+		expectEqual(t, "the go.mod files the install holds", installGoMods, modulesGoMods)
 	}
 }
 

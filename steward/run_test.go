@@ -1367,7 +1367,7 @@ func TestBaselineMustBeJSON(t *testing.T) {
 }
 
 // TestBeginNamesTheCommit names the runner's candidate as the commit judged when it sets one, and otherwise
-// the checkout's HEAD, read from git's own files, laid here by hand; absent when neither can be read.
+// the checkout's HEAD, read from git's own files, written here by hand; absent when neither can be read.
 func TestBeginNamesTheCommit(t *testing.T) {
 	t.Parallel()
 	headCommit := strings.Repeat("ab", 20)

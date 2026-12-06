@@ -17,8 +17,8 @@ import (
 const linkHopsMost = 40
 
 // judgeInScratch judges an InPlace generator with no Check in a scratch directory of its own, never touching the
-// tree it judges, as CheckGenerators says: the candidate's tree is laid there, the tool runs in it, and what it
-// leaves under Owns is compared against the candidate's files under Owns, laid beside it before the tool ran. It
+// tree it judges, as CheckGenerators says: the candidate's tree is copied there, the tool runs in it, and what it
+// leaves under Owns is compared against the candidate's files under Owns, copied beside it before the tool ran. It
 // answers whether the generator failed, with its Failure recorded, and an error only for what stops the step.
 func judgeInScratch(stepContext *Context, generator Generator) (bool, error) {
 	judged, failure := readCandidateHistory(stepContext)
@@ -37,7 +37,7 @@ func judgeInScratch(stepContext *Context, generator Generator) (bool, error) {
 	defer os.RemoveAll(scratch)
 
 	tree, candidate := filepath.Join(scratch, "tree"), filepath.Join(scratch, "candidate")
-	laid, failure := layCandidate(judged.gitDirectory, judged.candidate, tree, candidate, generator)
+	copied, failure := copyCandidate(judged.gitDirectory, judged.candidate, tree, candidate, generator)
 	var unread *unreadHistory
 	switch {
 	case errors.As(failure, &unread):
@@ -45,7 +45,7 @@ func judgeInScratch(stepContext *Context, generator Generator) (bool, error) {
 	case failure != nil:
 		return generatorFailed(stepContext, generator, scratch, failure, "")
 	}
-	note := laid.note()
+	note := copied.note()
 	made, failure := runInPlaceTool(stepContext, generator, tree)
 	if failure != nil {
 		// The tree the tool ran in is the scratch a person would name, so its path is the one said in words.
@@ -54,24 +54,24 @@ func judgeInScratch(stepContext *Context, generator Generator) (bool, error) {
 	return compareGenerated(stepContext, generator, tree, made, candidate, note)
 }
 
-// laidCandidate is what laying a candidate's tree found worth saying of it.
-type laidCandidate struct {
-	// submodules are the gitlinks laid as empty directories, in the tree's order.
+// candidateCopy is what copying a candidate's tree found worth saying of it.
+type candidateCopy struct {
+	// submodules are the gitlinks copied as empty directories, in the tree's order.
 	submodules []string
 }
 
-// note is the clause a Failure of the generator ends with when the tree it ran in held a submodule, which was laid
+// note is the clause a Failure of the generator ends with when the tree it ran in held a submodule, which was copied
 // with nothing in it, empty when there was none.
-func (laid laidCandidate) note() string {
-	switch count := len(laid.submodules); {
+func (copied candidateCopy) note() string {
+	switch count := len(copied.submodules); {
 	case count == 0:
 		return ""
 	case count == 1:
-		return fmt.Sprintf("the tree it ran in was laid from the candidate without submodule content, so %s was an empty directory", laid.submodules[0])
+		return fmt.Sprintf("the tree it ran in was copied from the candidate without submodule content, so %s was an empty directory", copied.submodules[0])
 	case count <= 3:
-		return fmt.Sprintf("the tree it ran in was laid from the candidate without submodule content, so %s were empty directories", strings.Join(laid.submodules, ", "))
+		return fmt.Sprintf("the tree it ran in was copied from the candidate without submodule content, so %s were empty directories", strings.Join(copied.submodules, ", "))
 	default:
-		return fmt.Sprintf("the tree it ran in was laid from the candidate without submodule content, so its %d submodules, %s among them, were empty directories", count, laid.submodules[0])
+		return fmt.Sprintf("the tree it ran in was copied from the candidate without submodule content, so its %d submodules, %s among them, were empty directories", count, copied.submodules[0])
 	}
 }
 
@@ -83,21 +83,21 @@ func noted(note string) string {
 	return "; " + note
 }
 
-// layCandidate lays the tree commit records into tree through layTree, the library's one lay, with the files it
-// records under the generator's Owns laid into candidate too, for the comparison once the tool has run. The tree stays
-// writable, since the tool writes in it, and each gitlink is an empty directory. Each link laid is then followed
-// through the laid tree as the system would, and one that leads outside it is an error, so the tool, which runs only
-// once this answers and reads the tree through no handle rooted at it, never meets one. An owned path the candidate
-// records as anything but a file is an error too, since a generator makes only regular files. A read of the history
-// that fails answers an unreadHistory.
-func layCandidate(gitDirectory string, commit string, tree string, candidate string, generator Generator) (laidCandidate, error) {
-	var laid laidCandidate
+// copyCandidate copies the tree commit records into tree through copyTree, the library's one copy, with the files it
+// records under the generator's Owns copied into candidate too, for the comparison once the tool has run. The tree
+// stays writable, since the tool writes in it, and each gitlink is an empty directory. Each link copied is then
+// followed through the copied tree as the system would, and one that leads outside it is an error, so the tool, which
+// runs only once this answers and reads the tree through no handle rooted at it, never meets one. An owned path the
+// candidate records as anything but a file is an error too, since a generator makes only regular files. A read of the
+// history that fails answers an unreadHistory.
+func copyCandidate(gitDirectory string, commit string, tree string, candidate string, generator Generator) (candidateCopy, error) {
+	var copied candidateCopy
 	if failure := os.Mkdir(candidate, 0o755); failure != nil {
-		return laid, fmt.Errorf("making the scratch tree: %w", unwrapPath(failure))
+		return copied, fmt.Errorf("making the scratch tree: %w", unwrapPath(failure))
 	}
 	candidateRoot, failure := os.OpenRoot(candidate)
 	if failure != nil {
-		return laid, fmt.Errorf("opening the scratch tree: %w", unwrapPath(failure))
+		return copied, fmt.Errorf("opening the scratch tree: %w", unwrapPath(failure))
 	}
 	defer candidateRoot.Close()
 	besideOwned := func(entry TreeEntry, content []byte) error {
@@ -112,34 +112,34 @@ func layCandidate(gitDirectory string, commit string, tree string, candidate str
 			// directories follows nothing.
 			beside := filepath.FromSlash(entry.Path)
 			if failure := candidateRoot.MkdirAll(filepath.Dir(beside), 0o755); failure != nil {
-				return fmt.Errorf("laying the candidate's %s: %w", entry.Path, unwrapPath(failure))
+				return fmt.Errorf("copying the candidate's %s: %w", entry.Path, unwrapPath(failure))
 			}
 			mode := fs.FileMode(0o644)
 			if entry.Mode == ModeExecutable {
 				mode = 0o755
 			}
-			if failure := layFile(candidateRoot, beside, content, mode); failure != nil {
-				return fmt.Errorf("laying the candidate's %s: %w", entry.Path, unwrapPath(failure))
+			if failure := writeNewFile(candidateRoot, beside, content, mode); failure != nil {
+				return fmt.Errorf("copying the candidate's %s: %w", entry.Path, unwrapPath(failure))
 			}
 		}
 		return nil
 	}
-	laidTree, failure := layTree(gitDirectory, commit, tree, treeLayOptions{bounds: laidTreeBounds, each: besideOwned})
+	copiedFromCommit, failure := copyTree(gitDirectory, commit, tree, treeCopyOptions{bounds: copiedTreeBounds, each: besideOwned})
 	if failure != nil {
-		return laid, failure
+		return copied, failure
 	}
-	laid.submodules = laidTree.emptySubmodules
-	for _, link := range laidTree.links {
+	copied.submodules = copiedFromCommit.emptySubmodules
+	for _, link := range copiedFromCommit.links {
 		if linkLeavesTree(tree, link.path) {
-			return laid, fmt.Errorf("the candidate's symlink %s leads outside its tree, to %q, so no tree was laid for %s to run in", link.path, link.target, generator.InPlace.Name)
+			return copied, fmt.Errorf("the candidate's symlink %s leads outside its tree, to %q, so no tree was copied for %s to run in", link.path, link.target, generator.InPlace.Name)
 		}
 	}
-	return laid, nil
+	return copied, nil
 }
 
 // linkLeavesTree says whether the symlink at link, relative to root with forward slashes, leads outside root when
 // followed as the system follows it: its target read from its own directory, each name in turn, each link met on
-// the way followed in its place, and each .. taking the name before it away. The laid tree is asked about each name
+// the way followed in its place, and each .. taking the name before it away. The copied tree is asked about each name
 // rather than the names compared, so a link met under a name spelled in another case, on a file system that folds
 // them, is followed as the system would follow it. An absolute target leads outside, as does one that can't be read
 // or that passes through more than linkHopsMost links. A name that isn't there is passed as a name, since nothing

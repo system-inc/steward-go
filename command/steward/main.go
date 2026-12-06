@@ -29,10 +29,10 @@ var project = steward.Project{
 	ToolchainVersions: map[string]steward.VersionCommand{
 		"node": {Name: "node", Arguments: []string{"--version"}},
 	},
-	Lay: steward.GoLay,
+	Install: steward.GoInstall,
 	Verify: &steward.Command{Steps: []steward.Step{
 		{Name: "Toolchain", Phase: report.PhasePreflight, Run: checkToolchain, Description: "the go on the path is the version every module is judged with"},
-		{Name: "Format", Phase: report.PhasePreflight, Run: checkFormat, Description: "every Go file of this repository's own is laid out as gofmt lays it out"},
+		{Name: "Format", Phase: report.PhasePreflight, Run: checkFormat, Description: "every Go file of this repository's own is formatted as gofmt formats it"},
 		{Name: "Dashes", Phase: report.PhasePreflight, Run: checkDashes, Description: "no file of this repository's own holds an em-dash or an en-dash"},
 		{Name: "Node", Phase: report.PhasePreflight, Run: checkNode, Description: "the node on the path is the version release's npm launcher is tested with"},
 		{Name: "Build", Phase: report.PhaseBuild, Run: buildModules, Description: "every Go module builds, so a compile error stops the run before the tests"},

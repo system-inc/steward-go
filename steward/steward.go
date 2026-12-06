@@ -31,11 +31,11 @@ type Project struct {
 	// Go, declared and not named here, is asked by `go env GOVERSION`; any other toolchain not named here
 	// isn't asked, and the Machine leaves it out.
 	ToolchainVersions map[string]VersionCommand
-	// Lay derives what a box holds before the job starts (libraries/nexus/source/steward/contract/Commands.md,
-	// explain, The lay) from the project's own pins, through a function such as GoLay. Explain calls it as it runs, so
-	// no other command reads the pins, and a lay it can't derive, or one the declaration can't hold, refuses explain,
-	// naming why. Nil declares none, as does a derived lay whose Lay is nil.
-	Lay func(LaySource) (DerivedLay, error)
+	// Install derives what a box holds before the job starts (libraries/nexus/source/steward/contract/Commands.md,
+	// explain, The install) from the project's own pins, through a function such as GoInstall. Explain calls it as it
+	// runs, so no other command reads the pins, and an install it can't derive, or one the declaration can't hold,
+	// refuses explain, naming why. Nil declares none, as does a derived install whose Install is nil.
+	Install func(InstallSource) (DerivedInstall, error)
 	// Inputs are the variables the project reads beyond the STEWARD_ ones and those the library's own helpers read,
 	// such as a toolchain's root. A step reads one through Context.Variable, which reads no variable this list doesn't
 	// name. The library names its own in every declaration, so a project that declares one of them is refused.
@@ -115,9 +115,9 @@ type Environment struct {
 	// Tools runs the outside programs a step runs through Context.RunTool. Its zero value runs nothing, and a
 	// step that asks is refused, so a test's Environment never starts a real program unless it hands a fake.
 	Tools ToolRunner
-	// TemporaryDirectory is where the run makes its own scratch, such as the candidate's laid tree, outside the
+	// TemporaryDirectory is where the run makes its own scratch, such as the candidate's copied tree, outside the
 	// project's root. Empty, a step that asks for the candidate's tree is refused, since the run has nowhere of its own
-	// to lay it.
+	// to copy it.
 	TemporaryDirectory string
 	// Deadline starts a command's deadline of length on parent: a context done once the deadline has passed, whose
 	// cause is then context.DeadlineExceeded. Nil is context.WithTimeout's clock, as a real run's is. A test hands

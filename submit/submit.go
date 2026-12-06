@@ -20,7 +20,7 @@
 //     would push, left by an earlier run whose opener failed: that is taken as pushed, and the landing opened on it.
 //  3. Checks, cheapest first, stopping at the first that fails, each said on a line of its own with its seconds, and
 //     the whole run's seconds last; one that failed exits 1 with nothing pushed. The preflight runs first, on the
-//     merge submit lays of the head onto the queue (preflight.go), then the project's own. A squash is made before
+//     merge submit makes of the head onto the queue (preflight.go), then the project's own. A squash is made before
 //     them, one commit of the head's tree on the base itself, never a group of the queue, and they all read it in
 //     the head's place.
 //  4. Green: the head the checks read is pushed to the branch on origin, never forced, and the pull request opened
@@ -61,10 +61,10 @@ type Declaration struct {
 	Subjects steward.SubjectRule
 	// Preflight are the project's own steps of the merge's preflight, its own scans of the merge such as of its
 	// messages or a go vet of its tree, run in the kit's Land of the merge after the kit's steps. They read the merge
-	// as the candidate (Inputs.Candidate) and what it was laid onto as the base (Inputs.Base), with the worktree's root
-	// as the project's root, and run their programs through RunTool; the run declares no inputs of the project's own,
-	// so a step reads no variable through Context.Variable. A step named as one of the kit's steps or FirstParent is
-	// refused.
+	// as the candidate (Inputs.Candidate) and what it was merged onto as the base (Inputs.Base), with the worktree's
+	// root as the project's root, and run their programs through RunTool; the run declares no inputs of the project's
+	// own, so a step reads no variable through Context.Variable. A step named as one of the kit's steps or FirstParent
+	// is refused.
 	Preflight []steward.Step
 	// Squash makes every submit a squash unless --no-squash is given: the head's commits are landed as one commit on
 	// the base, and the branch they were made on is kept on origin under KeptBranchPrefix. False squashes only when
@@ -105,7 +105,7 @@ type Fetch struct {
 	// a base, a squash's parent, and where a check's ForkPoint is read against. A BaseRef no refspec fetches into is
 	// refused, since it would hold whatever an earlier fetch left.
 	BaseRef string
-	// GroupRefs name further bases among what Refspecs fetch into, such as the groups a merge queue lays on the
+	// GroupRefs name further bases among what Refspecs fetch into, such as the groups a merge queue makes on the
 	// base, each as git for-each-ref reads a pattern: a full ref, a prefix ending in a slash, or a glob. Empty
 	// leaves BaseRef the only base.
 	GroupRefs []string
@@ -474,7 +474,7 @@ func Command(arguments []string, declaration Declaration, environment steward.En
 	case pushedAlready != "":
 		candidate = pushedAlready
 	case squash:
-		made, refusal, failure := laySquash(session, fetch, head, title, kept)
+		made, refusal, failure := makeSquash(session, fetch, head, title, kept)
 		if failure != nil {
 			return refuse(1, "%v", failure)
 		}

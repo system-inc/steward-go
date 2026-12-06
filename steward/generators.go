@@ -25,7 +25,7 @@ type Generator struct {
 	// this generator makes. A file under them it no longer makes is stale, and generate removes it. No two
 	// generators own the same file, since each would remove the other's as stale.
 	Owns []string
-	// Write makes the generator's files under output, a scratch directory laid out as the project's root is, and
+	// Write makes the generator's files under output, a scratch directory arranged as the project's root is, and
 	// writes nothing else. A Write that answers a GeneratorFailure has its Failure carry the generator's own words. On
 	// verify it reads the sources it makes them from through Context.TreeUnderTest, and every tool it runs runs there,
 	// since on a run built from the base the project's root holds the base's sources and the candidate's are judged.
@@ -33,11 +33,11 @@ type Generator struct {
 	// InPlace, given in place of Write, is a tool that can write the generator's files only in the project's own
 	// tree. Generate runs it in the root, where it writes nothing outside Owns, since only Owns is read back and put
 	// back. Verify never runs it in the tree it judges: it runs the Check when there is one, and otherwise runs the
-	// tool in a scratch tree laid from the candidate, as CheckGenerators says.
+	// tool in a scratch tree copied from the candidate, as CheckGenerators says.
 	InPlace *Tool
 	// Check, when set, is what verify runs to judge the generator in place of making its files: a tool that writes
 	// nothing and exits other than 0 when the tree differs from what the generator makes. An InPlace generator with
-	// a cheap Check declares it, since judging one without lays the candidate's whole tree.
+	// a cheap Check declares it, since judging one without copies the candidate's whole tree.
 	Check *Tool
 	// Rerun is the command a person runs to see the generator fail alone, empty when it has none.
 	Rerun string
@@ -104,7 +104,7 @@ func RunGenerators(stepContext *Context, generators []Generator) error {
 }
 
 // CheckGenerators judges every generator in verify, writing nothing into the tree. It judges the tree under test,
-// Context.TreeUnderTest's: built from the base, the candidate's laid tree, since the checkout holds the base's. A
+// Context.TreeUnderTest's: built from the base, the candidate's copied tree, since the checkout holds the base's. A
 // generator with a Check runs it there, as a Tool marked UnderTest, and one that exits other than 0 is a Failure naming
 // the generator with its last lines. A Write generator makes its files into a scratch directory, every tool it runs
 // meanwhile running in the tree under test, and they are compared against that tree, read through a handle rooted at
@@ -115,9 +115,9 @@ func RunGenerators(stepContext *Context, generators []Generator) error {
 //
 // An InPlace generator with no Check is judged in a scratch tree, since running it in the tree it judges would write
 // that tree, and even a tree put back afterwards is left changed by a run stopped mid-write. The candidate's tree is
-// laid into a scratch directory from git's objects by the library's one lay, the one CandidateTree lays through, held
-// to its bounds and refusing a . or .. part and two paths a disk folding case takes for one, but left writable for
-// the tool, reading each object Tree lists once and writing each file once, with the files under Owns laid a second
+// copied into a scratch directory from git's objects by the library's one copy, the one CandidateTree copies through,
+// held to its bounds and refusing a . or .. part and two paths a disk folding case takes for one, but left writable for
+// the tool, reading each object Tree lists once and writing each file once, with the files under Owns copied a second
 // time beside it as the candidate holds them. The tool
 // runs in that tree as its root, through the generator's RunTool when it has one, and every tool the Context runs
 // meanwhile runs there too, so a RunTool that calls the Context's RunTool never runs in the judged tree. What it leaves
@@ -128,8 +128,9 @@ func RunGenerators(stepContext *Context, generators []Generator) error {
 // read whole, is a refusal. A symlink whose target leads outside the scratch tree, directly or through another link,
 // fails the generator before the tool runs, so nothing ever follows it out, and so does an owned path the candidate
 // records as anything but a file, since a generator makes only regular files. A submodule's commit is another
-// repository's, so each gitlink is laid as an empty directory, and a Failure of the generator then says so. The scratch
-// is removed whatever happens. Laying a large tree is real work, so a project whose tool has a cheap Check declares it.
+// repository's, so each gitlink is copied as an empty directory, and a Failure of the generator then says so. The
+// scratch is removed whatever happens. Copying a large tree is real work, so a project whose tool has a cheap Check
+// declares it.
 func CheckGenerators(stepContext *Context, generators []Generator) error {
 	if problem := checkGeneratorsDeclared(generators); problem != nil {
 		return Refuse(problem.Error())
@@ -263,7 +264,7 @@ func withGenerated(stepContext *Context, generator Generator, use func(output st
 // generatorFailed records the Failure of a generator whose Write answered an error, and answers whether it was
 // the generator's own failure. What stops the step, a refusal, a hold, the deadline or a step that has ended, is
 // answered as it is, and a Write that recorded its own Failure is taken at its word. A note, when not empty, is a
-// clause the Failure's message ends with, such as how the tree the generator ran in was laid.
+// clause the Failure's message ends with, such as how the tree the generator ran in was copied.
 func generatorFailed(stepContext *Context, generator Generator, output string, written error, note string) (bool, error) {
 	var refused *refusal
 	var held *notNow
@@ -303,8 +304,8 @@ func generatorFailed(stepContext *Context, generator Generator, output string, w
 
 // judgeWrite judges a Write generator on verify: it makes its files into a scratch directory of its own, with every
 // tool the Context runs meanwhile run in the tree under test, and compares them against that tree. Built from the base,
-// that is the candidate's laid tree, since the checkout holds the base's, so a candidate whose files drifted from what
-// its generator makes never reads as the base's that didn't.
+// that is the candidate's copied tree, since the checkout holds the base's, so a candidate whose files drifted from
+// what its generator makes never reads as the base's that didn't.
 func judgeWrite(stepContext *Context, generator Generator) (bool, error) {
 	tree, failure := stepContext.underTestDirectory()
 	if failure != nil {
@@ -321,7 +322,8 @@ func judgeWrite(stepContext *Context, generator Generator) (bool, error) {
 
 // runGeneratorCheck runs a generator's own Check, which writes nothing, and records a Failure naming the
 // generator, with its rerun, when it exits other than 0 or its RunTool says it did no work. The Check judges the
-// candidate's files, so it runs as a Tool marked UnderTest, in the candidate's laid tree on a run built from the base.
+// candidate's files, so it runs as a Tool marked UnderTest, in the candidate's copied tree on a run built from the
+// base.
 func runGeneratorCheck(stepContext *Context, generator Generator) (bool, error) {
 	check := *generator.Check
 	check.UnderTest = true
@@ -360,7 +362,7 @@ func runGeneratorTool(stepContext *Context, generator Generator, tool Tool) (Too
 // compareGenerated compares what a generator made in output against the files under its Owns in tree, writing
 // nothing: a Finding with rule Generated for each file that differs, is missing or is stale, and a Failure for the
 // generator when any did. Tree is the project's root, or for a generator judged in scratch the candidate's files
-// under Owns as laid before its tool ran, and a note, when not empty, ends the Failure's message. The rerun is the
+// under Owns as copied before its tool ran, and a note, when not empty, ends the Failure's message. The rerun is the
 // project's own steward's generate, which the library can't name, so the Failure says it in words.
 func compareGenerated(stepContext *Context, generator Generator, output string, made []string, tree string, note string) (bool, error) {
 	var drifted []string

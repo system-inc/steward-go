@@ -58,9 +58,9 @@ var stewardVariables = []string{
 
 // libraryVariables are the variables the library's own helpers read from the environment beyond the STEWARD_ ones,
 // sorted, so every declaration names them as inputs beside the STEWARD_ ones and the project's own: GOFLAGS, which
-// GoLay reads for whether a project builds from vendor/, and the variables gotest's helpers read in a project's test
-// binary, the ones that change what a go build produces and GO111MODULE. A project reads them through those helpers
-// and never declares them itself. TestTheDeclarationNamesEveryVariableTheLibraryReads holds this list to the
+// GoInstall reads for whether a project builds from vendor/, and the variables gotest's helpers read in a project's
+// test binary, the ones that change what a go build produces and GO111MODULE. A project reads them through those
+// helpers and never declares them itself. TestTheDeclarationNamesEveryVariableTheLibraryReads holds this list to the
 // library's reads both ways, so a read added without naming it here, or a name kept here that nothing reads, fails.
 var libraryVariables = []string{
 	"CGO_ENABLED", "GO111MODULE", "GOAMD64", "GOARCH", "GOARM64", "GOEXPERIMENT", "GOFLAGS", "GOOS", "GOTOOLCHAIN", "GOWORK",
@@ -75,7 +75,7 @@ type Inputs struct {
 	Event report.RunEvent
 	// Candidate is the full commit to judge when it isn't the checkout's own HEAD, 40 lowercase hex digits.
 	Candidate *string
-	// Base is the full commit the candidate is judged against, the base's tip the runner laid it onto, 40
+	// Base is the full commit the candidate is judged against, the base's tip the runner merged it onto, 40
 	// lowercase hex digits. Nil when the runner handed none, and a step that needs one refuses, naming
 	// STEWARD_BASE, rather than guess one such as HEAD^.
 	Base *string

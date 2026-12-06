@@ -133,8 +133,9 @@ func (fake *directoryGo) commands() []string {
 
 // TestBuiltFromTheBaseGoRunsInTheCandidatesTree builds, vets, lists and tests the candidate's tree, and checks a go
 // test generator's golden files in it, when the steward was
-// built from the base, since the checkout holds the base's: every go runs in the candidate's laid tree, and the modules
-// are the candidate's own, so a module it adds is judged. Built from the candidate, every go runs in the checkout.
+// built from the base, since the checkout holds the base's: every go runs in the candidate's copied tree, and the
+// modules are the candidate's own, so a module it adds is judged. Built from the candidate, every go runs in the
+// checkout.
 func TestBuiltFromTheBaseGoRunsInTheCandidatesTree(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

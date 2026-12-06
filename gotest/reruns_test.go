@@ -157,7 +157,7 @@ func TestTheCauseIsChosenInOrder(t *testing.T) {
 		{"the same scheme", binaries, held(RerunRecord{Stamp: tree.StampScheme}), nil, nil, unexplained},
 		{"no scheme recorded", binaries, held(RerunRecord{}), nil, nil, unexplained},
 		{"another scheme", binaries, held(RerunRecord{Stamp: "every directory at one time"}), nil, nil,
-			inputs + `the laid tree's stamp changed since the last run, from "every directory at one time" to "` +
+			inputs + `the tree under test's stamp changed since the last run, from "every directory at one time" to "` +
 				tree.StampScheme + `", so the times of the paths it reads moved`},
 		{"five paths read", binaries, held(RerunRecord{}), nil, []string{"a", "b", "c", "d", "e"},
 			inputs + "it reads a, b, c, d, e, which changed since the last run"},
@@ -165,7 +165,7 @@ func TestTheCauseIsChosenInOrder(t *testing.T) {
 			inputs + "it reads a, b, c, d, e and 2 more, which changed since the last run"},
 		{"every input", binaries, held(RerunRecord{
 			Stamp: "old", Moved: []string{"moved a.go 1980", "untracked out/"}, Environment: []string{"A 1", "B 2"},
-		}), []string{"B 3", "C 4"}, []string{"a"}, inputs + `the laid tree's stamp changed since the last run, from ` +
+		}), []string{"B 3", "C 4"}, []string{"a"}, inputs + `the tree under test's stamp changed since the last run, from ` +
 			`"old" to "` + tree.StampScheme + `", so the times of the paths it reads moved; it reads a, which changed ` +
 			"since the last run; the last run's tests left 2 path(s) off the stamp, moved a.go 1980, untracked out/; " +
 			"the tests' environment changed since the last run, A, B, C"},
@@ -203,7 +203,7 @@ func TestAChangedVariableIsNamed(t *testing.T) {
 // test variant, so it is unexplained. The next record holds this run's binaries, tree, stamp and inputs.
 func TestExplainRerunsSaysWhyEachRunsPackagesRan(t *testing.T) {
 	t.Parallel()
-	laid := resolvedTemporaryDirectory(t)
+	treeRoot := resolvedTemporaryDirectory(t)
 	plain, splitError := SplitRuns([]byte(recordedBothRan))
 	if splitError != nil {
 		t.Fatal(splitError)
@@ -224,9 +224,9 @@ func TestExplainRerunsSaysWhyEachRunsPackagesRan(t *testing.T) {
 		RaceBinaries: map[string]string{"example.com/fixture/alpha": alphaFingerprint},
 	}
 	objects := map[string]string{"alpha": "040000 tree b", "alpha/data.txt": "100644 blob two"}
-	fake := &listingGo{module: laid, listing: recordedBinaries, raceListing: alphaRebuilt}
+	fake := &listingGo{module: treeRoot, listing: recordedBinaries, raceListing: alphaRebuilt}
 	report, explainError := ExplainReruns(RerunInputs{
-		Tree:         laid,
+		Tree:         treeRoot,
 		Go:           fake.run,
 		Packages:     []string{"./..."},
 		RacePackages: []string{"./alpha"},
@@ -278,13 +278,13 @@ func TestExplainRerunsSaysWhyEachRunsPackagesRan(t *testing.T) {
 // record's tree.
 func TestExplainRerunsSaysWhatItCouldNotRead(t *testing.T) {
 	t.Parallel()
-	laid := resolvedTemporaryDirectory(t)
+	treeRoot := resolvedTemporaryDirectory(t)
 	plain, _ := SplitRuns([]byte(recordedAlphaRan))
 	race, _ := SplitRuns([]byte(recordedAlphaRan))
 	race[0].Race = true
 	cut := TestRun{Work: "go-build9", Stream: []byte(strings.Repeat("x", outputLineBound+1))}
 	inputs := RerunInputs{
-		Tree:         laid,
+		Tree:         treeRoot,
 		Packages:     []string{"./..."},
 		RacePackages: []string{"./alpha"},
 		Runs:         []TestRun{plain[0], race[0], cut},
@@ -296,7 +296,7 @@ func TestExplainRerunsSaysWhatItCouldNotRead(t *testing.T) {
 	if report, failure := ExplainReruns(inputs); failure == nil || report.Reruns != nil || report.Next.Binaries != nil {
 		t.Errorf("a failed plain listing answered %+v (%v), want no report and why", report, failure)
 	}
-	raceFailing := &listingGo{module: laid, listing: recordedBinaries, raceFailure: errors.New("exit status 2")}
+	raceFailing := &listingGo{module: treeRoot, listing: recordedBinaries, raceFailure: errors.New("exit status 2")}
 	inputs.Go = raceFailing.run
 	report, explainError := ExplainReruns(inputs)
 	if explainError != nil {
@@ -320,7 +320,7 @@ func TestExplainRerunsSaysWhatItCouldNotRead(t *testing.T) {
 	if report.Next.RaceBinaries != nil || report.Next.Stamp != tree.StampScheme {
 		t.Errorf("the next record holds race binaries %q and stamp %q", report.Next.RaceBinaries, report.Next.Stamp)
 	}
-	listing := &listingGo{module: laid, listing: recordedBinaries, raceListing: recordedBinaries}
+	listing := &listingGo{module: treeRoot, listing: recordedBinaries, raceListing: recordedBinaries}
 	inputs.Go = listing.run
 	inputs.Runs = []TestRun{race[0]}
 	raced, racedError := ExplainReruns(inputs)

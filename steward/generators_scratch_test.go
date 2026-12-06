@@ -126,7 +126,7 @@ func expectScratchRun(t *testing.T, ran scratchRun, exit int, want ...string) {
 
 // candidateFiles are the candidate's tree in the tests of a generator judged in scratch: a file of each mode, a
 // symlink, a gitlink, and the generator's own tables.
-var candidateFiles = map[string]laidFile{
+var candidateFiles = map[string]committedFile{
 	"README.md":          regular("hello\n"),
 	"tools/run.sh":       executable("#!/bin/sh\necho run\n"),
 	"link":               symlink("README.md"),
@@ -136,12 +136,12 @@ var candidateFiles = map[string]laidFile{
 }
 
 // scratchCheckout is a checkout at root whose history holds a commit of files, its candidate, with the working tree
-// laid on disk as disk says, which may differ from the candidate as a dirty working tree does.
-func scratchCheckout(t *testing.T, files map[string]laidFile, disk map[string]laidFile) (root string, candidate string) {
+// written on disk as disk says, which may differ from the candidate as a dirty working tree does.
+func scratchCheckout(t *testing.T, files map[string]committedFile, disk map[string]committedFile) (root string, candidate string) {
 	t.Helper()
-	root, gitDirectory := laidCheckout(t, "")
-	layer := &objectLayer{t: t, gitDirectory: gitDirectory}
-	candidate = layer.commit("area: tables", files)
+	root, gitDirectory := writeCheckout(t, "")
+	writer := &objectWriter{t: t, gitDirectory: gitDirectory}
+	candidate = writer.commit("area: tables", files)
 	for path, file := range disk {
 		full := filepath.Join(root, filepath.FromSlash(path))
 		if failure := os.MkdirAll(filepath.Dir(full), 0o755); failure != nil {
@@ -235,7 +235,7 @@ func writeQuietly(root string, file string, content string) {
 }
 
 // TestInPlaceGeneratorWithoutCheckIsJudgedInScratch judges a generator whose tool writes only in place, and has no
-// Check, by running it in a scratch tree laid from the candidate: one that changes nothing it owns passes, even
+// Check, by running it in a scratch tree copied from the candidate: one that changes nothing it owns passes, even
 // writing outside what it owns; one that changes, adds or removes an owned file is a Generated finding for each and
 // a Failure. Every time the judged tree is left byte for byte as it was, and the scratch is gone once the run ends.
 func TestInPlaceGeneratorWithoutCheckIsJudgedInScratch(t *testing.T) {
@@ -289,7 +289,7 @@ func TestInPlaceGeneratorWithoutCheckIsJudgedInScratch(t *testing.T) {
 // candidate doesn't, reads as no drift, and nothing of the disk's reaches the scratch.
 func TestInPlaceGeneratorInScratchReadsTheCandidate(t *testing.T) {
 	t.Parallel()
-	dirty := withFiles(candidateFiles, map[string]laidFile{
+	dirty := withFiles(candidateFiles, map[string]committedFile{
 		"tables/table.txt":     regular("edited and not committed\n"),
 		"tables/untracked.txt": regular("untracked\n"),
 		"untracked.txt":        regular("untracked\n"),
@@ -316,10 +316,10 @@ func TestInPlaceGeneratorInScratchReadsTheCandidate(t *testing.T) {
 	}
 }
 
-// TestInPlaceGeneratorInScratchLaysEachMode lays the candidate's tree as a checkout would: a regular file 0644, an
+// TestInPlaceGeneratorInScratchCopiesEachMode copies the candidate's tree as a checkout would: a regular file 0644, an
 // executable 0755, a symlink as a symlink to its target, a gitlink as an empty directory, and the tool's working
 // directory the scratch tree's root.
-func TestInPlaceGeneratorInScratchLaysEachMode(t *testing.T) {
+func TestInPlaceGeneratorInScratchCopiesEachMode(t *testing.T) {
 	t.Parallel()
 	root, candidate := scratchCheckout(t, candidateFiles, candidateFiles)
 	seen := map[string]string{}
@@ -360,12 +360,12 @@ func TestInPlaceGeneratorInScratchRefusesAnEscapingLink(t *testing.T) {
 	t.Parallel()
 	for _, given := range []struct {
 		name  string
-		links map[string]laidFile
+		links map[string]committedFile
 		names string
 	}{
-		{name: "Absolute", links: map[string]laidFile{"outside": symlink("/etc")}, names: "outside"},
-		{name: "Climbing", links: map[string]laidFile{"deep/outside": symlink("../../elsewhere")}, names: "deep/outside"},
-		{name: "ClimbingThroughAnotherLink", links: map[string]laidFile{
+		{name: "Absolute", links: map[string]committedFile{"outside": symlink("/etc")}, names: "outside"},
+		{name: "Climbing", links: map[string]committedFile{"deep/outside": symlink("../../elsewhere")}, names: "deep/outside"},
+		{name: "ClimbingThroughAnotherLink", links: map[string]committedFile{
 			// a/b/top leads to the root, inside; climb is a/b on its face, and through top it is the root's parent.
 			"a/b/top": symlink("../.."),
 			"climb":   symlink("a/b/top/.."),
@@ -394,7 +394,7 @@ func TestInPlaceGeneratorInScratchRefusesAnEscapingLink(t *testing.T) {
 }
 
 // TestInPlaceGeneratorInScratchSaysSubmodulesWereEmpty has the Failure of a generator judged in scratch say the
-// tree was laid without submodule content, whether its tool failed or its files drifted, since a tool that reads a
+// tree was copied without submodule content, whether its tool failed or its files drifted, since a tool that reads a
 // submodule found an empty directory there. The scratch is gone after a failure as after a pass.
 func TestInPlaceGeneratorInScratchSaysSubmodulesWereEmpty(t *testing.T) {
 	t.Parallel()
@@ -442,7 +442,7 @@ func TestInPlaceGeneratorInScratchSaysSubmodulesWereEmpty(t *testing.T) {
 // symlink, since a generator makes only regular files and the comparison reads bytes, not links.
 func TestInPlaceGeneratorInScratchFailsAnOwnedLink(t *testing.T) {
 	t.Parallel()
-	files := withFiles(candidateFiles, map[string]laidFile{"tables/alias.txt": symlink("table.txt")})
+	files := withFiles(candidateFiles, map[string]committedFile{"tables/alias.txt": symlink("table.txt")})
 	root, candidate := scratchCheckout(t, files, candidateFiles)
 	fake := &scratchTool{}
 	ran := runGeneratorCommand(t, "verify", root, map[string]string{"STEWARD_CANDIDATE": candidate}, fake.runner(), tablesInScratch())
@@ -456,7 +456,7 @@ func TestInPlaceGeneratorInScratchFailsAnOwnedLink(t *testing.T) {
 }
 
 // TestInPlaceGeneratorInScratchRefusesWithoutAHistory refuses, never passes, a generator judged in scratch when
-// there is no candidate to lay or its history doesn't read whole, and the tool never runs.
+// there is no candidate to copy or its history doesn't read whole, and the tool never runs.
 func TestInPlaceGeneratorInScratchRefusesWithoutAHistory(t *testing.T) {
 	t.Parallel()
 	t.Run("NoCandidate", func(t *testing.T) {
@@ -471,7 +471,7 @@ func TestInPlaceGeneratorInScratchRefusesWithoutAHistory(t *testing.T) {
 	})
 	t.Run("MissingBlob", func(t *testing.T) {
 		t.Parallel()
-		root, gitDirectory := laidCheckout(t, "")
+		root, gitDirectory := writeCheckout(t, "")
 		missing := strings.Repeat("e6", 20)
 		candidate := writeLoose(t, gitDirectory, objectCommit, commitOn(writeLoose(t, gitDirectory, objectTree, treeText(
 			gitTreeEntry{mode: "100644", name: "README.md", object: missing},
@@ -542,7 +542,7 @@ func TestInPlaceGeneratorInScratchRunsThroughItsHook(t *testing.T) {
 
 // TestInPlaceGeneratorInScratchHookFails fails a generator judged in scratch whose RunTool answers a
 // GeneratorFailure, as a go test that ran no test does, with the hook's words, and with the note that the tree was
-// laid without submodule content when it held one.
+// copied without submodule content when it held one.
 func TestInPlaceGeneratorInScratchHookFails(t *testing.T) {
 	t.Parallel()
 	for _, given := range []struct {

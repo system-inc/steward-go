@@ -125,32 +125,32 @@ func askAbout(candidate string, base string) map[string]string {
 	return map[string]string{"STEWARD_CANDIDATE": candidate, "STEWARD_BASE": base}
 }
 
-// heldHistory is a history of a base three commits long, base0 then base1 then base, each on its own tree, laid
+// heldHistory is a history of a base three commits long, base0 then base1 then base, each on its own tree, written
 // in a checkout's git directory.
 type heldHistory struct {
 	root, gitDirectory  string
 	base0, base1, base2 string
 }
 
-func layHeldHistory(t *testing.T) heldHistory {
+func writeHeldHistory(t *testing.T) heldHistory {
 	t.Helper()
-	root, gitDirectory := laidCheckout(t, "")
-	laid := heldHistory{root: root, gitDirectory: gitDirectory}
-	laid.base0 = writeLoose(t, gitDirectory, objectCommit, commitOn(strings.Repeat("10", 20), "The first commit"))
-	laid.base1 = writeLoose(t, gitDirectory, objectCommit, commitOn(strings.Repeat("11", 20), "The second", laid.base0))
-	laid.base2 = writeLoose(t, gitDirectory, objectCommit, commitOn(exampleTree, "The third", laid.base1))
-	return laid
+	root, gitDirectory := writeCheckout(t, "")
+	written := heldHistory{root: root, gitDirectory: gitDirectory}
+	written.base0 = writeLoose(t, gitDirectory, objectCommit, commitOn(strings.Repeat("10", 20), "The first commit"))
+	written.base1 = writeLoose(t, gitDirectory, objectCommit, commitOn(strings.Repeat("11", 20), "The second", written.base0))
+	written.base2 = writeLoose(t, gitDirectory, objectCommit, commitOn(exampleTree, "The third", written.base1))
+	return written
 }
 
-// TestNotHeldByBasePassesAChangeThatLandsSomething passes a merge laid on the base whose tree isn't the base's, and a
+// TestNotHeldByBasePassesAChangeThatLandsSomething passes a merge made on the base whose tree isn't the base's, and a
 // commit that is no merge and none of the base's ancestors, whose history is walked to its root to say so.
 func TestNotHeldByBasePassesAChangeThatLandsSomething(t *testing.T) {
 	t.Parallel()
-	laid := layHeldHistory(t)
-	branch := writeLoose(t, laid.gitDirectory, objectCommit, commitOn(exampleTreeOther, "area: a change", laid.base0))
-	merge := writeLoose(t, laid.gitDirectory, objectCommit, commitOn(exampleTreeOther, "Merge", laid.base2, branch))
+	written := writeHeldHistory(t)
+	branch := writeLoose(t, written.gitDirectory, objectCommit, commitOn(exampleTreeOther, "area: a change", written.base0))
+	merge := writeLoose(t, written.gitDirectory, objectCommit, commitOn(exampleTreeOther, "Merge", written.base2, branch))
 	for _, candidate := range []string{merge, branch} {
-		ran := runPreflight(t, laid.root, askAbout(candidate, laid.base2), NotHeldByBase("Check"))
+		ran := runPreflight(t, written.root, askAbout(candidate, written.base2), NotHeldByBase("Check"))
 		expectObjects(t, ran, checkPassed...)
 	}
 }
@@ -159,21 +159,21 @@ func TestNotHeldByBasePassesAChangeThatLandsSomething(t *testing.T) {
 // base's ancestors, each with a Failure naming the candidate.
 func TestNotHeldByBaseFailsAChangeThatLandsNothing(t *testing.T) {
 	t.Parallel()
-	laid := layHeldHistory(t)
-	branch := writeLoose(t, laid.gitDirectory, objectCommit, commitOn(exampleTreeOther, "area: a change", laid.base0))
-	sameTree := writeLoose(t, laid.gitDirectory, objectCommit, commitOn(exampleTree, "Merge", laid.base2, branch))
+	written := writeHeldHistory(t)
+	branch := writeLoose(t, written.gitDirectory, objectCommit, commitOn(exampleTreeOther, "area: a change", written.base0))
+	sameTree := writeLoose(t, written.gitDirectory, objectCommit, commitOn(exampleTree, "Merge", written.base2, branch))
 	for _, given := range []struct {
 		name      string
 		candidate string
 		saying    string
 	}{
-		{name: "TheBase", candidate: laid.base2, saying: "is the base itself"},
+		{name: "TheBase", candidate: written.base2, saying: "is the base itself"},
 		{name: "TheBasesTree", candidate: sameTree, saying: "has the tree of the base"},
-		{name: "AnAncestor", candidate: laid.base0, saying: "already holds the candidate"},
+		{name: "AnAncestor", candidate: written.base0, saying: "already holds the candidate"},
 	} {
 		t.Run(given.name, func(t *testing.T) {
 			t.Parallel()
-			ran := runPreflight(t, laid.root, askAbout(given.candidate, laid.base2), NotHeldByBase("Check"))
+			ran := runPreflight(t, written.root, askAbout(given.candidate, written.base2), NotHeldByBase("Check"))
 			expectFailedSaying(t, ran, given.saying, given.candidate)
 		})
 	}
@@ -184,8 +184,8 @@ func TestNotHeldByBaseFailsAChangeThatLandsNothing(t *testing.T) {
 func TestNotHeldByBaseReadsAShallowHistoryToItsEdge(t *testing.T) {
 	t.Parallel()
 	missing := strings.Repeat("d4", 20)
-	lay := func(t *testing.T) (root string, gitDirectory string, candidate string, base string) {
-		root, gitDirectory = laidCheckout(t, "")
+	write := func(t *testing.T) (root string, gitDirectory string, candidate string, base string) {
+		root, gitDirectory = writeCheckout(t, "")
 		edge := writeLoose(t, gitDirectory, objectCommit, commitOn(strings.Repeat("10", 20), "The edge", missing))
 		base = writeLoose(t, gitDirectory, objectCommit, commitOn(exampleTree, "The base", edge))
 		candidate = writeLoose(t, gitDirectory, objectCommit, commitOn(exampleTreeOther, "area: a change", edge))
@@ -193,7 +193,7 @@ func TestNotHeldByBaseReadsAShallowHistoryToItsEdge(t *testing.T) {
 	}
 	t.Run("Shallow", func(t *testing.T) {
 		t.Parallel()
-		root, gitDirectory, candidate, base := lay(t)
+		root, gitDirectory, candidate, base := write(t)
 		edge, _ := readFirstParent(gitDirectory, base)
 		if failure := os.WriteFile(filepath.Join(gitDirectory, "shallow"), []byte(*edge+"\n"), 0o644); failure != nil {
 			t.Fatal(failure)
@@ -202,7 +202,7 @@ func TestNotHeldByBaseReadsAShallowHistoryToItsEdge(t *testing.T) {
 	})
 	t.Run("NotShallow", func(t *testing.T) {
 		t.Parallel()
-		root, _, candidate, base := lay(t)
+		root, _, candidate, base := write(t)
 		expectRefusedSaying(t, runPreflight(t, root, askAbout(candidate, base), NotHeldByBase("Check")), "the object "+missing+" can't be read")
 	})
 }
@@ -211,18 +211,18 @@ func TestNotHeldByBaseReadsAShallowHistoryToItsEdge(t *testing.T) {
 // doesn't hold.
 func TestNotHeldByBaseRefusesWhatItCantJudge(t *testing.T) {
 	t.Parallel()
-	laid := layHeldHistory(t)
-	ran := runPreflight(t, laid.root, map[string]string{"STEWARD_CANDIDATE": laid.base1}, NotHeldByBase("Check"))
+	written := writeHeldHistory(t)
+	ran := runPreflight(t, written.root, map[string]string{"STEWARD_CANDIDATE": written.base1}, NotHeldByBase("Check"))
 	expectRefusedSaying(t, ran, "STEWARD_BASE is unset")
-	ran = runPreflight(t, laid.root, askAbout(laid.base1, exampleBaseA), NotHeldByBase("Check"))
+	ran = runPreflight(t, written.root, askAbout(written.base1, exampleBaseA), NotHeldByBase("Check"))
 	expectRefusedSaying(t, ran, "no loose object and no pack holds it")
 }
 
-// pinnedCheckout lays a checkout whose HEAD is a commit on a tree holding the entries given, and answers its root.
-func pinnedCheckout(t *testing.T, lay func(gitDirectory string) []gitTreeEntry) string {
+// pinnedCheckout writes a checkout whose HEAD is a commit on a tree holding the entries given, and answers its root.
+func pinnedCheckout(t *testing.T, write func(gitDirectory string) []gitTreeEntry) string {
 	t.Helper()
-	root, gitDirectory := laidCheckout(t, "")
-	tree := writeLoose(t, gitDirectory, objectTree, treeText(lay(gitDirectory)...))
+	root, gitDirectory := writeCheckout(t, "")
+	tree := writeLoose(t, gitDirectory, objectTree, treeText(write(gitDirectory)...))
 	head := writeLoose(t, gitDirectory, objectCommit, commitOn(tree, "area: a change", exampleBaseA))
 	if failure := os.WriteFile(filepath.Join(gitDirectory, "HEAD"), []byte(head+"\n"), 0o644); failure != nil {
 		t.Fatal(failure)
@@ -230,7 +230,7 @@ func pinnedCheckout(t *testing.T, lay func(gitDirectory string) []gitTreeEntry) 
 	return root
 }
 
-// withGitmodules are a tree's entries with a .gitmodules holding text and a README, laid in gitDirectory.
+// withGitmodules are a tree's entries with a .gitmodules holding text and a README, written in gitDirectory.
 func withGitmodules(t *testing.T, gitDirectory string, text string, entries ...gitTreeEntry) []gitTreeEntry {
 	t.Helper()
 	modules := writeLoose(t, gitDirectory, objectBlob, []byte(text))
@@ -238,7 +238,7 @@ func withGitmodules(t *testing.T, gitDirectory string, text string, entries ...g
 	return append([]gitTreeEntry{{mode: "100644", name: ".gitmodules", object: modules}, {mode: "100644", name: "README.md", object: readme}}, entries...)
 }
 
-// directoryOf lays a tree of entries in gitDirectory and answers its entry under name.
+// directoryOf writes a tree of entries in gitDirectory and answers its entry under name.
 func directoryOf(t *testing.T, gitDirectory string, name string, entries ...gitTreeEntry) gitTreeEntry {
 	t.Helper()
 	return gitTreeEntry{mode: treeMode, name: name, object: writeLoose(t, gitDirectory, objectTree, treeText(entries...))}
@@ -288,7 +288,7 @@ func TestSubmodulesPinnedFailsWhatIsntAGitlink(t *testing.T) {
 // TestSubmodulesPinnedRefusesATreeItCantRead refuses a candidate whose tree the history doesn't hold.
 func TestSubmodulesPinnedRefusesATreeItCantRead(t *testing.T) {
 	t.Parallel()
-	root, gitDirectory := laidCheckout(t, "")
+	root, gitDirectory := writeCheckout(t, "")
 	candidate := writeLoose(t, gitDirectory, objectCommit, commitOn(exampleTreeOther, "area: a change"))
 	expectRefusedSaying(t, runPreflight(t, root, map[string]string{"STEWARD_CANDIDATE": candidate}, SubmodulesPinned("Check")),
 		"the object "+exampleTreeOther+" can't be read")
@@ -349,7 +349,7 @@ func TestReadSubmodulesReadsGitsGrammar(t *testing.T) {
 	}
 }
 
-// subjectsHistory is a base whose history took a branch commit, firstBranch, by a merge, and a candidate laid on the
+// subjectsHistory is a base whose history took a branch commit, firstBranch, by a merge, and a candidate made on the
 // base merging a branch that builds on firstBranch: the candidate brings the merge and the two commits after
 // firstBranch, and not firstBranch, which the base already holds.
 type subjectsHistory struct {
@@ -357,9 +357,9 @@ type subjectsHistory struct {
 	brought               []string
 }
 
-func laySubjectsHistory(t *testing.T) subjectsHistory {
+func writeSubjectsHistory(t *testing.T) subjectsHistory {
 	t.Helper()
-	root, gitDirectory := laidCheckout(t, "")
+	root, gitDirectory := writeCheckout(t, "")
 	first := writeLoose(t, gitDirectory, objectCommit, commitOn(exampleTree, "The first commit"))
 	firstBranch := writeLoose(t, gitDirectory, objectCommit, commitOn(exampleTree, "a subject the rule refuses, taken already", first))
 	base := writeLoose(t, gitDirectory, objectCommit, commitOn(exampleTree, "Merge the first branch", first, firstBranch))
@@ -382,9 +382,9 @@ func areaRule(commit BroughtCommit) string {
 // candidate first, each subject read as git log's %s reads it, and passes when each fits.
 func TestSubjectsFitHoldsEachBroughtCommitToTheRule(t *testing.T) {
 	t.Parallel()
-	laid := laySubjectsHistory(t)
+	written := writeSubjectsHistory(t)
 	var handed []BroughtCommit
-	ran := runPreflight(t, laid.root, askAbout(laid.candidate, laid.base), SubjectsFit("Check", func(commit BroughtCommit) string {
+	ran := runPreflight(t, written.root, askAbout(written.candidate, written.base), SubjectsFit("Check", func(commit BroughtCommit) string {
 		handed = append(handed, commit)
 		return ""
 	}))
@@ -393,13 +393,13 @@ func TestSubjectsFitHoldsEachBroughtCommitToTheRule(t *testing.T) {
 	for _, commit := range handed {
 		names = append(names, commit.Name)
 	}
-	if !slices.Equal(names, laid.brought) {
-		t.Fatalf("the rule was handed %q, want the brought commits %q", names, laid.brought)
+	if !slices.Equal(names, written.brought) {
+		t.Fatalf("the rule was handed %q, want the brought commits %q", names, written.brought)
 	}
 	if handed[2].Subject != "area: the second still the subject" || !strings.HasSuffix(handed[2].Message, "The body.\n") {
 		t.Errorf("the second branch commit was handed the subject %q and message %q", handed[2].Subject, handed[2].Message)
 	}
-	if len(handed[0].Parents) != 2 || handed[0].Parents[0] != laid.base {
+	if len(handed[0].Parents) != 2 || handed[0].Parents[0] != written.base {
 		t.Errorf("the candidate was handed the parents %q, want the base and the branch", handed[0].Parents)
 	}
 }
@@ -408,12 +408,12 @@ func TestSubjectsFitHoldsEachBroughtCommitToTheRule(t *testing.T) {
 // it, its subject and the rule's reason, and none for the commit the base already took.
 func TestSubjectsFitFailsNamingEachBrokenCommit(t *testing.T) {
 	t.Parallel()
-	laid := laySubjectsHistory(t)
-	ran := runPreflight(t, laid.root, askAbout(laid.candidate, laid.base), SubjectsFit("Check", areaRule))
-	expectFailedSaying(t, ran, laid.brought[1], `"a subject the rule refuses"`, "no `area: ` before what changed")
-	ran = runPreflight(t, laid.root, askAbout(laid.candidate, laid.base), SubjectsFit("Check", func(BroughtCommit) string { return "every subject is wrong" }))
+	written := writeSubjectsHistory(t)
+	ran := runPreflight(t, written.root, askAbout(written.candidate, written.base), SubjectsFit("Check", areaRule))
+	expectFailedSaying(t, ran, written.brought[1], `"a subject the rule refuses"`, "no `area: ` before what changed")
+	ran = runPreflight(t, written.root, askAbout(written.candidate, written.base), SubjectsFit("Check", func(BroughtCommit) string { return "every subject is wrong" }))
 	expectObjects(t, ran, "Started Check", "Failure Check", "Failure Check", "Failure Check", "Ended Check Failed", "Ended Tests Skipped", "End Failed")
-	for index, name := range laid.brought {
+	for index, name := range written.brought {
 		if !strings.Contains(ran.failures[index], name) {
 			t.Errorf("Failure %d says %q, want it to name %s", index, ran.failures[index], name)
 		}
@@ -424,17 +424,17 @@ func TestSubjectsFitFailsNamingEachBrokenCommit(t *testing.T) {
 // candidate the history doesn't hold.
 func TestSubjectsFitRefusesWhatItCantJudge(t *testing.T) {
 	t.Parallel()
-	laid := laySubjectsHistory(t)
-	expectRefusedSaying(t, runPreflight(t, laid.root, map[string]string{"STEWARD_CANDIDATE": laid.candidate}, SubjectsFit("Check", areaRule)), "STEWARD_BASE is unset")
-	expectRefusedSaying(t, runPreflight(t, laid.root, askAbout(laid.candidate, laid.base), SubjectsFit("Check", nil)), "given no rule")
-	expectRefusedSaying(t, runPreflight(t, laid.root, askAbout(exampleBaseB, laid.base), SubjectsFit("Check", areaRule)), "no loose object and no pack holds it")
+	written := writeSubjectsHistory(t)
+	expectRefusedSaying(t, runPreflight(t, written.root, map[string]string{"STEWARD_CANDIDATE": written.candidate}, SubjectsFit("Check", areaRule)), "STEWARD_BASE is unset")
+	expectRefusedSaying(t, runPreflight(t, written.root, askAbout(written.candidate, written.base), SubjectsFit("Check", nil)), "given no rule")
+	expectRefusedSaying(t, runPreflight(t, written.root, askAbout(exampleBaseB, written.base), SubjectsFit("Check", areaRule)), "no loose object and no pack holds it")
 }
 
 // TestTheKitRunsBesideFirstParent runs each step of the kit on a Land after the library's FirstParent, in the order
-// the project gives them, and passes a merge laid on the base that lands a change with a subject that fits.
+// the project gives them, and passes a merge made on the base that lands a change with a subject that fits.
 func TestTheKitRunsBesideFirstParent(t *testing.T) {
 	t.Parallel()
-	root, gitDirectory := laidCheckout(t, "")
+	root, gitDirectory := writeCheckout(t, "")
 	readme := writeLoose(t, gitDirectory, objectBlob, []byte("hello\n"))
 	tree := writeLoose(t, gitDirectory, objectTree, treeText(gitTreeEntry{mode: "100644", name: "README.md", object: readme}))
 	base := writeLoose(t, gitDirectory, objectCommit, commitOn(exampleTree, "The first commit"))
@@ -451,7 +451,7 @@ func TestTheKitRunsBesideFirstParent(t *testing.T) {
 // records a submodule as a symlink and brings a subject the rule refuses fails that step with both Failures in one run.
 func TestTheKitRunsAsChecksInOneStep(t *testing.T) {
 	t.Parallel()
-	root, gitDirectory := laidCheckout(t, "")
+	root, gitDirectory := writeCheckout(t, "")
 	link := writeLoose(t, gitDirectory, objectBlob, []byte("../elsewhere/tools"))
 	tree := writeLoose(t, gitDirectory, objectTree, treeText(withGitmodules(t, gitDirectory, twoSubmodules,
 		gitTreeEntry{mode: "120000", name: "tools", object: link},

@@ -358,35 +358,35 @@ type Declaration struct {
 	// BuiltFromBase says the project's steward must be built from the base, so a change can't exempt itself, written
 	// as `builtFrom` `Base`. False when either build will do.
 	BuiltFromBase bool
-	// Lay is what a box holds before the job starts, so the steward builds and runs offline. Nil when the project
+	// Install is what a box holds before the job starts, so the steward builds and runs offline. Nil when the project
 	// declares none.
-	Lay *Lay
+	Install *Install
 }
 
-// Lay is what a box holds before the job starts. Both lists are sorted by code points with none repeated, the
-// modules by system, then name, then version, so the same lay is always the same text; the writer writes them as
-// given, never cut, and refuses a lay a reader would.
-type Lay struct {
-	// Paths are the files the lay was derived from, such as go.mod, go.sum and a lockfile, each in the grammar a
-	// runner lays a path by: at most 128 bytes in at most 12 parts of letters, digits, `.`, `_` and `-`. At most 512.
+// Install is what a box holds before the job starts. Both lists are sorted by code points with none repeated, the
+// modules by system, then name, then version, so the same install is always the same text; the writer writes them as
+// given, never cut, and refuses an install a reader would.
+type Install struct {
+	// Paths are the files the install was derived from, such as go.mod, go.sum and a lockfile, each in the grammar a
+	// runner copies a path by: at most 128 bytes in at most 12 parts of letters, digits, `.`, `_` and `-`. At most 512.
 	Paths []string
 	// Modules are every module the closure holds. At most 8,192.
-	Modules []LayModule
+	Modules []InstallModule
 }
 
-// LayModule is one module of a lay's closure, with its exact version.
-type LayModule struct {
+// InstallModule is one module of an install's closure, with its exact version.
+type InstallModule struct {
 	System ModuleSystem
-	// Name is the module as its system names it; a Git module's is its path in the tree, in a lay path's grammar.
+	// Name is the module as its system names it; a Git module's is its path in the tree, in an install path's grammar.
 	Name string
 	// Version is the module's exact version; a Git module's is the commit it is pinned at.
 	Version string
 }
 
-// ModuleSystem is the system a lay names a module from.
+// ModuleSystem is the system an install names a module from.
 type ModuleSystem string
 
-// The module systems of a lay.
+// The module systems of an install.
 const (
 	// ModuleSystemGo is a module as go.sum names it, its version as Go writes it.
 	ModuleSystemGo ModuleSystem = "Go"
