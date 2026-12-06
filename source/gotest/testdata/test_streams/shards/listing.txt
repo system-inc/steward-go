@@ -1,0 +1,7 @@
+TestAlpha
+TestBravo
+TestCharlie
+TestDelta
+TestEcho
+ExampleTwice
+ok  	example.com/fixture/many	0.187s

@@ -1,0 +1,7 @@
+{"ImportPath":"example.com/fixture/broken [example.com/fixture/broken.test]","Action":"build-output","Output":"# example.com/fixture/broken [example.com/fixture/broken.test]\n"}
+{"ImportPath":"example.com/fixture/broken [example.com/fixture/broken.test]","Action":"build-output","Output":"broken/broken_test.go:6:6: declared and not used: unused\n"}
+{"ImportPath":"example.com/fixture/broken [example.com/fixture/broken.test]","Action":"build-output","Output":"broken/broken_test.go:6:22: cannot use Value() (value of type int) as string value in variable declaration\n"}
+{"ImportPath":"example.com/fixture/broken [example.com/fixture/broken.test]","Action":"build-fail"}
+{"Time":"2026-12-03T15:20:58.426248-07:00","Action":"start","Package":"example.com/fixture/broken"}
+{"Time":"2026-12-03T15:20:58.42633-07:00","Action":"output","Package":"example.com/fixture/broken","Output":"FAIL\texample.com/fixture/broken [build failed]\n","OutputType":"frame"}
+{"Time":"2026-12-03T15:20:58.426349-07:00","Action":"fail","Package":"example.com/fixture/broken","Elapsed":0,"FailedBuild":"example.com/fixture/broken [example.com/fixture/broken.test]"}

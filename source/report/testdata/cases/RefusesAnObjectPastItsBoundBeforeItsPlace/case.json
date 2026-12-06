@@ -1,0 +1,5 @@
+{
+    "description": "An object's own shape is checked before its place: a message past its bound, naming a step never started.",
+    "form": "Log",
+    "exit": 0
+}

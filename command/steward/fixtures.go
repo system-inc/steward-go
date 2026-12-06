@@ -3,8 +3,8 @@ package main
 import (
 	"bytes"
 
-	"github.com/system-inc/steward-go/report"
-	"github.com/system-inc/steward-go/steward"
+	"github.com/system-inc/steward-go/source/report"
+	"github.com/system-inc/steward-go/source/steward"
 )
 
 // nexusSteward holds what this repository reads from nexus, relative to nexusDirectory: the contract under contract/

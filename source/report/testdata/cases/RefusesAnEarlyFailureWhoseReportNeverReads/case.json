@@ -1,0 +1,5 @@
+{
+    "description": "A Failure in object 5 is read early, then the end line's sha256 disagrees: there is no report, and a notice the Failure drove must be revised.",
+    "form": "Log",
+    "exit": 1
+}

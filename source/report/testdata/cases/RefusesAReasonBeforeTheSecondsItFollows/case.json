@@ -1,0 +1,5 @@
+{
+    "description": "reason is checked right after outcome, so a missing reason is met before missing seconds.",
+    "form": "Log",
+    "exit": 0
+}

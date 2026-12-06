@@ -1,0 +1,197 @@
+package gotest
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// workDirectoryPrefix opens what `go test -work` says before it builds, under -json a build-output event: the work
+// directory it keeps, `WORK=<path>`.
+const workDirectoryPrefix = "WORK="
+
+// testLogName is the file go test has a test binary write its test log to, in the binary's own directory of the work
+// directory (`-test.testlogfile`).
+const testLogName = "testlog.txt"
+
+// outputLineBound is the longest line SplitRuns and RanPackages read: go test's -json writes one event to a line, and
+// a test's output can make one long.
+const outputLineBound = 16 * 1024 * 1024
+
+// TestRun is one go test's part of an output that holds several, as SplitRuns cuts it: the work directory it named,
+// and the lines it printed.
+type TestRun struct {
+	// Work is the last element of the work directory the go test named in its `WORK=` line, which is how TestReads
+	// keys its logs once the directory is moved into a folder of them; empty when it named none.
+	Work string
+	// Stream is the lines the go test printed, its `WORK=` line left out, each ended by a newline.
+	Stream []byte
+	// Race is whether the go test ran under -race, set by the caller, which knows how it ran each: ExplainReruns
+	// reads a race run's reruns against the race binaries.
+	Race bool
+}
+
+// SplitRuns reads output, the `go test -json -work` output of one or more go tests one after another, into a TestRun
+// for each, in the order they printed. Each go test opens its own lines with the work directory it names, so a run
+// lasts from its work directory's line to the next one; the lines before the first such line are the first run's, and
+// an output with no such line is one run that named no work directory. Output read only in part, a line longer than
+// the reader takes, returns the runs before it and why.
+//
+// An output whose go tests are separated by lines of the caller's own, such as a marker before its race runs, is cut
+// at those lines first, and each piece handed here: a piece always yields at least one run, so a run is never merged
+// across the caller's cut.
+func SplitRuns(output []byte) ([]TestRun, error) {
+	runs := []TestRun{{}}
+	scanner := bufio.NewScanner(bytes.NewReader(output))
+	scanner.Buffer(make([]byte, 0, 64*1024), outputLineBound)
+	for scanner.Scan() {
+		line := scanner.Text()
+		var event struct{ Action, Output string }
+		if strings.HasPrefix(line, "{") && json.Unmarshal([]byte(line), &event) == nil &&
+			event.Action == "build-output" {
+			if path, isWork := strings.CutPrefix(strings.TrimSpace(event.Output), workDirectoryPrefix); isWork {
+				if runs[len(runs)-1].Work != "" {
+					runs = append(runs, TestRun{})
+				}
+				runs[len(runs)-1].Work = filepath.Base(path)
+				continue
+			}
+		}
+		runs[len(runs)-1].Stream = append(append(runs[len(runs)-1].Stream, line...), '\n')
+	}
+	return runs, scanner.Err()
+}
+
+// RanPackages is every package stream, one go test's `go test -json`, says ran rather than replayed, in name order:
+// each the stream ended, passed or failed, whose package output never said `(cached)` as a field of its own, wherever
+// it stands, since go test writes a coverage note or `[no tests to run]` after it on some lines. A stream read only in
+// part, a line longer than the reader takes, returns none and why.
+func RanPackages(stream []byte) ([]string, error) {
+	ended, replayed := map[string]bool{}, map[string]bool{}
+	scanner := bufio.NewScanner(bytes.NewReader(stream))
+	scanner.Buffer(make([]byte, 0, 64*1024), outputLineBound)
+	for scanner.Scan() {
+		var event struct{ Action, Package, Test, Output string }
+		if json.Unmarshal(scanner.Bytes(), &event) != nil || event.Package == "" || event.Test != "" {
+			continue
+		}
+		switch event.Action {
+		case "pass", "fail":
+			ended[event.Package] = true
+		case "output":
+			if slices.Contains(strings.Fields(event.Output), "(cached)") {
+				replayed[event.Package] = true
+			}
+		}
+	}
+	if scanError := scanner.Err(); scanError != nil {
+		return nil, scanError
+	}
+	ran := []string{}
+	for name := range ended {
+		if !replayed[name] {
+			ran = append(ran, name)
+		}
+	}
+	slices.Sort(ran)
+	return ran, nil
+}
+
+// TestReads reads every test log the go tests left in folder, a folder each go test's work directory was moved into
+// under its own name (TestRun.Work), by work directory and then by the import path of the package it tested. A log
+// is each file named testlog.txt, or one of logNames, a name the caller had a test write its log under instead, in a
+// directory of a work directory whose importcfg.link names the link's main `<import path>.test`. Each log is its
+// lines as the test wrote them, `open <path>`, `stat <path>`, `chdir <path>` and `getenv <name>`, after a `# test log`
+// line of its own, so a reader starts each log from the package's directory again. Every directory in folder is
+// there, one whose tests all replayed holding no log, since a package whose test replayed was never linked or run. A
+// folder that isn't there reads as none.
+func TestReads(folder string, logNames ...string) (map[string]map[string][]string, error) {
+	entries, readError := os.ReadDir(folder)
+	if readError != nil && !errors.Is(readError, fs.ErrNotExist) {
+		return nil, readError
+	}
+	reads := map[string]map[string][]string{}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			reads[entry.Name()] = map[string][]string{}
+		}
+	}
+	logs := []string{}
+	for _, name := range slices.Concat([]string{testLogName}, logNames) {
+		named, globError := filepath.Glob(filepath.Join(folder, "*", "b*", name))
+		if globError != nil {
+			return nil, globError
+		}
+		logs = append(logs, named...)
+	}
+	for _, log := range logs {
+		configuration, configurationError := os.ReadFile(filepath.Join(filepath.Dir(log), "importcfg.link"))
+		if configurationError != nil {
+			return nil, configurationError
+		}
+		tested := ""
+		for line := range strings.SplitSeq(string(configuration), "\n") {
+			name, _, found := strings.Cut(strings.TrimPrefix(line, "packagefile "), "=")
+			if !found || !strings.HasPrefix(line, "packagefile ") {
+				continue
+			}
+			if path, isMain := strings.CutSuffix(name, ".test"); isMain {
+				tested = path
+				break
+			}
+		}
+		if tested == "" {
+			continue
+		}
+		contents, logError := os.ReadFile(log)
+		if logError != nil {
+			return nil, logError
+		}
+		directory := filepath.Base(filepath.Dir(filepath.Dir(log)))
+		// A link to a directory is no directory to ReadDir, and the glob follows it all the same.
+		if reads[directory] == nil {
+			reads[directory] = map[string][]string{}
+		}
+		reads[directory][tested] = append(reads[directory][tested], logHeaderLine)
+		for line := range strings.SplitSeq(string(contents), "\n") {
+			if line != "" && !strings.HasPrefix(line, "#") {
+				reads[directory][tested] = append(reads[directory][tested], line)
+			}
+		}
+	}
+	return reads, nil
+}
+
+// JoinedLogs is every package's test log from runs, read from reads (TestReads) by each run's work directory, each
+// package's lines from all of the runs that logged it joined in the order the runs are given: the reads of every
+// shard of a package, say, as one log.
+func JoinedLogs(runs []TestRun, reads map[string]map[string][]string) map[string][]string {
+	logs := map[string][]string{}
+	for _, run := range runs {
+		for importPath, log := range reads[run.Work] {
+			logs[importPath] = append(logs[importPath], log...)
+		}
+	}
+	return logs
+}
+
+// logsMissing is why a run's go test, which named work as its work directory, has no logs in reads (TestReads) to
+// read, empty when its work directory is there: the folder wasn't read, the go test named no work directory, or the
+// one it named was never moved into the folder.
+func logsMissing(reads map[string]map[string][]string, work string) string {
+	switch {
+	case reads == nil:
+		return "the tests' work folder wasn't read"
+	case work == "":
+		return "its go test named no work directory"
+	case reads[work] == nil:
+		return "its work directory " + work + " isn't in the work folder"
+	}
+	return ""
+}

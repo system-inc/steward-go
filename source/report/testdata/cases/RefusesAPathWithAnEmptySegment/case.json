@@ -1,0 +1,5 @@
+{
+    "description": "A relative path's segments are never empty.",
+    "form": "Log",
+    "exit": 0
+}

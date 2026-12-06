@@ -1,0 +1,5 @@
+{
+    "description": "A stray frame numbered as the next object, after End, is an object after End.",
+    "form": "Log",
+    "exit": 0
+}

@@ -1,0 +1,5 @@
+{
+    "description": "A finding's file climbing out of the project's root.",
+    "form": "Log",
+    "exit": 0
+}

@@ -1,0 +1,58 @@
+{
+    "answer": "Read",
+    "outcome": "Passed",
+    "notes": [],
+    "objects": [
+        {
+            "type": "Begin",
+            "format": "StewardReport",
+            "version": 1,
+            "command": "Explain",
+            "project": "example"
+        },
+        {
+            "type": "Declaration",
+            "commands": {
+                "Verify": {
+                    "steps": [
+                        {
+                            "name": "Build",
+                            "phase": "Build"
+                        },
+                        {
+                            "name": "Tests",
+                            "phase": "Test"
+                        }
+                    ]
+                }
+            },
+            "toolchains": {
+                "go": "1.27.4"
+            },
+            "inputs": [
+                "STEWARD_EVENT",
+                "STEWARD_CACHE"
+            ],
+            "metrics": [
+                {
+                    "name": "warm root",
+                    "unit": "s",
+                    "better": "Lower"
+                }
+            ],
+            "events": {
+                "BlockBuilt": {
+                    "block": "String",
+                    "units": "Number",
+                    "replayed": "Number",
+                    "vouched": "Boolean"
+                }
+            }
+        },
+        {
+            "type": "End",
+            "outcome": "Passed",
+            "seconds": 0.2
+        }
+    ]
+}

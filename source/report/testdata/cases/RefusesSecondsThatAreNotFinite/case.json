@@ -1,0 +1,5 @@
+{
+    "description": "Seconds of 1e400, past what a 64-bit float holds.",
+    "form": "Log",
+    "exit": 0
+}

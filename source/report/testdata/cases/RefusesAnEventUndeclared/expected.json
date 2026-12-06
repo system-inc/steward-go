@@ -1,0 +1,7 @@
+{
+    "answer": "Refused",
+    "reason": "EventUndeclared",
+    "object": 7,
+    "field": "name",
+    "early": 6
+}

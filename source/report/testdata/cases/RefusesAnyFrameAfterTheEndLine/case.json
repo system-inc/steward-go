@@ -1,0 +1,5 @@
+{
+    "description": "After the end line, a frame of any number is EndLineRepeated, never PieceOutOfOrder.",
+    "form": "Log",
+    "exit": 0
+}

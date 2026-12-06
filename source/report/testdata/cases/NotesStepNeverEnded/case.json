@@ -1,0 +1,5 @@
+{
+    "description": "A step started and never ended reads as failed, though the exit was 0.",
+    "form": "Log",
+    "exit": 0
+}

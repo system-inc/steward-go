@@ -1,0 +1,5 @@
+{
+    "description": "A step that skipped itself ends Skipped with its reason, and the run that judged Build still passes.",
+    "form": "Log",
+    "exit": 0
+}

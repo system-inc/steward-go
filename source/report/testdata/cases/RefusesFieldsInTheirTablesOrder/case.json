@@ -1,0 +1,5 @@
+{
+    "description": "outcome and seconds both missing: outcome comes first in StepEnded's table.",
+    "form": "Log",
+    "exit": 0
+}

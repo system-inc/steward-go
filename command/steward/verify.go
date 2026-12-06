@@ -7,9 +7,9 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/system-inc/steward-go/gotest"
-	"github.com/system-inc/steward-go/report"
-	"github.com/system-inc/steward-go/steward"
+	"github.com/system-inc/steward-go/source/gotest"
+	"github.com/system-inc/steward-go/source/report"
+	"github.com/system-inc/steward-go/source/steward"
 )
 
 // checkToolchain refuses the run unless the go on the path is the version the project declares, since a verdict

@@ -1,0 +1,5 @@
+{
+    "description": "A failed step with no Failure naming it.",
+    "form": "Log",
+    "exit": 1
+}

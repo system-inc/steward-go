@@ -1,0 +1,5 @@
+{
+    "description": "A file whose steward died before End reads as failed, whatever the exit.",
+    "form": "File",
+    "exit": 0
+}

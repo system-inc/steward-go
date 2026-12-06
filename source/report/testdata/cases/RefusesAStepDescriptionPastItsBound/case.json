@@ -1,0 +1,5 @@
+{
+    "description": "A step's description is text, at most 400 characters.",
+    "form": "Log",
+    "exit": 0
+}

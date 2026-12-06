@@ -1,0 +1,68 @@
+{
+    "answer": "Read",
+    "outcome": "Passed",
+    "notes": [],
+    "objects": [
+        {
+            "type": "Begin",
+            "format": "StewardReport",
+            "version": 1,
+            "command": "Verify",
+            "project": "example",
+            "commit": "0123456789abcdef0123456789abcdef01234567"
+        },
+        {
+            "type": "Machine",
+            "model": "Mac16,9",
+            "chip": "Apple M4 Max",
+            "cores": 16,
+            "memoryBytes": 68719476736,
+            "os": "macOS",
+            "osVersion": "27.2",
+            "load": 2.4,
+            "toolchains": {
+                "go": "1.27.4"
+            }
+        },
+        {
+            "type": "StepStarted",
+            "name": "Build",
+            "phase": "Build"
+        },
+        {
+            "type": "StepEnded",
+            "name": "Build",
+            "phase": "Build",
+            "outcome": "Passed",
+            "seconds": 41.2
+        },
+        {
+            "type": "StepStarted",
+            "name": "Tests",
+            "phase": "Test"
+        },
+        {
+            "type": "StepEnded",
+            "name": "Tests",
+            "phase": "Test",
+            "outcome": "Passed",
+            "seconds": 778.3,
+            "parts": [
+                {
+                    "name": "plain",
+                    "seconds": 512
+                },
+                {
+                    "name": "race",
+                    "seconds": 266.3,
+                    "beside": true
+                }
+            ]
+        },
+        {
+            "type": "End",
+            "outcome": "Passed",
+            "seconds": 830.1
+        }
+    ]
+}

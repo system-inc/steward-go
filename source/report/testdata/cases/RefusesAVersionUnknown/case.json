@@ -1,0 +1,5 @@
+{
+    "description": "Version 2, which a version 1 reader doesn't know.",
+    "form": "Log",
+    "exit": 0
+}

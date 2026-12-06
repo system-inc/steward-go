@@ -1,0 +1,13 @@
+{
+    "description": "Handed a declaration, an event it doesn't name.",
+    "form": "Log",
+    "exit": 0,
+    "declaration": {
+        "BlockBuilt": {
+            "block": "String",
+            "replayed": "Number",
+            "units": "Number",
+            "vouched": "Boolean"
+        }
+    }
+}

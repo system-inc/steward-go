@@ -1,0 +1,5 @@
+{
+    "description": "A frame line ending in a carriage return doesn't parse.",
+    "form": "Log",
+    "exit": 0
+}

@@ -1,0 +1,17 @@
+{"Time":"2026-12-03T15:21:05.328969-07:00","Action":"start","Package":"example.com/fixture/alpha"}
+{"Time":"2026-12-03T15:21:05.329109-07:00","Action":"run","Package":"example.com/fixture/alpha","Test":"TestAdd"}
+{"Time":"2026-12-03T15:21:05.329118-07:00","Action":"output","Package":"example.com/fixture/alpha","Test":"TestAdd","Output":"=== RUN   TestAdd\n","OutputType":"frame"}
+{"Time":"2026-12-03T15:21:05.32913-07:00","Action":"run","Package":"example.com/fixture/alpha","Test":"TestAdd/small"}
+{"Time":"2026-12-03T15:21:05.329134-07:00","Action":"output","Package":"example.com/fixture/alpha","Test":"TestAdd/small","Output":"=== RUN   TestAdd/small\n","OutputType":"frame"}
+{"Time":"2026-12-03T15:21:05.32914-07:00","Action":"output","Package":"example.com/fixture/alpha","Test":"TestAdd/small","Output":"--- PASS: TestAdd/small (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-03T15:21:05.329145-07:00","Action":"pass","Package":"example.com/fixture/alpha","Test":"TestAdd/small","Elapsed":0}
+{"Time":"2026-12-03T15:21:05.329152-07:00","Action":"output","Package":"example.com/fixture/alpha","Test":"TestAdd","Output":"--- PASS: TestAdd (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-03T15:21:05.329156-07:00","Action":"pass","Package":"example.com/fixture/alpha","Test":"TestAdd","Elapsed":0}
+{"Time":"2026-12-03T15:21:05.32916-07:00","Action":"run","Package":"example.com/fixture/alpha","Test":"TestSkipped"}
+{"Time":"2026-12-03T15:21:05.329163-07:00","Action":"output","Package":"example.com/fixture/alpha","Test":"TestSkipped","Output":"=== RUN   TestSkipped\n","OutputType":"frame"}
+{"Time":"2026-12-03T15:21:05.329166-07:00","Action":"output","Package":"example.com/fixture/alpha","Test":"TestSkipped","Output":"    alpha_test.go:13: not here\n"}
+{"Time":"2026-12-03T15:21:05.32917-07:00","Action":"output","Package":"example.com/fixture/alpha","Test":"TestSkipped","Output":"--- SKIP: TestSkipped (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-03T15:21:05.329173-07:00","Action":"skip","Package":"example.com/fixture/alpha","Test":"TestSkipped","Elapsed":0}
+{"Time":"2026-12-03T15:21:05.329176-07:00","Action":"output","Package":"example.com/fixture/alpha","Output":"PASS\n","OutputType":"frame"}
+{"Time":"2026-12-03T15:21:05.329179-07:00","Action":"output","Package":"example.com/fixture/alpha","Output":"ok  \texample.com/fixture/alpha\t(cached)\n"}
+{"Time":"2026-12-03T15:21:05.329188-07:00","Action":"pass","Package":"example.com/fixture/alpha","Elapsed":0}

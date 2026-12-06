@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/system-inc/steward-go/report"
-	"github.com/system-inc/steward-go/steward"
+	"github.com/system-inc/steward-go/source/report"
+	"github.com/system-inc/steward-go/source/steward"
 )
 
 // launcherTests are release's npm launcher's tests, relative to the project's root, run by node's own test runner.
-const launcherTests = "release/launcher_test.cjs"
+const launcherTests = "source/release/launcher_test.cjs"
 
 // checkNode refuses the run unless the node on the path is the version the project declares, since the launcher's
 // verdict from another runtime would be a different judge's.

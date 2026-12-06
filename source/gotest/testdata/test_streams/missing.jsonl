@@ -1,0 +1,7 @@
+{"ImportPath":"example.com/fixture/nothere","Action":"build-output","Output":"# example.com/fixture/nothere\n"}
+{"ImportPath":"example.com/fixture/nothere","Action":"build-output","Output":"no required module provides package example.com/fixture/nothere; to add it:\n"}
+{"ImportPath":"example.com/fixture/nothere","Action":"build-output","Output":"\tgo get example.com/fixture/nothere\n"}
+{"ImportPath":"example.com/fixture/nothere","Action":"build-fail"}
+{"Time":"2026-12-03T15:21:05.341467-07:00","Action":"start","Package":"example.com/fixture/nothere"}
+{"Time":"2026-12-03T15:21:05.341572-07:00","Action":"output","Package":"example.com/fixture/nothere","Output":"FAIL\texample.com/fixture/nothere [setup failed]\n","OutputType":"frame"}
+{"Time":"2026-12-03T15:21:05.341583-07:00","Action":"fail","Package":"example.com/fixture/nothere","Elapsed":0,"FailedBuild":"example.com/fixture/nothere"}

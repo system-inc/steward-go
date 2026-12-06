@@ -1,0 +1,94 @@
+package steward
+
+import (
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/system-inc/steward-go/source/report"
+)
+
+// historyBehindRows are the histories a candidate is looked for in (nexus's contract/Commands.md, Inputs):
+// STEWARD_HISTORY a repository that lacks it holds the run, NotNow (75), since the runner's copy of the history is
+// behind; STEWARD_HISTORY no repository, and the checkout's own history with STEWARD_HISTORY unset, refuse it, exit 2.
+// Each names the candidate.
+var historyBehindRows = []struct {
+	name    string
+	history string
+	exit    int
+	saying  string
+}{
+	{name: "ARepositoryThatLacksIt", history: "Repository", exit: 75, saying: "the history is behind it"},
+	{name: "NoRepository", history: "NotARepository", exit: 2, saying: "can't be read from STEWARD_HISTORY"},
+	{name: "TheCheckoutsOwn", history: "", exit: 2, saying: "the checkout's history"},
+}
+
+// historyBehindVariables are the variables given and a candidate neither the checkout nor the history holds, with
+// STEWARD_HISTORY a directory under root of the kind named, a repository holding no objects or a directory that is
+// none, or unset when kind is empty.
+func historyBehindVariables(test *testing.T, root string, kind string, given map[string]string) map[string]string {
+	test.Helper()
+	variables := maps.Clone(given)
+	variables[VariableCandidate] = exampleBaseB
+	if kind == "" {
+		return variables
+	}
+	history := filepath.Join(root, "history")
+	directory := history
+	if kind == "Repository" {
+		directory = filepath.Join(history, "objects")
+	}
+	if failure := os.MkdirAll(directory, 0o755); failure != nil {
+		test.Fatal(failure)
+	}
+	variables[VariableHistory] = history
+	return variables
+}
+
+// expectHistoryBehind holds a run to the exit a row names, its standard error naming the candidate and saying the
+// row's words.
+func expectHistoryBehind(test *testing.T, exit int, stderr string, wantExit int, saying string) {
+	test.Helper()
+	if exit != wantExit || !strings.Contains(stderr, exampleBaseB) || !strings.Contains(stderr, saying) {
+		test.Errorf("exit %d, want %d naming %s and saying %q:\n%s", exit, wantExit, exampleBaseB, saying, stderr)
+	}
+}
+
+// TestCandidateTreeHoldsAHistoryBehind copies no tree for a candidate the history lacks, holding the run when
+// STEWARD_HISTORY is a repository and refusing it otherwise.
+func TestCandidateTreeHoldsAHistoryBehind(test *testing.T) {
+	test.Parallel()
+	for _, row := range historyBehindRows {
+		test.Run(row.name, func(test *testing.T) {
+			test.Parallel()
+			root, _ := writeCheckout(test, "")
+			asks := func(stepContext *Context) error {
+				_, failure := stepContext.CandidateTree()
+				return failure
+			}
+			variables := historyBehindVariables(test, root, row.history, map[string]string{})
+			steps := []Step{{Name: "Reader", Phase: report.PhaseCheck, Run: asks}}
+			project := Project{Name: "example", Verify: &Command{Steps: steps}}
+			ran := runVerifyStepIn(test, "verify", root, variables, ToolRunner{}, test.TempDir(), project)
+			expectHistoryBehind(test, ran.exit, ran.stderr, row.exit, row.saying)
+		})
+	}
+}
+
+// TestFirstParentHoldsAHistoryBehind holds a Land whose candidate STEWARD_HISTORY's repository lacks, and refuses one
+// whose history is no repository or is the checkout's own.
+func TestFirstParentHoldsAHistoryBehind(test *testing.T) {
+	test.Parallel()
+	for _, row := range historyBehindRows {
+		test.Run(row.name, func(test *testing.T) {
+			test.Parallel()
+			root, _ := writeCheckout(test, "")
+			ran := runWithFirstParent(test, root, historyBehindVariables(test, root, row.history, map[string]string{
+				"STEWARD_EVENT": "Land", "STEWARD_BASE": exampleBaseA,
+			}))
+			expectHistoryBehind(test, ran.exit, ran.stderr, row.exit, row.saying)
+		})
+	}
+}

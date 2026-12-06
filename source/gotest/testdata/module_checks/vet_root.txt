@@ -1,0 +1,2 @@
+root.go:6:14: fmt.Printf format %s has arg count of wrong type int
+lib/vetted.go:6:14: fmt.Printf format %d has arg name of wrong type string

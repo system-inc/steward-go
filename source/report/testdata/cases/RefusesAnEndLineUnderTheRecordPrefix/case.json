@@ -1,0 +1,5 @@
+{
+    "description": "An end line under steward-record-end: is FrameMalformed at its line, never read as a log whose end line never came.",
+    "form": "Log",
+    "exit": 0
+}

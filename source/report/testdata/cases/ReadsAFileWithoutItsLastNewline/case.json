@@ -1,0 +1,5 @@
+{
+    "description": "A file's last line without its newline reads as if it had one.",
+    "form": "File",
+    "exit": 0
+}

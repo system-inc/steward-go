@@ -1,0 +1,7 @@
+{
+    "answer": "Refused",
+    "reason": "ValueNotInSet",
+    "object": 3,
+    "field": "name",
+    "early": 2
+}

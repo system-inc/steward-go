@@ -1,0 +1,7 @@
+{
+    "answer": "Refused",
+    "reason": "FieldMissing",
+    "object": 4,
+    "field": "outcome",
+    "early": 3
+}

@@ -1,0 +1,13 @@
+{
+    "description": "Handed a declaration, a field of another type than it says.",
+    "form": "Log",
+    "exit": 0,
+    "declaration": {
+        "BlockBuilt": {
+            "block": "String",
+            "replayed": "Number",
+            "units": "Number",
+            "vouched": "Boolean"
+        }
+    }
+}

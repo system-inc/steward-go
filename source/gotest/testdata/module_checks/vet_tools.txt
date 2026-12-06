@@ -1,0 +1,2 @@
+linter/linter.go:7:19: Copy passes lock by value: example.com/fixture/tools/linter.Guarded contains sync.Mutex
+linter/linter.go:7:45: return copies lock value: example.com/fixture/tools/linter.Guarded contains sync.Mutex

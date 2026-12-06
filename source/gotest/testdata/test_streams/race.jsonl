@@ -1,0 +1,39 @@
+{"Time":"2026-12-03T15:21:04.653312-07:00","Action":"start","Package":"example.com/fixture/racy"}
+{"Time":"2026-12-03T15:21:04.781693-07:00","Action":"run","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce"}
+{"Time":"2026-12-03T15:21:04.781758-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"=== RUN   TestCounterAtOnce\n","OutputType":"frame"}
+{"Time":"2026-12-03T15:21:04.781975-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"==================\n"}
+{"Time":"2026-12-03T15:21:04.781994-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"WARNING: DATA RACE\n"}
+{"Time":"2026-12-03T15:21:04.782-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"Read at 0x00c000012288 by goroutine 8:\n"}
+{"Time":"2026-12-03T15:21:04.782007-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"  example.com/fixture/racy.TestCounterAtOnce.func1()\n"}
+{"Time":"2026-12-03T15:21:04.782012-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"      example.com/fixture/racy/racy_test.go:12 +0x2c\n"}
+{"Time":"2026-12-03T15:21:04.782016-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"\n"}
+{"Time":"2026-12-03T15:21:04.78202-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"Previous write at 0x00c000012288 by goroutine 9:\n"}
+{"Time":"2026-12-03T15:21:04.782023-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"  example.com/fixture/racy.TestCounterAtOnce.func1()\n"}
+{"Time":"2026-12-03T15:21:04.782027-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"      example.com/fixture/racy/racy_test.go:12 +0x3c\n"}
+{"Time":"2026-12-03T15:21:04.78203-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"\n"}
+{"Time":"2026-12-03T15:21:04.782033-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"Goroutine 8 (running) created at:\n"}
+{"Time":"2026-12-03T15:21:04.782036-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"  sync.(*WaitGroup).Go()\n"}
+{"Time":"2026-12-03T15:21:04.78204-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"      sync/waitgroup.go:238 +0x6c\n"}
+{"Time":"2026-12-03T15:21:04.782042-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"  testing.tRunner()\n"}
+{"Time":"2026-12-03T15:21:04.782046-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"      testing/testing.go:2195 +0x164\n"}
+{"Time":"2026-12-03T15:21:04.782059-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"  testing.(*T).Run.gowrap1()\n"}
+{"Time":"2026-12-03T15:21:04.782063-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"      testing/testing.go:2260 +0x34\n"}
+{"Time":"2026-12-03T15:21:04.782073-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"\n"}
+{"Time":"2026-12-03T15:21:04.782076-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"Goroutine 9 (finished) created at:\n"}
+{"Time":"2026-12-03T15:21:04.782079-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"  sync.(*WaitGroup).Go()\n"}
+{"Time":"2026-12-03T15:21:04.782082-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"      sync/waitgroup.go:238 +0x6c\n"}
+{"Time":"2026-12-03T15:21:04.782085-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"  testing.tRunner()\n"}
+{"Time":"2026-12-03T15:21:04.782109-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"      testing/testing.go:2195 +0x164\n"}
+{"Time":"2026-12-03T15:21:04.782112-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"  testing.(*T).Run.gowrap1()\n"}
+{"Time":"2026-12-03T15:21:04.782114-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"      testing/testing.go:2260 +0x34\n"}
+{"Time":"2026-12-03T15:21:04.782116-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"==================\n"}
+{"Time":"2026-12-03T15:21:04.782122-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"    testing.go:1867: race detected during execution of test\n","OutputType":"error"}
+{"Time":"2026-12-03T15:21:04.782141-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Output":"--- FAIL: TestCounterAtOnce (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-03T15:21:04.782149-07:00","Action":"fail","Package":"example.com/fixture/racy","Test":"TestCounterAtOnce","Elapsed":0}
+{"Time":"2026-12-03T15:21:04.782155-07:00","Action":"run","Package":"example.com/fixture/racy","Test":"TestCalm"}
+{"Time":"2026-12-03T15:21:04.782158-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCalm","Output":"=== RUN   TestCalm\n","OutputType":"frame"}
+{"Time":"2026-12-03T15:21:04.782176-07:00","Action":"output","Package":"example.com/fixture/racy","Test":"TestCalm","Output":"--- PASS: TestCalm (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-03T15:21:04.782189-07:00","Action":"pass","Package":"example.com/fixture/racy","Test":"TestCalm","Elapsed":0}
+{"Time":"2026-12-03T15:21:04.782202-07:00","Action":"output","Package":"example.com/fixture/racy","Output":"FAIL\n","OutputType":"frame"}
+{"Time":"2026-12-03T15:21:04.782805-07:00","Action":"output","Package":"example.com/fixture/racy","Output":"FAIL\texample.com/fixture/racy\t0.129s\n","OutputType":"frame"}
+{"Time":"2026-12-03T15:21:04.78282-07:00","Action":"fail","Package":"example.com/fixture/racy","Elapsed":0.13}

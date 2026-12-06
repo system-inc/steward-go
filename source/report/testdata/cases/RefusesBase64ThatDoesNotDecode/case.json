@@ -1,0 +1,5 @@
+{
+    "description": "A frame whose base64 doesn't decode.",
+    "form": "Log",
+    "exit": 0
+}

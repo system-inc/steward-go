@@ -1,0 +1,5 @@
+{
+    "description": "Lines for people between frames are passed over, and a frame only counts at the start of a line.",
+    "form": "Log",
+    "exit": 0
+}

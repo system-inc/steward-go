@@ -17,27 +17,30 @@ A steward knows its project and nothing about where it runs. A terminal, a conti
 This repository is steward's Go implementation. The contract is the steward, and it lives in nexus with the TypeScript implementation: the report format in `source/steward/contract/Report.md` and the standard commands' rules in `source/steward/contract/Commands.md`. Nexus is public, at github.com/system-inc/nexus, and pinned here as a git submodule at libraries/nexus.
 
 ```
-./                the Go module at the root, github.com/system-inc/steward-go: report/, steward/, gotest/, release/,
-                  performance/, submit/ and tree/
+./                the Go module at the root, github.com/system-inc/steward-go
+source/           the library's packages: report/, steward/, gotest/, release/, performance/, submit/, tree/ and entry/
+steward           this repository's own steward as every runner runs it
 command/steward/  this repository's own steward, a module of its own built on the root module
 libraries/nexus/  nexus, pinned: the contract, and the golden reports every reader of the format reads
 ```
 
 A project imports the library by version, a module or a package, and keeps only its own recipes: its steps, its checks, its measurements. Building or using the module needs nothing from nexus, and `go get` never fetches a submodule.
 
-The tests need the submodule checked out, which anyone can do with `git submodule update --init` (`.gitmodules` names nexus by ssh; without a GitHub key, `git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init` fetches it over https): report's tests read nexus's golden reports, in `source/steward/report/tests/GoldenReports.json`, and fail naming the submodule when it isn't there. Beside them, Go keeps cases of its own as data, maintained by hand: report cases in `report/testdata/cases/`, holding rules the golden reports don't, and command cases in `steward/testdata/commands/`, each a project declared as data, run, and held to the exit, the report and the files it leaves.
+Every package lives under source/, so its import path is `github.com/system-inc/steward-go/source/<package>`, such as `github.com/system-inc/steward-go/source/steward`. Before v0.8.0 the packages stood at the root, as `github.com/system-inc/steward-go/<package>`; a project moving to v0.8.0 adds `source/` to each import path, and every package keeps its name, so nothing else in its code changes.
+
+The tests need the submodule checked out, which anyone can do with `git submodule update --init` (`.gitmodules` names nexus by ssh; without a GitHub key, `git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init` fetches it over https): report's tests read nexus's golden reports, in `source/steward/report/tests/GoldenReports.json`, and fail naming the submodule when it isn't there. Beside them, Go keeps cases of its own as data, maintained by hand: report cases in `source/report/testdata/cases/`, holding rules the golden reports don't, and command cases in `source/steward/testdata/commands/`, each a project declared as data, run, and held to the exit, the report and the files it leaves.
 
 ## Its own steward
 
-This repository is judged by a steward of its own, in command/steward/, built on the Go library from the checkout it judges rather than from a published version. From the repository's root:
+This repository is judged by a steward of its own, in command/steward/, built on the Go library from the checkout it judges rather than from a published version. It runs as every repository's steward runs, from the root:
 
 ```
-go run ./command/steward verify      gofmt, no dashes and the node version, then the build, go vet, nexus at its pin and
-                                     the names rule, then the race tests and the npm launcher's tests under node
-go run ./command/steward explain     what it checks and needs, or a report it wrote, in plain words
+./steward verify      gofmt, no dashes and the node version, then the build, go vet, nexus at its pin and the names
+                      rule, then the race tests and the npm launcher's tests under node
+./steward explain     what it checks and needs, or a report it wrote, in plain words
 ```
 
-`--report <path>` writes the report to a file, and `explain <path>` reads it back. The go.work at the root is what lets these run from there. A runner builds it first (`go build -o <scratch>/steward ./command/steward`) and runs the binary, since `go run` turns every failing exit into 1 and a runner needs the steward's own code.
+`./steward` builds command/steward from the tree, offline with the go on PATH, into a fresh directory under `TMPDIR`, and runs the binary with every argument as given, so a runner gets the steward's own exit code and both its streams. A person runs it the same way by hand. `--report <path>` writes the report to a file, and `explain <path>` reads it back. The go.work at the root is what builds the steward on the library in the same tree, and what lets `go run ./command/steward verify` run from the root too, though `go run` turns every failing exit into 1. The library's entry package holds `./steward` to the contract's entry in a test of its own.
 
 ## Rules of this repository
 

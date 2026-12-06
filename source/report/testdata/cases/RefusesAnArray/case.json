@@ -1,0 +1,5 @@
+{
+    "description": "Object 3 is JSON, but not an object.",
+    "form": "Log",
+    "exit": 0
+}

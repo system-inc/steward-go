@@ -1,0 +1,5 @@
+{
+    "description": "A step started, then found replayable, ends Replayed and is closed.",
+    "form": "Log",
+    "exit": 0
+}

@@ -1,0 +1,5 @@
+{
+    "description": "A red verify report whose failed step says why, exit 1.",
+    "form": "Log",
+    "exit": 1
+}

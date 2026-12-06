@@ -1,0 +1,8 @@
+# example.com/fixture
+./root.go:7:2: undefined: undefinedHere
+./root.go:11:6: Root redeclared in this block
+	./root.go:5:6: other declaration of Root
+# example.com/fixture/lib
+lib/types.go:9:15: cannot use Square{} (value of struct type Square) as Shape value in variable declaration: Square does not implement Shape (wrong type for method Area)
+		have Area() int
+		want Area() float64

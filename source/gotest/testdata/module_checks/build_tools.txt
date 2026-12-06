@@ -1,0 +1,10 @@
+# example.com/elsewhere/shared
+../../elsewhere/shared/shared.go:4:9: undefined: missing
+# golang.org/x/text/unicode/norm
+/home/gopher/go/pkg/mod/golang.org/x/text@v0.21.0/unicode/norm/normalize.go:12:3: undefined: decomposed
+# example.com/fixture/lib
+../lib/types.go:9:15: cannot use Square{} (value of struct type Square) as Shape value in variable declaration: Square does not implement Shape (wrong type for method Area)
+		have Area() int
+		want Area() float64
+# example.com/fixture/tools/linter
+linter/linter.go:9:42: cannot use len(items) (value of type int) as string value in return statement

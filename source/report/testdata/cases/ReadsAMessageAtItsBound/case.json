@@ -1,0 +1,5 @@
+{
+    "description": "A message of 4,000 characters, multi-byte, is within its bound: characters, not bytes.",
+    "form": "Log",
+    "exit": 1
+}

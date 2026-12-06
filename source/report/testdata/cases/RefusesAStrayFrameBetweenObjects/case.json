@@ -1,0 +1,5 @@
+{
+    "description": "A test printed a frame of its own between objects 4 and 5: a forged frame fails closed.",
+    "form": "Log",
+    "exit": 0
+}

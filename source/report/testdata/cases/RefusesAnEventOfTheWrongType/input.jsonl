@@ -1,0 +1,2 @@
+{"type":"Begin","format":"StewardReport","version":1,"command":"Verify","project":"example","commit":"0123456789abcdef0123456789abcdef01234567","event":1}
+{"type":"End","outcome":"Passed","seconds":13.0}

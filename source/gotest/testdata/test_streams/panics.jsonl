@@ -1,0 +1,22 @@
+{"Time":"2026-12-03T15:21:04.947191-07:00","Action":"start","Package":"example.com/fixture/panics"}
+{"Time":"2026-12-03T15:21:05.066544-07:00","Action":"run","Package":"example.com/fixture/panics","Test":"TestPanics"}
+{"Time":"2026-12-03T15:21:05.066613-07:00","Action":"output","Package":"example.com/fixture/panics","Test":"TestPanics","Output":"=== RUN   TestPanics\n","OutputType":"frame"}
+{"Time":"2026-12-03T15:21:05.066653-07:00","Action":"output","Package":"example.com/fixture/panics","Test":"TestPanics","Output":"--- FAIL: TestPanics (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-03T15:21:05.069146-07:00","Action":"output","Package":"example.com/fixture/panics","Test":"TestPanics","Output":"panic: assignment to entry in nil map [recovered, repanicked]\n"}
+{"Time":"2026-12-03T15:21:05.069185-07:00","Action":"output","Package":"example.com/fixture/panics","Test":"TestPanics","Output":"\n"}
+{"Time":"2026-12-03T15:21:05.069192-07:00","Action":"output","Package":"example.com/fixture/panics","Test":"TestPanics","Output":"goroutine 5 [running]:\n"}
+{"Time":"2026-12-03T15:21:05.069202-07:00","Action":"output","Package":"example.com/fixture/panics","Test":"TestPanics","Output":"testing.tRunner.func1.2({0x102ac27c0, 0x102afcee0})\n"}
+{"Time":"2026-12-03T15:21:05.069207-07:00","Action":"output","Package":"example.com/fixture/panics","Test":"TestPanics","Output":"\ttesting/testing.go:2125 +0x1a0\n"}
+{"Time":"2026-12-03T15:21:05.069212-07:00","Action":"output","Package":"example.com/fixture/panics","Test":"TestPanics","Output":"testing.tRunner.func1()\n"}
+{"Time":"2026-12-03T15:21:05.069218-07:00","Action":"output","Package":"example.com/fixture/panics","Test":"TestPanics","Output":"\ttesting/testing.go:2128 +0x2c8\n"}
+{"Time":"2026-12-03T15:21:05.069231-07:00","Action":"output","Package":"example.com/fixture/panics","Test":"TestPanics","Output":"panic({0x102ac27c0?, 0x102afcee0?})\n"}
+{"Time":"2026-12-03T15:21:05.069242-07:00","Action":"output","Package":"example.com/fixture/panics","Test":"TestPanics","Output":"\truntime/panic.go:859 +0x120\n"}
+{"Time":"2026-12-03T15:21:05.069246-07:00","Action":"output","Package":"example.com/fixture/panics","Test":"TestPanics","Output":"example.com/fixture/panics.TestPanics(0x78dd6da2a248?)\n"}
+{"Time":"2026-12-03T15:21:05.06925-07:00","Action":"output","Package":"example.com/fixture/panics","Test":"TestPanics","Output":"\texample.com/fixture/panics/panics_test.go:7 +0x34\n"}
+{"Time":"2026-12-03T15:21:05.069254-07:00","Action":"output","Package":"example.com/fixture/panics","Test":"TestPanics","Output":"testing.tRunner(0x78dd6da2a248, 0x102adf710)\n"}
+{"Time":"2026-12-03T15:21:05.069257-07:00","Action":"output","Package":"example.com/fixture/panics","Test":"TestPanics","Output":"\ttesting/testing.go:2195 +0xc4\n"}
+{"Time":"2026-12-03T15:21:05.069261-07:00","Action":"output","Package":"example.com/fixture/panics","Test":"TestPanics","Output":"created by testing.(*T).Run in goroutine 1\n"}
+{"Time":"2026-12-03T15:21:05.06927-07:00","Action":"output","Package":"example.com/fixture/panics","Test":"TestPanics","Output":"\ttesting/testing.go:2260 +0x3b8\n"}
+{"Time":"2026-12-03T15:21:05.069592-07:00","Action":"fail","Package":"example.com/fixture/panics","Test":"TestPanics","Elapsed":0}
+{"Time":"2026-12-03T15:21:05.069617-07:00","Action":"output","Package":"example.com/fixture/panics","Output":"FAIL\texample.com/fixture/panics\t0.122s\n","OutputType":"frame"}
+{"Time":"2026-12-03T15:21:05.06963-07:00","Action":"fail","Package":"example.com/fixture/panics","Elapsed":0.122}

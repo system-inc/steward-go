@@ -1,0 +1,5 @@
+{
+    "description": "An artifact's name is a file name, never a path.",
+    "form": "Log",
+    "exit": 0
+}

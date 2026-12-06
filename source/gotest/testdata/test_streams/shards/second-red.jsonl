@@ -1,0 +1,13 @@
+{"Time":"2026-12-03T15:35:18.103327-07:00","Action":"start","Package":"example.com/fixture/many"}
+{"Time":"2026-12-03T15:35:18.182981-07:00","Action":"run","Package":"example.com/fixture/many","Test":"TestAlpha"}
+{"Time":"2026-12-03T15:35:18.183811-07:00","Action":"output","Package":"example.com/fixture/many","Test":"TestAlpha","Output":"=== RUN   TestAlpha\n","OutputType":"frame"}
+{"Time":"2026-12-03T15:35:18.183878-07:00","Action":"output","Package":"example.com/fixture/many","Test":"TestAlpha","Output":"--- PASS: TestAlpha (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-03T15:35:18.186492-07:00","Action":"pass","Package":"example.com/fixture/many","Test":"TestAlpha","Elapsed":0}
+{"Time":"2026-12-03T15:35:18.190872-07:00","Action":"run","Package":"example.com/fixture/many","Test":"TestCharlie"}
+{"Time":"2026-12-03T15:35:18.191441-07:00","Action":"output","Package":"example.com/fixture/many","Test":"TestCharlie","Output":"=== RUN   TestCharlie\n","OutputType":"frame"}
+{"Time":"2026-12-03T15:35:18.191467-07:00","Action":"output","Package":"example.com/fixture/many","Test":"TestCharlie","Output":"    many_test.go:29: Twice(3) is 6, want 7\n","OutputType":"error"}
+{"Time":"2026-12-03T15:35:18.191499-07:00","Action":"output","Package":"example.com/fixture/many","Test":"TestCharlie","Output":"--- FAIL: TestCharlie (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-03T15:35:18.191515-07:00","Action":"fail","Package":"example.com/fixture/many","Test":"TestCharlie","Elapsed":0}
+{"Time":"2026-12-03T15:35:18.191534-07:00","Action":"output","Package":"example.com/fixture/many","Output":"FAIL\n","OutputType":"frame"}
+{"Time":"2026-12-03T15:35:18.191626-07:00","Action":"output","Package":"example.com/fixture/many","Output":"FAIL\texample.com/fixture/many\t0.088s\n","OutputType":"frame"}
+{"Time":"2026-12-03T15:35:18.191649-07:00","Action":"fail","Package":"example.com/fixture/many","Elapsed":0.088}
