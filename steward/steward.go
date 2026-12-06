@@ -114,6 +114,10 @@ type Environment struct {
 	// Tools runs the outside programs a step runs through Context.RunTool. Its zero value runs nothing, and a
 	// step that asks is refused, so a test's Environment never starts a real program unless it hands a fake.
 	Tools ToolRunner
+	// TemporaryDirectory is where the run makes its own scratch, such as the candidate's laid tree, outside the
+	// project's root. Empty, a step that asks for the candidate's tree is refused, since the run has nowhere of its own
+	// to lay it.
+	TemporaryDirectory string
 	// Deadline starts a command's deadline of length on parent: a context done once the deadline has passed, whose
 	// cause is then context.DeadlineExceeded. Nil is context.WithTimeout's clock, as a real run's is. A test hands
 	// one it ends itself, so the deadline passes when the test says, never when a busy machine's clock does.
@@ -142,6 +146,7 @@ func FromProcess() Environment {
 		WorkingDirectory:         workingDirectory,
 		StandardOutputIsTerminal: isTerminal,
 		Now:                      time.Now,
+		TemporaryDirectory:       os.TempDir(),
 		Machine: MachineReader{
 			System:   runtime.GOOS,
 			Command:  runMachineCommand,

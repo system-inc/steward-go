@@ -25,8 +25,8 @@ func judgeInScratch(stepContext *Context, generator Generator) (bool, error) {
 	if failure != nil {
 		return false, failure
 	}
-	read, failure := stepContext.History()
-	if failure != nil {
+	// Opening the history refuses one that holds no objects, in the words every step's refusal of it uses.
+	if _, failure := stepContext.History(); failure != nil {
 		return false, failure
 	}
 	scratch, failure := os.MkdirTemp("", "steward-generator-")
@@ -37,7 +37,7 @@ func judgeInScratch(stepContext *Context, generator Generator) (bool, error) {
 	defer os.RemoveAll(scratch)
 
 	tree, candidate := filepath.Join(scratch, "tree"), filepath.Join(scratch, "candidate")
-	laid, failure := layCandidate(read, judged.candidate, tree, candidate, generator)
+	laid, failure := layCandidate(judged.gitDirectory, judged.candidate, tree, candidate, generator)
 	var unread *unreadHistory
 	switch {
 	case errors.As(failure, &unread):
@@ -52,16 +52,6 @@ func judgeInScratch(stepContext *Context, generator Generator) (bool, error) {
 		return generatorFailed(stepContext, generator, tree, failure, note)
 	}
 	return compareGenerated(stepContext, generator, tree, made, candidate, note)
-}
-
-// unreadHistory is a read of the candidate's history that failed while its tree was laid, which the runner handed,
-// so judgeInScratch answers it as a refusal rather than a failure of the generator.
-type unreadHistory struct {
-	failure error
-}
-
-func (unread *unreadHistory) Error() string {
-	return unread.failure.Error()
 }
 
 // laidCandidate is what laying a candidate's tree found worth saying of it.
@@ -100,7 +90,7 @@ func noted(note string) string {
 // once this answers and reads the tree through no handle rooted at it, never meets one. An owned path the candidate
 // records as anything but a file is an error too, since a generator makes only regular files. A read of the history
 // that fails answers an unreadHistory.
-func layCandidate(read *History, commit string, tree string, candidate string, generator Generator) (laidCandidate, error) {
+func layCandidate(gitDirectory string, commit string, tree string, candidate string, generator Generator) (laidCandidate, error) {
 	var laid laidCandidate
 	if failure := os.Mkdir(candidate, 0o755); failure != nil {
 		return laid, fmt.Errorf("making the scratch tree: %w", unwrapPath(failure))
@@ -110,31 +100,31 @@ func layCandidate(read *History, commit string, tree string, candidate string, g
 		return laid, fmt.Errorf("opening the scratch tree: %w", unwrapPath(failure))
 	}
 	defer candidateRoot.Close()
-	besideOwned := func(entry TreeEntry, laidPath string, content []byte) error {
-		if !slices.ContainsFunc(generator.Owns, func(owned string) bool { return isUnder(laidPath, owned) }) {
+	besideOwned := func(entry TreeEntry, content []byte) error {
+		if !slices.ContainsFunc(generator.Owns, func(owned string) bool { return isUnder(entry.Path, owned) }) {
 			return nil
 		}
 		switch entry.Mode {
 		case ModeGitlink, ModeSymlink:
-			return fmt.Errorf("the candidate records %s, under what the generator owns, as a %s, and a generator makes only regular files", laidPath, strings.ToLower(string(entry.Mode)))
+			return fmt.Errorf("the candidate records %s, under what the generator owns, as a %s, and a generator makes only regular files", entry.Path, strings.ToLower(string(entry.Mode)))
 		case ModeRegular, ModeExecutable:
 			// The candidate's side holds no link, only these files and the directories they need, so making those
 			// directories follows nothing.
-			beside := filepath.FromSlash(laidPath)
+			beside := filepath.FromSlash(entry.Path)
 			if failure := candidateRoot.MkdirAll(filepath.Dir(beside), 0o755); failure != nil {
-				return fmt.Errorf("laying the candidate's %s: %w", laidPath, unwrapPath(failure))
+				return fmt.Errorf("laying the candidate's %s: %w", entry.Path, unwrapPath(failure))
 			}
 			mode := fs.FileMode(0o644)
 			if entry.Mode == ModeExecutable {
 				mode = 0o755
 			}
 			if failure := layFile(candidateRoot, beside, content, mode); failure != nil {
-				return fmt.Errorf("laying the candidate's %s: %w", laidPath, unwrapPath(failure))
+				return fmt.Errorf("laying the candidate's %s: %w", entry.Path, unwrapPath(failure))
 			}
 		}
 		return nil
 	}
-	laidTree, failure := layTree(read, commit, tree, treeLayOptions{bounds: laidTreeBounds, each: besideOwned})
+	laidTree, failure := layTree(gitDirectory, commit, tree, treeLayOptions{bounds: laidTreeBounds, each: besideOwned})
 	if failure != nil {
 		return laid, failure
 	}

@@ -252,6 +252,26 @@ func newObjectStore(gitDirectory string) objectStore {
 	return objectStore{directory: filepath.Join(commonDirectoryOf(gitDirectory), "objects")}
 }
 
+// holds says whether the store holds an object, loose or packed, without reading it. A name that isn't one is held
+// by no store. Anything but the object's absence that stops the look is an error.
+func (store objectStore) holds(name string) (bool, error) {
+	if !isLowercaseHex(name, 40) {
+		return false, nil
+	}
+	_, failure := os.Lstat(filepath.Join(store.directory, name[:2], name[2:]))
+	if failure == nil {
+		return true, nil
+	}
+	if !errors.Is(failure, fs.ErrNotExist) {
+		return false, fmt.Errorf("the object %s can't be looked for: %w", name, unwrapPath(failure))
+	}
+	_, failure = store.findPacked(name)
+	if errors.Is(failure, errorObjectMissing) {
+		return false, nil
+	}
+	return failure == nil, failure
+}
+
 // objectPlace is where an object's entry is read from: by its name, loose or in whichever pack holds it, or at an
 // offset in one pack, as an offset delta names its base.
 type objectPlace struct {

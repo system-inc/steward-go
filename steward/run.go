@@ -513,6 +513,11 @@ func (run *commandRun) runStep(commandContext context.Context, step Step) report
 	var refused *refusal
 	var held *notNow
 	var skip *skipped
+	// A candidate's tree that couldn't be laid ends the step as its own refusal or hold would, even when the step went
+	// on without returning it, since the tree it would have judged was never laid.
+	if heldBack := stepContext.heldBackNow(); heldBack != nil && !errors.As(failure, &refused) && !errors.As(failure, &held) {
+		failure = heldBack
+	}
 	switch {
 	case timedOut:
 		run.writeFailure(step, fmt.Sprintf("the command's deadline of %s passed while this step ran", run.held.Deadline))

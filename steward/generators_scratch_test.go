@@ -73,19 +73,26 @@ func runGeneratorCommand(t *testing.T, command string, root string, variables ma
 }
 
 // runVerifyStep runs command of project in the checkout at root with the variables and tools given, and reads its
-// report as runGeneratorCommand does.
+// report as runGeneratorCommand does. Its run's scratch is made in a temporary directory of the test's own.
 func runVerifyStep(t *testing.T, command string, root string, variables map[string]string, tools ToolRunner, project Project) scratchRun {
+	t.Helper()
+	return runVerifyStepIn(t, command, root, variables, tools, t.TempDir(), project)
+}
+
+// runVerifyStepIn is runVerifyStep with the run's scratch made in temporary, the Environment's TemporaryDirectory.
+func runVerifyStepIn(t *testing.T, command string, root string, variables map[string]string, tools ToolRunner, temporary string, project Project) scratchRun {
 	t.Helper()
 	var standardOutput, standardError bytes.Buffer
 	var ticks atomic.Int64
 	start := time.Date(2026, time.December, 5, 12, 0, 0, 0, time.UTC)
 	exit := Run(project, []string{command, "--report", "Log"}, Environment{
-		StandardOutput:   &standardOutput,
-		StandardError:    &standardError,
-		Variables:        variables,
-		WorkingDirectory: root,
-		Now:              func() time.Time { return start.Add(time.Duration(ticks.Add(1)) * time.Millisecond) },
-		Tools:            tools,
+		StandardOutput:     &standardOutput,
+		StandardError:      &standardError,
+		Variables:          variables,
+		WorkingDirectory:   root,
+		Now:                func() time.Time { return start.Add(time.Duration(ticks.Add(1)) * time.Millisecond) },
+		Tools:              tools,
+		TemporaryDirectory: temporary,
 	})
 	read, failure := report.ReadLog(strings.NewReader(standardOutput.String()), report.ReadOptions{Exit: &exit})
 	if failure != nil || read.Answer != report.AnswerRead {
