@@ -13,10 +13,14 @@ import (
 	"github.com/system-inc/steward-go/source/report"
 )
 
-// writeArtifactFile writes content whole into a file of its own in directory, then links it to path only if nothing
-// is there, and answers the Artifact of the bytes written. The file written first is removed however it ends, so the
-// directory is left holding the artifact's file or nothing of it.
-func writeArtifactFile(name string, content io.Reader, directory string, path string) (report.Artifact, error) {
+// writeArtifactFile writes content whole into a file of its own in directory, with mode's permission bits and nothing
+// beyond them, then links it to path only if nothing is there, and answers the Artifact of the bytes written. The
+// file written first is named starting with a dot, which no Artifact's name does, so a file a keep cut short leaves
+// behind is never read as an Artifact's, and it is removed however the keep ends, so the directory is left holding
+// the artifact's file or nothing of it.
+func writeArtifactFile(
+	name string, content io.Reader, mode fs.FileMode, directory string, path string,
+) (report.Artifact, error) {
 	cannot := func(failure error) error {
 		return fmt.Errorf("steward: the artifact %s can't be written in %s: %w",
 			name, VariableArtifacts, unwrapPath(failure))
@@ -31,7 +35,7 @@ func writeArtifactFile(name string, content io.Reader, directory string, path st
 		_ = written.Close() // Ignored: the bytes already failed, and the file is removed.
 		return report.Artifact{}, failure
 	}
-	if failure := written.Chmod(0o644); failure != nil {
+	if failure := written.Chmod(mode.Perm()); failure != nil {
 		_ = written.Close() // Ignored: the mode already failed, and the file is removed.
 		return report.Artifact{}, cannot(failure)
 	}
@@ -66,8 +70,9 @@ func describeArtifact(name string, content io.Reader, copy io.Writer) (report.Ar
 	return report.Artifact{Name: name, Bytes: uint64(count), Sha256: hex.EncodeToString(hash.Sum(nil))}, nil
 }
 
-// isArtifactName says whether name is one file name, as an Artifact's name is: not empty, no slash of either kind and
-// no NUL, and not . or ..
+// isArtifactName says whether name is one file name, as an Artifact's name is, that a kept file may take: not empty,
+// no slash of either kind and no NUL, and not starting with a dot, . and .. among them, since a name starting with a
+// dot is the file writeArtifactFile writes first.
 func isArtifactName(name string) bool {
-	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\\x00")
+	return name != "" && !strings.HasPrefix(name, ".") && !strings.ContainsAny(name, "/\\\x00")
 }

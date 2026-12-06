@@ -28,12 +28,12 @@ var alternatesFile = filepath.Join("info", "alternates")
 
 // readAlternates reads the object stores an objects directory's `info/alternates` names, as a history cloned with
 // `--reference` or `--shared` holds its objects, each followed by its own alternates before the next, as git reads
-// them. A file holds one objects directory a line, blank lines and lines starting `#` passed over, a line quoted as
-// git's C quoting writes it unquoted, as unquotedLine says, and a relative path read from the objects directory whose
-// file names it. An alternate named twice is read once, as git does. One that is missing, isn't a directory or can't
-// be opened is refused, as is one that names a store it is reached through, a loop, one past alternatesDeepest, and
-// one past alternatesMost; each refusal names the alternate as its file spells it, never a path of the
-// machine's. A directory inside an alternate that can't be read refuses the look that meets it, as the store's own do.
+// them. A file names objects directories as alternatesEntries reads them, and a relative path is read from the
+// objects directory whose file names it. An alternate named twice is read once, as git does. One that is missing,
+// isn't a directory or can't be opened is refused, as is one that names a store it is reached through, a loop, one
+// past alternatesDeepest, and one past alternatesMost; each refusal names the alternate as its file spells it, never
+// a path of the machine's. A directory inside an alternate that can't be read refuses the look that meets it, as the
+// store's own do.
 func readAlternates(objectsDirectory string) ([]objectStore, error) {
 	own, failure := resolvedPath(objectsDirectory)
 	if errors.Is(failure, fs.ErrNotExist) {
@@ -108,61 +108,86 @@ func readAlternatesFile(path string) ([]string, error) {
 	if len(content) > alternatesFileBytesMost {
 		return nil, fmt.Errorf("it holds more than the %d bytes it may take", alternatesFileBytesMost)
 	}
-	written := []string{}
-	for line := range strings.SplitSeq(string(content), "\n") {
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
+	return alternatesEntries(string(content)), nil
+}
+
+// alternatesEntries are the objects directories the content of an alternates file names, read as git reads it
+// (odb/source-files.c, parse_alternates): entry after entry, each up to the next newline. An entry starting `#` is a
+// comment. One starting with a double quote that git's C quoting unquotes, as unquotedEntry says, is the unquoted
+// path, and it ends at its closing quote, so it may hold a newline, and the one byte after that quote is passed over,
+// whatever it is: `"a"b` names a, and `"a"bc` names a and then c. Any other entry, a quote git can't unquote among
+// them, is read as it stands. An empty entry, a blank line or `""`, names nothing. git reads the file and each path as
+// a C string, so nothing after a NUL byte in the file is read, and an unquoted path is read up to a NUL it spells.
+func alternatesEntries(content string) []string {
+	content, _, _ = strings.Cut(content, "\x00")
+	entries := []string{}
+	for content != "" {
+		entry := ""
+		end := strings.IndexByte(content, '\n')
+		if end < 0 {
+			end = len(content)
 		}
-		// A line git can't unquote it reads as it stands, and so does this.
-		if unquoted, quoted := unquotedLine(line); quoted {
-			line = unquoted
+		unquoted, after, quoted := unquotedEntry(content)
+		switch {
+		case content[0] == '#':
+			// A comment runs to its newline and names nothing.
+		case quoted:
+			entry, end = unquoted, after
+		default:
+			entry = content[:end]
 		}
-		written = append(written, line)
+		if end < len(content) {
+			end++
+		}
+		content = content[end:]
+		if entry, _, _ = strings.Cut(entry, "\x00"); entry != "" {
+			entries = append(entries, entry)
+		}
 	}
-	return written, nil
+	return entries
 }
 
 // cQuotedLetters are the byte each letter after a backslash stands for in git's C quoting.
 var cQuotedLetters = map[byte]byte{'a': '\a', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t', 'v': '\v'}
 
-// unquotedLine is line unquoted as git's C quoting writes it (quote.c, unquote_c_style), and whether it was quoted so:
-// a double quote at each end, and between them any byte but a double quote or a backslash, or a backslash before one of
-// a, b, f, n, r, t and v, a backslash, a double quote, or three octal digits, the first 0 to 3, spelling a byte. Any
-// other escape, \x, \u and \U among them, is no quoting git reads, so the line is read as it stands, as git reads it.
-func unquotedLine(line string) (string, bool) {
-	if len(line) < 2 || line[0] != '"' || line[len(line)-1] != '"' {
-		return "", false
+// unquotedEntry is the path quoted at the start of content as git's C quoting writes it (quote.c, unquote_c_style),
+// the index just past its closing quote, and whether content starts so: a double quote, then any byte but a double
+// quote or a backslash, or a backslash before one of a, b, f, n, r, t and v, a backslash, a double quote, or three
+// octal digits, the first 0 to 3, spelling a byte, up to the first double quote that closes it, whatever follows. Any
+// other escape, \x, \u and \U among them, and a quote left unclosed are no quoting git reads.
+func unquotedEntry(content string) (string, int, bool) {
+	if content == "" || content[0] != '"' {
+		return "", 0, false
 	}
-	inner := line[1 : len(line)-1]
-	unquoted := make([]byte, 0, len(inner))
-	for index := 0; index < len(inner); index++ {
-		character := inner[index]
+	unquoted := []byte{}
+	for index := 1; index < len(content); index++ {
+		character := content[index]
 		switch character {
 		case '"':
-			return "", false
+			return string(unquoted), index + 1, true
 		case '\\':
 		default:
 			unquoted = append(unquoted, character)
 			continue
 		}
 		index++
-		if index == len(inner) {
-			return "", false
+		if index == len(content) {
+			return "", 0, false
 		}
-		escape := inner[index]
+		escape := content[index]
 		switch {
 		case escape == '\\' || escape == '"':
 			unquoted = append(unquoted, escape)
 		case cQuotedLetters[escape] != 0:
 			unquoted = append(unquoted, cQuotedLetters[escape])
-		case escape >= '0' && escape <= '3' && index+2 < len(inner) && isOctal([]byte(inner[index+1:index+3])):
-			unquoted = append(unquoted, (escape-'0')<<6|(inner[index+1]-'0')<<3|(inner[index+2]-'0'))
+		case escape >= '0' && escape <= '3' && index+2 < len(content) && isOctal([]byte(content[index+1:index+3])):
+			unquoted = append(unquoted, (escape-'0')<<6|(content[index+1]-'0')<<3|(content[index+2]-'0'))
 			index += 2
 		default:
-			return "", false
+			return "", 0, false
 		}
 	}
-	return string(unquoted), true
+	return "", 0, false
 }
 
 // resolvedPath is path made absolute with every link resolved, as git compares alternates.

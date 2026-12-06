@@ -171,3 +171,33 @@ func TestListPackagesRefusesAModuleWithNoPackage(t *testing.T) {
 		t.Errorf("a step returning the refusal exited %d, want 2", ran.exit)
 	}
 }
+
+// TestListPackagesRefusesAPatternEchoedForAPackage refuses a module whose listing answers the pattern it was handed
+// rather than an import path, naming the module, as go 1.27.4's `go list -e ./...` does in a directory its go.work
+// uses no module of: it prints `./...` and exits 0, saying why only on its standard error, and tests run over the
+// pattern would judge nothing of the module.
+func TestListPackagesRefusesAPatternEchoedForAPackage(test *testing.T) {
+	test.Parallel()
+	root := fixtureWorkspace(test)
+	said := "pattern ./...: directory prefix . does not contain modules listed in go.work or their selected dependencies\n"
+	fake := &fakeListingGo{root: root, answers: map[string]listingAnswer{
+		".":     {listed: "./...\n", said: said},
+		"clean": {listed: "example.com/fixture/clean\n"},
+		"tools": {listed: "example.com/fixture/tools\n"},
+	}}
+	listed, _, failure := listPackagesIn(test, root, fake, ModulesPlan{})
+	want := "go list answered the pattern ./... in . rather than an import path"
+	if listed != nil || failure == nil || !strings.Contains(failure.Error(), want) ||
+		!strings.Contains(failure.Error(), "directory prefix . does not contain modules listed in go.work") {
+		test.Errorf("a listing of the pattern answered %+v, %v, want a refusal saying %q and go's words",
+			listed, failure, want)
+	}
+	ran := runChecksStepWith(test, root, (&fakeListingGo{root: root, answers: fake.answers}).runner(),
+		func(stepContext *steward.Context) error {
+			_, failure := ListPackages(stepContext, ModulesPlan{})
+			return failure
+		})
+	if ran.exit != 2 {
+		test.Errorf("a step returning the refusal exited %d, want 2", ran.exit)
+	}
+}

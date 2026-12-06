@@ -54,7 +54,7 @@ func releaseKeeping(keeping func(stepContext *steward.Context) error) steward.Pr
 
 // keepBoth keeps the archive by its bytes and the checksums by their file.
 func keepBoth(stepContext *steward.Context) error {
-	if failure := stepContext.KeepArtifactBytes(archiveName, []byte(archiveBytes)); failure != nil {
+	if failure := stepContext.KeepArtifactBytes(archiveName, []byte(archiveBytes), 0o644); failure != nil {
 		return failure
 	}
 	return stepContext.KeepArtifact(checksumsName, checksumsPath)
@@ -182,10 +182,10 @@ func TestArtifactsRefuseANameKeptTwice(test *testing.T) {
 	test.Parallel()
 	artifacts := test.TempDir()
 	result := runCommand(test, releaseKeeping(func(stepContext *steward.Context) error {
-		if failure := stepContext.KeepArtifactBytes(archiveName, []byte(archiveBytes)); failure != nil {
+		if failure := stepContext.KeepArtifactBytes(archiveName, []byte(archiveBytes), 0o644); failure != nil {
 			return failure
 		}
-		return stepContext.KeepArtifactBytes(archiveName, []byte("another archive\n"))
+		return stepContext.KeepArtifactBytes(archiveName, []byte("another archive\n"), 0o644)
 	}), setup{arguments: releaseArguments, directory: layProject(test),
 		variables: map[string]string{steward.VariableArtifacts: artifacts}})
 	expectExit(test, result, 1)
@@ -208,7 +208,7 @@ func TestArtifactsLeaveNoFileBehindAnArtifactTheReportRefuses(test *testing.T) {
 		if failure := fillReport(stepContext); failure != nil {
 			return failure
 		}
-		refused <- stepContext.KeepArtifactBytes(archiveName, []byte(archiveBytes))
+		refused <- stepContext.KeepArtifactBytes(archiveName, []byte(archiveBytes), 0o644)
 		return nil
 	}), setup{arguments: releaseArguments, directory: layProject(test),
 		variables: map[string]string{steward.VariableArtifacts: artifacts}})
@@ -231,7 +231,7 @@ func TestArtifactsAreKeptByReleaseAlone(test *testing.T) {
 	test.Parallel()
 	artifacts := test.TempDir()
 	keeps := func(stepContext *steward.Context) error {
-		return stepContext.KeepArtifactBytes(archiveName, []byte(archiveBytes))
+		return stepContext.KeepArtifactBytes(archiveName, []byte(archiveBytes), 0o644)
 	}
 	result := runCommand(test, verifyProject(step(&journal{}, "Tests", report.PhaseTest, keeps)),
 		setup{arguments: []string{"verify"}, variables: map[string]string{steward.VariableArtifacts: artifacts}})
@@ -244,14 +244,16 @@ func TestArtifactsAreKeptByReleaseAlone(test *testing.T) {
 	}
 }
 
-// TestArtifactsRefuseANameThatIsNoFileName refuses a name with a slash, or one that is . or .., naming it, and writes
-// nothing.
+// TestArtifactsRefuseANameThatIsNoFileName refuses a name with a slash, or one that starts with a dot, . and .. among
+// them, naming it, and writes nothing. A name starting with a dot is the file a keep writes first, so a file in
+// `STEWARD_ARTIFACTS` whose name starts with one is never an Artifact's.
 func TestArtifactsRefuseANameThatIsNoFileName(test *testing.T) {
 	test.Parallel()
-	for _, name := range []string{"../escaped", "nested/name", ".", "..", ""} {
+	keeping := "." + archiveName + ".keeping-1"
+	for _, name := range []string{"../escaped", "nested/name", ".", "..", "", ".hidden", keeping} {
 		artifacts := test.TempDir()
 		result := runCommand(test, releaseKeeping(func(stepContext *steward.Context) error {
-			return stepContext.KeepArtifactBytes(name, []byte(archiveBytes))
+			return stepContext.KeepArtifactBytes(name, []byte(archiveBytes), 0o644)
 		}), setup{arguments: releaseArguments, directory: layProject(test),
 			variables: map[string]string{steward.VariableArtifacts: artifacts}})
 		expectExit(test, result, 1)
@@ -265,6 +267,59 @@ func TestArtifactsRefuseANameThatIsNoFileName(test *testing.T) {
 		if _, failure := os.Lstat(escaped); !errors.Is(failure, os.ErrNotExist) {
 			test.Errorf("keeping %q wrote beside the directory: %v", name, failure)
 		}
+	}
+}
+
+// TestArtifactsKeepTheirFilesMode keeps a file with its own mode's permission bits, so an executable stays one, and
+// bytes with the mode handed, never anything past the permission bits: a setuid bit is left behind.
+func TestArtifactsKeepTheirFilesMode(test *testing.T) {
+	test.Parallel()
+	rows := []struct {
+		name string
+		// mode is the file's mode, or with bytes true the mode handed with its bytes, and kept the kept file's.
+		mode  os.FileMode
+		bytes bool
+		kept  os.FileMode
+	}{
+		{name: "an executable file", mode: 0o755, kept: 0o755},
+		{name: "a plain file", mode: 0o644, kept: 0o644},
+		{name: "a file only its owner reads", mode: 0o600, kept: 0o600},
+		{name: "a setuid file", mode: 0o755 | os.ModeSetuid, kept: 0o755},
+		{name: "executable bytes", mode: 0o755, bytes: true, kept: 0o755},
+		{name: "plain bytes", mode: 0o644, bytes: true, kept: 0o644},
+		{name: "setuid bytes", mode: 0o755 | os.ModeSetuid, bytes: true, kept: 0o755},
+	}
+	for _, row := range rows {
+		test.Run(row.name, func(test *testing.T) {
+			test.Parallel()
+			root := layProject(test)
+			file := filepath.Join(root, filepath.FromSlash(checksumsPath))
+			if !row.bytes {
+				// Chmod sets the mode whole, past the umask WriteFile's mode is held to.
+				if failure := os.Chmod(file, row.mode); failure != nil {
+					test.Fatal(failure)
+				}
+				if information, failure := os.Stat(file); failure != nil || information.Mode() != row.mode {
+					test.Skipf("the file's mode can't be set to %v here: %v", row.mode, failure)
+				}
+			}
+			artifacts := test.TempDir()
+			result := runCommand(test, releaseKeeping(func(stepContext *steward.Context) error {
+				if row.bytes {
+					return stepContext.KeepArtifactBytes(archiveName, []byte(archiveBytes), row.mode)
+				}
+				return stepContext.KeepArtifact(archiveName, checksumsPath)
+			}), setup{arguments: releaseArguments, directory: root,
+				variables: map[string]string{steward.VariableArtifacts: artifacts}})
+			expectExit(test, result, 0)
+			information, failure := os.Stat(filepath.Join(artifacts, archiveName))
+			if failure != nil {
+				test.Fatal(failure)
+			}
+			if information.Mode() != row.kept {
+				test.Errorf("the kept file's mode is %v, want %v", information.Mode(), row.kept)
+			}
+		})
 	}
 }
 

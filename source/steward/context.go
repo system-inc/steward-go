@@ -291,42 +291,51 @@ func (stepContext *Context) Artifact(artifact report.Artifact) error {
 // KeepArtifact keeps something release made, the file at file, a path relative to the project's root with forward
 // slashes or an absolute one, as the Artifact name, and records that Artifact for the step. The Artifact's sha256
 // and byte count are read from the bytes kept, never handed. With `STEWARD_ARTIFACTS` set the bytes are written there
-// under name too (libraries/nexus/source/steward/contract/Commands.md, Inputs): the file is written whole first,
-// beside its name, and linked into place only if no file of that name is there, so a runner reading the directory
-// never meets half a file and a file the directory held before is never taken for this run's. The Artifact is
-// recorded only once the file is there, and an Artifact the report refuses takes its file away again, so the
-// directory holds no file without its Artifact and the report no kept Artifact without its file. With it unset only
-// the Artifact is recorded.
+// under name too (libraries/nexus/source/steward/contract/Commands.md, Inputs), with the file's own permission bits,
+// so an executable is kept executable, and nothing beyond them: the file is written whole first, beside its name
+// under a name starting with a dot, and linked into place only if no file of that name is there, so a runner reading
+// the directory never meets half a file and a file the directory held before is never taken for this run's. The
+// Artifact is recorded only once the file is there, and an Artifact the report refuses takes its file away again, so
+// the directory holds no file without its Artifact and the report no kept Artifact without its file. With it unset
+// only the Artifact is recorded.
 //
-// name is one file name, with no slash and not . or .., and a name kept already this run is refused, naming it, since
-// it names one file. Only release keeps an artifact. An Artifact naming where something was published, with no bytes
-// in hand or with bytes kept already, is recorded through Artifact instead, which writes no file.
+// name is one file name, with no slash and not starting with a dot, . and .. among them, since a file in
+// `STEWARD_ARTIFACTS` whose name starts with a dot is one a keep writes first. A name kept already this run is
+// refused, naming it, since it names one file. Only release keeps an artifact. An Artifact naming where something was
+// published, with no bytes in hand or with bytes kept already, is recorded through Artifact instead, which writes no
+// file.
 func (stepContext *Context) KeepArtifact(name string, file string) error {
-	return stepContext.keepArtifact(name, func() (io.ReadCloser, error) {
+	return stepContext.keepArtifact(name, func() (io.ReadCloser, fs.FileMode, error) {
 		path := filepath.FromSlash(file)
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(stepContext.WorkingDirectory, path)
 		}
 		information, failure := os.Lstat(path)
 		if failure != nil {
-			return nil, failure
+			return nil, 0, failure
 		}
 		if !information.Mode().IsRegular() {
-			return nil, errors.New("it isn't a regular file")
+			return nil, 0, errors.New("it isn't a regular file")
 		}
-		return os.Open(path)
+		opened, failure := os.Open(path)
+		if failure != nil {
+			return nil, 0, failure
+		}
+		return opened, information.Mode().Perm(), nil
 	})
 }
 
-// KeepArtifactBytes keeps content as the Artifact name, as KeepArtifact keeps a file's bytes.
-func (stepContext *Context) KeepArtifactBytes(name string, content []byte) error {
-	return stepContext.keepArtifact(name, func() (io.ReadCloser, error) {
-		return io.NopCloser(bytes.NewReader(content)), nil
+// KeepArtifactBytes keeps content as the Artifact name, as KeepArtifact keeps a file's bytes, written with mode's
+// permission bits and nothing beyond them: 0o755 for an executable, 0o644 for a file only read.
+func (stepContext *Context) KeepArtifactBytes(name string, content []byte, mode fs.FileMode) error {
+	return stepContext.keepArtifact(name, func() (io.ReadCloser, fs.FileMode, error) {
+		return io.NopCloser(bytes.NewReader(content)), mode.Perm(), nil
 	})
 }
 
-// keepArtifact is KeepArtifact's work, its bytes read from what open answers.
-func (stepContext *Context) keepArtifact(name string, open func() (io.ReadCloser, error)) error {
+// keepArtifact is KeepArtifact's work, its bytes and the permission bits they are kept with read from what open
+// answers.
+func (stepContext *Context) keepArtifact(name string, open func() (io.ReadCloser, fs.FileMode, error)) error {
 	run := stepContext.run
 	if stepContext.isEnded() {
 		return ErrStepEnded
@@ -335,8 +344,8 @@ func (stepContext *Context) keepArtifact(name string, open func() (io.ReadCloser
 		return errors.New("steward: only release keeps an artifact with its bytes")
 	}
 	if !isArtifactName(name) {
-		return fmt.Errorf(
-			"steward: an artifact's name is one file name, with no slash and not . or .., and was given %q", name)
+		return fmt.Errorf("steward: an artifact's name is one file name, with no slash and not starting with a dot, "+
+			"and was given %q", name)
 	}
 	if !run.claimArtifactName(name) {
 		return fmt.Errorf("steward: the artifact %s was kept already in this run, and a name is one file", name)
@@ -347,7 +356,7 @@ func (stepContext *Context) keepArtifact(name string, open func() (io.ReadCloser
 			run.releaseArtifactName(name)
 		}
 	}()
-	content, failure := open()
+	content, mode, failure := open()
 	if failure != nil {
 		return fmt.Errorf("steward: the artifact %s's file can't be read: %w", name, unwrapPath(failure))
 	}
@@ -368,7 +377,7 @@ func (stepContext *Context) keepArtifact(name string, open func() (io.ReadCloser
 		directory = filepath.Join(stepContext.WorkingDirectory, directory)
 	}
 	path := filepath.Join(directory, name)
-	artifact, failure := writeArtifactFile(name, content, directory, path)
+	artifact, failure := writeArtifactFile(name, content, mode, directory, path)
 	if failure != nil {
 		return failure
 	}
@@ -392,12 +401,12 @@ func (stepContext *Context) keepArtifact(name string, open func() (io.ReadCloser
 // what it names is still judged on it, so a change can't excuse itself from a check by delisting it. Otherwise the set
 // is read once from the tree TreeUnderTest opens, the tree whose code the step runs, and answered as read.
 //
-// stillExists says whether a name the base's set holds is still in the candidate's tree. Nil reads a name as a path
-// relative to the tree's root, with forward slashes, that is still there as a file, directory or link, the link itself
-// and not where it points; a name that is no such path is never there. A tree that can't be copied answers as
-// CandidateTree's does, and an error read answers is answered as it is.
+// stillExists says whether a name the base's set holds is still in the candidate's tree, or answers why the tree can't
+// say. Nil reads a name as a path relative to the tree's root, with forward slashes, that is still there as a file,
+// directory or link, the link itself and not where it points; a name that is no such path is never there. A tree that
+// can't be copied answers as CandidateTree's does, and an error read or stillExists answers is answered as it is.
 func (stepContext *Context) JudgedSet(
-	read func(tree string) ([]string, error), stillExists func(tree string, name string) bool,
+	read func(tree string) ([]string, error), stillExists func(tree string, name string) (bool, error),
 ) ([]string, error) {
 	exists := stillExists
 	if exists == nil {
@@ -421,7 +430,14 @@ func (stepContext *Context) JudgedSet(
 	judged := []string{}
 	seen := map[string]bool{}
 	for _, name := range baseNames {
-		if !seen[name] && exists(tree, name) {
+		if seen[name] {
+			continue
+		}
+		there, failure := exists(tree, name)
+		if failure != nil {
+			return nil, failure
+		}
+		if there {
 			judged = append(judged, name)
 			seen[name] = true
 		}

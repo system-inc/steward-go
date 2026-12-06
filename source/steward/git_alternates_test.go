@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -62,6 +63,11 @@ func TestACandidateHeldThroughAnAlternateIsRead(test *testing.T) {
 		{name: "QuotedWithGitsEscapes", arrange: func(test *testing.T, root string, history string) string {
 			// \145 is e and \056 a dot, in octal, so the line names ../../other/objects/., read as git reads it.
 			writeAlternates(test, history, `"../../oth\145r/objects/\056"`)
+			return writeLoose(test, filepath.Join(root, "other"), objectCommit, merge)
+		}},
+		{name: "AnEmptyQuotedEntryAndAByteAfterAQuote", arrange: func(test *testing.T, root string, history string) string {
+			// git names nothing by `""`, and passes over the byte after a closing quote, so this names other alone.
+			writeAlternates(test, history, `""`, `"../../other/objects"x`)
 			return writeLoose(test, filepath.Join(root, "other"), objectCommit, merge)
 		}},
 		{name: "NamedTwice", arrange: func(test *testing.T, root string, history string) string {
@@ -159,37 +165,51 @@ func TestAnAlternateThatDoesntReadIsRefused(test *testing.T) {
 	}
 }
 
-// TestAQuotedAlternateIsUnquotedAsGitUnquotesIt holds unquotedLine to git's unquote_c_style: the letters a, b, f, n,
-// r, t and v, a backslash, a double quote and three octal digits starting 0 to 3 are its escapes, and any other
-// escape, an unclosed quote or a quote inside leaves the line unquoted, read as it stands, as git reads it.
-func TestAQuotedAlternateIsUnquotedAsGitUnquotesIt(test *testing.T) {
+// TestAnAlternatesFileIsReadAsGitReadsIt holds readAlternatesFile to git's reading of an alternates file
+// (odb/source-files.c, parse_alternates, and quote.c, unquote_c_style), each row checked against git 2.54: entry after
+// entry up to each newline, a comment and an empty entry naming nothing, `""` among them. A quoted entry git unquotes
+// ends at its closing quote, may hold a newline, and passes over the one byte after the quote, whatever it is; its
+// escapes are the letters a, b, f, n, r, t and v, a backslash, a double quote and three octal digits starting 0 to 3.
+// Any other escape, \x, \u and \U among them, or an unclosed quote leaves the entry as it stands, up to its newline.
+// Nothing after a NUL byte is read, as git reads the file as a C string.
+func TestAnAlternatesFileIsReadAsGitReadsIt(test *testing.T) {
 	test.Parallel()
 	rows := []struct {
-		line     string
-		unquoted string
-		quoted   bool
+		content string
+		names   []string
 	}{
-		{line: `"plain/objects"`, unquoted: "plain/objects", quoted: true},
-		{line: `"\a\b\f\n\r\t\v\\\""`, unquoted: "\a\b\f\n\r\t\v\\\"", quoted: true},
-		{line: `"caf\303\251/objects"`, unquoted: "caf\u00e9/objects", quoted: true},
-		{line: `"\000\377"`, unquoted: "\x00\xff", quoted: true},
-		{line: `""`, unquoted: "", quoted: true},
-		{line: `"\x41"`},
-		{line: `"\u0041"`},
-		{line: `"\U00000041"`},
-		{line: `"\400"`},
-		{line: `"\07"`},
-		{line: `"\'"`},
-		{line: `"a"b"`},
-		{line: `"trailing\"`},
-		{line: `"unclosed`},
-		{line: `unquoted/objects`},
-		{line: `"`},
+		{content: "# a comment\n\nplain/objects\n", names: []string{"plain/objects"}},
+		{content: `"plain/objects"` + "\n", names: []string{"plain/objects"}},
+		{content: `"\a\b\f\n\r\t\v\\\""` + "\n", names: []string{"\a\b\f\n\r\t\v\\\""}},
+		{content: `"caf\303\251/objects"` + "\n", names: []string{"caf\u00e9/objects"}},
+		{content: `"\377/objects"` + "\n", names: []string{"\xff/objects"}},
+		{content: `""` + "\nplain/objects\n", names: []string{"plain/objects"}},
+		{content: `"a"b` + "\nplain/objects\n", names: []string{"a", "plain/objects"}},
+		{content: `"a"xplain/objects` + "\n", names: []string{"a", "plain/objects"}},
+		{content: `"a"bc` + "\n", names: []string{"a", "c"}},
+		{content: `"a"b"` + "\n", names: []string{"a", `"`}},
+		{content: "\"one\ntwo\"\nthree\n", names: []string{"one\ntwo", "three"}},
+		{content: "\"unclosed\nplain/objects\n", names: []string{`"unclosed`, "plain/objects"}},
+		{content: `"trailing\"` + "\n", names: []string{`"trailing\"`}},
+		{content: `"\x41"` + "\n", names: []string{`"\x41"`}},
+		{content: `"\u0041"` + "\n", names: []string{`"\u0041"`}},
+		{content: `"\U00000041"` + "\n", names: []string{`"\U00000041"`}},
+		{content: `"\400"` + "\n", names: []string{`"\400"`}},
+		{content: `"\07"` + "\n", names: []string{`"\07"`}},
+		{content: `"\'"` + "\n", names: []string{`"\'"`}},
+		{content: `"` + "\n", names: []string{`"`}},
+		{content: "first\x00\nsecond\n", names: []string{"first"}},
+		{content: `"a\000b"` + "\nplain/objects\n", names: []string{"a", "plain/objects"}},
+		{content: "no/newline", names: []string{"no/newline"}},
 	}
 	for _, row := range rows {
-		unquoted, quoted := unquotedLine(row.line)
-		if unquoted != row.unquoted || quoted != row.quoted {
-			test.Errorf("%s unquotes to %q, %v, want %q, %v", row.line, unquoted, quoted, row.unquoted, row.quoted)
+		file := filepath.Join(test.TempDir(), "alternates")
+		if failure := os.WriteFile(file, []byte(row.content), 0o644); failure != nil {
+			test.Fatal(failure)
+		}
+		names, failure := readAlternatesFile(file)
+		if failure != nil || !slices.Equal(names, row.names) {
+			test.Errorf("%q reads as %q, %v, want %q", row.content, names, failure, row.names)
 		}
 	}
 }

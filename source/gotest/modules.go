@@ -3,10 +3,12 @@ package gotest
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
+	"syscall"
 
 	"github.com/system-inc/steward-go/source/steward"
 )
@@ -59,18 +61,34 @@ func modulesUnderTest(stepContext *steward.Context) ([]string, error) {
 	return stepContext.JudgedSet(Modules, moduleStillExists)
 }
 
-// moduleStillExists says whether module, a module directory as Modules names it, still holds its go.mod in tree, read
-// through a handle rooted at the tree so a link out of it reads nothing.
-func moduleStillExists(tree string, module string) bool {
+// moduleStillExists says whether module, a module directory as Modules names it, still holds its go.mod in tree, as
+// the go command reads it: a go.mod that is a link, or under a directory that is one, is followed to what it names, as
+// go follows it, so a module whose go.mod a candidate makes a link is still judged. It is read through a handle rooted
+// at the tree, so a link that leads out of the tree reads nothing there, and that is refused, naming the go.mod, since
+// go would build the module from files no copy of the candidate holds. A go.mod that is missing, or isn't a file,
+// holds no module.
+func moduleStillExists(tree string, module string) (bool, error) {
 	goMod := "go.mod"
 	if module != RootModule {
 		goMod = path.Join(module, goMod)
 	}
 	root, failure := os.OpenRoot(tree)
 	if failure != nil {
-		return false
+		return false, fmt.Errorf("the candidate's tree can't be opened to read %s: %w", goMod, failure)
 	}
 	defer root.Close() // Ignored: the handle was only read through.
-	information, failure := root.Lstat(filepath.FromSlash(goMod))
-	return failure == nil && information.Mode().IsRegular()
+	information, failure := root.Stat(filepath.FromSlash(goMod))
+	// Every failure the system answers is an Errno; the handle's own refusal of a path that leads out of the tree,
+	// through a link at the go.mod or at a directory above it, is the one that isn't.
+	var systemFailure syscall.Errno
+	switch {
+	case failure == nil:
+		return information.Mode().IsRegular(), nil
+	case errors.Is(failure, fs.ErrNotExist), errors.Is(failure, syscall.ENOTDIR):
+		return false, nil
+	case !errors.As(failure, &systemFailure):
+		return false, steward.Refuse(fmt.Sprintf("the candidate's %s, the module %s names, leads out of its tree "+
+			"through a link, so the module can't be judged from the candidate's own files", goMod, module))
+	}
+	return false, fmt.Errorf("the candidate's %s, the module %s names, can't be read: %w", goMod, module, failure)
 }

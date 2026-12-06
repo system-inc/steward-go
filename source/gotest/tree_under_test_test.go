@@ -25,6 +25,8 @@ import (
 type looseObjects struct {
 	t            *testing.T
 	gitDirectory string
+	// links are the symlinks a commit's tree holds beside its files, each path with its target.
+	links map[string]string
 }
 
 // write writes one object of kind and answers its name.
@@ -47,24 +49,31 @@ func (objects looseObjects) write(kind string, content []byte) string {
 	return name
 }
 
-// tree writes the tree of files under prefix, which is empty for the root or ends in a slash, and answers its name.
+// tree writes the tree of files, and of the links, under prefix, which is empty for the root or ends in a slash, and
+// answers its name.
 func (objects looseObjects) tree(files map[string]string, prefix string) string {
 	objects.t.Helper()
 	type entry struct{ mode, name, object string }
 	entries := []entry{}
 	directories := []string{}
-	for path, content := range files {
+	add := func(mode string, path string, content string) {
 		rest, under := strings.CutPrefix(path, prefix)
 		if !under {
-			continue
+			return
 		}
 		if directory, _, nested := strings.Cut(rest, "/"); nested {
 			if !slices.Contains(directories, directory) {
 				directories = append(directories, directory)
 			}
-			continue
+			return
 		}
-		entries = append(entries, entry{"100644", rest, objects.write("blob", []byte(content))})
+		entries = append(entries, entry{mode, rest, objects.write("blob", []byte(content))})
+	}
+	for path, content := range files {
+		add("100644", path, content)
+	}
+	for path, target := range objects.links {
+		add("120000", path, target)
 	}
 	for _, directory := range directories {
 		entries = append(entries, entry{"40000", directory, objects.tree(files, prefix+directory+"/")})
@@ -95,7 +104,8 @@ func (objects looseObjects) commit(files map[string]string) string {
 
 // directoryGo is a ToolRunner whose go reads which.txt in the directory it runs in, says it, and for go list prints
 // the module's package unless it read added, noting each subcommand and what it read, so a test sees which tree each
-// go ran in.
+// go ran in. In a directory whose go.work uses no module there, it answers as go 1.27.4 does: it says so, and go list
+// -e prints the pattern it was handed and exits 0, while any other go exits 1.
 type directoryGo struct {
 	mutex sync.Mutex
 	ran   []string
@@ -116,6 +126,21 @@ func (fake *directoryGo) runner() steward.ToolRunner {
 			}
 			fake.ran = append(fake.ran, said+" read "+strings.TrimSpace(string(content)))
 			fake.mutex.Unlock()
+			workspace, failure := steward.ReadGoWorkspace(command.Directory)
+			if failure != nil {
+				return steward.ToolExit{Code: -1}, failure
+			}
+			if workspace.HasWorkFile && !slices.ContainsFunc(workspace.Modules, func(module steward.GoWorkspaceModule) bool {
+				return module.Directory == "."
+			}) {
+				_, _ = fmt.Fprintln(command.StandardError, "pattern ./...: directory prefix . does not contain modules "+
+					"listed in go.work or their selected dependencies")
+				if command.Arguments[0] == "list" {
+					_, _ = fmt.Fprintln(command.StandardOutput, "./...")
+					return steward.ToolExit{}, nil
+				}
+				return steward.ToolExit{Code: 1}, nil
+			}
 			if command.Arguments[0] == "list" && strings.TrimSpace(string(content)) != "added" {
 				_, _ = fmt.Fprintln(command.StandardOutput, "example.com/fixture")
 			}

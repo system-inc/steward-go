@@ -72,6 +72,23 @@ func TestReleaseKeepsWhatItMakesInTheArtifactsDirectory(test *testing.T) {
 					test.Errorf("the directory holds no %s, and holds %v", want, entries)
 				}
 			}
+			// A binary is kept executable, with the mode the build left it, and the sums are kept as the file they are.
+			for _, name := range []string{"tool-darwin-arm64", "tool-linux-amd64", SumsFileName} {
+				built, failure := os.Stat(filepath.Join(world.root, "dist", "binaries", name))
+				if failure != nil {
+					test.Fatal(failure)
+				}
+				kept, failure := os.Stat(filepath.Join(artifacts, name))
+				if failure != nil {
+					test.Fatal(failure)
+				}
+				if kept.Mode() != built.Mode().Perm() {
+					test.Errorf("%s is kept %v, and the build left it %v", name, kept.Mode(), built.Mode())
+				}
+				if executable := kept.Mode()&0o111 != 0; executable != (name != SumsFileName) {
+					test.Errorf("%s is kept %v, executable %v", name, kept.Mode(), executable)
+				}
+			}
 		})
 	}
 }

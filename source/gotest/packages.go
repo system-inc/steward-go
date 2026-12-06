@@ -29,9 +29,11 @@ type ModulePackages struct {
 // another platform's constraints leave out are none, as `./...` matches none of them.
 //
 // A go list that fails answers an error naming the module and holding go's own last lines, as does one that couldn't be
-// run, and nothing is listed. A module whose listing holds no package, as a GOOS or a tag that leaves every file out,
-// or a module that isn't one, leaves it, is refused, naming the module, the platform and the flags, since go only
-// warns that `./...` matched nothing and its tests would pass having judged nothing.
+// run, and nothing is listed. A listing that answers a pattern in place of an import path, as `./...` in a directory
+// its go.work uses no module of, is refused, naming the pattern and the module and holding go's own last lines. A
+// module whose listing holds no package, as a GOOS or a tag that leaves every file out, or a module that isn't one,
+// leaves it, is refused, naming the module, the platform and the flags, since go only warns that `./...` matched
+// nothing and its tests would pass having judged nothing.
 func ListPackages(stepContext *steward.Context, plan ModulesPlan) ([]ModulePackages, error) {
 	modules := plan.Modules
 	if len(modules) == 0 {
@@ -67,9 +69,15 @@ func ListPackages(stepContext *steward.Context, plan ModulesPlan) ([]ModulePacka
 		}
 		packages := []string{}
 		for line := range strings.SplitSeq(output.String(), "\n") {
-			if importPath := strings.TrimSpace(line); importPath != "" {
-				packages = append(packages, importPath)
+			importPath := strings.TrimSpace(line)
+			if importPath == "" {
+				continue
 			}
+			if isPackagePattern(importPath) {
+				return nil, steward.Refuse(fmt.Sprintf("go list answered the pattern %s in %s rather than an import path, "+
+					"so it found no package there to judge: %s", importPath, module, strings.Join(result.Lines(), "\n")))
+			}
+			packages = append(packages, importPath)
 		}
 		if len(packages) == 0 {
 			return nil, refuseEmptyModule(stepContext, plan, module, directory)
@@ -78,6 +86,14 @@ func ListPackages(stepContext *steward.Context, plan ModulesPlan) ([]ModulePacka
 		listed = append(listed, ModulePackages{Module: module, Packages: slices.Compact(packages)})
 	}
 	return listed, nil
+}
+
+// isPackagePattern says whether a line go list answered is a pattern rather than an import path: one that starts with
+// a dot, as a relative pattern such as `./...` does, or holds `...`. go list -e prints a pattern it handed nothing for
+// as though it were a package, as it does run in a directory its go.work uses no module of, and no import path a
+// module's package has starts with a dot or holds `...`.
+func isPackagePattern(line string) bool {
+	return strings.HasPrefix(line, ".") || strings.Contains(line, "...")
 }
 
 // refuseEmptyModule is the refusal for a module whose listing found no package, since go only warns that `./...`
