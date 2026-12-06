@@ -81,11 +81,12 @@ type fakeAnswer struct {
 }
 
 // fakeTestGo is a ToolRunner that starts nothing: go is found under /fake/bin, and each go test does what answer says of
-// its arguments, noting when it starts and how it ends, in order.
+// its arguments, or answerCommand of its whole command when it is set, noting when it starts and how it ends, in order.
 type fakeTestGo struct {
-	answer func(arguments []string) fakeAnswer
-	mutex  sync.Mutex
-	said   []string
+	answer        func(arguments []string) fakeAnswer
+	answerCommand func(command steward.ToolCommand) fakeAnswer
+	mutex         sync.Mutex
+	said          []string
 	// commands are the go tests asked for, as the runner handed them, in the order they started.
 	commands []steward.ToolCommand
 }
@@ -111,7 +112,12 @@ func (fake *fakeTestGo) runner() steward.ToolRunner {
 			fake.commands = append(fake.commands, command)
 			fake.mutex.Unlock()
 			fake.note("start " + words)
-			answer := fake.answer(command.Arguments)
+			var answer fakeAnswer
+			if fake.answerCommand != nil {
+				answer = fake.answerCommand(command)
+			} else {
+				answer = fake.answer(command.Arguments)
+			}
 			if answer.finished != nil {
 				defer close(answer.finished)
 			}
@@ -431,30 +437,137 @@ func TestInSeriesARedStopsTheJobsAfterItBeforeTheyStart(t *testing.T) {
 	}
 }
 
-// TestReplayNoneRunsUncached runs every go test -count=1 when the runner's STEWARD_REPLAY is None, since Go's test
-// cache is a kept verdict and that run reads nothing kept, and leaves the plan's own count when it is Kept.
-func TestReplayNoneRunsUncached(t *testing.T) {
+// runnerCacheProgram is the `GOCACHEPROG` a runner hands every job, a program answering Go's cache from a snapshot of
+// what landed runs kept.
+const runnerCacheProgram = "/runner/cache-program"
+
+// fakeTestCache is Go's test cache as a fake go keeps it: the packages whose verdict each cache holds, by the
+// `GOCACHEPROG` a go test was handed, empty for the go command's own cache. A go test without -count=1 replays each
+// package its cache holds and keeps the verdict of each it runs; one with -count=1 runs every package and keeps none,
+// as go does.
+type fakeTestCache struct {
+	mutex sync.Mutex
+	kept  map[string]map[string]bool
+}
+
+// cacheProgramOf is the `GOCACHEPROG` a go test was handed, empty when it was handed none or an empty one, which go
+// reads alike, and whether it was set.
+func cacheProgramOf(command steward.ToolCommand) (string, bool) {
+	for _, variable := range command.Variables {
+		if program, found := strings.CutPrefix(variable, "GOCACHEPROG="); found {
+			return program, true
+		}
+	}
+	return "", false
+}
+
+// answer is a go test of the fixture's packages through the cache: each replayed from cached.jsonl when its cache
+// holds it, run from plain.jsonl when it doesn't.
+func (cache *fakeTestCache) answer(t *testing.T, command steward.ToolCommand) fakeAnswer {
+	cache.mutex.Lock()
+	defer cache.mutex.Unlock()
+	program, _ := cacheProgramOf(command)
+	if cache.kept[program] == nil {
+		cache.kept[program] = map[string]bool{}
+	}
+	countOnce := slices.Contains(command.Arguments, "-count=1")
+	stream := ""
+	for _, argument := range command.Arguments {
+		if !strings.HasPrefix(argument, fixtureModule) {
+			continue
+		}
+		if !countOnce && cache.kept[program][argument] {
+			stream += streamOf(t, "cached.jsonl", argument)
+			continue
+		}
+		stream += streamOf(t, "plain.jsonl", argument)
+		if !countOnce {
+			cache.kept[program][argument] = true
+		}
+	}
+	return fakeAnswer{stream: stream}
+}
+
+// TestReplayNoneRunsCold runs alpha twice through one Go test cache, the runner handing every job its cache program.
+// Under STEWARD_REPLAY Kept the second run replays the first's verdict, and go is handed the environment as given: the
+// runner's program, or the plan's own over it. Under None every unit runs both times, though the runner's program
+// already holds alpha's verdict from a landed run: every go test is given -count=1 and an empty `GOCACHEPROG`, over
+// the runner's program and the plan's, and in place of the plan's unset, which steward.Tool would refuse beside a set.
+// The plan RunTests was handed is left as it was.
+func TestReplayNoneRunsCold(t *testing.T) {
 	t.Parallel()
 	for _, given := range []struct {
-		replay    string
-		wantCount bool
-	}{{"None", true}, {"Kept", false}} {
-		t.Run(given.replay, func(t *testing.T) {
+		name        string
+		replay      string
+		variables   map[string]string
+		unset       []string
+		landed      bool
+		units       []string
+		wantCount   bool
+		wantProgram string
+	}{
+		{"Kept replays the second run", "Kept", nil, nil, false, []string{"Passed", "Replayed"}, false,
+			runnerCacheProgram},
+		{"Kept hands go the plan's program", "Kept", map[string]string{"GOCACHEPROG": "/project/program"}, nil, false,
+			[]string{"Passed", "Replayed"}, false, "/project/program"},
+		{"None runs every unit", "None", nil, nil, true, []string{"Passed", "Passed"}, true, ""},
+		{"None empties the plan's program", "None", map[string]string{"GOCACHEPROG": "/project/program"}, nil, true,
+			[]string{"Passed", "Passed"}, true, ""},
+		{"None sets what the plan unsets", "None", nil, []string{"GOCACHEPROG"}, true, []string{"Passed", "Passed"},
+			true, ""},
+	} {
+		t.Run(given.name, func(t *testing.T) {
 			t.Parallel()
-			fake := &fakeTestGo{answer: func(arguments []string) fakeAnswer {
-				return fakeAnswer{stream: streamOf(t, "plain.jsonl", alphaPackage)}
-			}}
-			result := runPlanWith(t, Plan{Packages: []string{alphaPackage}}, fake,
-				planOptions{variables: map[string]string{"STEWARD_REPLAY": given.replay}})
-			if result.exit != 0 || len(fake.commands) != 1 {
-				t.Fatalf("the run exited %d after %d go tests, want 0 after 1:\n%s", result.exit, len(fake.commands),
-					result.stderr)
+			cache := &fakeTestCache{kept: map[string]map[string]bool{runnerCacheProgram: {alphaPackage: given.landed}}}
+			plan := Plan{Packages: []string{alphaPackage}, Variables: given.variables, Unset: given.unset}
+			handed := fmt.Sprint(plan.Variables, plan.Unset)
+			for run, wantOutcome := range given.units {
+				fake := &fakeTestGo{answerCommand: func(command steward.ToolCommand) fakeAnswer {
+					return cache.answer(t, command)
+				}}
+				result := runPlanWith(t, plan, fake, planOptions{variables: map[string]string{
+					"STEWARD_REPLAY": given.replay, "GOCACHEPROG": runnerCacheProgram}})
+				if result.exit != 0 || len(fake.commands) != 1 {
+					t.Fatalf("run %d exited %d after %d go tests, want 0 after 1:\n%s", run+1, result.exit,
+						len(fake.commands), result.stderr)
+				}
+				expectEqual(t, fmt.Sprintf("run %d's units", run+1), result.units(),
+					[]string{alphaPackage + " " + wantOutcome})
+				command := fake.commands[0]
+				if counted := slices.Contains(command.Arguments, "-count=1"); counted != given.wantCount {
+					t.Errorf("run %d's go test ran with -count=1 %t, want %t: %q", run+1, counted, given.wantCount,
+						command.Arguments)
+				}
+				if program, set := cacheProgramOf(command); !set || program != given.wantProgram {
+					t.Errorf("run %d's go test was handed `GOCACHEPROG` %q (set %t), want %q set", run+1, program, set,
+						given.wantProgram)
+				}
 			}
-			if counted := slices.Contains(fake.commands[0].Arguments, "-count=1"); counted != given.wantCount {
-				t.Errorf("with STEWARD_REPLAY %s the go test ran with -count=1 %t, want %t: %q", given.replay, counted,
-					given.wantCount, fake.commands[0].Arguments)
+			if after := fmt.Sprint(plan.Variables, plan.Unset); after != handed {
+				t.Errorf("RunTests changed the plan it was handed from %s to %s", handed, after)
 			}
 		})
+	}
+}
+
+// TestReplayNoneRunsShardsCold runs a sharded package under STEWARD_REPLAY None: its listing and every shard are
+// given -count=1 and an empty `GOCACHEPROG` over the runner's program, as a plain run is.
+func TestReplayNoneRunsShardsCold(t *testing.T) {
+	t.Parallel()
+	fake := shardFake(t, map[string]string{pinnedRun: "pinned.jsonl", secondRun: "second.jsonl", thirdRun: "third.jsonl"},
+		nil)
+	result := runPlanWith(t, Plan{Module: fixtureModule, Packages: []string{manyPackage}, Shards: []ShardRow{manyRow}},
+		fake, planOptions{variables: map[string]string{"STEWARD_REPLAY": "None", "GOCACHEPROG": runnerCacheProgram}})
+	if result.exit != 0 || len(fake.commands) != 4 {
+		t.Fatalf("the run exited %d after %d go tests, want 0 after the listing and 3 shards:\n%s", result.exit,
+			len(fake.commands), result.stderr)
+	}
+	for _, command := range fake.commands {
+		program, set := cacheProgramOf(command)
+		if !slices.Contains(command.Arguments, "-count=1") || !set || program != "" {
+			t.Errorf("%q ran with `GOCACHEPROG` %q (set %t), want -count=1 and it set empty", command.Arguments,
+				program, set)
+		}
 	}
 }
 

@@ -145,14 +145,15 @@ func (red stoppedAtRed) Error() string {
 // boxes get busy mid-run.
 //
 // A run whose STEWARD_REPLAY is None reads nothing kept, and Go's test cache is a kept verdict, so every go test of
-// it runs as Plan.CountOnce runs it, -count=1, whatever the plan says.
+// it, a sharded package's listing among them, runs -count=1 with an empty `GOCACHEPROG`, whatever the plan says, as
+// Plan.replaysNothing says why. A run whose replay is Kept hands go the plan's environment over the run's as given.
 //
 // The step's own Context bounds everything: at its deadline every go test is stopped, and RunTests answers the
 // deadline's error. A red answers an error saying it, beside its Failures. A plan that doesn't read answers an error
 // and runs nothing.
 func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 	if stepContext.Inputs.Replay == steward.ReplayNone {
-		plan.CountOnce = true
+		plan = plan.replaysNothing()
 	}
 	passes, planError := testPasses(plan)
 	if planError == nil {
