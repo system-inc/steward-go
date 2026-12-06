@@ -73,8 +73,8 @@ func quoted(text string) string {
 	}
 }
 
-// runEnvironment is environment with every `STEWARD_` variable left out and `TMPDIR` naming scratch.
-func runEnvironment(environment []string, scratch string) []string {
+// runEnvironment is environment with every `STEWARD_` variable left out, then inputs, and `TMPDIR` naming scratch.
+func runEnvironment(environment []string, inputs []string, scratch string) []string {
 	variables := []string{}
 	for _, variable := range environment {
 		name, _, _ := strings.Cut(variable, "=")
@@ -83,6 +83,7 @@ func runEnvironment(environment []string, scratch string) []string {
 		}
 		variables = append(variables, variable)
 	}
+	variables = append(variables, inputs...)
 	return append(variables, "TMPDIR="+scratch)
 }
 
@@ -227,7 +228,7 @@ func Problems(root string, options Options) (problems []Problem, failure error) 
 	}
 	before := snapshotTree(treeRoot, options.SkipPaths)
 	run := func(arguments ...string) entryRun {
-		return runEntry(root, entry, runEnvironment(environment, scratch), arguments, bound)
+		return runEntry(root, entry, runEnvironment(environment, options.Inputs, scratch), arguments, bound)
 	}
 	problems = []Problem{}
 	problems = append(problems, checkHelp(entry, run("--help"))...)

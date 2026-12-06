@@ -312,11 +312,26 @@ func (run *commandRun) execute() report.Outcome {
 		}
 	}
 	run.write(report.Begin{Command: run.command, Project: run.project.Name, Commit: commit, Base: inputs.Base, BuiltFrom: builtFrom, Steps: asked, Event: event})
+	// Explain reads the install's pins from the commit it explains (Commands.md, explain, The install):
+	// STEWARD_CANDIDATE, else STEWARD_BASE, which an Ask of one commit names, else the checkout's `HEAD`.
 	if run.command == report.CommandExplain {
-		problems = append(problems, run.writeDeclaration(errors.Join(problems...) == nil, commit))
+		explained := commit
+		if inputs.Candidate == nil && inputs.Base != nil {
+			explained = inputs.Base
+		}
+		problems = append(problems, run.writeDeclaration(errors.Join(problems...) == nil, explained))
 	}
 	for _, problem := range problems {
-		if problem != nil {
+		var held *notNow
+		switch {
+		case problem == nil:
+		case errors.As(problem, &held):
+			// Ignored: standard error is a person's view of the run, and the report's End holds the reason whatever it
+			// takes.
+			fmt.Fprintf(run.environment.StandardError, "steward %s: not now: %s\n", run.invocation.word, problem)
+			run.because(problem.Error())
+			return report.OutcomeNotNow
+		default:
 			fmt.Fprintf(run.environment.StandardError, "steward %s: refused: %s\n", run.invocation.word, problem)
 			run.because(problem.Error())
 			return report.OutcomeRefused

@@ -86,15 +86,21 @@ func candidateBehind(root string, history *string, candidate string) error {
 	if history == nil {
 		return nil
 	}
-	store := newObjectStore(historyGitDirectory(root, *history))
+	return historyBehind(newObjectStore(historyGitDirectory(root, *history)), "the candidate", candidate)
+}
+
+// historyBehind is the hold for a commit the runner named that store, STEWARD_HISTORY's, doesn't hold: the runner's
+// copy of the history is behind it, and another try may pass. Named says which commit it is, in words. It is nil when
+// the store isn't a directory, holds the commit, or can't be looked in, each read and refused by its caller.
+func historyBehind(store objectStore, named string, commit string) error {
 	if information, failure := os.Stat(store.directory); failure != nil || !information.IsDir() {
 		return nil
 	}
-	if held, failure := store.holds(candidate); failure != nil || held {
+	if held, failure := store.holds(commit); failure != nil || held {
 		return nil
 	}
 	return NotNow(fmt.Sprintf(
-		"%s doesn't hold the candidate %s, so the runner's copy of the history is behind it",
-		VariableHistory, candidate,
+		"%s doesn't hold %s %s, so the runner's copy of the history is behind it",
+		VariableHistory, named, commit,
 	))
 }

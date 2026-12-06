@@ -38,9 +38,10 @@ const (
 // source's GOFLAGS, fetches no module, so its go.sum files are read for nothing and install none, and
 // vendor/modules.txt, which names what vendor/ holds, is among the paths instead.
 //
-// Beside them are the submodules the .gitmodules at the root names, each at the commit the judged commit's tree pins it
-// at, and the submodules each of those pins in turn, read from its own .gitmodules at that commit. A submodule whose
-// git directory isn't here is installed at its pin, and named in UnreadBeneath, since what it pins beneath wasn't read.
+// Beside them are the submodules the .gitmodules in the explained commit's tree names, each at the commit that tree
+// pins it at, and the submodules each of those pins in turn, read from its own .gitmodules at that commit, all from
+// git's own objects in source's GitDirectory and never from the tree. A submodule whose git directory isn't here is
+// installed at its pin, and named in UnreadBeneath, since what it pins beneath wasn't read.
 // The install's paths are the files it read that exist. A file that can't be read or doesn't parse is refused, naming
 // the file and never the machine's path to it.
 func GoInstall(source InstallSource) (DerivedInstall, error) {

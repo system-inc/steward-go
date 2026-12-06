@@ -173,6 +173,23 @@ func TestARunnersVariablesNeverReachTheEntry(test *testing.T) {
 	}
 }
 
+// The inputs the check is handed reach every run, and the runner's own variables still don't: the entry exits 3 unless
+// it is handed STEWARD_HISTORY, then runs the fake steward, which fails a run holding any `STEWARD_` variable, without
+// it.
+func TestTheInputsHandedReachTheEntry(test *testing.T) {
+	test.Parallel()
+	body := "[ \"${STEWARD_HISTORY-}\" = /history ] || exit 3\nunset STEWARD_HISTORY\n" + wholeEntry
+	repository := writeFakeRepository(test, &body, 0o755)
+	environment := append(slices.Clone(repository.environment), "STEWARD_EVENT=Land")
+	options := Options{Environment: environment, Inputs: []string{"STEWARD_HISTORY=/history"}}
+	if problems := repository.check(test, options); len(problems) > 0 {
+		test.Errorf("an entry run with the inputs handed has problems: %+v", problems)
+	}
+	if problems := repository.check(test, Options{Environment: environment}); len(problems) == 0 {
+		test.Error("an entry run with no inputs, and so no STEWARD_HISTORY, has no problems")
+	}
+}
+
 // An entry whose shell is found on the `PATH` through `/usr/bin/env`, and that runs the shell's tools before anything
 // else, holds, since the check runs every entry on the `PATH` it is given and never on one of its own.
 func TestAnEntryThatFindsItsShellOnThePathAndRunsToolsFirstHolds(test *testing.T) {
