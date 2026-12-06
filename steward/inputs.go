@@ -87,9 +87,12 @@ type Inputs struct {
 	// when the runner handed none, or handed it empty to say there is none: a step says so rather than
 	// comparing with nothing.
 	Baseline json.RawMessage
-	// Cache is a directory the steward may keep across runs on this machine. On Land, Proof and Ask it may be a
-	// layer or a copy the runner drops, so nothing written there is expected to be there next time. Under
-	// ReplayNone a step reads nothing from it, and still writes it as the event's rule says.
+	// Cache is a directory the steward may keep across runs on this machine, keyed by every input each entry read, so
+	// what a run writes is kept, red or green: on Land, Fill and Proof the kind's shared content-keyed cache, or a
+	// layer over it for an author outside the project's; on Ask a copy that dies with the run; on Push the kept cache
+	// itself. A step expects nothing it writes to be there next time. Verdicts are apart from it: a verdict a step
+	// replays comes from the runner's recorder, never from what a candidate wrote here. Under ReplayNone a step reads
+	// nothing from it, and still writes it as the event's rule says.
 	Cache *string
 	// Replay says whether a step may replay a verdict that was kept: ReplayKept, or ReplayNone for a run
 	// that reads nothing kept and runs every unit.
