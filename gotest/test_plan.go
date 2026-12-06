@@ -170,7 +170,7 @@ type testJob struct {
 	sharded     *shardedPackage
 }
 
-// testPasses lays the plan out as its passes, each a list of jobs: the plan's ordered passes, in order, then the first
+// testPasses sets the plan out as its passes, each a list of jobs: the plan's ordered passes, in order, then the first
 // pass, of the packages and race tokens First names, when it names any the plan runs, then the rest. An empty job is
 // left out, and so is an empty pass.
 func testPasses(plan Plan) ([][]testJob, error) {

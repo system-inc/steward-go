@@ -882,10 +882,10 @@ func TestUnitsAreWrittenOnceAndOnlyByWriteUnits(t *testing.T) {
 	})
 }
 
-// TestThePlanLaysOutItsPasses lays a plan out: the first pass of the packages and race tokens First names, then the
+// TestThePlanOrdersItsPasses sets a plan out: the first pass of the packages and race tokens First names, then the
 // rest, each pass its plain run, its whole-package race run and its race runs with a run, every go test with the
 // plan's flags before its packages; a package First names that the plan doesn't run is left out.
-func TestThePlanLaysOutItsPasses(t *testing.T) {
+func TestThePlanOrdersItsPasses(t *testing.T) {
 	t.Parallel()
 	passes, planError := testPasses(Plan{
 		Packages:  []string{"a", "b", "c"},
@@ -898,16 +898,16 @@ func TestThePlanLaysOutItsPasses(t *testing.T) {
 	if planError != nil {
 		t.Fatal(planError)
 	}
-	laid := []string{}
+	ordered := []string{}
 	for index, pass := range passes {
 		for _, job := range pass {
 			for _, invocation := range job.invocations {
-				laid = append(laid, fmt.Sprintf("%d %s: %s", index, job.name, strings.Join(invocation.arguments, " ")))
+				ordered = append(ordered, fmt.Sprintf("%d %s: %s", index, job.name, strings.Join(invocation.arguments, " ")))
 			}
 		}
 	}
 	flags := "test -json -timeout 1m30s -count=1 -work"
-	expectEqual(t, "the passes", laid, []string{
+	expectEqual(t, "the passes", ordered, []string{
 		"0 first tests: " + flags + " a",
 		"0 first race runs: " + flags + " -race -run ^TestX$ a",
 		"1 tests: " + flags + " b c",

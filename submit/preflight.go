@@ -11,10 +11,10 @@ import (
 )
 
 // The preflight is the library's preflight kit run on the merge the runner would judge, before anything else, since
-// it reads objects alone and answers in a tenth of a second. submit lays that merge as the merge queue lays a group,
+// it reads objects alone and answers in a tenth of a second. submit makes that merge as the merge queue makes a group,
 // the head onto the newest of the bases the fetch left, origin's base and the queue's groups on it unless the project
 // declares its own, by `git merge-tree --write-tree` and `git commit-tree`, so only objects are written and no
-// checkout, index or ref moves: the author's worktree is never touched. The merge's first parent is what it was laid
+// checkout, index or ref moves: the author's worktree is never touched. The merge's first parent is what it was merged
 // onto, as the runner's merge has it.
 //
 // A squash is one commit of the head's tree whose parent is the base itself, the branch the pull request targets as
@@ -22,9 +22,9 @@ import (
 // pull requests' work. It too is written by commit-tree alone, and only when merging the head onto the base gives
 // the head's own tree. That is a check of trees, not of ancestry: a head that took the base's changes by any road
 // passes, and one missing any of them is refused, so a squash never drops a change of the base's. The squash is then
-// the head the pull request carries, and the preflight lays its merge onto the newest base as it lays a head's.
+// the head the pull request carries, and the preflight makes its merge onto the newest base as it makes a head's.
 //
-// The kit then runs as a runner runs it, through steward.Run on a Land, the merge the candidate and what it was laid
+// The kit then runs as a runner runs it, through steward.Run on a Land, the merge the candidate and what it was merged
 // onto the base: the library's own FirstParent, then NotHeldByBase, SubmodulesPinned, and SubjectsFit when the project
 // declares a rule, then the project's own Preflight steps, its scans of the merge. Each reads the merge from the
 // worktree's own git directory, where commit-tree wrote it. The report such a run writes is kept back, as it is from a
@@ -75,22 +75,22 @@ type squashed struct {
 // pushed to branch and titled title, onto the newest of the bases fetch left.
 func preflightCheck(session *session, declaration Declaration, environment steward.Environment, fetch Fetch, head string, branch string, title string) Check {
 	return Check{Said: preflightSaid, Run: func(checking *Checking) (string, error) {
-		laid, refusal, failure := layMerge(session, fetch, head, branch, title)
+		made, refusal, failure := makeMerge(session, fetch, head, branch, title)
 		if failure != nil {
 			return "", failure
 		}
 		if refusal != "" {
 			return "", errors.New(refusal)
 		}
-		fmt.Fprintf(checking.StandardError, "submit: the preflight merged %s onto %s at %s as %s, as a merge group is laid\n", short(laid.head), laid.ontoRef, short(laid.onto), short(laid.merge))
-		note := "onto " + short(laid.onto) + " (" + laid.ontoRef + ")"
+		fmt.Fprintf(checking.StandardError, "submit: the preflight merged %s onto %s at %s as %s, as a merge group is made\n", short(made.head), made.ontoRef, short(made.onto), short(made.merge))
+		note := "onto " + short(made.onto) + " (" + made.ontoRef + ")"
 		if declaration.Subjects == nil {
 			note += ", subjects unchecked: the project declares no rule"
 		}
 		code := steward.Run(kitProject(declaration.Subjects, declaration.Preflight), []string{"verify"}, steward.Environment{
 			StandardOutput:   checking.StandardError,
 			StandardError:    checking.StandardError,
-			Variables:        kitVariables(environment.Variables, laid),
+			Variables:        kitVariables(environment.Variables, made),
 			WorkingDirectory: session.root,
 			// submit writes no report, so the run keeps its report back as it does from a person's terminal.
 			StandardOutputIsTerminal: true,
@@ -98,7 +98,7 @@ func preflightCheck(session *session, declaration Declaration, environment stewa
 			Tools:                    environment.Tools,
 		})
 		if code != 0 {
-			return note, fmt.Errorf("the preflight kit's verify of the merge %s exited %d, in its words above", short(laid.merge), code)
+			return note, fmt.Errorf("the preflight kit's verify of the merge %s exited %d, in its words above", short(made.merge), code)
 		}
 		return note, nil
 	}}
@@ -119,7 +119,7 @@ func kitProject(rule steward.SubjectRule, own []steward.Step) steward.Project {
 // kitVariables are the variables the kit's Land of the merge runs with: the process's, so a project's step runs its
 // programs as the author's shell would, with every STEWARD_ variable of the process's taken out, since it is the
 // merge this run judges and not whatever a runner handed the shell, and the event, candidate and base set.
-func kitVariables(process map[string]string, laid merged) map[string]string {
+func kitVariables(process map[string]string, made merged) map[string]string {
 	variables := map[string]string{}
 	for name, value := range process {
 		if !strings.HasPrefix(name, "STEWARD_") {
@@ -127,8 +127,8 @@ func kitVariables(process map[string]string, laid merged) map[string]string {
 		}
 	}
 	variables[steward.VariableEvent] = string(report.RunEventLand)
-	variables[steward.VariableCandidate] = laid.merge
-	variables[steward.VariableBase] = laid.onto
+	variables[steward.VariableCandidate] = made.merge
+	variables[steward.VariableBase] = made.onto
 	return variables
 }
 
@@ -155,12 +155,12 @@ func newestBase(session *session, fetch Fetch) (onto string, ontoRef string, ref
 	return strings.TrimSpace(onto), ontoRef, "", nil
 }
 
-// layMerge lays the merge the queue would make of head onto the newest of the bases the fetch left, or says why it
+// makeMerge writes the merge the queue would make of head onto the newest of the bases the fetch left, or says why it
 // can't: no base fetched, or a merge that conflicts, naming its paths. Its message is a merge group's, `Merge pull
 // request #0 from <branch>`, a blank line and the title, the number 0 since the pull request isn't open yet. It writes
 // objects alone, never signed, whatever the account's configuration asks, since the merge is judged and then left for
 // git to collect.
-func layMerge(session *session, fetch Fetch, head string, branch string, title string) (merged, string, error) {
+func makeMerge(session *session, fetch Fetch, head string, branch string, title string) (merged, string, error) {
 	onto, ontoRef, refusal, failure := newestBase(session, fetch)
 	if failure != nil || refusal != "" {
 		return merged{}, refusal, failure
@@ -175,12 +175,12 @@ func layMerge(session *session, fetch Fetch, head string, branch string, title s
 	message := "Merge pull request #0 from " + branch + "\n\n" + title
 	merge, failure := session.gitWith(preflightIdentity, "commit-tree", "--no-gpg-sign", "-p", onto, "-p", head, "-m", message, tree)
 	if failure != nil {
-		return merged{}, "", fmt.Errorf("laying the merge: %w", failure)
+		return merged{}, "", fmt.Errorf("making the merge: %w", failure)
 	}
 	return merged{onto: onto, ontoRef: ontoRef, head: head, merge: strings.TrimSpace(merge)}, "", nil
 }
 
-// readBase is the commit the fetch left in BaseRef, the base a squash is laid on, and BaseRef as a line names it, or
+// readBase is the commit the fetch left in BaseRef, the base a squash is made on, and BaseRef as a line names it, or
 // says there is none.
 func readBase(session *session, fetch Fetch) (onto string, ontoRef string, refusal string, failure error) {
 	ontoRef = strings.TrimPrefix(fetch.BaseRef, "refs/remotes/")
@@ -194,7 +194,7 @@ func readBase(session *session, fetch Fetch) (onto string, ontoRef string, refus
 	return strings.TrimSpace(read.output), ontoRef, "", nil
 }
 
-// laySquash makes the squash of head onto the base, BaseRef as the fetch left it, never a group of the queue, since
+// makeSquash makes the squash of head onto the base, BaseRef as the fetch left it, never a group of the queue, since
 // the squash is pushed and lands with the base as its parent: one commit, head's tree, its message squashMessage's of
 // the title, the branch the head is kept on, and the subjects of the commits head brings. It says why it can't: no
 // base fetched; a head that conflicts with the base, naming the paths; a head whose tree isn't the one merging it onto
@@ -203,7 +203,7 @@ func readBase(session *session, fetch Fetch) (onto string, ontoRef string, refus
 // writes them for a commit made there, from its configuration or the process's GIT_AUTHOR_ and GIT_COMMITTER_
 // variables, and it is signed when the configuration signs commits, since it is what lands. It is an object alone
 // until it is pushed: no ref holds it.
-func laySquash(session *session, fetch Fetch, head string, title string, kept string) (squashed, string, error) {
+func makeSquash(session *session, fetch Fetch, head string, title string, kept string) (squashed, string, error) {
 	onto, ontoRef, refusal, failure := readBase(session, fetch)
 	if failure != nil || refusal != "" {
 		return squashed{}, refusal, failure

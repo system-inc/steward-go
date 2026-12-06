@@ -3,25 +3,25 @@
 //
 // Go replays a test's cached result only when every file the test opened or statted inside its module has the size,
 // mode and modification time it had when the result was saved (cmd/go's computeTestInputsID). It never reads a file's
-// bytes for that key. A checkout stamps every file with the moment it was written, so a tree laid fresh for each run
+// bytes for that key. A checkout stamps every file with the moment it was written, so a tree written fresh for each run
 // reads to Go as all new, and its tests run again though nothing in them changed.
 //
 // The stamp gives each tracked file a modification time drawn from its git blob's id (ObjectTime), so the same content
-// laid again, anywhere, reads the same, and changed content reads changed: its blob id is new, so is its time, and its
-// tests run. The time stands in for the bytes Go never reads, and follows them. A file the tree doesn't track, a
+// written again, anywhere, reads the same, and changed content reads changed: its blob id is new, so is its time, and
+// its tests run. The time stands in for the bytes Go never reads, and follows them. A file the tree doesn't track, a
 // build's output or a test's scratch, keeps the time it was written, and reads as new, which it is.
 //
 // Every directory, the root among them, is given a time drawn from the names git tracks directly in it and the kind of
 // each, a file, a symbolic link, a directory or a submodule (DirectoryTimes), so it moves when an entry is added,
-// removed, renamed or laid as another kind there, and at no other change. Go keys a test that opens a directory on its
-// stat and on the name and stat of every entry in it (cmd/go's hashOpen), and one that only stats it on its own size,
-// mode and time (hashStat), which is how a test keys on what a directory holds without keying on every file beneath
-// it. The kind is in the time because Go rechecks only the paths the last run logged: a file swapped for a directory
-// of its name keeps the parent's names and their count, and a test that stats the parent and never read the file would
-// otherwise replay. A directory stamped by its tree's id would move whenever anything beneath it changed, and with it
-// the listing of every directory above it, so an edit to one file would rerun every test that lists a directory on its
-// path. An edit beneath a directory changes none of the names above it, so a time drawn from names stays put, while a
-// directory an entry was added to reads changed on any file system.
+// removed, renamed or written as another kind there, and at no other change. Go keys a test that opens a directory on
+// its stat and on the name and stat of every entry in it (cmd/go's hashOpen), and one that only stats it on its own
+// size, mode and time (hashStat), which is how a test keys on what a directory holds without keying on every file
+// beneath it. The kind is in the time because Go rechecks only the paths the last run logged: a file swapped for a
+// directory of its name keeps the parent's names and their count, and a test that stats the parent and never read the
+// file would otherwise replay. A directory stamped by its tree's id would move whenever anything beneath it changed,
+// and with it the listing of every directory above it, so an edit to one file would rerun every test that lists a
+// directory on its path. An edit beneath a directory changes none of the names above it, so a time drawn from names
+// stays put, while a directory an entry was added to reads changed on any file system.
 package tree
 
 import (
@@ -145,7 +145,7 @@ func DirectoryTimes(listing string) (map[string]time.Time, error) {
 }
 
 // StampInput is what the stamp draws the time of a directory from, given entries, the entries directly in it: each by
-// the last element of its Path and the kind its Mode lays on disk (entryKind), as DirectoryTimes hashes them. A
+// the last element of its Path and the kind its Mode makes on disk (entryKind), as DirectoryTimes hashes them. A
 // caller holding two listings of one directory can compare their inputs to say whether its stamped time moved, without
 // timing it.
 func StampInput(entries []Entry) string {
@@ -177,7 +177,7 @@ func directoryStampInput(entries []directoryEntry) string {
 	return input.String()
 }
 
-// entryKind is the kind of entry a `git ls-tree` mode lays on disk: a directory for a tree, a link for a symbolic
+// entryKind is the kind of entry a `git ls-tree` mode makes on disk: a directory for a tree, a link for a symbolic
 // link, a submodule for a gitlink, a directory on disk but a tree of its own, and a file for a blob, executable or
 // not. An executable bit is no kind: it moves the file's own mode, which Go keys wherever it reads the file, and
 // nothing a listing of its directory holds.

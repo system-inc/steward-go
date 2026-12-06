@@ -108,3 +108,13 @@ func TestADeclarationCarryingVerbsIsRefusedByName(t *testing.T) {
 	expectRefusedByName(t, framedLines(t, namedExplain, declaration, namedEnd), ReasonFieldUnknown, 0, 2, "verbs",
 		`"verbs"`)
 }
+
+// TestADeclarationCarryingLayIsRefusedByName refuses a Declaration holding what a box must hold under `lay` as
+// FieldUnknown at `lay`, checked right before `install`, so it hears `lay` named and this contract's `install` beside
+// it.
+func TestADeclarationCarryingLayIsRefusedByName(t *testing.T) {
+	t.Parallel()
+	declaration := strings.Replace(namedDeclaration, `"events":{}`, `"events":{},"lay":{"paths":[],"modules":[]}`, 1)
+	expectRefusedByName(t, framedLines(t, namedExplain, declaration, namedEnd), ReasonFieldUnknown, 0, 2, "lay",
+		`"lay" is refused by name; this contract's is "install"`)
+}

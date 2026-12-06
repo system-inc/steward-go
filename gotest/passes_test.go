@@ -164,9 +164,9 @@ func TestPassesThatCantRunAsDeclaredAreRefused(t *testing.T) {
 	}
 }
 
-// TestWavePassesLaysTestsAfterTheirOwners lays named tests in waves from what each waits on: a test after its last
-// owner's wave, an owner this run doesn't hold left out, and each wave's waits its tests' owners.
-func TestWavePassesLaysTestsAfterTheirOwners(t *testing.T) {
+// TestWavePassesOrdersTestsAfterTheirOwners sets named tests out in waves from what each waits on: a test after its
+// last owner's wave, an owner this run doesn't hold left out, and each wave's waits its tests' owners.
+func TestWavePassesOrdersTestsAfterTheirOwners(t *testing.T) {
 	t.Parallel()
 	named := func(test string) NamedTest { return NamedTest{Package: "example.com/fixture/products", Test: test} }
 	compiler, runtime, reader, late, alone := named("TestProduct_Compiler"), named("TestProduct_Runtime"),

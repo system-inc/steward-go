@@ -14,8 +14,8 @@ import (
 	"github.com/system-inc/steward-go/steward"
 )
 
-// layFiles writes each file, relative to root with forward slashes, making the directories it needs.
-func layFiles(t *testing.T, root string, files map[string]string) {
+// writeFiles writes each file, relative to root with forward slashes, making the directories it needs.
+func writeFiles(t *testing.T, root string, files map[string]string) {
 	t.Helper()
 	for file, content := range files {
 		full := filepath.Join(root, filepath.FromSlash(file))
@@ -88,7 +88,7 @@ func generatorProject(generators ...steward.Generator) steward.Project {
 func TestRunGenerators(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
-	layFiles(t, directory, map[string]string{
+	writeFiles(t, directory, map[string]string{
 		"tables/table.txt":     "old\n",
 		"tables/retired/a.txt": "retired\n",
 		"golden.txt":           "golden\n",
@@ -124,7 +124,7 @@ func TestRunGenerators(t *testing.T) {
 func TestRunGeneratorsGoesOnAfterAFailure(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
-	layFiles(t, directory, map[string]string{"tables/table.txt": "old\n", "golden.txt": "old\n"})
+	writeFiles(t, directory, map[string]string{"tables/table.txt": "old\n", "golden.txt": "old\n"})
 	project := generatorProject(
 		steward.Generator{Name: "tables", Owns: []string{"tables"}, Rerun: "make tables", Write: func(stepContext *steward.Context, output string) error {
 			if failure := writing(map[string]string{"tables/table.txt": "half\n"})(stepContext, output); failure != nil {
@@ -217,15 +217,15 @@ func inPlaceTool(exit int, checkDrifted bool) *fakeTools {
 			}
 			return steward.ToolExit{}, nil
 		}
-		layFilesQuietly(command.Directory, map[string]string{"tables/table.txt": "new\n", "tables/deep/added.txt": "added\n"})
+		writeFilesQuietly(command.Directory, map[string]string{"tables/table.txt": "new\n", "tables/deep/added.txt": "added\n"})
 		_ = os.Remove(filepath.Join(command.Directory, "tables", "retired.txt"))
 		_ = os.Chmod(filepath.Join(command.Directory, "tables", "kept.txt"), 0o600)
 		return steward.ToolExit{Code: exit}, nil
 	}}
 }
 
-// layFilesQuietly is layFiles for a fake tool, which has no test to fail.
-func layFilesQuietly(root string, files map[string]string) {
+// writeFilesQuietly is writeFiles for a fake tool, which has no test to fail.
+func writeFilesQuietly(root string, files map[string]string) {
 	for file, content := range files {
 		full := filepath.Join(root, filepath.FromSlash(file))
 		_ = os.MkdirAll(filepath.Dir(full), 0o755)
@@ -248,7 +248,7 @@ func inPlaceGenerator() steward.Generator {
 func TestInPlaceGenerator(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
-	layFiles(t, directory, map[string]string{"tables/table.txt": "old\n", "tables/retired.txt": "retired\n", "tables/kept.txt": "kept\n"})
+	writeFiles(t, directory, map[string]string{"tables/table.txt": "old\n", "tables/retired.txt": "retired\n", "tables/kept.txt": "kept\n"})
 	result := runCommand(t, generatorProject(inPlaceGenerator()), setup{arguments: []string{"generate"}, directory: directory, tools: inPlaceTool(0, false).runner()})
 	expectExit(t, result, 1)
 	expectReport(t, readLog(t, result),
@@ -270,7 +270,7 @@ func TestInPlaceGeneratorThatFails(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
 	before := map[string]string{"tables/table.txt": "old\n", "tables/retired.txt": "retired\n", "tables/kept.txt": "kept\n"}
-	layFiles(t, directory, before)
+	writeFiles(t, directory, before)
 	result := runCommand(t, generatorProject(inPlaceGenerator()), setup{arguments: []string{"generate"}, directory: directory, tools: inPlaceTool(3, false).runner()})
 	expectExit(t, result, 1)
 	expectReport(t, readLog(t, result),
@@ -310,7 +310,7 @@ func TestCheckGenerators(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
 	before := map[string]string{"tables/table.txt": "old\n", "tables/stale.txt": "stale\n", "golden.txt": "old\n"}
-	layFiles(t, directory, before)
+	writeFiles(t, directory, before)
 	project := generatorProject(
 		steward.Generator{Name: "tables", Owns: []string{"tables"}, Write: writing(map[string]string{
 			"tables/table.txt":   "new\n",
@@ -363,7 +363,7 @@ func TestInPlaceGeneratorRunTool(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
 	before := map[string]string{"tables/table.txt": "old\n", "tables/retired.txt": "retired\n", "tables/kept.txt": "kept\n"}
-	layFiles(t, directory, before)
+	writeFiles(t, directory, before)
 	for _, command := range []struct {
 		name   string
 		step   string

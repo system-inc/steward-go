@@ -19,9 +19,9 @@ func commitAt(message string, at int64, parents ...string) []byte {
 	return []byte(strings.ReplaceAll(string(commitText(message, parents...)), exampleTime, strconv.FormatInt(at, 10)))
 }
 
-// layLine lays count commits in gitDirectory, each the parent of the next and a minute older, the first with no
+// writeLine writes count commits in gitDirectory, each the parent of the next and a minute older, the first with no
 // parent at all, and answers their names oldest first.
-func layLine(t *testing.T, gitDirectory string, count int, first int64) []string {
+func writeLine(t *testing.T, gitDirectory string, count int, first int64) []string {
 	t.Helper()
 	line := make([]string, 0, count)
 	for index := range count {
@@ -85,7 +85,7 @@ func expectHolds(t *testing.T, gitDirectory string, base string, candidate strin
 // slop's few more.
 const readsMostForTwoCommits = 16
 
-// TestTheWalkReadsWhatTheCandidateBrings holds the walk for a candidate of two commits, a merge laid on the base and
+// TestTheWalkReadsWhatTheCandidateBrings holds the walk for a candidate of two commits, a merge made on the base and
 // a branch commit forked three back, to a few reads, the same on a history of N commits and of 2N: the reads grow
 // with what the candidate brings and how far back it forked, never with the history's length. Whether the base
 // holds that branch commit reads as little.
@@ -95,7 +95,7 @@ func TestTheWalkReadsWhatTheCandidateBrings(t *testing.T) {
 	counts := map[string][]int64{}
 	for _, count := range []int{length, 2 * length} {
 		gitDirectory := t.TempDir()
-		line := layLine(t, gitDirectory, count, 1_700_000_000)
+		line := writeLine(t, gitDirectory, count, 1_700_000_000)
 		base := line[count-1]
 		top := int64(1_700_000_000 + count*60)
 		branch := writeLoose(t, gitDirectory, objectCommit, commitAt("area: a change", top, line[count-4]))
@@ -119,7 +119,7 @@ func TestTheWalkReadsWhatTheCandidateBrings(t *testing.T) {
 func TestTheWalkFindsAForkFarBack(t *testing.T) {
 	t.Parallel()
 	gitDirectory := t.TempDir()
-	line := layLine(t, gitDirectory, 600, 1_700_000_000)
+	line := writeLine(t, gitDirectory, 600, 1_700_000_000)
 	base := line[len(line)-1]
 	branch := writeLoose(t, gitDirectory, objectCommit, commitAt("area: an old change", 1_700_000_000+10*60+30, line[10]))
 	candidate := writeLoose(t, gitDirectory, objectCommit, commitAt("Merge", 1_700_000_000+700*60, base, branch))
@@ -138,7 +138,7 @@ func TestTheWalkFindsAForkFarBack(t *testing.T) {
 func TestTheWalkFollowsAMergeOnTheCandidatesSide(t *testing.T) {
 	t.Parallel()
 	gitDirectory := t.TempDir()
-	line := layLine(t, gitDirectory, 200, 1_700_000_000)
+	line := writeLine(t, gitDirectory, 200, 1_700_000_000)
 	at := func(index int) int64 { return 1_700_000_000 + int64(index)*60 }
 	first := writeLoose(t, gitDirectory, objectCommit, commitAt("area: first", at(190)+30, line[190]))
 	merged := writeLoose(t, gitDirectory, objectCommit, commitAt("Merge main into the branch", at(195)+30, first, line[195]))
@@ -148,7 +148,7 @@ func TestTheWalkFollowsAMergeOnTheCandidatesSide(t *testing.T) {
 }
 
 // skewedHistory is a base that took a branch commit by a merge whose clock is wrong, older than the commit it
-// merges and than the fork, and a candidate laid on the base merging that same branch commit. Under the fork are
+// merges and than the fork, and a candidate made on the base merging that same branch commit. Under the fork are
 // below commits whose times fall between the fork's and the skewed merge's, so a walk in time order meets them
 // before the merge.
 func skewedHistory(t *testing.T, below int) (gitDirectory string, candidate string, base string, branch string) {
@@ -217,7 +217,7 @@ func TestTheWalkUnderASkewedClock(t *testing.T) {
 	t.Run("FarIntoThePast", func(t *testing.T) {
 		t.Parallel()
 		gitDirectory := t.TempDir()
-		line := layLine(t, gitDirectory, 50, 1_700_000_000)
+		line := writeLine(t, gitDirectory, 50, 1_700_000_000)
 		skewed := writeLoose(t, gitDirectory, objectCommit, commitAt("main: on a clock set to zero", 0, line[49]))
 		base := writeLoose(t, gitDirectory, objectCommit, commitAt("main: the base", 1_700_000_000+51*60, skewed))
 		branch := writeLoose(t, gitDirectory, objectCommit, commitAt("area: a change", 1_700_000_000+50*60, line[47]))
@@ -232,7 +232,7 @@ func TestTheWalkUnderASkewedClock(t *testing.T) {
 func TestTheWalkStopsAtAShallowEdge(t *testing.T) {
 	t.Parallel()
 	missing := strings.Repeat("d4", 20)
-	lay := func(t *testing.T) (gitDirectory string, edge string, candidate string, base string, branch string) {
+	write := func(t *testing.T) (gitDirectory string, edge string, candidate string, base string, branch string) {
 		gitDirectory = t.TempDir()
 		edge = writeLoose(t, gitDirectory, objectCommit, commitAt("main: the edge", 1000, missing))
 		base = writeLoose(t, gitDirectory, objectCommit, commitAt("main: the base", 1020, edge))
@@ -242,7 +242,7 @@ func TestTheWalkStopsAtAShallowEdge(t *testing.T) {
 	}
 	t.Run("Shallow", func(t *testing.T) {
 		t.Parallel()
-		gitDirectory, edge, candidate, base, branch := lay(t)
+		gitDirectory, edge, candidate, base, branch := write(t)
 		if failure := os.WriteFile(filepath.Join(gitDirectory, "shallow"), []byte(edge+"\n"), 0o644); failure != nil {
 			t.Fatal(failure)
 		}
@@ -251,7 +251,7 @@ func TestTheWalkStopsAtAShallowEdge(t *testing.T) {
 	})
 	t.Run("NotShallow", func(t *testing.T) {
 		t.Parallel()
-		gitDirectory, _, candidate, base, branch := lay(t)
+		gitDirectory, _, candidate, base, branch := write(t)
 		read, _ := countedWalk(t, gitDirectory)
 		if _, failure := broughtCommits(read, candidate, base); failure == nil || !strings.Contains(failure.Error(), missing) {
 			t.Errorf("the walk answered %v, want an error naming the parent %s it can't read", failure, missing)

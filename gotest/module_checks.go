@@ -38,7 +38,7 @@ var positionPattern = regexp.MustCompile(`^(?:\./)?([^\s:]+\.go):(\d+):(\d+): (.
 // step that calls it before more work stops there, and the error that stopped it when go couldn't be run at all.
 //
 // It judges the candidate's code, so every go runs as a steward.Tool marked UnderTest, in the tree
-// steward.Context.TreeUnderTest opens, and empty Modules are that tree's: built from the base, the candidate's laid
+// steward.Context.TreeUnderTest opens, and empty Modules are that tree's: built from the base, the candidate's copied
 // tree, never the checkout, which holds the base's.
 func VetModules(stepContext *steward.Context, plan ModulesPlan) error {
 	return runInModules(stepContext, plan, moduleCommand{subcommand: "vet", rule: "Vet", failed: "go vet found problems in "})

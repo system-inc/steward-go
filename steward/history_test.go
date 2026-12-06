@@ -13,57 +13,57 @@ import (
 	"github.com/system-inc/steward-go/report"
 )
 
-// laidFile is one path a test's commit records: its mode's digits and its content, or for a gitlink the commit it
+// committedFile is one path a test's commit records: its mode's digits and its content, or for a gitlink the commit it
 // pins.
-type laidFile struct {
+type committedFile struct {
 	mode    string
 	content string
 }
 
-// regular, executable and symlink are the laidFiles of each kind a tests' tree holds most.
-func regular(content string) laidFile    { return laidFile{mode: "100644", content: content} }
-func executable(content string) laidFile { return laidFile{mode: "100755", content: content} }
-func symlink(target string) laidFile     { return laidFile{mode: "120000", content: target} }
+// regular, executable and symlink are the committed files of each kind a tests' tree holds most.
+func regular(content string) committedFile    { return committedFile{mode: "100644", content: content} }
+func executable(content string) committedFile { return committedFile{mode: "100755", content: content} }
+func symlink(target string) committedFile     { return committedFile{mode: "120000", content: target} }
 
-// objectLayer lays a test's objects in a git directory's store: each loose as it is written, or, when packed, held
-// until finish lays them all in one pack.
-type objectLayer struct {
+// objectWriter writes a test's objects in a git directory's store: each loose as it is written, or, when packed, held
+// until finish writes them all in one pack.
+type objectWriter struct {
 	t            *testing.T
 	gitDirectory string
 	packed       bool
 	entries      []packEntry
 }
 
-func (layer *objectLayer) write(kind objectKind, content []byte) string {
-	layer.t.Helper()
-	if !layer.packed {
-		return writeLoose(layer.t, layer.gitDirectory, kind, content)
+func (writer *objectWriter) write(kind objectKind, content []byte) string {
+	writer.t.Helper()
+	if !writer.packed {
+		return writeLoose(writer.t, writer.gitDirectory, kind, content)
 	}
 	name := objectName(kind, content)
-	if !slices.ContainsFunc(layer.entries, func(entry packEntry) bool { return entry.name == name }) {
-		layer.entries = append(layer.entries, packEntry{kind: kind, content: content, name: name})
+	if !slices.ContainsFunc(writer.entries, func(entry packEntry) bool { return entry.name == name }) {
+		writer.entries = append(writer.entries, packEntry{kind: kind, content: content, name: name})
 	}
 	return name
 }
 
-// finish lays a packed layer's pack, once every object of the test is written.
-func (layer *objectLayer) finish() {
-	layer.t.Helper()
-	if layer.packed && len(layer.entries) > 0 {
-		writePack(layer.t, layer.gitDirectory, layer.entries, false)
+// finish writes a packed writer's pack, once every object of the test is written.
+func (writer *objectWriter) finish() {
+	writer.t.Helper()
+	if writer.packed && len(writer.entries) > 0 {
+		writePack(writer.t, writer.gitDirectory, writer.entries, false)
 	}
 }
 
-// commit lays a commit whose tree records files, by their slash-separated paths, and every tree on the way to them,
+// commit writes a commit whose tree records files, by their slash-separated paths, and every tree on the way to them,
 // and answers its name.
-func (layer *objectLayer) commit(message string, files map[string]laidFile) string {
-	layer.t.Helper()
-	return layer.write(objectCommit, commitOn(layer.tree(files, ""), message))
+func (writer *objectWriter) commit(message string, files map[string]committedFile) string {
+	writer.t.Helper()
+	return writer.write(objectCommit, commitOn(writer.tree(files, ""), message))
 }
 
-// tree lays the tree of the files under prefix, which ends in a slash or is empty for the root, and answers its name.
-func (layer *objectLayer) tree(files map[string]laidFile, prefix string) string {
-	layer.t.Helper()
+// tree writes the tree of the files under prefix, which ends in a slash or is empty for the root, and answers its name.
+func (writer *objectWriter) tree(files map[string]committedFile, prefix string) string {
+	writer.t.Helper()
 	entries := []gitTreeEntry{}
 	directories := []string{}
 	for path, file := range files {
@@ -79,14 +79,14 @@ func (layer *objectLayer) tree(files map[string]laidFile, prefix string) string 
 		}
 		object := file.content
 		if file.mode != gitlinkMode {
-			object = layer.write(objectBlob, []byte(file.content))
+			object = writer.write(objectBlob, []byte(file.content))
 		}
 		entries = append(entries, gitTreeEntry{mode: file.mode, name: rest, object: object})
 	}
 	for _, directory := range directories {
-		entries = append(entries, gitTreeEntry{mode: treeMode, name: directory, object: layer.tree(files, prefix+directory+"/")})
+		entries = append(entries, gitTreeEntry{mode: treeMode, name: directory, object: writer.tree(files, prefix+directory+"/")})
 	}
-	return layer.write(objectTree, treeText(entries...))
+	return writer.write(objectTree, treeText(entries...))
 }
 
 // openedHistory opens the history of gitDirectory, failing the test when it doesn't open.
@@ -104,7 +104,7 @@ var pinnedCommit = strings.Repeat("c4", 20)
 
 // exampleFiles are a tree holding a file of each mode, an empty file, a file under the mode an old tree may hold, a
 // gitlink, and directories two deep.
-var exampleFiles = map[string]laidFile{
+var exampleFiles = map[string]committedFile{
 	"README.md":            regular("hello\n"),
 	"empty":                regular(""),
 	"legacy.txt":           {mode: "100664", content: "written by an old git\n"},
@@ -122,10 +122,10 @@ func TestHistoryReadsAFileAtACommit(t *testing.T) {
 	for _, packed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("Packed%t", packed), func(t *testing.T) {
 			t.Parallel()
-			layer := &objectLayer{t: t, gitDirectory: t.TempDir(), packed: packed}
-			commit := layer.commit("area: example files", exampleFiles)
-			layer.finish()
-			opened := openedHistory(t, layer.gitDirectory)
+			writer := &objectWriter{t: t, gitDirectory: t.TempDir(), packed: packed}
+			commit := writer.commit("area: example files", exampleFiles)
+			writer.finish()
+			opened := openedHistory(t, writer.gitDirectory)
 			for _, given := range []struct {
 				path    string
 				mode    Mode
@@ -188,11 +188,11 @@ func TestHistoryListsATree(t *testing.T) {
 	for _, packed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("Packed%t", packed), func(t *testing.T) {
 			t.Parallel()
-			files := withFiles(exampleFiles, map[string]laidFile{"tools.txt": regular("beside tools\n"), "tools-old/a": regular("a\n")})
-			layer := &objectLayer{t: t, gitDirectory: t.TempDir(), packed: packed}
-			commit := layer.commit("area: example files", files)
-			layer.finish()
-			opened := openedHistory(t, layer.gitDirectory)
+			files := withFiles(exampleFiles, map[string]committedFile{"tools.txt": regular("beside tools\n"), "tools-old/a": regular("a\n")})
+			writer := &objectWriter{t: t, gitDirectory: t.TempDir(), packed: packed}
+			commit := writer.commit("area: example files", files)
+			writer.finish()
+			opened := openedHistory(t, writer.gitDirectory)
 			entries, found, failure := opened.Tree(commit, "")
 			if failure != nil || !found {
 				t.Fatalf("the root: found %t, %v", found, failure)
@@ -221,9 +221,9 @@ func TestHistoryListsATree(t *testing.T) {
 	}
 }
 
-// withFiles is first with second's paths laid over it.
-func withFiles(first map[string]laidFile, second map[string]laidFile) map[string]laidFile {
-	joined := map[string]laidFile{}
+// withFiles is first with second's paths written over it.
+func withFiles(first map[string]committedFile, second map[string]committedFile) map[string]committedFile {
+	joined := map[string]committedFile{}
 	for path, file := range first {
 		joined[path] = file
 	}
@@ -252,13 +252,13 @@ func describedChanges(changes []Change) []string {
 // objects and from a pack.
 func TestHistoryChanges(t *testing.T) {
 	t.Parallel()
-	base := map[string]laidFile{
+	base := map[string]committedFile{
 		"README.md":    regular("hello\n"),
 		"source/a.go":  regular("package a\n"),
 		"source/b.go":  regular("package b\n"),
 		"tools/run.sh": executable("#!/bin/sh\n"),
 	}
-	without := func(files map[string]laidFile, paths ...string) map[string]laidFile {
+	without := func(files map[string]committedFile, paths ...string) map[string]committedFile {
 		kept := withFiles(files, nil)
 		for _, path := range paths {
 			delete(kept, path)
@@ -267,47 +267,47 @@ func TestHistoryChanges(t *testing.T) {
 	}
 	for _, given := range []struct {
 		name     string
-		from, to map[string]laidFile
+		from, to map[string]committedFile
 		want     []string
 	}{
 		{name: "Nothing", from: base, to: base, want: []string{}},
 		{name: "EachKind",
 			from: base,
-			to: withFiles(without(base, "source/b.go", "README.md"), map[string]laidFile{
+			to: withFiles(without(base, "source/b.go", "README.md"), map[string]committedFile{
 				"source/a.go": regular("package a\n\nfunc A() {}\n"),
 				"source/c.go": regular("package c\n"),
 				"notes.md":    regular("hello\n"),
 			}),
 			want: []string{"Renamed README.md -> notes.md", "Modified source/a.go", "Deleted source/b.go", "Added source/c.go"}},
-		{name: "PureRename", from: base, to: withFiles(without(base, "source/a.go"), map[string]laidFile{"library/a.go": regular("package a\n")}),
+		{name: "PureRename", from: base, to: withFiles(without(base, "source/a.go"), map[string]committedFile{"library/a.go": regular("package a\n")}),
 			want: []string{"Renamed source/a.go -> library/a.go"}},
-		{name: "RenameChangingOneByte", from: base, to: withFiles(without(base, "source/a.go"), map[string]laidFile{"library/a.go": regular("package A\n")}),
+		{name: "RenameChangingOneByte", from: base, to: withFiles(without(base, "source/a.go"), map[string]committedFile{"library/a.go": regular("package A\n")}),
 			want: []string{"Added library/a.go", "Deleted source/a.go"}},
-		{name: "RenameBecomingExecutable", from: base, to: withFiles(without(base, "source/a.go"), map[string]laidFile{"tools/a.go": executable("package a\n")}),
+		{name: "RenameBecomingExecutable", from: base, to: withFiles(without(base, "source/a.go"), map[string]committedFile{"tools/a.go": executable("package a\n")}),
 			want: []string{"Renamed source/a.go -> tools/a.go"}},
 		{name: "IdenticalFilesMoved",
-			from: withFiles(base, map[string]laidFile{"one/same.txt": regular("same\n"), "two/same.txt": regular("same\n")}),
-			to:   withFiles(base, map[string]laidFile{"three/same.txt": regular("same\n"), "four/same.txt": regular("same\n"), "five/same.txt": regular("same\n")}),
+			from: withFiles(base, map[string]committedFile{"one/same.txt": regular("same\n"), "two/same.txt": regular("same\n")}),
+			to:   withFiles(base, map[string]committedFile{"three/same.txt": regular("same\n"), "four/same.txt": regular("same\n"), "five/same.txt": regular("same\n")}),
 			// Deleted one/, two/; added five/, four/, three/, each in sorted order: one pairs with five, two with
 			// four, and three is left over.
 			want: []string{"Renamed one/same.txt -> five/same.txt", "Renamed two/same.txt -> four/same.txt", "Added three/same.txt"}},
-		{name: "ModeAlone", from: base, to: withFiles(base, map[string]laidFile{"tools/run.sh": regular("#!/bin/sh\n")}),
+		{name: "ModeAlone", from: base, to: withFiles(base, map[string]committedFile{"tools/run.sh": regular("#!/bin/sh\n")}),
 			want: []string{"Modified tools/run.sh"}},
-		{name: "FileBecomesSymlink", from: base, to: withFiles(base, map[string]laidFile{"README.md": symlink("hello\n")}),
+		{name: "FileBecomesSymlink", from: base, to: withFiles(base, map[string]committedFile{"README.md": symlink("hello\n")}),
 			want: []string{"Modified README.md"}},
-		{name: "SymlinkPairsWithNoFile", from: base, to: withFiles(without(base, "README.md"), map[string]laidFile{"readme": symlink("hello\n")}),
+		{name: "SymlinkPairsWithNoFile", from: base, to: withFiles(without(base, "README.md"), map[string]committedFile{"readme": symlink("hello\n")}),
 			want: []string{"Deleted README.md", "Added readme"}},
 		{name: "GitlinkMoves",
-			from: withFiles(base, map[string]laidFile{"vendor/library": {mode: gitlinkMode, content: pinnedCommit}}),
-			to:   withFiles(base, map[string]laidFile{"vendor/library": {mode: gitlinkMode, content: exampleBaseA}}),
+			from: withFiles(base, map[string]committedFile{"vendor/library": {mode: gitlinkMode, content: pinnedCommit}}),
+			to:   withFiles(base, map[string]committedFile{"vendor/library": {mode: gitlinkMode, content: exampleBaseA}}),
 			want: []string{"Modified vendor/library"}},
 		{name: "FileBecomesDirectory",
-			from: withFiles(base, map[string]laidFile{"library": regular("a file\n")}),
-			to:   withFiles(base, map[string]laidFile{"library/a.go": regular("package library\n"), "library/b/c.go": regular("package c\n")}),
+			from: withFiles(base, map[string]committedFile{"library": regular("a file\n")}),
+			to:   withFiles(base, map[string]committedFile{"library/a.go": regular("package library\n"), "library/b/c.go": regular("package c\n")}),
 			want: []string{"Deleted library", "Added library/a.go", "Added library/b/c.go"}},
 		{name: "DirectoryBecomesFile",
-			from: withFiles(base, map[string]laidFile{"library/a.go": regular("package library\n"), "library/b/c.go": regular("package c\n")}),
-			to:   withFiles(base, map[string]laidFile{"library": regular("a file\n")}),
+			from: withFiles(base, map[string]committedFile{"library/a.go": regular("package library\n"), "library/b/c.go": regular("package c\n")}),
+			to:   withFiles(base, map[string]committedFile{"library": regular("a file\n")}),
 			want: []string{"Added library", "Deleted library/a.go", "Deleted library/b/c.go"}},
 		{name: "DirectoryDeleted", from: base, to: without(base, "source/a.go", "source/b.go"),
 			want: []string{"Deleted source/a.go", "Deleted source/b.go"}},
@@ -315,11 +315,11 @@ func TestHistoryChanges(t *testing.T) {
 		for _, packed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%sPacked%t", given.name, packed), func(t *testing.T) {
 				t.Parallel()
-				layer := &objectLayer{t: t, gitDirectory: t.TempDir(), packed: packed}
-				from := layer.commit("area: before", given.from)
-				to := layer.commit("area: after", given.to)
-				layer.finish()
-				changes, failure := openedHistory(t, layer.gitDirectory).Changes(from, to)
+				writer := &objectWriter{t: t, gitDirectory: t.TempDir(), packed: packed}
+				from := writer.commit("area: before", given.from)
+				to := writer.commit("area: after", given.to)
+				writer.finish()
+				changes, failure := openedHistory(t, writer.gitDirectory).Changes(from, to)
 				if failure != nil {
 					t.Fatal(failure)
 				}
@@ -334,10 +334,10 @@ func TestHistoryChanges(t *testing.T) {
 // TestHistoryChangesSaysBothSides holds each Change's entries to the paths, modes and objects on either side.
 func TestHistoryChangesSaysBothSides(t *testing.T) {
 	t.Parallel()
-	layer := &objectLayer{t: t, gitDirectory: t.TempDir()}
-	from := layer.commit("area: before", map[string]laidFile{"run.sh": regular("#!/bin/sh\n"), "gone.txt": regular("gone\n")})
-	to := layer.commit("area: after", map[string]laidFile{"bin/run": executable("#!/bin/sh\n"), "new.txt": regular("new\n")})
-	changes, failure := openedHistory(t, layer.gitDirectory).Changes(from, to)
+	writer := &objectWriter{t: t, gitDirectory: t.TempDir()}
+	from := writer.commit("area: before", map[string]committedFile{"run.sh": regular("#!/bin/sh\n"), "gone.txt": regular("gone\n")})
+	to := writer.commit("area: after", map[string]committedFile{"bin/run": executable("#!/bin/sh\n"), "new.txt": regular("new\n")})
+	changes, failure := openedHistory(t, writer.gitDirectory).Changes(from, to)
 	if failure != nil {
 		t.Fatal(failure)
 	}
@@ -492,7 +492,7 @@ func TestHistoryRefusesWhatDoesntRead(t *testing.T) {
 // whose objects its commondir names, and refuses a directory that holds no store.
 func TestOpenHistoryFindsTheStore(t *testing.T) {
 	t.Parallel()
-	root, gitDirectory := laidCheckout(t, "")
+	root, gitDirectory := writeCheckout(t, "")
 	commit := writeLoose(t, gitDirectory, objectCommit, commitOn(writeLoose(t, gitDirectory, objectTree, treeText(
 		gitTreeEntry{mode: "100644", name: "README.md", object: writeLoose(t, gitDirectory, objectBlob, []byte("hello\n"))},
 	)), "area: a README"))
@@ -518,7 +518,7 @@ func TestOpenHistoryFindsTheStore(t *testing.T) {
 // preflight kit does, and refuses a run that has neither.
 func TestContextHistoryReadsTheRunsHistory(t *testing.T) {
 	t.Parallel()
-	layCommit := func(t *testing.T, gitDirectory string) string {
+	writeCommit := func(t *testing.T, gitDirectory string) string {
 		return writeLoose(t, gitDirectory, objectCommit, commitOn(writeLoose(t, gitDirectory, objectTree, treeText(
 			gitTreeEntry{mode: "100644", name: "README.md", object: writeLoose(t, gitDirectory, objectBlob, []byte("hello\n"))},
 		)), "area: a README"))
@@ -541,15 +541,15 @@ func TestContextHistoryReadsTheRunsHistory(t *testing.T) {
 	}
 	t.Run("Checkout", func(t *testing.T) {
 		t.Parallel()
-		root, gitDirectory := laidCheckout(t, "")
-		commit := layCommit(t, gitDirectory)
+		root, gitDirectory := writeCheckout(t, "")
+		commit := writeCommit(t, gitDirectory)
 		expectObjects(t, runPreflight(t, root, nil, reading(commit)), checkPassed...)
 	})
 	t.Run("StewardHistory", func(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()
 		bare := filepath.Join(root, "history")
-		commit := layCommit(t, bare)
+		commit := writeCommit(t, bare)
 		expectObjects(t, runPreflight(t, root, map[string]string{"STEWARD_HISTORY": "history"}, reading(commit)), checkPassed...)
 	})
 	t.Run("Neither", func(t *testing.T) {

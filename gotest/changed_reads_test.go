@@ -9,14 +9,14 @@ import (
 	"testing"
 )
 
-// TestLaidTreeObjectsKeysEachPathByItsObject reads a recursive listing, a submodule's gitlink among its entries, into
+// TestTreeObjectsKeysEachPathByItsObject reads a recursive listing, a submodule's gitlink among its entries, into
 // each path's mode, type and object as git lists them, and refuses a line that isn't one.
-func TestLaidTreeObjectsKeysEachPathByItsObject(t *testing.T) {
+func TestTreeObjectsKeysEachPathByItsObject(t *testing.T) {
 	t.Parallel()
 	listing := "040000 tree " + strings.Repeat("a", 40) + "\tsource\x00" +
 		"100644 blob " + strings.Repeat("b", 40) + "\tsource/a b.go\x00" +
 		"160000 commit " + strings.Repeat("c", 40) + "\tvendored\x00"
-	objects, objectsError := LaidTreeObjects(listing)
+	objects, objectsError := TreeObjects(listing)
 	if objectsError != nil {
 		t.Fatal(objectsError)
 	}
@@ -28,7 +28,7 @@ func TestLaidTreeObjectsKeysEachPathByItsObject(t *testing.T) {
 	if !maps.Equal(objects, want) {
 		t.Errorf("the objects are %q, want %q", objects, want)
 	}
-	if _, refusal := LaidTreeObjects("100644 blob\tgo.mod\x00"); refusal == nil {
+	if _, refusal := TreeObjects("100644 blob\tgo.mod\x00"); refusal == nil {
 		t.Error("a line with no object was read")
 	}
 }
@@ -93,7 +93,7 @@ func TestAReadIsNamedAsGoTestsKeyReadsIt(t *testing.T) {
 // a test that resolved its directory logs it, the root handed as the link.
 func TestAReadThroughALinkedRootIsNamed(t *testing.T) {
 	t.Parallel()
-	resolvedRoot := filepath.Join(resolvedTemporaryDirectory(t), "laid")
+	resolvedRoot := filepath.Join(resolvedTemporaryDirectory(t), "tree")
 	makeDirectories(t, resolvedRoot)
 	linkedRoot := filepath.Join(filepath.Dir(resolvedRoot), "link")
 	if linkError := os.Symlink(resolvedRoot, linkedRoot); linkError != nil {

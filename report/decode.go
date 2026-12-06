@@ -191,11 +191,11 @@ func decodeDeclaration(object *jsonValue) Declaration {
 		declaration.Events = append(declaration.Events, declared)
 	}
 	declaration.BuiltFromBase = object.member("builtFrom") != nil
-	if lay := object.member("lay"); lay != nil {
-		modules := lay.member("modules")
-		declaration.Lay = &Lay{Paths: texts(lay.member("paths")), Modules: make([]LayModule, 0, len(modules.items))}
+	if install := object.member("install"); install != nil {
+		modules := install.member("modules")
+		declaration.Install = &Install{Paths: texts(install.member("paths")), Modules: make([]InstallModule, 0, len(modules.items))}
 		for _, module := range modules.items {
-			declaration.Lay.Modules = append(declaration.Lay.Modules, LayModule{
+			declaration.Install.Modules = append(declaration.Install.Modules, InstallModule{
 				System:  ModuleSystem(module.member("system").text),
 				Name:    module.member("name").text,
 				Version: module.member("version").text,

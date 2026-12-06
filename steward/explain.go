@@ -117,7 +117,7 @@ func describeDeclaration(words *strings.Builder, project string, declaration rep
 	if declaration.BuiltFromBase {
 		fmt.Fprintf(words, "\nIts steward must be built from the base, so a change can't exempt itself.\n")
 	}
-	describeLay(words, declaration.Lay)
+	describeInstall(words, declaration.Install)
 }
 
 // describeSteps says each step in the order it runs, its phase, its name and, where the project gives one,

@@ -15,8 +15,8 @@ import (
 // fails, so every implementation names the same one.
 
 const (
-	// TextBound is how many characters a text field holds when the contract gives it no bound of its own, a lay
-	// module's name and version among them.
+	// TextBound is how many characters a text field holds when the contract gives it no bound of its own, an
+	// install module's name and version among them.
 	TextBound            = 400
 	messageBound         = 4000
 	whyBound             = 200
@@ -31,13 +31,13 @@ const (
 	refusedFormat = "StewardRecord"
 	// stepsAskedBound is how many steps a run of named steps may ask, as Begin's steps names them.
 	stepsAskedBound = 256
-	// LayPathsBound and LayModulesBound are how many paths and modules a lay holds, so a steward deriving one holds
-	// it to the bounds a reader does.
-	LayPathsBound   = 512
-	LayModulesBound = 8192
-	// layPathBytes and layPathParts bound a lay path's grammar, the one a runner lays a path by.
-	layPathBytes = 128
-	layPathParts = 12
+	// InstallPathsBound and InstallModulesBound are how many paths and modules an install holds, so a steward deriving
+	// one holds it to the bounds a reader does.
+	InstallPathsBound   = 512
+	InstallModulesBound = 8192
+	// installPathBytes and installPathParts bound an install path's grammar, the one a runner copies a path by.
+	installPathBytes = 128
+	installPathParts = 12
 )
 
 // objectCountBounds are how many objects of a type a report may hold.
@@ -164,8 +164,8 @@ func shapeKind(fields ...field) *kind {
 var (
 	eventNamePattern      = regexp.MustCompile(`^[A-Z][A-Za-z0-9]{0,63}$`)
 	eventFieldNamePattern = regexp.MustCompile(`^[a-z][A-Za-z0-9]{0,63}$`)
-	// layPathPartPattern is one part of a lay path: 1 to 64 bytes of letters, digits, `.`, `_` and `-`.
-	layPathPartPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	// installPathPartPattern is one part of an install path: 1 to 64 bytes of letters, digits, `.`, `_` and `-`.
+	installPathPartPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 	plainText        = textKind(TextBound)
 	messageText      = textKind(messageBound)
@@ -183,7 +183,7 @@ var (
 	stepOutcomeKind  = enumerationKind("Passed", "Failed", "Skipped", "Replayed")
 	betterKind       = enumerationKind("Lower", "Higher")
 	textToText       = mapKind(plainText, plainText, 0)
-	layPathKind      = grammarKind(IsLayPath)
+	installPathKind  = grammarKind(IsInstallPath)
 
 	// stepsAskedKind is Begin's steps: the steps a run of named steps was asked, at least one and none twice.
 	stepsAskedKind = &kind{
@@ -196,27 +196,27 @@ var (
 		},
 	}
 
-	// layPathsKind is a lay's paths, each greater by code points than the one before it, so they are sorted with none
-	// repeated. Go compares strings byte by byte, which for UTF-8 is code point order.
-	layPathsKind = &kind{
+	// installPathsKind is an install's paths, each greater by code points than the one before it, so they are sorted
+	// with none repeated. Go compares strings byte by byte, which for UTF-8 is code point order.
+	installPathsKind = &kind{
 		form:  formArray,
-		item:  layPathKind,
-		bound: LayPathsBound,
+		item:  installPathKind,
+		bound: InstallPathsBound,
 		follows: func(items []*jsonValue, index int) bool {
 			return index == 0 || items[index-1].text < items[index].text
 		},
 	}
 
-	// layModulesKind is a lay's modules, each greater than the one before it by system, then name, then version, so
-	// they are sorted with none repeated.
-	layModulesKind = &kind{
+	// installModulesKind is an install's modules, each greater than the one before it by system, then name, then
+	// version, so they are sorted with none repeated.
+	installModulesKind = &kind{
 		form: formArray,
 		item: shapeKind(
 			field{name: "system", kind: enumerationKind("Go", "Npm", "Git"), after: moduleNameAndVersionAsSystem},
 			field{name: "name", kind: plainText, presence: dependent},
 			field{name: "version", kind: plainText, presence: dependent},
 		),
-		bound: LayModulesBound,
+		bound: InstallModulesBound,
 		follows: func(items []*jsonValue, index int) bool {
 			return index == 0 || compareModules(items[index-1], items[index]) < 0
 		},
@@ -350,9 +350,9 @@ var objectShapes = map[ObjectType]*kind{
 			declaredEventsBound,
 		)},
 		field{name: "builtFrom", kind: enumerationKind("Base"), presence: optional},
-		field{name: "lay", presence: optional, kind: shapeKind(
-			field{name: "paths", kind: layPathsKind},
-			field{name: "modules", kind: layModulesKind},
+		field{name: "install", refusedName: "lay", presence: optional, kind: shapeKind(
+			field{name: "paths", kind: installPathsKind},
+			field{name: "modules", kind: installModulesKind},
 		)},
 	),
 	TypeLanding: shapeKind(
@@ -670,14 +670,14 @@ func stepReasonAsOutcome(object *jsonValue, path string) *finding {
 	return checkValue(lineKind, reason, reasonPath)
 }
 
-// moduleNameAndVersionAsSystem checks a lay module's name and then its version right after `system`, which decides
-// their grammar: a Git module's name is its path in the tree, in a lay path's grammar, and its version the commit it
-// is pinned at, and any other module's are text.
+// moduleNameAndVersionAsSystem checks an install module's name and then its version right after `system`, which decides
+// their grammar: a Git module's name is its path in the tree, in an install path's grammar, and its version the commit
+// it is pinned at, and any other module's are text.
 func moduleNameAndVersionAsSystem(object *jsonValue, path string) *finding {
 	isGit := ModuleSystem(object.member("system").text) == ModuleSystemGit
 	nameKind, versionKind := plainText, plainText
 	if isGit {
-		nameKind, versionKind = layPathKind, commitKind
+		nameKind, versionKind = installPathKind, commitKind
 	}
 	for _, checked := range []struct {
 		name string
@@ -695,8 +695,8 @@ func moduleNameAndVersionAsSystem(object *jsonValue, path string) *finding {
 	return nil
 }
 
-// compareModules orders two lay modules, already passed as objects holding text, by system, then name, then version,
-// each by code points.
+// compareModules orders two install modules, already passed as objects holding text, by system, then name, then
+// version, each by code points.
 func compareModules(first *jsonValue, second *jsonValue) int {
 	for _, key := range []string{"system", "name", "version"} {
 		if difference := strings.Compare(first.member(key).text, second.member(key).text); difference != 0 {
@@ -736,18 +736,18 @@ func hasDriveLetter(path string) bool {
 	return (letter >= 'A' && letter <= 'Z') || (letter >= 'a' && letter <= 'z')
 }
 
-// IsLayPath holds a path to the grammar a runner lays a path by: at most 128 bytes in at most 12 parts split on `/`,
-// each part 1 to 64 bytes of letters, digits, `.`, `_` and `-`, and never `.` or `..`.
-func IsLayPath(path string) bool {
-	if len(path) > layPathBytes {
+// IsInstallPath holds a path to the grammar a runner copies a path by: at most 128 bytes in at most 12 parts split on
+// `/`, each part 1 to 64 bytes of letters, digits, `.`, `_` and `-`, and never `.` or `..`.
+func IsInstallPath(path string) bool {
+	if len(path) > installPathBytes {
 		return false
 	}
 	parts := strings.Split(path, "/")
-	if len(parts) > layPathParts {
+	if len(parts) > installPathParts {
 		return false
 	}
 	for _, part := range parts {
-		if !layPathPartPattern.MatchString(part) || part == "." || part == ".." {
+		if !installPathPartPattern.MatchString(part) || part == "." || part == ".." {
 			return false
 		}
 	}

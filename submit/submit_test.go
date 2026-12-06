@@ -24,7 +24,7 @@ import (
 
 // submit runs in the author's worktree, here a temporary directory whose .git holds the commits the preflight reads,
 // written as git writes loose objects. git and gh are fakes answering through the ToolRunner, and the fake git's
-// commit-tree writes the merge it is asked for into that .git, so the kit reads the merge submit laid.
+// commit-tree writes the merge it is asked for into that .git, so the kit reads the merge submit made.
 
 // The address the fake gh answers, the landing the project's opener names, the branch the tests' title makes under
 // the tests' prefix, and the branch a squash keeps it on.
@@ -37,7 +37,7 @@ const (
 	testBranch  = "change/abc123-measure-the-module-and"
 )
 
-// writeObject lays a loose object of kind and content in a git directory's store, as git writes one, and answers its
+// writeObject writes a loose object of kind and content in a git directory's store, as git writes one, and answers its
 // name.
 func writeObject(gitDirectory string, kind string, content []byte) (string, error) {
 	whole := append([]byte(fmt.Sprintf("%s %d\x00", kind, len(content))), content...)
@@ -603,7 +603,7 @@ func TestSubmitsPreflightRefusesAMergeThatConflicts(t *testing.T) {
 		t.Errorf("a merge that conflicts exited %d, saying\n%s\n%s", ran.exit, ran.output, ran.errors)
 	}
 	if world.askedAny("git commit-tree") {
-		t.Errorf("a merge was laid of a conflict:\n%s", strings.Join(world.asked, "\n"))
+		t.Errorf("a merge was made of a conflict:\n%s", strings.Join(world.asked, "\n"))
 	}
 	expectNothingPushed(t, world)
 }
@@ -747,7 +747,7 @@ func withPreflight(declaration Declaration, steps ...steward.Step) Declaration {
 }
 
 // A project's own step of the merge's preflight runs after the kit's, in its Land of the merge, reading the merge as
-// the candidate and what it was laid onto as the base; one that fails says its line and stops submit before the
+// the candidate and what it was merged onto as the base; one that fails says its line and stops submit before the
 // project's checks, with nothing pushed.
 func TestSubmitsPreflightRunsTheProjectsOwnStepsOnTheMerge(t *testing.T) {
 	t.Parallel()
@@ -1087,10 +1087,10 @@ func TestSubmitFetchesTheDeclaredRefspecsAndMergesOntoTheNewestBase(t *testing.T
 	}
 }
 
-// A squash is laid on the base itself, never on a group of the queue newer than it, since the squash is pushed and a
+// A squash is made on the base itself, never on a group of the queue newer than it, since the squash is pushed and a
 // group's commits are other pull requests' work: a head up to date with the base is squashed onto the base, though
 // merging it onto the group would give another tree, and the preflight then judges the squash's merge onto the group.
-func TestSubmitsSquashIsLaidOnTheBaseNeverAGroup(t *testing.T) {
+func TestSubmitsSquashIsMadeOnTheBaseNeverAGroup(t *testing.T) {
 	t.Parallel()
 	world := newWorld(t, "Measure the module")
 	write := func(kind string, content []byte) string {

@@ -151,7 +151,7 @@ func (stepContext *Context) enterCheck(name string) (before string) {
 	return before
 }
 
-// runToolsIn has RunTool run every tool under root, a scratch tree laid from the candidate, until the function it
+// runToolsIn has RunTool run every tool under root, a scratch tree copied from the candidate, until the function it
 // answers is called, which gives the root RunTool ran under before back. A caller defers that call, so the step's
 // later tools run in the project's root again however the judge ended, a panic among the ways. A tool the step runs
 // side by side meanwhile runs under root too, as each RunChecks check's Failure names the check running.

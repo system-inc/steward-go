@@ -121,7 +121,7 @@ func TestAnObjectsTimeFollowsItsId(t *testing.T) {
 }
 
 // TestADirectorysTimeFollowsTheNamesAndKindsInIt moves a directory's time when an entry is added, removed, renamed or
-// laid as another kind there, and only that directory's, while an edit to a file beneath it, the order git lists it
+// written as another kind there, and only that directory's, while an edit to a file beneath it, the order git lists it
 // in, or a file's executable bit moves no directory's time, the root's included. A file swapped for another of a new
 // name keeps the count of entries, which is all some file systems' directory size says, and still moves the time.
 func TestADirectorysTimeFollowsTheNamesAndKindsInIt(t *testing.T) {

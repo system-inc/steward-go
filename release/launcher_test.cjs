@@ -1,4 +1,4 @@
-// Holds the npm launcher beside it, launcher.cjs, to its two rules by running it under this node on an install laid
+// Holds the npm launcher beside it, launcher.cjs, to its two rules by running it under this node on an install written
 // out in a temporary directory: a binary that differs from the sums the dispatcher was released with is never run, and
 // a missing binary or platform package exits other than 0 naming it. It also holds a binary's arguments, exit code and
 // a signal that stopped it to be passed through as a shell says them. The platform binary is a node script, so nothing
@@ -15,7 +15,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { after, describe, test } = require('node:test');
 
-// Every install is laid under one temporary directory, removed when the suite ends.
+// Every install is written under one temporary directory, removed when the suite ends.
 const scratchRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'steward-launcher-'));
 
 after(function () {
@@ -40,7 +40,7 @@ function binaryScript(body) {
 }
 
 // Writes each file, by its path relative to directory with forward slashes, making the directories it needs.
-function layFiles(directory, files) {
+function writeFiles(directory, files) {
     for (const [relative, content] of Object.entries(files)) {
         const full = path.join(directory, ...relative.split('/'));
         fs.mkdirSync(path.dirname(full), { recursive: true });
@@ -48,7 +48,7 @@ function layFiles(directory, files) {
     }
 }
 
-// Lays out, in a fresh directory of its own, an install as node_modules lays out a scope, for the platform this node
+// Writes out, in a fresh directory of its own, an install as node_modules arranges a scope, for the platform this node
 // runs on: the dispatcher, holding the filled launcher and a SHA256SUMS of its platform package's binary, and that
 // platform package, its binary the script given. preload is a script node requires before the launcher.
 function install(script) {
@@ -57,7 +57,7 @@ function install(script) {
     const platformName = 'tool-' + process.platform + '-' + process.arch;
     const scope = 'node_modules/@example';
     const sum = crypto.createHash('sha256').update(script).digest('hex');
-    layFiles(root, {
+    writeFiles(root, {
         [scope + '/' + platformName + '/package.json']: JSON.stringify({ name: '@example/' + platformName, version: '1.2.3' }) + '\n',
         [scope + '/' + platformName + '/bin/tool']: script,
         [scope + '/tool/package.json']: JSON.stringify({ name: '@example/tool', version: '1.2.3' }) + '\n',
