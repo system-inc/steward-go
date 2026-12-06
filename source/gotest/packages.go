@@ -19,7 +19,7 @@ type ModulePackages struct {
 
 // ListPackages lists every package of the plan's modules, each module's as `go list -e ./...` finds them run from the
 // module's own directory, so a step hands RunTests import paths without listing them itself. Empty Modules is every
-// module of the tree under test, as VetModules reads them. Each go list runs through stepContext.RunTool, in that tree,
+// module judged, as VetModules reads them. Each go list runs through stepContext.RunTool, in that tree,
 // with the plan's Flags before `./...` and its Variables and Unset over the run's own environment, as VetModules and
 // BuildModules run theirs, so the packages are
 // those the tests will build: GOOS among Variables chooses the platform whose build constraints decide them, and a

@@ -67,3 +67,5 @@ It prints `version=<version>` and `release=true` or `release=false`, which a wor
 ## What the runner gives
 
 The runner checks out the whole history and its tags, hands credentials for npm's trusted publishing and a `gh` signed in to the repository, and for signing, the keychain holding the identity and the notary profile, named by the variables in `SigningInputs`.
+
+With `STEWARD_ARTIFACTS` handed, each file the release makes, the binaries, `SHA256SUMS`, `UNSIGNED-SHA256SUMS` and the npm tarballs, is also written there by its Artifact's name through `steward.Context.KeepArtifact`: written whole beside its name first and linked into place, then its Artifact recorded, and taken away again if the report refuses the Artifact, so every file there has its Artifact with its sha256 and none is there without one. An Artifact of something published names a file kept already, and writes nothing more. A project whose release is its own steps keeps its files the same way with `KeepArtifact` or `KeepArtifactBytes`.

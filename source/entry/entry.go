@@ -175,8 +175,8 @@ func checkArguments(entry string, ran entryRun) []Problem {
 }
 
 // Problems checks the entry at root, answering every problem found, none when it holds. Runs never overlap, and the
-// tree is compared before the first and after the last. The error is for a check that couldn't run, such as a scratch
-// it couldn't make, never for a problem with the entry.
+// tree is compared before the first and after the last, a root that is a link as the directory it points to. The
+// error is for a check that couldn't run, such as a scratch it couldn't make, never for a problem with the entry.
 func Problems(root string, options Options) (problems []Problem, failure error) {
 	entry := options.Entry
 	if entry == "" {
@@ -219,7 +219,13 @@ func Problems(root string, options Options) (problems []Problem, failure error) 
 	if bound == 0 {
 		bound = defaultRunBound
 	}
-	before := snapshotTree(root, options.SkipPaths)
+	// A root that is a link is snapshotted as the directory it points to, since the snapshot judges a link as itself
+	// and would see nothing written inside it. One that can't be resolved is snapshotted as given.
+	treeRoot := root
+	if resolved, resolveFailure := filepath.EvalSymlinks(root); resolveFailure == nil {
+		treeRoot = resolved
+	}
+	before := snapshotTree(treeRoot, options.SkipPaths)
 	run := func(arguments ...string) entryRun {
 		return runEntry(root, entry, runEnvironment(environment, scratch), arguments, bound)
 	}
@@ -228,7 +234,7 @@ func Problems(root string, options Options) (problems []Problem, failure error) 
 	problems = append(problems, checkUnknownCommand(entry, run(unknownWord, "--report", "Log"))...)
 	problems = append(problems, checkExplain(entry, run("explain", "--report", "Log"))...)
 	problems = append(problems, checkArguments(entry, run("explain", "--report", "Log", quotedFlag))...)
-	if changes := snapshotTree(root, options.SkipPaths).changesSince(before); len(changes) > 0 {
+	if changes := snapshotTree(treeRoot, options.SkipPaths).changesSince(before); len(changes) > 0 {
 		named := changes[:min(len(changes), namedPathsBound)]
 		more := ""
 		if len(changes) > namedPathsBound {

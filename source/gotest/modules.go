@@ -3,6 +3,9 @@ package gotest
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path"
+	"path/filepath"
 	"slices"
 
 	"github.com/system-inc/steward-go/source/steward"
@@ -46,14 +49,28 @@ func Modules(root string) ([]string, error) {
 	return modules, nil
 }
 
-// modulesUnderTest are the modules of the tree a step judges, as Modules reads them from the tree
-// steward.Context.TreeUnderTest opens: built from the base, the candidate's own go.work and go.mod, so a module the
-// candidate adds is judged and one it drops isn't looked for, since the checkout holds the base's.
+// modulesUnderTest are the modules a step judges, as steward.Context.JudgedSet reads them with Modules
+// (libraries/nexus/source/steward/contract/Commands.md, Inputs, wall 4). Built from the base with a candidate, they are
+// every module the base's go.work names, or with none at the base the root's own, that still holds its go.mod in the
+// candidate's tree, then each module the candidate's go.work adds: a candidate whose go.work drops a module it keeps,
+// the root's own among them, is still judged on it, and a module it adds is judged. On any other run they are the
+// modules of the tree steward.Context.TreeUnderTest opens, as Modules reads them there.
 func modulesUnderTest(stepContext *steward.Context) ([]string, error) {
-	tree, failure := stepContext.TreeUnderTest()
-	if failure != nil {
-		return nil, failure
+	return stepContext.JudgedSet(Modules, moduleStillExists)
+}
+
+// moduleStillExists says whether module, a module directory as Modules names it, still holds its go.mod in tree, read
+// through a handle rooted at the tree so a link out of it reads nothing.
+func moduleStillExists(tree string, module string) bool {
+	goMod := "go.mod"
+	if module != RootModule {
+		goMod = path.Join(module, goMod)
 	}
-	defer tree.Close()
-	return Modules(tree.Name())
+	root, failure := os.OpenRoot(tree)
+	if failure != nil {
+		return false
+	}
+	defer root.Close() // Ignored: the handle was only read through.
+	information, failure := root.Lstat(filepath.FromSlash(goMod))
+	return failure == nil && information.Mode().IsRegular()
 }

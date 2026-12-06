@@ -45,6 +45,7 @@ const (
 	VariableTask      = "STEWARD_TASK"
 	VariableBaseline  = "STEWARD_BASELINE"
 	VariableCache     = "STEWARD_CACHE"
+	VariableArtifacts = "STEWARD_ARTIFACTS"
 	VariableReplay    = "STEWARD_REPLAY"
 	VariableBuiltFrom = "STEWARD_BUILT_FROM"
 )
@@ -52,8 +53,8 @@ const (
 // stewardVariables are the runner's variables in the order Commands.md lists them, the order a declaration
 // names them in.
 var stewardVariables = []string{
-	VariableEvent, VariableCandidate, VariableBase, VariableHistory, VariableTask, VariableBaseline, VariableCache, VariableReplay,
-	VariableBuiltFrom,
+	VariableEvent, VariableCandidate, VariableBase, VariableHistory, VariableTask, VariableBaseline, VariableCache,
+	VariableArtifacts, VariableReplay, VariableBuiltFrom,
 }
 
 // libraryVariables are the variables the library's own helpers read from the environment beyond the STEWARD_ ones,
@@ -71,7 +72,9 @@ var libraryVariables = []string{
 // except Event, whose absence means Ask, Replay, whose absence means Kept, and BuiltFrom, whose absence means
 // Candidate.
 type Inputs struct {
-	// Event is why the steward runs, one of report.RunEvents.
+	// Event is why the steward runs, one of report.RunEvents. An Ask of one commit, rather than of a change, names it
+	// as Base with no Candidate, so the tree judged is the base itself, the checkout, as on Fill, and a steward built
+	// from it is built from the base.
 	Event report.RunEvent
 	// Candidate is the full commit to judge when it isn't the checkout's own HEAD, 40 lowercase hex digits.
 	Candidate *string
@@ -94,6 +97,10 @@ type Inputs struct {
 	// replays comes from the runner's recorder, never from what a candidate wrote here. Under ReplayNone a step reads
 	// nothing from it, and still writes it as the event's rule says.
 	Cache *string
+	// Artifacts is a directory the runner hands for what a release makes: Context.KeepArtifact writes each Artifact's
+	// file there by its name, and nothing else, and nothing there is read back as input. Nil writes nothing, and the
+	// Artifacts are said in the report alone.
+	Artifacts *string
 	// Replay says whether a step may replay a verdict that was kept: ReplayKept, or ReplayNone for a run
 	// that reads nothing kept and runs every unit.
 	Replay Replay
@@ -156,6 +163,12 @@ func readInputs(environment Environment) (Inputs, error) {
 			return Inputs{}, failure
 		}
 		inputs.Cache = new(value)
+	}
+	if value, set := environment.variable(VariableArtifacts); set {
+		if failure := checkDirectory(VariableArtifacts, value, workingDirectory); failure != nil {
+			return Inputs{}, failure
+		}
+		inputs.Artifacts = new(value)
 	}
 	if value, set := environment.variable(VariableReplay); set {
 		switch Replay(value) {

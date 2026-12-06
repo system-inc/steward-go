@@ -16,7 +16,8 @@ import (
 
 // ModulesPlan is what VetModules and BuildModules run over each module with.
 type ModulesPlan struct {
-	// Modules are the module directories to run in, as Modules names them. Empty is every module Modules lists.
+	// Modules are the module directories to run in, as Modules names them. Empty is every module judged, as VetModules
+	// reads them.
 	Modules []string
 	// Flags are handed to go after its subcommand and before `./...`, such as `-tags integration`.
 	Flags []string
@@ -38,8 +39,10 @@ var positionPattern = regexp.MustCompile(`^(?:\./)?([^\s:]+\.go):(\d+):(\d+): (.
 // step that calls it before more work stops there, and the error that stopped it when go couldn't be run at all.
 //
 // It judges the candidate's code, so every go runs as a steward.Tool marked UnderTest, in the tree
-// steward.Context.TreeUnderTest opens, and empty Modules are that tree's: built from the base, the candidate's copied
-// tree, never the checkout, which holds the base's.
+// steward.Context.TreeUnderTest opens: built from the base, the candidate's copied tree, never the checkout, which
+// holds the base's. Empty Modules are the modules judged there, as steward.Context.JudgedSet reads them: built from the
+// base, the base's that the candidate still holds, then the candidate's own additions, so a go.work that drops a
+// module doesn't excuse it.
 func VetModules(stepContext *steward.Context, plan ModulesPlan) error {
 	return runInModules(stepContext, plan, moduleCommand{subcommand: "vet", rule: "Vet", failed: "go vet found problems in "})
 }

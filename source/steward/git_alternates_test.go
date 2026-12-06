@@ -59,6 +59,11 @@ func TestACandidateHeldThroughAnAlternateIsRead(test *testing.T) {
 			writePack(test, filepath.Join(root, "deep"), entries, false)
 			return name
 		}},
+		{name: "QuotedWithGitsEscapes", arrange: func(test *testing.T, root string, history string) string {
+			// \145 is e and \056 a dot, in octal, so the line names ../../other/objects/., read as git reads it.
+			writeAlternates(test, history, `"../../oth\145r/objects/\056"`)
+			return writeLoose(test, filepath.Join(root, "other"), objectCommit, merge)
+		}},
 		{name: "NamedTwice", arrange: func(test *testing.T, root string, history string) string {
 			writeAlternates(test, history, "../../other/objects", filepath.Join(root, "other", "objects"))
 			return writeLoose(test, filepath.Join(root, "other"), objectCommit, merge)
@@ -92,6 +97,25 @@ func TestAnAlternateThatDoesntReadIsRefused(test *testing.T) {
 			}
 			writeAlternates(test, history, "../../file")
 		}, saying: `names the alternate "../../file", which can't be read: it isn't a directory`},
+		{name: "UnreadableAndNotADirectory", arrange: func(test *testing.T, root string, history string) {
+			file := filepath.Join(root, "file")
+			if failure := os.WriteFile(file, []byte("objects\n"), 0); failure != nil {
+				test.Fatal(failure)
+			}
+			if opened, failure := os.Open(file); failure == nil {
+				_ = opened.Close() // Ignored: the file was only opened to see whether it could be.
+				test.Skip("a file with no permissions still opens here, as it does for root")
+			}
+			writeAlternates(test, history, "../../file")
+		}, saying: `names the alternate "../../file", which can't be read: it isn't a directory`},
+		{name: "QuotedWithAnEscapeGitDoesntRead", arrange: func(test *testing.T, root string, history string) {
+			// git's C quoting has no \x, so git can't unquote the line and reads it as it stands, quotes and all,
+			// naming a directory that isn't there, never storeA, which a \x41 read as A would name.
+			if failure := os.MkdirAll(filepath.Join(root, "storeA", "objects"), 0o755); failure != nil {
+				test.Fatal(failure)
+			}
+			writeAlternates(test, history, `"../../store\x41/objects"`)
+		}, saying: `names the alternate "\"../../store\\x41/objects\"", which can't be read`},
 		{name: "Unreadable", arrange: func(test *testing.T, root string, history string) {
 			directory := filepath.Join(root, "other", "objects")
 			if failure := os.MkdirAll(directory, 0o755); failure != nil {
@@ -109,7 +133,8 @@ func TestAnAlternateThatDoesntReadIsRefused(test *testing.T) {
 			writeAlternates(test, history, ".")
 		}, saying: `names the alternate ".", a store it is reached through`},
 		{name: "PastGitsDepth", arrange: func(test *testing.T, root string, history string) {
-			// The history's own file and six of its alternates' are read, so the seventh alternate is one too deep.
+			// The history's own file and five of its alternates' name six alternates deep, so the seventh, named by
+			// the sixth's file, is one too deep.
 			writeAlternates(test, history, "../../store1/objects")
 			for depth := 1; depth <= 6; depth++ {
 				writeAlternates(test, filepath.Join(root, fmt.Sprintf("store%d", depth)),
@@ -131,5 +156,40 @@ func TestAnAlternateThatDoesntReadIsRefused(test *testing.T) {
 			ran := runWithFirstParent(test, root, variables)
 			expectHistoryBehind(test, ran.exit, ran.stderr, 2, row.saying)
 		})
+	}
+}
+
+// TestAQuotedAlternateIsUnquotedAsGitUnquotesIt holds unquotedLine to git's unquote_c_style: the letters a, b, f, n,
+// r, t and v, a backslash, a double quote and three octal digits starting 0 to 3 are its escapes, and any other
+// escape, an unclosed quote or a quote inside leaves the line unquoted, read as it stands, as git reads it.
+func TestAQuotedAlternateIsUnquotedAsGitUnquotesIt(test *testing.T) {
+	test.Parallel()
+	rows := []struct {
+		line     string
+		unquoted string
+		quoted   bool
+	}{
+		{line: `"plain/objects"`, unquoted: "plain/objects", quoted: true},
+		{line: `"\a\b\f\n\r\t\v\\\""`, unquoted: "\a\b\f\n\r\t\v\\\"", quoted: true},
+		{line: `"caf\303\251/objects"`, unquoted: "caf\u00e9/objects", quoted: true},
+		{line: `"\000\377"`, unquoted: "\x00\xff", quoted: true},
+		{line: `""`, unquoted: "", quoted: true},
+		{line: `"\x41"`},
+		{line: `"\u0041"`},
+		{line: `"\U00000041"`},
+		{line: `"\400"`},
+		{line: `"\07"`},
+		{line: `"\'"`},
+		{line: `"a"b"`},
+		{line: `"trailing\"`},
+		{line: `"unclosed`},
+		{line: `unquoted/objects`},
+		{line: `"`},
+	}
+	for _, row := range rows {
+		unquoted, quoted := unquotedLine(row.line)
+		if unquoted != row.unquoted || quoted != row.quoted {
+			test.Errorf("%s unquotes to %q, %v, want %q, %v", row.line, unquoted, quoted, row.unquoted, row.quoted)
+		}
 	}
 }

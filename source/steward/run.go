@@ -72,6 +72,9 @@ type commandRun struct {
 	mutex            sync.Mutex
 	landing          *report.Landing
 	generatedChanged []string
+	// artifactsKept names every artifact a step kept with its bytes, or is keeping, each one file, so a name is kept
+	// once a run.
+	artifactsKept map[string]bool
 	// reportFailure is the first object the skeleton couldn't write. A report that doesn't read whole is no
 	// report, so a run that would pass doesn't.
 	reportFailure error
@@ -293,7 +296,8 @@ func (run *commandRun) execute() report.Outcome {
 		steps = orderedSteps(run.held, (run.inputs.Event == report.RunEventLand || run.inputs.Event == report.RunEventProof) && run.inputs.Base != nil)
 	}
 	problems := []error{
-		run.invocation.commandProblem, run.invocation.argumentProblem, validateProject(run.project), inputProblem, run.builtFromProblem(),
+		run.invocation.commandProblem, run.invocation.argumentProblem, validateProject(run.project), inputProblem,
+		judgeCacheProblem(run.inputs.BuiltFrom, run.environment.Executable), run.builtFromProblem(),
 		run.askedProblem(steps), run.proofProblem(steps),
 	}
 	// Every problem a run is refused for before any step is known before Begin is written, so Begin names the steps
@@ -693,6 +697,27 @@ func (run *commandRun) skip(step Step, reason string, recorded string) {
 		return
 	}
 	run.endStepWith(report.StepEnded{Name: step.Name, Phase: step.Phase, Outcome: report.StepSkipped, Reason: &recorded}, reason)
+}
+
+// claimArtifactName claims name for an artifact this run keeps, answering false when it was claimed already.
+func (run *commandRun) claimArtifactName(name string) bool {
+	run.mutex.Lock()
+	defer run.mutex.Unlock()
+	if run.artifactsKept == nil {
+		run.artifactsKept = map[string]bool{}
+	}
+	if run.artifactsKept[name] {
+		return false
+	}
+	run.artifactsKept[name] = true
+	return true
+}
+
+// releaseArtifactName gives back a name an artifact that wasn't kept claimed, so it may be kept again.
+func (run *commandRun) releaseArtifactName(name string) {
+	run.mutex.Lock()
+	defer run.mutex.Unlock()
+	delete(run.artifactsKept, name)
 }
 
 // say prints one line for a person on standard output, starting on a fresh line.

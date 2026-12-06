@@ -282,3 +282,42 @@ func TestAPathSkippedIsPassedOverAndGitAlwaysIs(test *testing.T) {
 		test.Errorf("writes under .git and a path skipped are problems: %+v", problems)
 	}
 }
+
+// A root reached through a link is the directory it points to, as /tmp is on a Mac: a whole entry reached that way
+// holds, and a write the entry makes inside the tree still shows in the Tree check, never hidden behind the link
+// judged as itself.
+func TestARootThatIsALinkIsSnapshottedAsTheDirectoryItPointsTo(test *testing.T) {
+	test.Parallel()
+	for _, row := range []struct {
+		name   string
+		body   *string
+		checks []Check
+		part   string
+	}{
+		{name: "WholeEntry", body: &wholeEntry, checks: []Check{}},
+		{
+			name: "WritesIntoTheTree", body: new("echo built > steward-built\n" + wholeEntry),
+			checks: []Check{CheckTree}, part: "the runs changed the tree: changed ., added steward-built",
+		},
+	} {
+		test.Run(row.name, func(test *testing.T) {
+			test.Parallel()
+			repository := writeFakeRepository(test, row.body, 0o755)
+			linked := filepath.Join(filepath.Dir(repository.root), "linked")
+			if failure := os.Symlink(repository.root, linked); failure != nil {
+				test.Fatal(failure)
+			}
+			repository.root = linked
+			problems := repository.check(test, Options{})
+			checks, messages := []Check{}, []string{}
+			for _, problem := range problems {
+				checks = append(checks, problem.Check)
+				messages = append(messages, problem.Message)
+			}
+			if !slices.Equal(checks, row.checks) || !strings.Contains(strings.Join(messages, "\n"), row.part) {
+				test.Errorf("found %v, want %v with a message saying %q:\n%s", checks, row.checks, row.part,
+					strings.Join(messages, "\n"))
+			}
+		})
+	}
+}
