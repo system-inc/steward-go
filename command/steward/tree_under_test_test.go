@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/system-inc/steward-go/report"
-	"github.com/system-inc/steward-go/steward"
+	"github.com/system-inc/steward-go/source/report"
+	"github.com/system-inc/steward-go/source/steward"
 )
 
 // commitFiles writes a commit of files into the git directory under root as loose objects, as git itself would, so

@@ -50,7 +50,7 @@ jobs:
         env:
           # The go set up above judges, never one go downloads for itself.
           GOTOOLCHAIN: local
-        run: go run ./command/steward verify --report steward-report.jsonl
+        run: ./steward verify --report steward-report.jsonl
 
       # The report is kept whether verify passed or not, since a red run's report is the one a person reads.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -10,8 +10,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/system-inc/steward-go/report"
-	"github.com/system-inc/steward-go/steward"
+	"github.com/system-inc/steward-go/source/report"
+	"github.com/system-inc/steward-go/source/steward"
 )
 
 // testedModule is the module whose tests verify runs: the library itself, at the repository's root.
@@ -195,7 +195,7 @@ func modulePathOf(root string, module string) (string, error) {
 	return "", fmt.Errorf("%s/go.mod declares no module path", module)
 }
 
-// rootRelative is a package's directory relative to the project's root, such as steward or release.
+// rootRelative is a package's directory relative to the project's root, such as source/steward or source/release.
 func rootRelative(modulePath string, importPath string) string {
 	if importPath == modulePath {
 		return testedModule
@@ -206,7 +206,7 @@ func rootRelative(modulePath string, importPath string) string {
 	return importPath
 }
 
-// packageArgument is a package as go test takes it from the module's own directory, such as ./steward.
+// packageArgument is a package as go test takes it from the module's own directory, such as ./source/steward.
 func packageArgument(modulePath string, importPath string) string {
 	if importPath == modulePath {
 		return "."

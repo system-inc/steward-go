@@ -1,0 +1,117 @@
+#!/bin/sh
+# steward is steward-go's own steward as a runner runs it: the house's one spelling, the same in every repository, run
+# from the tree it stands in with the standard command and its flags, and only the contract's `STEWARD_` variables set
+# (nexus, source/steward/contract/Commands.md, The entry):
+#
+#	STEWARD_BUILT_FROM=Base STEWARD_BASE=<sha> ./steward verify --report Log
+#	./steward explain --report Log
+#
+# It builds command/steward from this tree, offline with the go on PATH alone, and runs what it built. steward-go is a
+# workspace: the go.work at the root uses the library at the root and command/steward, so the steward is built on the
+# library from this same tree, never a published version. The build reads that go.work, so it runs with `GOWORK` empty,
+# which go reads as unset and finds the tree's own go.work by: a `GOWORK` the box's environment sets would build the
+# modules another go.work names in place of this tree's, and `GOWORK=off` would leave go in the root module alone,
+# where command/steward, a module of its own, is no package to build.
+#
+# The build goes into a fresh directory of its own under `TMPDIR`, never into the tree, since a job box hands the tree
+# read-only. Its build cache is always a cold one in that fresh directory, removed before the steward runs, and never
+# one under `STEWARD_CACHE`, which the steward's steps share with the code they judge: the steward's own build must
+# never read a cache that code under judgment can write, since go trusts a cache entry by its action id and never
+# checks its output again, so a planted entry would become the judge. For the same reason the build runs with
+# `GOCACHEPROG` empty, which go reads as no cache program, so no program the box's environment names answers it.
+# `STEWARD_CACHE` itself reaches the steward as the runner handed it.
+#
+# It runs the built steward by exec, so the steward is the process the runner started: its exit code, both its streams
+# and any signal the runner sends reach it and pass back unchanged. It never runs `go run`, which turns every failing
+# exit into 1. exec leaves no shell to remove the directory after, so the binary alone stays in it for whoever clears
+# `TMPDIR`.
+#
+# It runs without `GOFLAGS`, for the build and for the steward, which unsets it for every go it runs and reads it for
+# whether its install builds from vendor/: a box's environment may set it.
+#
+# It sources nothing from the box: the runner puts the install's toolchains on PATH. Three ways it can't make the
+# steward are the box's gap, which it says and exits 75, NotNow, since another box may pass: no go on PATH, a go older
+# than go.mod's go line or one whose version it can't read, and no scratch directory under `TMPDIR`. Any go at or
+# above the go line builds, so a box carrying a newer patch release than the steward's own toolchain runs it, and the
+# steward's Toolchain step then refuses a go it doesn't judge with, naming both. A build that fails exits 2, Refused,
+# with go's words on standard error, and so does a go.mod naming no go version: this script builds the steward from the
+# checkout, the base's on a base build, so either is the base's and never the candidate's red, and the same base on
+# another box would fail the same way, so it isn't the box's gap either.
+set -u
+cd -- "$(dirname -- "$0")" || exit 2
+unset GOFLAGS
+if ! command -v go > /dev/null 2>&1; then
+	echo "steward: no go on PATH to build the steward with, the box's gap" >&2
+	exit 75
+fi
+want=''
+while IFS= read -r line || [ -n "$line" ]; do
+	case "$line" in
+	'go '*) want=${line#go } ;;
+	esac
+done < go.mod
+have=$(GOENV=off GOTOOLCHAIN=local go env GOVERSION 2> /dev/null)
+# go versions compare by their numbers, a missing one read as 0, so go1.27 is go1.27.0. A prerelease, go1.28rc1 or
+# go1.27beta2, comes before its release, so it is older than the go line naming that release and newer than any
+# release before it. A version that isn't go and numbers, a devel build's among them, reads as none.
+answer=$(awk -v have="$have" -v want="go$want" '
+function key(version,   release, parts, count, place, number, out) {
+	if (version !~ /^go[0-9]/) {
+		return ""
+	}
+	version = substr(version, 3)
+	release = 1
+	if (match(version, /(rc|beta|alpha)[0-9]+$/)) {
+		version = substr(version, 1, RSTART - 1)
+		release = 0
+	}
+	if (version !~ /^[0-9]+(\.[0-9]+)*$/) {
+		return ""
+	}
+	count = split(version, parts, ".")
+	if (count > 3) {
+		return ""
+	}
+	out = "v"
+	for (place = 1; place <= 3; place++) {
+		number = place <= count ? parts[place] : 0
+		out = out sprintf("%09d", number)
+	}
+	return out release
+}
+BEGIN {
+	wanted = key(want)
+	had = key(have)
+	if (wanted == "") {
+		print "NoGoLine"
+	} else if (had == "" || had < wanted) {
+		print "Older"
+	} else {
+		print "Builds"
+	}
+}')
+case "$answer" in
+Builds) ;;
+Older)
+	echo "steward: the go on PATH is ${have:-a go that says no version}, older than go.mod's go $want or" \
+		"unreadable, the box's gap" >&2
+	exit 75
+	;;
+*)
+	echo "steward: go.mod names no go version this script reads, so the go to build the steward with is unknown" >&2
+	exit 2
+	;;
+esac
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/steward-go-steward.XXXXXX") || {
+	echo "steward: no scratch directory under ${TMPDIR:-/tmp} to build the steward in, the box's gap" >&2
+	exit 75
+}
+# go's own words go to standard error, so standard output holds the steward's report alone. The variables are the
+# build's alone, never the steward's: `CGO_ENABLED=0` there would turn off the race detector its tests run under.
+if ! GOENV=off GOTOOLCHAIN=local GOPROXY=off GOWORK='' GOCACHEPROG='' CGO_ENABLED=0 GOCACHE="$scratch/go-build" \
+	go build -trimpath -buildvcs=false -o "$scratch/steward" ./command/steward >&2; then
+	echo "steward: command/steward doesn't build from this tree, so there is no steward to run" >&2
+	exit 2
+fi
+rm -rf -- "$scratch/go-build"
+exec "$scratch/steward" "$@"

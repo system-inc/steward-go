@@ -11,7 +11,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/system-inc/steward-go/steward"
+	"github.com/system-inc/steward-go/source/steward"
 )
 
 // nexusDirectory is the nexus submodule, relative to the project's root, pinned at one commit. It holds the contract
