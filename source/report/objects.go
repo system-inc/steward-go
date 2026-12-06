@@ -249,6 +249,15 @@ type Count struct {
 	Step *string
 }
 
+// The three count names every project means the same by, so a runner reads them knowing nothing of the project: the
+// tests a step ran that passed, that failed and that were skipped, one of each per step that runs tests, written as it
+// ends (libraries/nexus/source/steward/contract/Report.md, Count). Every other count's name is the project's own.
+const (
+	CountTestsPassed  = "TestsPassed"
+	CountTestsFailed  = "TestsFailed"
+	CountTestsSkipped = "TestsSkipped"
+)
+
 // Metric is one measurement, compared by name across runs.
 type Metric struct {
 	Name string

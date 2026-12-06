@@ -31,6 +31,11 @@ type TestsRan struct {
 	Units []TestUnit
 	// Red is why the run stopped at its first red, empty when nothing went red.
 	Red string
+	// Passed, Failed and Skipped are the tests the run ran, by how each ended, as RunTests wrote them under the
+	// standard count names.
+	Passed  uint64
+	Failed  uint64
+	Skipped uint64
 
 	// written is set by the first WriteUnits, shared by every copy of the TestsRan, so a unit is never written twice.
 	written *atomic.Bool
@@ -152,6 +157,14 @@ func (red stoppedAtRed) Error() string {
 // plan's Directory relative to it: built from the base, the candidate's copied tree, never the checkout, which holds
 // the base's. That tree is read-only, so a test that writes into its own package's directory fails there.
 //
+// As it ends, however it ends, RunTests writes the step's tests under the three standard counts
+// (steward.Context.CountTests), so a runner reads how many ran knowing nothing of the project: every test whose pass,
+// fail or skip go test's events say, a subtest and the test holding it each one, as nexus's node:test kit counts, of
+// every package that reported having run, Passed or Failed. A package replayed from Go's test cache ran none of its
+// tests, so none is counted, and neither is one of a package the red's stop kept from reporting. A race run's tests
+// are counted beside the plain run's, since the step ran them again; a project that wants each run read apart runs
+// them as two steps. A step that ran no test writes three zeros, and so does a plan that doesn't read.
+//
 // The step's own Context bounds everything: at its deadline every go test is stopped, and RunTests answers the
 // deadline's error. A red answers an error saying it, beside its Failures. A plan that doesn't read answers an error
 // and runs nothing.
@@ -164,6 +177,8 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 		planError = checkBudgets(plan.Budgets, passes)
 	}
 	if planError != nil {
+		// The plan's error is the answer; a count the report refused beside it would only hide it.
+		_ = stepContext.CountTests(0, 0, 0)
 		return TestsRan{Runs: []TestRun{}, Units: []TestUnit{}, written: &atomic.Bool{}}, planError
 	}
 	stop, stopAll := context.WithCancelCause(stepContext)
@@ -218,7 +233,9 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 		budgetsJudged = runner.judgeBudgets(startLoad)
 	}
 	runs, runIndexes := runner.runs(passes)
-	ran := TestsRan{Runs: runs, Units: []TestUnit{}, Red: runner.red, written: &atomic.Bool{}}
+	ran := TestsRan{Runs: runs, Units: []TestUnit{}, Red: runner.red, Passed: runner.tests.passed,
+		Failed: runner.tests.failed, Skipped: runner.tests.skipped, written: &atomic.Bool{}}
+	runner.keepUnwritten(stepContext.CountTests(ran.Passed, ran.Failed, ran.Skipped))
 	for _, held := range runner.units {
 		run, started := runIndexes[held.invocation]
 		if !started {
@@ -260,6 +277,8 @@ type testsRunner struct {
 	streams map[*testInvocation]*invocationStream
 	// unwritten is the first object the report didn't take, answered when nothing else went wrong.
 	unwritten error
+	// tests are the tests of every package that reported having run, counted as each reported.
+	tests testsEnded
 	// budgets are the plan's budgets by what each holds, nil when none is judged, and timed every budgeted unit or
 	// test that ran and passed, with its time.
 	budgets map[budgetKey]float64
@@ -552,6 +571,7 @@ func (stream *invocationStream) readLine(line []byte) {
 			stream.reported[event.Package] = true
 			delete(stream.accounts, event.Package)
 			stream.sayReported(unit, event.Package)
+			stream.countTests(account)
 			stream.timeUnit(unit, event.Package, account)
 			if event.Action == "fail" {
 				sharded.red = true
@@ -560,6 +580,7 @@ func (stream *invocationStream) readLine(line []byte) {
 			return
 		}
 	}
+	account.ended.count(event)
 	switch {
 	case event.Action == "output":
 		account.read(event)
@@ -586,11 +607,21 @@ func (stream *invocationStream) readLine(line []byte) {
 			unit.Outcome = report.StepPassed
 		}
 		stream.sayReported(unit, event.Package)
+		stream.countTests(account)
 		stream.timeUnit(unit, event.Package, account)
 		if event.Action == "fail" {
 			stream.writeRed(unit.Name, event, account)
 		}
 	}
+}
+
+// countTests counts a package's tests among the run's as it reports, unless its result was replayed from Go's test
+// cache, which ran none of them. The runner's mutex is held.
+func (stream *invocationStream) countTests(account *packageAccount) {
+	if account.replayed {
+		return
+	}
+	stream.runner.tests.add(account.ended)
 }
 
 // writeRed writes the Failures of the run's first red package and stops the run. The runner's mutex is held.

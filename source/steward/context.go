@@ -185,9 +185,26 @@ func (stepContext *Context) Unit(unit report.UnitEnded) error {
 	return stepContext.write(unit)
 }
 
-// Count records a number the step counted, such as the tests it ran.
+// Count records a number the step counted, under a name of the project's own. A step's tests are counted under the
+// standard names by CountTests.
 func (stepContext *Context) Count(name string, value uint64) error {
 	return stepContext.write(report.Count{Name: name, Value: value, Step: new(stepContext.step.Name)})
+}
+
+// CountTests records the step's tests under the three standard names, TestsPassed, TestsFailed and TestsSkipped, one
+// of each, so a runner reads how many ran knowing nothing of the project. A step that runs tests calls it once, as it
+// ends, zeros and all when no test ran. Each count is written though one is refused, and the first refusal is answered.
+func (stepContext *Context) CountTests(passed uint64, failed uint64, skipped uint64) error {
+	var unwritten error
+	for _, count := range []struct {
+		name  string
+		value uint64
+	}{{report.CountTestsPassed, passed}, {report.CountTestsFailed, failed}, {report.CountTestsSkipped, skipped}} {
+		if written := stepContext.Count(count.name, count.value); written != nil && unwritten == nil {
+			unwritten = written
+		}
+	}
+	return unwritten
 }
 
 // Finding records something a check reported about the project's own files. Its Step is filled in.

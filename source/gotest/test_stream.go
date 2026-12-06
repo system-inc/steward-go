@@ -52,6 +52,39 @@ type packageAccount struct {
 	// timed are the top-level tests with budgets that ended, kept until the package reports, when they are judged
 	// only if it ran and passed.
 	timed []timedUnit
+	// ended are the package's tests that ended so far, counted into the run's once the package reports, unless its
+	// result was replayed.
+	ended testsEnded
+}
+
+// testsEnded counts tests by how each ended: every test that ends in go test's events, a subtest and the test holding
+// it each one, as nexus's node:test kit counts every test of a file, the tests holding others among them.
+type testsEnded struct {
+	passed  uint64
+	failed  uint64
+	skipped uint64
+}
+
+// count counts one event: a test's pass, fail or skip, and nothing for a package's end or any other action.
+func (ended *testsEnded) count(event testEvent) {
+	if event.Test == "" {
+		return
+	}
+	switch event.Action {
+	case "pass":
+		ended.passed++
+	case "fail":
+		ended.failed++
+	case "skip":
+		ended.skipped++
+	}
+}
+
+// add counts other's tests among these.
+func (ended *testsEnded) add(other testsEnded) {
+	ended.passed += other.passed
+	ended.failed += other.failed
+	ended.skipped += other.skipped
 }
 
 // read takes one output event of the package into its account.
