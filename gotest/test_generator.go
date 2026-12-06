@@ -51,7 +51,9 @@ func GoTestGenerator(name string, packagePath string, test string, flag string, 
 	}
 	selection := []string{"test", packagePath, "-run", testRunPattern(test)}
 	generator.InPlace = &steward.Tool{Name: "go", Arguments: slices.Concat(selection, []string{"-json", "-count=1", "-args", "-" + flag})}
-	generator.Check = &steward.Tool{Name: "go", Arguments: slices.Concat(selection, []string{"-json"})}
+	// The check judges the candidate's golden files against the candidate's test, so on a run built from the base it
+	// runs in the candidate's laid tree; the write writes the checkout's own files, on generate alone, and runs there.
+	generator.Check = &steward.Tool{Name: "go", UnderTest: true, Arguments: slices.Concat(selection, []string{"-json"})}
 	generator.Rerun = shellCommand(slices.Concat([]string{"go"}, selection)...)
 	generator.RunTool = func(stepContext *steward.Context, tool steward.Tool) (steward.ToolResult, error) {
 		return runGeneratorTest(stepContext, tool, packagePath, test)

@@ -45,3 +45,15 @@ func Modules(root string) ([]string, error) {
 	}
 	return modules, nil
 }
+
+// modulesUnderTest are the modules of the tree a step judges, as Modules reads them from the tree
+// steward.Context.TreeUnderTest opens: built from the base, the candidate's own go.work and go.mod, so a module the
+// candidate adds is judged and one it drops isn't looked for, since the checkout holds the base's.
+func modulesUnderTest(stepContext *steward.Context) ([]string, error) {
+	tree, failure := stepContext.TreeUnderTest()
+	if failure != nil {
+		return nil, failure
+	}
+	defer tree.Close()
+	return Modules(tree.Name())
+}

@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/system-inc/steward-go/steward"
 )
 
 // nexusDirectory is the nexus submodule, relative to the project's root, pinned at one commit. It holds the contract
@@ -104,9 +106,26 @@ func shellCommand(words ...string) string {
 	return strings.Join(quoted, " ")
 }
 
-// readFile reads one of the project's files by its relative path, naming only that path when it can't.
+// treeUnderTest is the directory of the tree a step judges, as steward.Context.TreeUnderTest opens it: built from the
+// base, the candidate's laid tree, since the checkout holds the base's; the checkout otherwise.
+func treeUnderTest(stepContext *steward.Context) (string, error) {
+	tree, failure := stepContext.TreeUnderTest()
+	if failure != nil {
+		return "", failure
+	}
+	defer tree.Close()
+	return tree.Name(), nil
+}
+
+// readFile reads one of the project's files by its relative path, through a handle rooted at root so a link never
+// reads outside it, naming only that path when it can't.
 func readFile(root string, relative string) ([]byte, error) {
-	content, failure := os.ReadFile(filepath.Join(root, filepath.FromSlash(relative)))
+	tree, failure := os.OpenRoot(root)
+	if failure != nil {
+		return nil, fmt.Errorf("%s couldn't be read: %v", relative, causeOf(failure))
+	}
+	defer tree.Close()
+	content, failure := tree.ReadFile(filepath.FromSlash(relative))
 	if failure != nil {
 		return nil, fmt.Errorf("%s couldn't be read: %v", relative, causeOf(failure))
 	}

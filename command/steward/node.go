@@ -35,6 +35,7 @@ func checkNode(stepContext *steward.Context) error {
 func runLauncherTests(stepContext *steward.Context) error {
 	result, failure := stepContext.RunTool(steward.Tool{
 		Name:      "node",
+		UnderTest: true,
 		Arguments: []string{"--test", launcherTests},
 		// Node's test runner colors its words for a terminal unless told not to, and a report's lines are read as text.
 		Variables: map[string]string{"NO_COLOR": "1"},

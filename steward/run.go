@@ -63,6 +63,10 @@ type commandRun struct {
 	started     time.Time
 	// roots are the project's root as the machine spells it, taken out of every text the run writes or says.
 	roots []string
+	// laidRoots are the candidate's laid tree as the machine spells it, once a step has laid it, taken out of every text
+	// as roots are. rootsMutex guards them, since a step lays the tree from its own goroutine.
+	rootsMutex sync.Mutex
+	laidRoots  []string
 
 	// mutex guards what steps hand back from their own goroutines.
 	mutex            sync.Mutex
@@ -204,7 +208,25 @@ func rootsOf(root string) []string {
 // relative is text a step built, readied for a person's terminal: the project's root taken out, as the
 // report's writer takes it out, and every control character shown rather than obeyed.
 func (run *commandRun) relative(text string) string {
-	return plain(report.RelativeToRoots(text, run.roots...))
+	return plain(report.RelativeToRoots(text, run.textRoots()...))
+}
+
+// textRoots are every root taken out of a text the run writes or says: the candidate's laid tree's once it is laid,
+// then the project's.
+func (run *commandRun) textRoots() []string {
+	run.rootsMutex.Lock()
+	defer run.rootsMutex.Unlock()
+	return append(slices.Clone(run.laidRoots), run.roots...)
+}
+
+// addLaidRoots takes the candidate's laid tree out of every text the run writes or says from now on, in the report and
+// on standard error alike, as the project's root is: a tool run in the tree names its files by the tree's path, as a
+// panic's trace does, and neither names a path of the machine's.
+func (run *commandRun) addLaidRoots(roots []string) {
+	run.rootsMutex.Lock()
+	run.laidRoots = append(run.laidRoots, roots...)
+	run.rootsMutex.Unlock()
+	run.writer.SetRoots(run.textRoots()...)
 }
 
 // openReport opens the report's destination: framed on standard output for Log, or when none is named and
