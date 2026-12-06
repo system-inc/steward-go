@@ -98,6 +98,8 @@ type commandRun struct {
 	// unreadBeneath are the submodules the declared lay holds at their pin whose own submodules weren't read, for
 	// explain to name.
 	unreadBeneath []report.LayModule
+	// candidateTree is the candidate's tree, laid on the first step that asks for it and removed as the run ends.
+	candidateTree candidateTreeLay
 }
 
 // because keeps the first reason a run ended without judging, and later ones only on standard error.
@@ -160,6 +162,9 @@ func Run(project Project, arguments []string, environment Environment) int {
 		roots:       roots,
 	}
 	outcome := run.execute()
+	if failure := run.candidateTree.remove(); failure != nil {
+		fmt.Fprintf(environment.StandardError, "steward %s: the candidate's laid tree couldn't be removed: %v\n", parsed.word, unwrapPath(failure))
+	}
 	if outcome == report.OutcomePassed && run.reportFailure != nil {
 		outcome = report.OutcomeFailed
 	}
