@@ -235,6 +235,7 @@ func TestGoLayRefusesWhatItCantDeriveWhole(t *testing.T) {
 		{"ModReplaceWithNoArrow", map[string]string{"go.mod": module + "replace example.com/alpha example.com/beta\n"}, "go.mod line 2 is a replace directive that isn't"},
 		{"WorkUsesAboveTheRoot", map[string]string{"go.work": "use ../outside\n"}, "go.work line 1 uses the module \"../outside\", outside the project's root"},
 		{"WorkUsesARootedPath", map[string]string{"go.work": "use /elsewhere\n"}, "go.work line 1 uses the module \"/elsewhere\""},
+		{"WorkUsesADirectoryTwice", map[string]string{"go.work": "use ./tools\nuse tools\n", "tools/go.mod": module}, "go.work line 2 uses \"tools\", a directory line 1 already uses"},
 		{"WorkUsesNoModule", map[string]string{"go.work": "use ./tools\n"}, "go.work uses the module tools, which holds no go.mod"},
 		{"WorkModNamesNoModule", map[string]string{"go.work": "use ./tools\n", "tools/go.mod": "go 1.27\n"}, "tools/go.mod names no module"},
 		{"ReplaceDirectoryAboveTheRoot", map[string]string{"go.mod": module + "replace example.com/a => ../../elsewhere\n"}, "go.mod line 2 replaces example.com/a with the directory \"../../elsewhere\", outside the project's root"},

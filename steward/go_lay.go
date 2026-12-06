@@ -25,10 +25,11 @@ const (
 // own pins, never a hand-written list. A project hands it to its Project's Lay, and explain calls it as it runs.
 //
 // With no go.work, it reads the go.mod and go.sum at the root; with one, the go.work, its go.work.sum, and the go.mod
-// and go.sum of each module the workspace uses, since the go command at the root builds the workspace. Its modules
-// are every module and version those go.sum files name, by a module's zip line or only its go.mod line, since an
-// offline go command needs the go.mod of every module in its graph and a runner lays a module by name and version.
-// A module the workspace uses is built from its directory and isn't laid, and nor is a module a replace directive
+// and go.sum of each module the workspace uses, since the go command at the root builds the workspace, and never the
+// root's own when the workspace doesn't use it; ReadGoWorkspace holds that rule, which gotest.Modules reads too. Its
+// modules are every module and version those go.sum files name, by a module's zip line or only its go.mod line, since
+// an offline go command needs the go.mod of every module in its graph and a runner lays a module by name and version. A
+// module the workspace uses is built from its directory and isn't laid, and nor is a module a replace directive
 // replaces: by a directory, which is the project's own files, or by another module's version, which the go command
 // fetches and checks against go.sum in its place, so that version is laid as go.sum names it. Every other directive,
 // the go and toolchain versions among them, lays nothing; the toolchains are the declaration's own.
@@ -38,47 +39,46 @@ const (
 // naming the file and never the machine's path to it.
 func GoLay(source LaySource) (*report.Lay, error) {
 	paths := []string{}
-	directories := []string{"."}
 	sums := []string{}
 	replaces := []goReplace{}
 	// workspaceModules are the module paths the workspace uses, each built from its directory.
 	workspaceModules := map[string]bool{}
-	workText, inWorkspace, failure := readLayFile(source.Root, goWorkPath)
+	workspace, failure := ReadGoWorkspace(source.Root)
 	if failure != nil {
 		return nil, failure
 	}
-	if inWorkspace {
+	if workspace.HasWorkFile {
 		paths = append(paths, goWorkPath)
-		work, failure := readGoWork(workText)
+		workReplaces, failure := goWorkReplaces(workspace.directives)
 		if failure != nil {
 			return nil, failure
 		}
-		directories = work.directories
-		replaces = append(replaces, work.replaces...)
+		replaces = append(replaces, workReplaces...)
 		sums = append(sums, goWorkSumPath)
 	}
-	for _, directory := range directories {
-		modPath := path.Join(directory, goModName)
+	for _, module := range workspace.Modules {
+		// A directory above the root, or rooted anywhere else, leaves a part of its go.mod's path outside the grammar.
+		if workspace.HasWorkFile && (module.Directory == "" || !report.IsLayPath(path.Join(path.Clean(module.Use), goModName))) {
+			return nil, fmt.Errorf("%s line %d uses the module %q, outside the project's root or the grammar a runner lays a path by", goWorkPath, module.Line, module.Use)
+		}
+		modPath := path.Join(module.Directory, goModName)
 		content, found, failure := readLayFile(source.Root, modPath)
 		if failure != nil {
 			return nil, failure
 		}
 		if !found {
-			if inWorkspace {
-				return nil, fmt.Errorf("%s uses the module %s, which holds no %s", goWorkPath, directory, goModName)
-			}
-			continue
+			return nil, fmt.Errorf("%s uses the module %s, which holds no %s", goWorkPath, module.Directory, goModName)
 		}
 		paths = append(paths, modPath)
-		module, failure := readGoMod(modPath, content)
+		goMod, failure := readGoMod(modPath, content)
 		if failure != nil {
 			return nil, failure
 		}
-		if inWorkspace {
-			workspaceModules[module.path] = true
+		if workspace.HasWorkFile {
+			workspaceModules[goMod.path] = true
 		}
-		replaces = append(replaces, module.replaces...)
-		sums = append(sums, path.Join(directory, goSumName))
+		replaces = append(replaces, goMod.replaces...)
+		sums = append(sums, path.Join(module.Directory, goSumName))
 	}
 	modules := []report.LayModule{}
 	for _, sumPath := range sums {
@@ -169,43 +169,20 @@ func readGoMod(file string, content []byte) (goModule, error) {
 	return module, nil
 }
 
-// goWork is what a go.work says that a lay reads: the directory of each module it uses, relative to the root, and its
-// replace directives, which hold for the whole workspace.
-type goWork struct {
-	directories []string
-	replaces    []goReplace
-}
-
-// readGoWork reads a go.work's use and replace directives. A module it uses outside the project's root, or at a path
-// outside the grammar a runner lays a path by, is refused, since no box lays it.
-func readGoWork(content []byte) (goWork, error) {
-	directives, failure := parseGoModFile(goWorkPath, content, goWorkFileGrammar)
-	if failure != nil {
-		return goWork{}, failure
-	}
-	work := goWork{directories: []string{}, replaces: []goReplace{}}
+// goWorkReplaces are a go.work's replace directives, which hold for the whole workspace.
+func goWorkReplaces(directives []goModDirective) ([]goReplace, error) {
+	replaces := []goReplace{}
 	for _, directive := range directives {
-		switch directive.verb {
-		case "use":
-			if len(directive.arguments) != 1 || directive.arguments[0].punctuation {
-				return goWork{}, fmt.Errorf("%s line %d is a use directive that doesn't name one directory", goWorkPath, directive.line)
-			}
-			used := directive.arguments[0].text
-			// A directory above the root, or rooted anywhere else, leaves a part of its go.mod's path outside the grammar.
-			directory := path.Clean(used)
-			if used == "" || !report.IsLayPath(path.Join(directory, goModName)) {
-				return goWork{}, fmt.Errorf("%s line %d uses the module %q, outside the project's root or the grammar a runner lays a path by", goWorkPath, directive.line, used)
-			}
-			work.directories = append(work.directories, directory)
-		case "replace":
-			replace, failure := readGoReplace(goWorkPath, directive)
-			if failure != nil {
-				return goWork{}, failure
-			}
-			work.replaces = append(work.replaces, replace)
+		if directive.verb != "replace" {
+			continue
 		}
+		replace, failure := readGoReplace(goWorkPath, directive)
+		if failure != nil {
+			return nil, failure
+		}
+		replaces = append(replaces, replace)
 	}
-	return work, nil
+	return replaces, nil
 }
 
 // readGoReplace reads a replace directive, `path [version] => newPath [newVersion]`, as the go command reads one: a
