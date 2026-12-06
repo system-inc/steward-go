@@ -1,0 +1,30 @@
+{
+    "description": "Only verify takes --step, so measure given one is refused as an argument it doesn't know, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "measure": {
+                "steps": [
+                    {
+                        "name": "Speed",
+                        "phase": "Measure",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "measure",
+        "--step",
+        "Speed"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

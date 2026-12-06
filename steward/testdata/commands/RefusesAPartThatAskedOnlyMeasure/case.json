@@ -1,0 +1,45 @@
+{
+    "description": "A verify of named steps that asked only a Measure step judged nothing, since a measurement on a verify is awareness and never a gate, so it ends Refused, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    },
+                    {
+                        "name": "Speed",
+                        "phase": "Measure",
+                        "does": []
+                    },
+                    {
+                        "name": "Compile",
+                        "phase": "Build",
+                        "does": []
+                    },
+                    {
+                        "name": "Format",
+                        "phase": "Preflight",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify",
+        "--step",
+        "Speed"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

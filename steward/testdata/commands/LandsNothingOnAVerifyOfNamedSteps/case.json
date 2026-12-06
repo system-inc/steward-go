@@ -1,0 +1,46 @@
+{
+    "description": "A verify of named steps has judged only part of the change, so a step that asks to land a tree there gets an error and fails, and no Landing is printed, exit 1.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Stamp",
+                        "phase": "Build",
+                        "does": [
+                            {
+                                "Landing": {
+                                    "message": "Stamp the version",
+                                    "tree": "89abcdef0123456789abcdef0123456789abcdef"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify",
+        "--step",
+        "Stamp",
+        "--step",
+        "Tests"
+    ],
+    "variables": {
+        "STEWARD_EVENT": "Land"
+    },
+    "terminal": false,
+    "files": {}
+}

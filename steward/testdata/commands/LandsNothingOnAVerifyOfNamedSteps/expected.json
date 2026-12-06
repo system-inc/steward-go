@@ -1,0 +1,49 @@
+{
+    "exit": 1,
+    "report": {
+        "answer": "Read",
+        "outcome": "Failed",
+        "notes": [],
+        "objects": [
+            {
+                "type": "Begin",
+                "format": "StewardReport",
+                "version": 1,
+                "command": "Verify",
+                "project": "example",
+                "steps": [
+                    "Stamp",
+                    "Tests"
+                ]
+            },
+            {
+                "type": "StepStarted",
+                "name": "Stamp",
+                "phase": "Build"
+            },
+            {
+                "type": "Failure",
+                "step": "Stamp",
+                "message": "steward: a verify of named steps lands nothing, since it judged only part of the change"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Stamp",
+                "phase": "Build",
+                "outcome": "Failed"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Tests",
+                "phase": "Test",
+                "outcome": "Skipped",
+                "reason": "after the run failed at Stamp"
+            },
+            {
+                "type": "End",
+                "outcome": "Failed"
+            }
+        ]
+    },
+    "framesOnStandardOutput": true
+}

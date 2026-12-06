@@ -43,13 +43,15 @@
                 "type": "StepEnded",
                 "name": "Tests",
                 "phase": "Test",
-                "outcome": "Skipped"
+                "outcome": "Skipped",
+                "reason": "after the run failed at Compile"
             },
             {
                 "type": "StepEnded",
                 "name": "Speed",
                 "phase": "Measure",
-                "outcome": "Skipped"
+                "outcome": "Skipped",
+                "reason": "after the run failed at Compile"
             },
             {
                 "type": "End",
