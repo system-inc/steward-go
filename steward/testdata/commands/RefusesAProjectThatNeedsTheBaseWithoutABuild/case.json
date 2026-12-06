@@ -1,0 +1,32 @@
+{
+    "description": "A project whose steward must be built from the base refuses a run with no STEWARD_BUILT_FROM, which means Candidate, before any step, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        },
+        "builtFrom": "Base"
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {
+        "STEWARD_BASE": "fedcba9876543210fedcba9876543210fedcba98",
+        "STEWARD_CANDIDATE": "0123456789abcdef0123456789abcdef01234567"
+    },
+    "terminal": false,
+    "files": {}
+}

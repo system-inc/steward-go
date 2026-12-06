@@ -103,6 +103,8 @@ type scriptedProject struct {
 	Metrics    []report.DeclaredMetric      `json:"metrics"`
 	Events     map[string]map[string]string `json:"events"`
 	Commands   map[string]scriptedCommand   `json:"commands"`
+	// BuiltFrom is Base for a project whose steward must be built from the base, and absent when either build will do.
+	BuiltFrom string `json:"builtFrom"`
 }
 
 type scriptedCommand struct {
@@ -228,6 +230,13 @@ func buildProject(script scriptedProject, variables map[string]string) (steward.
 		Toolchains: script.Toolchains,
 		Inputs:     script.Inputs,
 		Metrics:    script.Metrics,
+	}
+	switch script.BuiltFrom {
+	case "":
+	case string(steward.BuiltFromBase):
+		project.BuiltFromBase = true
+	default:
+		return steward.Project{}, fmt.Errorf("the script's builtFrom is %q, and a project's is Base or absent", script.BuiltFrom)
 	}
 	// A declaration's events are kept in order, so the script's map is read in its names' order.
 	for _, name := range slices.Sorted(maps.Keys(script.Events)) {

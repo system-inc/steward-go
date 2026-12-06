@@ -1,0 +1,53 @@
+{
+    "description": "Among named steps, the first that fails ends the run: an asked step after it is Skipped after the run failed at it, and a step not asked keeps not asked, before the failure and after it, exit 1.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    },
+                    {
+                        "name": "Lint",
+                        "phase": "Check",
+                        "does": []
+                    },
+                    {
+                        "name": "Compile",
+                        "phase": "Build",
+                        "does": [
+                            {
+                                "Fail": {
+                                    "message": "source/main.go:3: undefined: reader"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "name": "Format",
+                        "phase": "Preflight",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify",
+        "--step",
+        "Tests",
+        "--step",
+        "Compile"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

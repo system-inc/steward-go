@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/system-inc/steward-go/report"
@@ -16,6 +17,8 @@ const (
 	flagHelp    = "help"
 	flagVersion = "version"
 	flagDryRun  = "dry-run"
+	// flagStep is verify's alone, naming one step to run, given once a step.
+	flagStep = "step"
 )
 
 // reportToLog is the --report destination that prints the report framed on standard output.
@@ -50,6 +53,8 @@ type invocation struct {
 	reportDestination *string
 	// flags are the flags given, each name to its value, empty for a switch.
 	flags map[string]string
+	// steps are the steps a verify was asked to run alone, through --step, in the order given; nil runs every step.
+	steps []string
 	// path is explain's argument, the report to read; empty when none was given.
 	path string
 	// commandProblem is why the command can't run at all; argumentProblem is the first argument refused.
@@ -142,10 +147,12 @@ func parseArguments(project Project, arguments []string) invocation {
 		}
 		name, value, hasValue := strings.Cut(strings.TrimPrefix(argument, "--"), "=")
 		takesValue, known := false, false
-		switch name {
-		case flagHelp:
+		// Verify alone takes --step, so on another command it is an argument like any the command doesn't know.
+		namesStep := name == flagStep && parsed.command == report.CommandVerify
+		switch {
+		case name == flagHelp:
 			known = true
-		case flagReport:
+		case name == flagReport, namesStep:
 			known, takesValue = true, true
 		default:
 			for _, flag := range flags {
@@ -184,6 +191,14 @@ func parseArguments(project Project, arguments []string) invocation {
 				continue
 			}
 			parsed.reportDestination = new(value)
+			continue
+		}
+		if namesStep {
+			if slices.Contains(parsed.steps, value) {
+				refuse(fmt.Errorf("--%s %q was given twice", name, value))
+				continue
+			}
+			parsed.steps = append(parsed.steps, value)
 			continue
 		}
 		if _, given := parsed.flags[name]; given {
@@ -236,6 +251,9 @@ func validateProject(project Project) error {
 			names[step.Name] = true
 		}
 		flagNames := map[string]bool{flagReport: true, flagHelp: true}
+		if known.command == report.CommandVerify {
+			flagNames[flagStep] = true
+		}
 		if known.command == report.CommandRelease {
 			flagNames[flagVersion], flagNames[flagDryRun] = true, true
 		}
@@ -292,6 +310,9 @@ func writeHelp(destination io.Writer, project Project, parsed invocation) {
 	}
 	fmt.Fprintf(destination, "\nFlags:\n")
 	lines := [][2]string{{"--report <destination>", "where the report goes: Log prints it framed on standard output, a path writes\n" + strings.Repeat(" ", 30) + "it to that file; with none, framed when standard output isn't a terminal"}}
+	if parsed.command == report.CommandVerify {
+		lines = append(lines, [2]string{"--" + flagStep + " <name>", "run only the step named, given once a step; every other is Skipped, not asked"})
+	}
 	for _, flag := range commandFlags(parsed.command, parsed.held) {
 		spelled := "--" + flag.Name
 		if flag.TakesValue {

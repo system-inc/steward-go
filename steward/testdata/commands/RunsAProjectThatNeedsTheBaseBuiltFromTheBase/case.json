@@ -1,0 +1,33 @@
+{
+    "description": "A project whose steward must be built from the base runs when the runner built it from the base.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        },
+        "builtFrom": "Base"
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {
+        "STEWARD_BUILT_FROM": "Base",
+        "STEWARD_BASE": "fedcba9876543210fedcba9876543210fedcba98",
+        "STEWARD_CANDIDATE": "0123456789abcdef0123456789abcdef01234567"
+    },
+    "terminal": false,
+    "files": {}
+}

@@ -37,6 +37,18 @@ const (
 	ReplayNone Replay = "None"
 )
 
+// BuiltFrom is which commit the steward itself was built from, as a runner says it in STEWARD_BUILT_FROM.
+type BuiltFrom string
+
+// The builds of libraries/nexus/source/steward/contract/Commands.md, Inputs.
+const (
+	// BuiltFromCandidate is a steward built from the code it judges, and the build when none is given.
+	BuiltFromCandidate BuiltFrom = "Candidate"
+	// BuiltFromBase is a steward built from the commit STEWARD_BASE names, so its own code and the policy it reads
+	// are landed code, while the candidate's code still runs untrusted inside its steps.
+	BuiltFromBase BuiltFrom = "Base"
+)
+
 // The variables a runner hands a steward, and through nothing else. Run reads every one, so each is in
 // every declaration's inputs.
 const (
@@ -48,17 +60,20 @@ const (
 	VariableBaseline  = "STEWARD_BASELINE"
 	VariableCache     = "STEWARD_CACHE"
 	VariableReplay    = "STEWARD_REPLAY"
+	VariableBuiltFrom = "STEWARD_BUILT_FROM"
 )
 
 // stewardVariables are the runner's variables in the order Commands.md lists them, the order a declaration
 // names them in.
 var stewardVariables = []string{
 	VariableEvent, VariableCandidate, VariableBase, VariableHistory, VariableTask, VariableBaseline, VariableCache, VariableReplay,
+	VariableBuiltFrom,
 }
 
 // Inputs are what the runner handed the steward, each read strictly by its grammar, once, as the run
 // begins: nothing a step does later moves them. A variable that isn't set is nil here, never a default,
-// except Event, whose absence means Ask, and Replay, whose absence means Kept.
+// except Event, whose absence means Ask, Replay, whose absence means Kept, and BuiltFrom, whose absence means
+// Candidate.
 type Inputs struct {
 	Event Event
 	// Candidate is the full commit to judge when it isn't the checkout's own HEAD, 40 lowercase hex digits.
@@ -82,12 +97,15 @@ type Inputs struct {
 	// Replay says whether a step may replay a verdict that was kept: ReplayKept, or ReplayNone for a run
 	// that reads nothing kept and runs every unit.
 	Replay Replay
+	// BuiltFrom is which commit the steward itself was built from: BuiltFromCandidate, or BuiltFromBase, the commit
+	// Base names, which is then never nil.
+	BuiltFrom BuiltFrom
 }
 
 // readInputs reads every STEWARD_ variable by its grammar. A variable set but unreadable is refused,
 // naming it, and never read as unset.
 func readInputs(variables map[string]string, workingDirectory string) (Inputs, error) {
-	inputs := Inputs{Event: EventAsk, Replay: ReplayKept}
+	inputs := Inputs{Event: EventAsk, Replay: ReplayKept, BuiltFrom: BuiltFromCandidate}
 	if value, set := variables[VariableEvent]; set {
 		switch Event(value) {
 		case EventLand, EventFill, EventPush, EventAsk:
@@ -147,6 +165,19 @@ func readInputs(variables map[string]string, workingDirectory string) (Inputs, e
 		default:
 			return Inputs{}, fmt.Errorf("%s is %q, and a replay is Kept or None", VariableReplay, value)
 		}
+	}
+	if value, set := variables[VariableBuiltFrom]; set {
+		switch BuiltFrom(value) {
+		case BuiltFromCandidate, BuiltFromBase:
+			inputs.BuiltFrom = BuiltFrom(value)
+		default:
+			return Inputs{}, fmt.Errorf("%s is %q, and a build is Candidate or Base", VariableBuiltFrom, value)
+		}
+	}
+	// A steward built from the base names the commit it was built from through STEWARD_BASE alone, so with no base
+	// no input names it.
+	if inputs.BuiltFrom == BuiltFromBase && inputs.Base == nil {
+		return Inputs{}, fmt.Errorf("%s is Base and %s is unset, so no input names the commit the steward was built from", VariableBuiltFrom, VariableBase)
 	}
 	return inputs, nil
 }

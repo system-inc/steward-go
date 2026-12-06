@@ -32,7 +32,8 @@
                 "type": "StepEnded",
                 "name": "Tests",
                 "phase": "Test",
-                "outcome": "Skipped"
+                "outcome": "Skipped",
+                "reason": "after the run failed at Stamp"
             },
             {
                 "type": "End",

@@ -46,6 +46,9 @@ var exitCodes = map[report.Outcome]int{
 // ruleMeasurementFailed is the rule of the Finding a measurement that failed on a verify is written as.
 const ruleMeasurementFailed = "MeasurementFailed"
 
+// notAsked is why a step a verify of named steps wasn't asked is Skipped, as Report.md's StepEnded spells it.
+const notAsked = "not asked"
+
 // commandRun is one run of one command: what it was asked, where its report goes, and what its steps left for
 // after the last of them.
 type commandRun struct {
@@ -78,6 +81,9 @@ type commandRun struct {
 	// firstSkipped names the first step that ended Skipped, whatever skipped it, empty while none has. A
 	// measurement on a verify that skipped holds nothing back, so it is never this step.
 	firstSkipped string
+	// failedAt names the first step that ended Failed, empty while none has, for the reason every later step is
+	// Skipped with.
+	failedAt string
 	// measureSkipped are the measurements on a verify that ended Skipped, in the order they ended, each with its
 	// reason, for the Landing to name.
 	measureSkipped []report.MeasureSkip
@@ -235,8 +241,31 @@ func (run *commandRun) execute() report.Outcome {
 	if _, candidateSet := run.environment.Variables[VariableCandidate]; !candidateSet {
 		commit = readHead(run.environment.WorkingDirectory)
 	}
-	run.write(report.Begin{Command: run.command, Project: run.project.Name, Commit: commit})
-	problems := []error{run.invocation.commandProblem, run.invocation.argumentProblem, validateProject(run.project), inputProblem}
+	// The steward was built from the base when the runner says so, and otherwise from the code it judges. Inputs
+	// that didn't read name no build, so Begin names the commit judged, as a build from the candidate would.
+	builtFrom := commit
+	if inputs.BuiltFrom == BuiltFromBase {
+		builtFrom = inputs.Base
+	}
+	// The FirstParent step exists only on Land with a base: on any other run there is no merge to hold the
+	// candidate to.
+	var steps []Step
+	if run.held != nil {
+		steps = orderedSteps(run.held, run.inputs.Event == EventLand && run.inputs.Base != nil)
+	}
+	problems := []error{run.invocation.commandProblem, run.invocation.argumentProblem, validateProject(run.project), inputProblem, run.builtFromProblem(), run.askedProblem(steps)}
+	// Every problem a run is refused for before any step is known before Begin is written, so Begin names the steps
+	// asked, in the order they run, only on a run that goes on to run them: what a refused run was asked may not be a
+	// list a report can hold.
+	var asked []string
+	if !slices.ContainsFunc(problems, func(problem error) bool { return problem != nil }) {
+		for _, step := range steps {
+			if slices.Contains(run.invocation.steps, step.Name) {
+				asked = append(asked, step.Name)
+			}
+		}
+	}
+	run.write(report.Begin{Command: run.command, Project: run.project.Name, Commit: commit, Base: inputs.Base, BuiltFrom: builtFrom, Steps: asked})
 	if run.command == report.CommandExplain {
 		problems = append(problems, run.writeDeclaration(errors.Join(problems...) == nil, commit))
 	}
@@ -250,15 +279,39 @@ func (run *commandRun) execute() report.Outcome {
 	if run.command == report.CommandExplain {
 		return run.explain()
 	}
-	return run.runSteps()
+	return run.runSteps(steps)
 }
 
-// runSteps runs the command's steps in phase order, failing fast: once a step fails, refuses, is held or
-// times out, every later step is recorded Skipped, standing alone.
-func (run *commandRun) runSteps() report.Outcome {
-	// The FirstParent step exists only on Land with a base: on any other run there is no merge to hold the
-	// candidate to.
-	steps := orderedSteps(run.held, run.inputs.Event == EventLand && run.inputs.Base != nil)
+// builtFromProblem refuses a run of a command with steps for a project whose steward must be built from the base when
+// the runner didn't build it from the base, so a change can't exempt itself by building the steward that judges it.
+// Explain judges nothing and is how a runner learns the project needs a base build, so it is never refused for this.
+func (run *commandRun) builtFromProblem() error {
+	if run.command == report.CommandExplain || !run.project.BuiltFromBase || run.inputs.BuiltFrom == BuiltFromBase {
+		return nil
+	}
+	return fmt.Errorf("this project's steward must be built from the base, and %s isn't Base", VariableBuiltFrom)
+}
+
+// askedProblem refuses a --step naming a step this run doesn't hold: the library's own FirstParent holds only on Land
+// with a base, so naming it on any other run is refused like any other name the verify doesn't hold.
+func (run *commandRun) askedProblem(steps []Step) error {
+	for _, name := range run.invocation.steps {
+		if slices.ContainsFunc(steps, func(step Step) bool { return step.Name == name }) {
+			continue
+		}
+		if name == FirstParentStepName {
+			return fmt.Errorf("--%s %s names the library's own step, which runs only on Land with %s set, and this run is not one", flagStep, name, VariableBase)
+		}
+		return fmt.Errorf("--%s %q names no step %s holds", flagStep, name, run.invocation.word)
+	}
+	return nil
+}
+
+// runSteps runs the command's steps, already in phase order, failing fast: once a step fails, refuses, is held or
+// times out, every later step is recorded Skipped, standing alone. On a verify of named steps, the steps asked run in
+// phase order, failing fast among themselves, and every other is Skipped, not asked, wherever it falls, since it was
+// never asked whatever the steps before it did.
+func (run *commandRun) runSteps(steps []Step) report.Outcome {
 	commandContext, cancel := run.startDeadline()
 	defer cancel()
 	run.writeMachine(commandContext)
@@ -266,15 +319,23 @@ func (run *commandRun) runSteps() report.Outcome {
 	outcome := report.OutcomePassed
 	for _, step := range steps {
 		switch {
+		case len(run.invocation.steps) > 0 && !slices.Contains(run.invocation.steps, step.Name):
+			run.skip(step, notAsked, notAsked)
 		case outcome != report.OutcomePassed:
-			run.skip(step, "an earlier step ended the run")
+			// A step skipped after one that failed says which, so a person sees why it didn't run. After a refusal, a
+			// hold, or a deadline that passed between steps, nothing failed, and it says nothing.
+			recorded := ""
+			if (outcome == report.OutcomeFailed || outcome == report.OutcomeTimedOut) && run.failedAt != "" {
+				recorded = "after the run failed at " + run.failedAt
+			}
+			run.skip(step, "an earlier step ended the run", recorded)
 		case run.inputs.Event == EventFill && step.Phase == report.PhaseMeasure:
-			run.skip(step, "a fill measures nothing")
+			run.skip(step, "a fill measures nothing", "")
 		case run.command == report.CommandRelease && step.Phase == report.PhasePublish && run.isDryRun():
-			run.skip(step, "a dry run publishes nothing")
+			run.skip(step, "a dry run publishes nothing", "")
 		case commandContext.Err() != nil:
 			fmt.Fprintf(run.environment.StandardError, "steward %s: the deadline of %s passed before %s began\n", run.invocation.word, run.held.Deadline, plain(step.Name))
-			run.skip(step, "the deadline passed")
+			run.skip(step, "the deadline passed", "")
 			run.because(fmt.Sprintf("the deadline of %s passed before %s began", run.held.Deadline, step.Name))
 			outcome = report.OutcomeTimedOut
 		default:
@@ -521,11 +582,14 @@ func (run *commandRun) endStep(step Step, outcome report.StepOutcome, seconds fl
 }
 
 // endStepWith writes a step's end as given and its line on standard output, and keeps what the run's outcome reads
-// from it: whether a step of the project's own judged, the first step skipped, and each measurement on a verify that
-// skipped.
+// from it: whether a step of the project's own judged, the first step failed, the first step skipped, and each
+// measurement on a verify that skipped.
 func (run *commandRun) endStepWith(ended report.StepEnded, reason string) {
 	run.write(ended)
 	measures := run.measuresOnVerify(ended.Phase)
+	if ended.Outcome == report.StepFailed && run.failedAt == "" {
+		run.failedAt = ended.Name
+	}
 	switch {
 	case ended.Outcome == report.StepSkipped && measures:
 		skippedReason := reason
@@ -548,9 +612,14 @@ func (run *commandRun) endStepWith(ended report.StepEnded, reason string) {
 }
 
 // skip records a step that didn't run, standing alone with no StepStarted, so the report shows what
-// wasn't judged.
-func (run *commandRun) skip(step Step, reason string) {
-	run.endStep(step, report.StepSkipped, 0, reason)
+// wasn't judged. reason is said on its line; recorded is the reason the report holds, when the contract names one,
+// and empty otherwise.
+func (run *commandRun) skip(step Step, reason string, recorded string) {
+	if recorded == "" {
+		run.endStep(step, report.StepSkipped, 0, reason)
+		return
+	}
+	run.endStepWith(report.StepEnded{Name: step.Name, Phase: step.Phase, Outcome: report.StepSkipped, Reason: &recorded}, reason)
 }
 
 // say prints one line for a person on standard output, starting on a fresh line.

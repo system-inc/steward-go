@@ -174,6 +174,16 @@ func TestRefusals(t *testing.T) {
 		{name: "ReplayEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_REPLAY": ""}, says: "STEWARD_REPLAY", report: true},
 		{name: "CacheMissing", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_CACHE": "kept"}, says: "STEWARD_CACHE", report: true},
 		{name: "TaskEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_TASK": ""}, says: "STEWARD_TASK", report: true},
+		{name: "StepNotHeld", arguments: []string{"verify", "--step", "Bench"}, says: `--step "Bench" names no step verify holds`, report: true},
+		{name: "StepTwice", arguments: []string{"verify", "--step", "Tests", "--step=Tests"}, says: `--step "Tests" was given twice`, report: true},
+		{name: "StepWithoutItsValue", arguments: []string{"verify", "--step"}, says: "--step needs a value", report: true},
+		{name: "StepEmpty", arguments: []string{"verify", "--step="}, says: "--step was given an empty value", report: true},
+		{name: "StepOutsideVerify", arguments: []string{"release", "--version", "1.0.0", "--step", "Package"}, says: `release doesn't take the argument "--step"`, report: true},
+		{name: "StepTwiceBesideHelp", arguments: []string{"verify", "--step", "Tests", "--step", "Tests", "--help"}, says: `--step "Tests" was given twice`, report: true},
+		{name: "FirstParentStepOffLand", arguments: []string{"verify", "--step", "FirstParent"}, variables: map[string]string{"STEWARD_EVENT": "Land"}, says: "--step FirstParent names the library's own step, which runs only on Land with STEWARD_BASE set", report: true},
+		{name: "BuiltFromOutsideItsSet", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BUILT_FROM": "Head"}, says: `STEWARD_BUILT_FROM is "Head", and a build is Candidate or Base`, report: true},
+		{name: "BuiltFromEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BUILT_FROM": ""}, says: "STEWARD_BUILT_FROM", report: true},
+		{name: "BuiltFromBaseWithoutABase", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BUILT_FROM": "Base", "STEWARD_CANDIDATE": exampleCommit}, says: "STEWARD_BUILT_FROM is Base and STEWARD_BASE is unset", report: true},
 		{
 			name: "HistoryAFile", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_HISTORY": "history"}, says: "STEWARD_HISTORY", report: true,
 			prepare: func(t *testing.T, directory string) {
@@ -231,6 +241,10 @@ func TestProjectRefusedForItsDeclaration(t *testing.T) {
 			Steps: []steward.Step{step(kept, "Tests", report.PhaseTest, nil)},
 			Flags: []steward.Flag{{Name: "report"}},
 		}}, says: "--report is taken"},
+		{name: "FlagTakenByVerifysStep", project: steward.Project{Name: "example", Verify: &steward.Command{
+			Steps: []steward.Step{step(kept, "Tests", report.PhaseTest, nil)},
+			Flags: []steward.Flag{{Name: "step", TakesValue: true}},
+		}}, says: "--step is taken"},
 		{name: "FlagMalformed", project: steward.Project{Name: "example", Verify: &steward.Command{
 			Steps: []steward.Step{step(kept, "Tests", report.PhaseTest, nil)},
 			Flags: []steward.Flag{{Name: "--Quick"}},
@@ -248,6 +262,177 @@ func TestProjectRefusedForItsDeclaration(t *testing.T) {
 	}
 	if len(kept.list()) > 0 {
 		t.Errorf("ran %v", kept.list())
+	}
+}
+
+// baseBuiltProject holds every command that runs steps, each with one step that notes it ran, and says its steward
+// must be built from the base.
+func baseBuiltProject(kept *journal) steward.Project {
+	return steward.Project{
+		Name:          "example",
+		BuiltFromBase: true,
+		Verify:        &steward.Command{Steps: []steward.Step{step(kept, "Tests", report.PhaseTest, nil)}},
+		Measure:       &steward.Command{Steps: []steward.Step{step(kept, "Speed", report.PhaseMeasure, nil)}},
+		Release:       &steward.Command{Steps: []steward.Step{step(kept, "Package", report.PhasePackage, nil)}},
+		Generate:      &steward.Command{Steps: []steward.Step{step(kept, "Generators", report.PhaseBuild, nil)}},
+	}
+}
+
+// TestBuiltFromBase refuses, exit 2 and before any step, every command with steps of a project whose steward must be
+// built from the base when STEWARD_BUILT_FROM isn't Base, absent or Candidate, its Begin naming the commit judged as
+// the build; built from the base, each runs, its Begin naming the base as the build.
+func TestBuiltFromBase(t *testing.T) {
+	t.Parallel()
+	commands := [][]string{{"verify"}, {"measure"}, {"release", "--version", "1.0.0"}, {"generate"}}
+	builds := []struct {
+		name      string
+		variables map[string]string
+		exit      int
+		builtFrom string
+	}{
+		{name: "Unset", variables: map[string]string{"STEWARD_BASE": exampleBase, "STEWARD_CANDIDATE": exampleCommit}, exit: 2, builtFrom: exampleCommit},
+		{name: "Candidate", variables: map[string]string{"STEWARD_BUILT_FROM": "Candidate", "STEWARD_BASE": exampleBase, "STEWARD_CANDIDATE": exampleCommit}, exit: 2, builtFrom: exampleCommit},
+		{name: "Base", variables: map[string]string{"STEWARD_BUILT_FROM": "Base", "STEWARD_BASE": exampleBase, "STEWARD_CANDIDATE": exampleCommit}, exit: 0, builtFrom: exampleBase},
+	}
+	for _, arguments := range commands {
+		for _, build := range builds {
+			t.Run(arguments[0]+"/"+build.name, func(t *testing.T) {
+				t.Parallel()
+				kept := &journal{}
+				result := runCommand(t, baseBuiltProject(kept), setup{arguments: arguments, variables: build.variables})
+				expectExit(t, result, build.exit)
+				read := readLog(t, result)
+				begin := read.Objects[0].Object.(report.Begin)
+				if describedCommit(begin.Commit) != exampleCommit || describedCommit(begin.Base) != exampleBase || describedCommit(begin.BuiltFrom) != build.builtFrom {
+					t.Errorf("Begin names commit %s, base %s, built from %s", describedCommit(begin.Commit), describedCommit(begin.Base), describedCommit(begin.BuiltFrom))
+				}
+				refused := strings.Contains(result.stderr, "this project's steward must be built from the base, and STEWARD_BUILT_FROM isn't Base")
+				if build.exit == 2 && (!refused || len(kept.list()) > 0 || len(read.Objects) != 2) {
+					t.Errorf("refused %t, ran %v, report %v; want refused before any step\nstderr:\n%s", refused, kept.list(), describe(read), result.stderr)
+				}
+				if build.exit == 0 && (refused || len(kept.list()) != 1) {
+					t.Errorf("refused %t, ran %v; want the step run\nstderr:\n%s", refused, kept.list(), result.stderr)
+				}
+			})
+		}
+	}
+}
+
+// TestBuiltFromBaseRefusedAfterTheRest refuses a run for an argument, the project's own declaration or an input
+// before it refuses the run for its build, the order every steward of the contract refuses in, so a run refused for
+// several things gives the same first reason whichever language its steward is in.
+func TestBuiltFromBaseRefusedAfterTheRest(t *testing.T) {
+	t.Parallel()
+	kept := &journal{}
+	malformed := baseBuiltProject(kept)
+	malformed.Verify = &steward.Command{Steps: []steward.Step{step(kept, "Tests", report.PhaseTest, nil), step(kept, "Tests", report.PhaseTest, nil)}}
+	cases := []struct {
+		name      string
+		project   steward.Project
+		arguments []string
+		variables map[string]string
+		says      string
+	}{
+		{name: "Argument", project: baseBuiltProject(kept), arguments: []string{"verify", "--fast"}, says: `"--fast"`},
+		{name: "Declaration", project: malformed, arguments: []string{"verify"}, says: `two steps "Tests"`},
+		{name: "Input", project: baseBuiltProject(kept), arguments: []string{"verify"}, variables: map[string]string{"STEWARD_REPLAY": "Sometimes"}, says: "STEWARD_REPLAY"},
+	}
+	for _, refused := range cases {
+		t.Run(refused.name, func(t *testing.T) {
+			t.Parallel()
+			result := runCommand(t, refused.project, setup{arguments: refused.arguments, variables: refused.variables})
+			expectExit(t, result, 2)
+			if !strings.Contains(result.stderr, refused.says) || strings.Contains(result.stderr, "must be built from the base") {
+				t.Errorf("standard error doesn't give %q alone as the reason:\n%s", refused.says, result.stderr)
+			}
+		})
+	}
+	if len(kept.list()) > 0 {
+		t.Errorf("ran %v", kept.list())
+	}
+}
+
+// TestNamedSteps runs only the steps --step names, in phase order whatever order they were given in, records every
+// other step Skipped, not asked, and names the steps asked in Begin, in the order they ran. A run of every step, and a
+// named run refused before any step, name none.
+func TestNamedSteps(t *testing.T) {
+	t.Parallel()
+	kept := &journal{}
+	project := verifyProject(
+		step(kept, "Tests", report.PhaseTest, nil),
+		step(kept, "Speed", report.PhaseMeasure, nil),
+		step(kept, "Compile", report.PhaseBuild, nil),
+		step(kept, "Format", report.PhasePreflight, nil),
+	)
+	result := runCommand(t, project, setup{arguments: []string{"verify", "--step", "Tests", "--step", "Format"}})
+	expectExit(t, result, 0)
+	if got := kept.list(); !slices.Equal(got, []string{"Format", "Tests"}) {
+		t.Errorf("ran %v, want Format then Tests", got)
+	}
+	read := readLog(t, result)
+	expectReport(t, read, "Begin Verify", "Started Format", "Ended Format Passed", "Ended Compile Skipped", "Started Tests", "Ended Tests Passed", "Ended Speed Skipped", "End Passed")
+	if steps := read.Objects[0].Object.(report.Begin).Steps; !slices.Equal(steps, []string{"Format", "Tests"}) {
+		t.Errorf("Begin names the steps %v, want Format and Tests", steps)
+	}
+	for _, read := range read.Objects {
+		if ended, isEnded := read.Object.(report.StepEnded); isEnded && ended.Outcome == report.StepSkipped && (ended.Reason == nil || *ended.Reason != "not asked") {
+			t.Errorf("%s was skipped for %s, want not asked", ended.Name, describedCommit(ended.Reason))
+		}
+	}
+	for _, arguments := range [][]string{{"verify"}, {"verify", "--step", "Tests", "--step", "Bench"}} {
+		unnamed := readLog(t, runCommand(t, project, setup{arguments: arguments}))
+		if steps := unnamed.Objects[0].Object.(report.Begin).Steps; steps != nil {
+			t.Errorf("%v: Begin names the steps %v, want none", arguments, steps)
+		}
+	}
+}
+
+// TestFailFastReasons records every step skipped after the first that failed with the reason after the run failed at
+// it, a step cut off by the deadline included, and a step skipped after a refusal, a hold or a deadline that passed
+// between steps with none, since nothing failed.
+func TestFailFastReasons(t *testing.T) {
+	t.Parallel()
+	failing := func(*steward.Context) error { return errors.New("main.go:3: undefined: reader") }
+	waiting := func(stepContext *steward.Context) error {
+		<-stepContext.Done()
+		return stepContext.Err()
+	}
+	cases := []struct {
+		name     string
+		first    func(*steward.Context) error
+		deadline *testDeadline
+		reason   string
+	}{
+		{name: "Failed", first: failing, reason: "after the run failed at Compile"},
+		// The deadline passes while Compile waits on it, so Compile ends Failed.
+		{name: "TimedOutDuring", deadline: &testDeadline{}, reason: "after the run failed at Compile"},
+		{name: "TimedOutBefore", deadline: &testDeadline{passedAtStart: true}},
+		{name: "Refused", first: func(*steward.Context) error { return steward.Refuse("no toolchain") }},
+		{name: "NotNow", first: func(*steward.Context) error { return steward.NotNow("the box is busy") }},
+	}
+	for _, ended := range cases {
+		t.Run(ended.name, func(t *testing.T) {
+			t.Parallel()
+			kept := &journal{}
+			project := verifyProject(step(kept, "Compile", report.PhaseBuild, ended.first), step(kept, "Tests", report.PhaseTest, nil))
+			project.Verify.Deadline = time.Hour
+			if ended.deadline != nil && !ended.deadline.passedAtStart {
+				project.Verify.Steps[0] = step(kept, "Compile", report.PhaseBuild, func(stepContext *steward.Context) error {
+					ended.deadline.pass()
+					return waiting(stepContext)
+				})
+			}
+			result := runCommand(t, project, setup{arguments: []string{"verify"}, deadline: ended.deadline})
+			var reason *string
+			for _, read := range readLog(t, result).Objects {
+				if stepEnded, isEnded := read.Object.(report.StepEnded); isEnded && stepEnded.Name == "Tests" {
+					reason = stepEnded.Reason
+				}
+			}
+			if (reason == nil) != (ended.reason == "") || (reason != nil && *reason != ended.reason) {
+				t.Errorf("Tests was skipped for %s, want %q\nstdout:\n%s", describedCommit(reason), ended.reason, result.stdout)
+			}
+		})
 	}
 }
 
