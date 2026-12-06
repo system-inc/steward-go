@@ -85,8 +85,7 @@ func (stepContext *Context) Variable(name string) (value string, set bool) {
 	if !slices.Contains(stepContext.run.project.Inputs, name) {
 		panic(fmt.Sprintf("the step reads the variable %s, which the project doesn't declare in its inputs", name))
 	}
-	value, set = stepContext.run.environment.Variables[name]
-	return value, set
+	return stepContext.run.environment.variable(name)
 }
 
 // Machine is the machine the run is on, as the report's Machine says it, read as the run began: nil when nothing

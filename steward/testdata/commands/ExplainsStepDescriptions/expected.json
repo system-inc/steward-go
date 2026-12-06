@@ -44,7 +44,17 @@
                     "STEWARD_BASELINE",
                     "STEWARD_CACHE",
                     "STEWARD_REPLAY",
-                    "STEWARD_BUILT_FROM"
+                    "STEWARD_BUILT_FROM",
+                    "CGO_ENABLED",
+                    "GO111MODULE",
+                    "GOAMD64",
+                    "GOARCH",
+                    "GOARM64",
+                    "GOEXPERIMENT",
+                    "GOFLAGS",
+                    "GOOS",
+                    "GOTOOLCHAIN",
+                    "GOWORK"
                 ],
                 "metrics": [],
                 "events": {}

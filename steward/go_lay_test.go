@@ -3,6 +3,7 @@ package steward
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -158,6 +159,125 @@ func TestGoLayOfAWorkspaceWithoutTheRoot(t *testing.T) {
 		"tools/go.sum": "example.com/delta v1.0.0 h1:six=\n",
 	})
 	expectLay(t, root, []string{"go.work", "tools/go.mod", "tools/go.sum"}, goModules("example.com/delta v1.0.0"))
+}
+
+// TestGoLayOfAVendoredProject lays no module from go.sum for a project the go command builds from vendor/ alone, with
+// vendor/modules.txt among its paths, and lays go.sum's modules for one it builds from modules, each as
+// cmd/go/internal/modload's setDefaultBuildMod decides: a -mod flag in GOFLAGS, the last one, first, then a vendor
+// directory under a go version of 1.14 or later whose modules.txt was written for the mode the build runs in.
+func TestGoLayOfAVendoredProject(t *testing.T) {
+	t.Parallel()
+	goMod := func(version string) string {
+		if version == "" {
+			return "module example.com/project\n\nrequire example.com/alpha v1.2.0\n"
+		}
+		return "module example.com/project\n\ngo " + version + "\n\nrequire example.com/alpha v1.2.0\n"
+	}
+	goSum := "example.com/alpha v1.2.0 h1:one=\nexample.com/alpha v1.2.0/go.mod h1:two=\n"
+	moduleVendor := "# example.com/alpha v1.2.0\n## explicit\nexample.com/alpha\n"
+	workspaceVendor := "## workspace\n" + moduleVendor
+	vendoredPaths, moduleLay := []string{"go.mod", "vendor/modules.txt"}, goModules("example.com/alpha v1.2.0")
+	for _, row := range []struct {
+		name     string
+		files    map[string]string
+		goFlags  string
+		vendored bool
+	}{
+		{"Vendored", map[string]string{"go.mod": goMod("1.21"), "go.sum": goSum, "vendor/modules.txt": moduleVendor}, "", true},
+		{"VendoredWithNoModulesFile", map[string]string{"go.mod": goMod("1.21"), "go.sum": goSum, "vendor/example.com/alpha/alpha.go": "package alpha\n"}, "", true},
+		{"BeforeGo1_14", map[string]string{"go.mod": goMod("1.13"), "go.sum": goSum, "vendor/modules.txt": moduleVendor}, "", false},
+		{"NoGoVersion", map[string]string{"go.mod": goMod(""), "go.sum": goSum, "vendor/modules.txt": moduleVendor}, "", false},
+		{"ReleaseCandidate", map[string]string{"go.mod": goMod("1.14rc1"), "go.sum": goSum, "vendor/modules.txt": moduleVendor}, "", true},
+		{"NoVendorDirectory", map[string]string{"go.mod": goMod("1.21"), "go.sum": goSum}, "", false},
+		{"ModulesFromGoFlags", map[string]string{"go.mod": goMod("1.21"), "go.sum": goSum, "vendor/modules.txt": moduleVendor}, "-trimpath -mod=mod", false},
+		{"VendorFromGoFlags", map[string]string{"go.mod": goMod("1.13"), "go.sum": goSum, "vendor/modules.txt": moduleVendor}, "-mod=readonly --mod=vendor", true},
+		{"WorkspaceVendorOutsideAWorkspace", map[string]string{"go.mod": goMod("1.21"), "go.sum": goSum, "vendor/modules.txt": workspaceVendor}, "", false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			derived, failure := GoLay(LaySource{Root: layGoFilesAt(t, row.files), GoFlags: row.goFlags})
+			if failure != nil {
+				t.Fatalf("deriving refused: %v", failure)
+			}
+			wantPaths, wantModules := vendoredPaths, []report.LayModule{}
+			if _, hasModulesFile := row.files["vendor/modules.txt"]; !hasModulesFile {
+				wantPaths = []string{"go.mod"}
+			}
+			if !row.vendored {
+				wantPaths, wantModules = []string{"go.mod", "go.sum"}, moduleLay
+			}
+			if !reflect.DeepEqual(derived.Lay.Paths, wantPaths) || !reflect.DeepEqual(derived.Lay.Modules, wantModules) {
+				t.Errorf("laid %v and %v, want %v and %v", derived.Lay.Paths, derived.Lay.Modules, wantPaths, wantModules)
+			}
+		})
+	}
+
+	// A workspace builds from vendor/ only when its modules.txt was written for a workspace, and reads no go.work.sum.
+	workspace := map[string]string{"go.work": "go 1.22\n\nuse .\n", "go.work.sum": "example.com/delta v1.0.0/go.mod h1:six=\n", "go.mod": goMod("1.21"), "go.sum": goSum}
+	for _, row := range []struct {
+		vendor   string
+		vendored bool
+	}{{workspaceVendor, true}, {moduleVendor, false}} {
+		files := maps.Clone(workspace)
+		files["vendor/modules.txt"] = row.vendor
+		derived, failure := GoLay(LaySource{Root: layGoFilesAt(t, files)})
+		if failure != nil {
+			t.Fatalf("deriving refused: %v", failure)
+		}
+		wantPaths, wantModules := []string{"go.mod", "go.work", "vendor/modules.txt"}, []report.LayModule{}
+		if !row.vendored {
+			wantPaths, wantModules = []string{"go.mod", "go.sum", "go.work", "go.work.sum"}, goModules("example.com/alpha v1.2.0", "example.com/delta v1.0.0")
+		}
+		if !reflect.DeepEqual(derived.Lay.Paths, wantPaths) || !reflect.DeepEqual(derived.Lay.Modules, wantModules) {
+			t.Errorf("a workspace with %q laid %v and %v, want %v and %v", row.vendor, derived.Lay.Paths, derived.Lay.Modules, wantPaths, wantModules)
+		}
+	}
+
+	// A GOFLAGS the go command refuses is refused, naming it.
+	for goFlags, says := range map[string]string{
+		"-mod=fast":    `GOFLAGS sets -mod to "fast"`,
+		"-mod":         "GOFLAGS holds -mod with no value",
+		`'-ldflags=-s`: "GOFLAGS holds a ' quote that isn't closed",
+	} {
+		if _, failure := GoLay(LaySource{Root: layGoFilesAt(t, map[string]string{"go.mod": goMod("1.21")}), GoFlags: goFlags}); failure == nil || !strings.Contains(failure.Error(), says) {
+			t.Errorf("GOFLAGS %q answered %v, want a refusal saying %q", goFlags, failure, says)
+		}
+	}
+	if _, failure := GoLay(LaySource{Root: layGoFilesAt(t, workspace), GoFlags: "-mod=mod"}); failure == nil || !strings.Contains(failure.Error(), "in a workspace the go command takes only readonly or vendor") {
+		t.Errorf("-mod=mod in a workspace answered %v", failure)
+	}
+}
+
+// TestExplainHandsGoLayTheRunsGoFlags derives the lay with the GOFLAGS the run was handed, so a vendored project whose
+// runner builds it with -mod=mod lays go.sum's modules.
+func TestExplainHandsGoLayTheRunsGoFlags(t *testing.T) {
+	t.Parallel()
+	root := layGoFilesAt(t, map[string]string{
+		"go.mod":             "module example.com/project\n\ngo 1.21\n\nrequire example.com/alpha v1.2.0\n",
+		"go.sum":             "example.com/alpha v1.2.0 h1:one=\n",
+		"vendor/modules.txt": "# example.com/alpha v1.2.0\n## explicit\nexample.com/alpha\n",
+	})
+	for goFlags, want := range map[string][]report.LayModule{"": {}, "-mod=mod": goModules("example.com/alpha v1.2.0")} {
+		ran := runExplain(t, root, map[string]string{"GOFLAGS": goFlags}, GoLay)
+		if lay := declaredLay(t, ran); ran.exit != 0 || lay == nil || !reflect.DeepEqual(lay.Modules, want) {
+			t.Errorf("explain with GOFLAGS %q exited %d declaring %+v, want the modules %v\n%s", goFlags, ran.exit, lay, want, ran.stderr)
+		}
+	}
+}
+
+// TestGoFlagsAndVersionsReadAsTheGoCommandReadsThem splits GOFLAGS by spaces with quoted fields kept whole, as
+// quoted.Split does, and orders a go directive's version by its leading numbers.
+func TestGoFlagsAndVersionsReadAsTheGoCommandReadsThem(t *testing.T) {
+	t.Parallel()
+	flags, failure := splitGoFlags(` -trimpath  "-ldflags=-s -w"	'-tags=a b' -mod=vendor `)
+	if want := []string{"-trimpath", "-ldflags=-s -w", "-tags=a b", "-mod=vendor"}; failure != nil || !reflect.DeepEqual(flags, want) {
+		t.Errorf("split %q, %v, want %q", flags, failure, want)
+	}
+	for version, atLeast := range map[string]bool{"1.14": true, "1.13.15": false, "1.21rc1": true, "1.9": false, "2": true, "1": false, "go": false} {
+		if goVersionAtLeast(version, 1, 14) != atLeast {
+			t.Errorf("goVersionAtLeast(%q, 1, 14) isn't %t", version, atLeast)
+		}
+	}
 }
 
 // TestGoLayOfReplacedModules lays no module a directory replaces, nor one another module's version replaces, and lays

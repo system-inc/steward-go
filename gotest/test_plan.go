@@ -50,7 +50,8 @@ type Plan struct {
 	// Empty names it by its import path, which go test reads as well.
 	Module string
 	// Packages are the import paths whose tests run, as go list names them: never a pattern, since a package a job was
-	// handed and never reported is judged by its name, and a pattern names none.
+	// handed and never reported is judged by its name, and a pattern names none. ListPackages lists every package of a
+	// module, for a step that runs them all.
 	Packages []string
 	// Races are the packages whose tests run again under -race. Each token's package is an import path, as in Packages.
 	Races []RaceToken

@@ -56,6 +56,16 @@ var stewardVariables = []string{
 	VariableBuiltFrom,
 }
 
+// libraryVariables are the variables the library's own helpers read from the environment beyond the STEWARD_ ones,
+// sorted, so every declaration names them as inputs beside the STEWARD_ ones and the project's own: GOFLAGS, which
+// GoLay reads for whether a project builds from vendor/, and the variables gotest's helpers read in a project's test
+// binary, the ones that change what a go build produces and GO111MODULE. A project reads them through those helpers
+// and never declares them itself. TestTheDeclarationNamesEveryVariableTheLibraryReads holds this list to the
+// library's reads both ways, so a read added without naming it here, or a name kept here that nothing reads, fails.
+var libraryVariables = []string{
+	"CGO_ENABLED", "GO111MODULE", "GOAMD64", "GOARCH", "GOARM64", "GOEXPERIMENT", "GOFLAGS", "GOOS", "GOTOOLCHAIN", "GOWORK",
+}
+
 // Inputs are what the runner handed the steward, each read strictly by its grammar, once, as the run
 // begins: nothing a step does later moves them. A variable that isn't set is nil here, never a default,
 // except Event, whose absence means Ask, Replay, whose absence means Kept, and BuiltFrom, whose absence means
@@ -89,35 +99,36 @@ type Inputs struct {
 	BuiltFrom BuiltFrom
 }
 
-// readInputs reads every STEWARD_ variable by its grammar. A variable set but unreadable is refused,
+// readInputs reads every STEWARD_ variable of environment by its grammar. A variable set but unreadable is refused,
 // naming it, and never read as unset.
-func readInputs(variables map[string]string, workingDirectory string) (Inputs, error) {
+func readInputs(environment Environment) (Inputs, error) {
+	workingDirectory := environment.WorkingDirectory
 	inputs := Inputs{Event: report.RunEventAsk, Replay: ReplayKept, BuiltFrom: BuiltFromCandidate}
-	if value, set := variables[VariableEvent]; set {
+	if value, set := environment.variable(VariableEvent); set {
 		if !slices.Contains(report.RunEvents, report.RunEvent(value)) {
 			return Inputs{}, fmt.Errorf("%s is %q, and an event is Land, Proof, Fill, Push or Ask", VariableEvent, value)
 		}
 		inputs.Event = report.RunEvent(value)
 	}
-	if value, set := variables[VariableCandidate]; set {
+	if value, set := environment.variable(VariableCandidate); set {
 		if !isLowercaseHex(value, 40) {
 			return Inputs{}, fmt.Errorf("%s is %q, and a commit is 40 lowercase hex digits", VariableCandidate, value)
 		}
 		inputs.Candidate = new(value)
 	}
-	if value, set := variables[VariableBase]; set {
+	if value, set := environment.variable(VariableBase); set {
 		if !isLowercaseHex(value, 40) {
 			return Inputs{}, fmt.Errorf("%s is %q, and a commit is 40 lowercase hex digits", VariableBase, value)
 		}
 		inputs.Base = new(value)
 	}
-	if value, set := variables[VariableHistory]; set {
+	if value, set := environment.variable(VariableHistory); set {
 		if failure := checkDirectory(VariableHistory, value, workingDirectory); failure != nil {
 			return Inputs{}, failure
 		}
 		inputs.History = new(value)
 	}
-	if value, set := variables[VariableTask]; set {
+	if value, set := environment.variable(VariableTask); set {
 		// A task has no grammar of its own, but an empty one names no task, and a set variable is never
 		// read as unset.
 		if value == "" {
@@ -125,7 +136,7 @@ func readInputs(variables map[string]string, workingDirectory string) (Inputs, e
 		}
 		inputs.Task = new(value)
 	}
-	if value, set := variables[VariableBaseline]; set && value != "" {
+	if value, set := environment.variable(VariableBaseline); set && value != "" {
 		decoded, failure := base64.StdEncoding.Strict().DecodeString(value)
 		if failure != nil {
 			return Inputs{}, fmt.Errorf("%s isn't base64: %v", VariableBaseline, failure)
@@ -137,13 +148,13 @@ func readInputs(variables map[string]string, workingDirectory string) (Inputs, e
 		}
 		inputs.Baseline = json.RawMessage(decoded)
 	}
-	if value, set := variables[VariableCache]; set {
+	if value, set := environment.variable(VariableCache); set {
 		if failure := checkDirectory(VariableCache, value, workingDirectory); failure != nil {
 			return Inputs{}, failure
 		}
 		inputs.Cache = new(value)
 	}
-	if value, set := variables[VariableReplay]; set {
+	if value, set := environment.variable(VariableReplay); set {
 		switch Replay(value) {
 		case ReplayKept, ReplayNone:
 			inputs.Replay = Replay(value)
@@ -151,7 +162,7 @@ func readInputs(variables map[string]string, workingDirectory string) (Inputs, e
 			return Inputs{}, fmt.Errorf("%s is %q, and a replay is Kept or None", VariableReplay, value)
 		}
 	}
-	if value, set := variables[VariableBuiltFrom]; set {
+	if value, set := environment.variable(VariableBuiltFrom); set {
 		switch BuiltFrom(value) {
 		case BuiltFromCandidate, BuiltFromBase:
 			inputs.BuiltFrom = BuiltFrom(value)
