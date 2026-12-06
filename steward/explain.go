@@ -178,6 +178,7 @@ func isLog(text []byte) bool {
 // contract open beside them.
 var refusalWords = map[report.Reason]string{
 	report.ReasonLineTooLong:     "a frame line is longer than any runner keeps",
+	report.ReasonReportTooLarge:  "the report's frames on the log are larger than a runner holds",
 	report.ReasonFrameMalformed:  "a frame line doesn't parse",
 	report.ReasonPieceMissing:    "an object's pieces stopped before its last",
 	report.ReasonPieceOutOfOrder: "a frame came out of order",

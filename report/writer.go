@@ -8,8 +8,53 @@ import (
 	"io"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 )
+
+// smallestFrameLineBytes are the fewest bytes a frame line takes, with its newline: the prefix, a one-digit number, a
+// piece of one, and the four characters of base64 a piece is written in at the least. It is 27.
+var smallestFrameLineBytes = len(framePrefix + " 1 1/1 AA==\n")
+
+// largestObjectNumber is the largest number an object of a report within reportFramesBound can have, since every
+// object takes a frame line: 4,194,304 / 27, 155,344.
+var largestObjectNumber = reportFramesBound / smallestFrameLineBytes
+
+// longestSeconds is seconds written in 24 characters, "0.00000" and 17 significant digits, the most JSON writes for a
+// number at least zero: one written whole takes at most 21 digits, one with an exponent at most 23 characters.
+const longestSeconds = 0.0000013114769896099458
+
+// largestEndFrameBytes is the room a writer keeps back on a log so the run's End always fits within reportFramesBound:
+// the largest End framed at the largest object number. That End is outcome TimedOut, the longest seconds, and a reason
+// of messageBound characters each escaped to the most bytes JSON writes for one, the six of `\u0001`: 45 bytes up to
+// the seconds, 24, then 11 up to the reason's text, 24,000, and 2 closing it, 24,082 bytes. Framed as object 155,344, a
+// header takes 29 bytes at its longest, so a piece carries (16,384 - 29) / 4 * 3 = 12,264 bytes: two pieces, of 12,264
+// and 11,818 bytes, written as 16,352 and 15,760 characters of base64, each line with its 27-byte header and its
+// newline, 16,380 and 15,788 bytes, 32,168 in all.
+var largestEndFrameBytes = largestEndFrameLength()
+
+// largestEndLineBytes is the longest end line, with its newline: the 19-byte prefix, a space, the 6-digit count, a
+// space, the 64-digit sha256 and its newline, 92 bytes.
+var largestEndLineBytes = len(
+	endLinePrefix + " " + strconv.Itoa(largestObjectNumber) + " " + strings.Repeat("0", 64) + "\n",
+)
+
+// largestEndFrameLength frames the largest End at the largest object number, and answers the bytes its frames take.
+func largestEndFrameLength() int {
+	reason := strings.Repeat("\u0001", messageBound)
+	text, failed := encodeObject(End{Outcome: OutcomeTimedOut, Seconds: longestSeconds, Reason: &reason}, nil)
+	if failed != nil {
+		// Invariant: the End is within every bound and holds only numbers JSON holds, so it always encodes; a writer
+		// without its reserve couldn't promise the End fits.
+		panic("report: the largest End does not encode: " + string(failed.reason))
+	}
+	framed, fits := frameLines(largestObjectNumber, text)
+	if !fits {
+		// Invariant: the End takes two pieces of the 64 an object may have, so it always frames.
+		panic("report: the largest End does not frame")
+	}
+	return len(framed)
+}
 
 // Writer prints a report as a steward builds it, one object at a time, each as soon as it is given, so a
 // runner can read it early. It holds every text to its bound, and refuses with a *Refusal anything else a
@@ -27,6 +72,9 @@ type Writer struct {
 	// broken is the destination's failure. Once an object was half written the report can't read whole,
 	// so every later call answers it.
 	broken error
+	// framedBytes are the bytes of every frame line and end line written so far on a log, each with its newline,
+	// held within reportFramesBound.
+	framedBytes int
 }
 
 // NewLogWriter writes a report framed onto a runner's log, among whatever else the steward prints there.
@@ -52,8 +100,9 @@ func (writer *Writer) SetRoots(roots ...string) {
 // ErrWriterClosed is answered by a writer asked to write after Close, since the report already ended.
 var ErrWriterClosed = errors.New("report: the writer is closed")
 
-// Write writes one object. A *Refusal says which reason a reader would have refused it for; the object is
-// then not written, and the report goes on as it was.
+// Write writes one object. A *Refusal says which reason a reader would have refused it for, or ReportTooLarge for
+// one whose frames would leave a log no room for the largest End; the object is then not written, and the report
+// goes on as it was.
 func (writer *Writer) Write(object Object) error {
 	writer.mutex.Lock()
 	defer writer.mutex.Unlock()
@@ -78,6 +127,15 @@ func (writer *Writer) Write(object Object) error {
 		if output, fits = frameLines(number, text); !fits {
 			return writer.refusal(&finding{reason: ReasonObjectTooLarge}, number)
 		}
+		// Room is kept back for the largest End and the end line, so the step writing this object fails rather than
+		// the report being cut, and the run's End always fits. End itself keeps back the end line alone.
+		keptBack := largestEndFrameBytes + largestEndLineBytes
+		if object.Type() == TypeEnd {
+			keptBack = largestEndLineBytes
+		}
+		if writer.framedBytes+len(output)+keptBack > reportFramesBound {
+			return writer.refusal(&finding{reason: ReasonReportTooLarge}, number)
+		}
 	}
 	value, objectType, failed := writer.state.admit(text)
 	if failed != nil {
@@ -87,6 +145,9 @@ func (writer *Writer) Write(object Object) error {
 	if _, failure := writer.destination.Write(output); failure != nil {
 		writer.broken = fmt.Errorf("report: writing object %d: %w", number, failure)
 		return writer.broken
+	}
+	if writer.framed {
+		writer.framedBytes += len(output)
 	}
 	return nil
 }
@@ -115,6 +176,7 @@ func (writer *Writer) Close() error {
 		writer.broken = fmt.Errorf("report: writing the end line: %w", failure)
 		return writer.broken
 	}
+	writer.framedBytes += len(endLine)
 	return nil
 }
 

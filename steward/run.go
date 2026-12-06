@@ -122,7 +122,10 @@ func Run(project Project, arguments []string, environment Environment) int {
 	if environment.StandardError == nil {
 		environment.StandardError = io.Discard
 	}
-	output := newLineGuard(environment.StandardOutput)
+	output := newLineGuard(environment.StandardOutput, environment.StandardError)
+	// Everything the run writes to standard error, its own words and the programs its steps run, goes through the
+	// guard, so a frame on standard output starts a fresh line in a log that joins the two.
+	environment.StandardError = standardErrorView{guard: output}
 	parsed := parseArguments(project, arguments)
 	refuse := func(problem error) int {
 		fmt.Fprintf(environment.StandardError, "steward: refused: %s\n", problem)
