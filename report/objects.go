@@ -335,7 +335,7 @@ type Declaration struct {
 	// as `builtFrom` `Base`. False when either build will do.
 	BuiltFromBase bool
 	// Lay is what a box holds before the job starts, so the steward builds and runs offline. Nil when the project
-	// declares none. The reader and the writer hold it to its shape; a steward doesn't derive one yet.
+	// declares none.
 	Lay *Lay
 }
 

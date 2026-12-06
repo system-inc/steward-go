@@ -52,7 +52,11 @@ func declarationOf(project Project) report.Declaration {
 func (run *commandRun) explain() report.Outcome {
 	var words strings.Builder
 	if run.invocation.path == "" {
-		describeDeclaration(&words, run.project.Name, declarationOf(run.project))
+		declared := declarationOf(run.project)
+		if run.declared != nil {
+			declared = *run.declared
+		}
+		describeDeclaration(&words, run.project.Name, declared)
 		run.say("%s", strings.TrimSuffix(words.String(), "\n"))
 		return report.OutcomePassed
 	}
@@ -112,6 +116,7 @@ func describeDeclaration(words *strings.Builder, project string, declaration rep
 	if declaration.BuiltFromBase {
 		fmt.Fprintf(words, "\nIts steward must be built from the base, so a change can't exempt itself.\n")
 	}
+	describeLay(words, declaration.Lay)
 }
 
 // describeSteps says each step in the order it runs, its phase, its name and, where the project gives one,

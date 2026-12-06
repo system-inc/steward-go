@@ -29,6 +29,7 @@ var project = steward.Project{
 	ToolchainVersions: map[string]steward.VersionCommand{
 		"node": {Name: "node", Arguments: []string{"--version"}},
 	},
+	Lay: steward.GoLay,
 	Verify: &steward.Command{Steps: []steward.Step{
 		{Name: "Toolchain", Phase: report.PhasePreflight, Run: checkToolchain, Description: "the go on the path is the version every module is judged with"},
 		{Name: "Format", Phase: report.PhasePreflight, Run: checkFormat, Description: "every Go file of this repository's own is laid out as gofmt lays it out"},

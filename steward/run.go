@@ -93,6 +93,8 @@ type commandRun struct {
 	stopMachineRead context.CancelFunc
 	// machine is the Machine written, nil while none is: set once before any step starts, and only read after.
 	machine *report.Machine
+	// declared is the Declaration an explain run wrote, so the words it says hold the same lay as its report.
+	declared *report.Declaration
 }
 
 // because keeps the first reason a run ended without judging, and later ones only on standard error.
@@ -265,7 +267,7 @@ func (run *commandRun) execute() report.Outcome {
 	}
 	run.write(report.Begin{Command: run.command, Project: run.project.Name, Commit: commit, Base: inputs.Base, BuiltFrom: builtFrom, Steps: asked})
 	if run.command == report.CommandExplain {
-		run.write(declarationOf(run.project))
+		problems = append(problems, run.writeDeclaration(errors.Join(problems...) == nil, commit))
 	}
 	for _, problem := range problems {
 		if problem != nil {
