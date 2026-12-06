@@ -32,7 +32,8 @@
                 "type": "StepEnded",
                 "name": "Speed",
                 "phase": "Measure",
-                "outcome": "Skipped"
+                "outcome": "Skipped",
+                "reason": "after the run failed at Tests"
             },
             {
                 "type": "End",

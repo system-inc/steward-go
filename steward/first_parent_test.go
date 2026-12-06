@@ -34,15 +34,15 @@ func runWithFirstParent(t *testing.T, root string, variables map[string]string) 
 	})
 }
 
-// runStepsWithFirstParent runs verify of a project holding steps, in the checkout at root with the variables given,
-// and reads its report.
-func runStepsWithFirstParent(t *testing.T, root string, variables map[string]string, steps []Step) firstParentRun {
+// runStepsWithFirstParent runs verify of a project holding steps, in the checkout at root with the variables given and
+// any flags beside, and reads its report.
+func runStepsWithFirstParent(t *testing.T, root string, variables map[string]string, steps []Step, flags ...string) firstParentRun {
 	t.Helper()
 	project := Project{Name: "example", Verify: &Command{Steps: steps}}
 	var standardOutput, standardError bytes.Buffer
 	var ticks atomic.Int64
 	start := time.Date(2026, time.December, 3, 12, 0, 0, 0, time.UTC)
-	exit := Run(project, []string{"verify", "--report", "Log"}, Environment{
+	exit := Run(project, append([]string{"verify", "--report", "Log"}, flags...), Environment{
 		StandardOutput:   &standardOutput,
 		StandardError:    &standardError,
 		Variables:        variables,
@@ -169,6 +169,22 @@ func TestFirstParentJudgesNoProject(t *testing.T) {
 		"Started FirstParent", "Ended FirstParent Passed", "Started Assemble", "Ended Assemble Skipped",
 		"Started Upload", "Ended Upload Skipped", "End Refused",
 	)
+	if ran.exit != 2 {
+		t.Errorf("exit %d, want 2", ran.exit)
+	}
+}
+
+// TestFirstParentAloneJudgesNothing refuses a verify of named steps that asked FirstParent alone, though it passed,
+// since FirstParent judges where the candidate sits and never the project, so the part judged nothing.
+func TestFirstParentAloneJudgesNothing(t *testing.T) {
+	t.Parallel()
+	root, gitDirectory := laidCheckout(t, "")
+	candidate := writeLoose(t, gitDirectory, objectCommit, commitText("Merge", exampleBaseA, exampleBaseB))
+	passing := func(*Context) error { return nil }
+	ran := runStepsWithFirstParent(t, root, map[string]string{"STEWARD_EVENT": "Land", "STEWARD_BASE": exampleBaseA, "STEWARD_CANDIDATE": candidate}, []Step{
+		{Name: "Tests", Phase: report.PhaseTest, Run: passing},
+	}, "--step", FirstParentStepName)
+	expectObjects(t, ran, "Started FirstParent", "Ended FirstParent Passed", "Ended Tests Skipped", "End Refused")
 	if ran.exit != 2 {
 		t.Errorf("exit %d, want 2", ran.exit)
 	}

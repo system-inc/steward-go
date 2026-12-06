@@ -1,0 +1,44 @@
+{
+    "description": "--step given no name is refused as a flag that takes a value given none, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    },
+                    {
+                        "name": "Speed",
+                        "phase": "Measure",
+                        "does": []
+                    },
+                    {
+                        "name": "Compile",
+                        "phase": "Build",
+                        "does": []
+                    },
+                    {
+                        "name": "Format",
+                        "phase": "Preflight",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify",
+        "--step"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

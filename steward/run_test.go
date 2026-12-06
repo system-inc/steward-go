@@ -174,6 +174,13 @@ func TestRefusals(t *testing.T) {
 		{name: "ReplayEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_REPLAY": ""}, says: "STEWARD_REPLAY", report: true},
 		{name: "CacheMissing", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_CACHE": "kept"}, says: "STEWARD_CACHE", report: true},
 		{name: "TaskEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_TASK": ""}, says: "STEWARD_TASK", report: true},
+		{name: "StepNotHeld", arguments: []string{"verify", "--step", "Bench"}, says: `--step "Bench" names no step verify holds`, report: true},
+		{name: "StepTwice", arguments: []string{"verify", "--step", "Tests", "--step=Tests"}, says: `--step "Tests" was given twice`, report: true},
+		{name: "StepWithoutItsValue", arguments: []string{"verify", "--step"}, says: "--step needs a value", report: true},
+		{name: "StepEmpty", arguments: []string{"verify", "--step="}, says: "--step was given an empty value", report: true},
+		{name: "StepOutsideVerify", arguments: []string{"release", "--version", "1.0.0", "--step", "Package"}, says: `release doesn't take the argument "--step"`, report: true},
+		{name: "StepTwiceBesideHelp", arguments: []string{"verify", "--step", "Tests", "--step", "Tests", "--help"}, says: `--step "Tests" was given twice`, report: true},
+		{name: "FirstParentStepOffLand", arguments: []string{"verify", "--step", "FirstParent"}, variables: map[string]string{"STEWARD_EVENT": "Land"}, says: "--step FirstParent names the library's own step, which runs only on Land with STEWARD_BASE set", report: true},
 		{name: "BuiltFromOutsideItsSet", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BUILT_FROM": "Head"}, says: `STEWARD_BUILT_FROM is "Head", and a build is Candidate or Base`, report: true},
 		{name: "BuiltFromEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BUILT_FROM": ""}, says: "STEWARD_BUILT_FROM", report: true},
 		{name: "BuiltFromBaseWithoutABase", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BUILT_FROM": "Base", "STEWARD_CANDIDATE": exampleCommit}, says: "STEWARD_BUILT_FROM is Base and STEWARD_BASE is unset", report: true},
@@ -234,6 +241,10 @@ func TestProjectRefusedForItsDeclaration(t *testing.T) {
 			Steps: []steward.Step{step(kept, "Tests", report.PhaseTest, nil)},
 			Flags: []steward.Flag{{Name: "report"}},
 		}}, says: "--report is taken"},
+		{name: "FlagTakenByVerifysStep", project: steward.Project{Name: "example", Verify: &steward.Command{
+			Steps: []steward.Step{step(kept, "Tests", report.PhaseTest, nil)},
+			Flags: []steward.Flag{{Name: "step", TakesValue: true}},
+		}}, says: "--step is taken"},
 		{name: "FlagMalformed", project: steward.Project{Name: "example", Verify: &steward.Command{
 			Steps: []steward.Step{step(kept, "Tests", report.PhaseTest, nil)},
 			Flags: []steward.Flag{{Name: "--Quick"}},
@@ -338,6 +349,90 @@ func TestBuiltFromBaseRefusedAfterTheRest(t *testing.T) {
 	}
 	if len(kept.list()) > 0 {
 		t.Errorf("ran %v", kept.list())
+	}
+}
+
+// TestNamedSteps runs only the steps --step names, in phase order whatever order they were given in, records every
+// other step Skipped, not asked, and names the steps asked in Begin, in the order they ran. A run of every step, and a
+// named run refused before any step, name none.
+func TestNamedSteps(t *testing.T) {
+	t.Parallel()
+	kept := &journal{}
+	project := verifyProject(
+		step(kept, "Tests", report.PhaseTest, nil),
+		step(kept, "Speed", report.PhaseMeasure, nil),
+		step(kept, "Compile", report.PhaseBuild, nil),
+		step(kept, "Format", report.PhasePreflight, nil),
+	)
+	result := runCommand(t, project, setup{arguments: []string{"verify", "--step", "Tests", "--step", "Format"}})
+	expectExit(t, result, 0)
+	if got := kept.list(); !slices.Equal(got, []string{"Format", "Tests"}) {
+		t.Errorf("ran %v, want Format then Tests", got)
+	}
+	read := readLog(t, result)
+	expectReport(t, read, "Begin Verify", "Started Format", "Ended Format Passed", "Ended Compile Skipped", "Started Tests", "Ended Tests Passed", "Ended Speed Skipped", "End Passed")
+	if steps := read.Objects[0].Object.(report.Begin).Steps; !slices.Equal(steps, []string{"Format", "Tests"}) {
+		t.Errorf("Begin names the steps %v, want Format and Tests", steps)
+	}
+	for _, read := range read.Objects {
+		if ended, isEnded := read.Object.(report.StepEnded); isEnded && ended.Outcome == report.StepSkipped && (ended.Reason == nil || *ended.Reason != "not asked") {
+			t.Errorf("%s was skipped for %s, want not asked", ended.Name, describedCommit(ended.Reason))
+		}
+	}
+	for _, arguments := range [][]string{{"verify"}, {"verify", "--step", "Tests", "--step", "Bench"}} {
+		unnamed := readLog(t, runCommand(t, project, setup{arguments: arguments}))
+		if steps := unnamed.Objects[0].Object.(report.Begin).Steps; steps != nil {
+			t.Errorf("%v: Begin names the steps %v, want none", arguments, steps)
+		}
+	}
+}
+
+// TestFailFastReasons records every step skipped after the first that failed with the reason after the run failed at
+// it, a step cut off by the deadline included, and a step skipped after a refusal, a hold or a deadline that passed
+// between steps with none, since nothing failed.
+func TestFailFastReasons(t *testing.T) {
+	t.Parallel()
+	failing := func(*steward.Context) error { return errors.New("main.go:3: undefined: reader") }
+	waiting := func(stepContext *steward.Context) error {
+		<-stepContext.Done()
+		return stepContext.Err()
+	}
+	cases := []struct {
+		name     string
+		first    func(*steward.Context) error
+		deadline *testDeadline
+		reason   string
+	}{
+		{name: "Failed", first: failing, reason: "after the run failed at Compile"},
+		// The deadline passes while Compile waits on it, so Compile ends Failed.
+		{name: "TimedOutDuring", deadline: &testDeadline{}, reason: "after the run failed at Compile"},
+		{name: "TimedOutBefore", deadline: &testDeadline{passedAtStart: true}},
+		{name: "Refused", first: func(*steward.Context) error { return steward.Refuse("no toolchain") }},
+		{name: "NotNow", first: func(*steward.Context) error { return steward.NotNow("the box is busy") }},
+	}
+	for _, ended := range cases {
+		t.Run(ended.name, func(t *testing.T) {
+			t.Parallel()
+			kept := &journal{}
+			project := verifyProject(step(kept, "Compile", report.PhaseBuild, ended.first), step(kept, "Tests", report.PhaseTest, nil))
+			project.Verify.Deadline = time.Hour
+			if ended.deadline != nil && !ended.deadline.passedAtStart {
+				project.Verify.Steps[0] = step(kept, "Compile", report.PhaseBuild, func(stepContext *steward.Context) error {
+					ended.deadline.pass()
+					return waiting(stepContext)
+				})
+			}
+			result := runCommand(t, project, setup{arguments: []string{"verify"}, deadline: ended.deadline})
+			var reason *string
+			for _, read := range readLog(t, result).Objects {
+				if stepEnded, isEnded := read.Object.(report.StepEnded); isEnded && stepEnded.Name == "Tests" {
+					reason = stepEnded.Reason
+				}
+			}
+			if (reason == nil) != (ended.reason == "") || (reason != nil && *reason != ended.reason) {
+				t.Errorf("Tests was skipped for %s, want %q\nstdout:\n%s", describedCommit(reason), ended.reason, result.stdout)
+			}
+		})
 	}
 }
 

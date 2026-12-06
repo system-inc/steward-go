@@ -283,8 +283,8 @@ func (stepContext *Context) Baseline(value any) error {
 }
 
 // Landing asks the runner to land tree in place of the candidate, with message, when the project changes
-// what lands. Only a verify run of a Land event lands, and only once every step passed, so the landing is
-// held and written after the last step; any other run answers an error.
+// what lands. Only a verify run of a Land event that runs every step lands, and only once every step passed, so
+// the landing is held and written after the last step; any other run answers an error.
 func (stepContext *Context) Landing(tree string, message string) error {
 	run := stepContext.run
 	if stepContext.isEnded() {
@@ -295,6 +295,10 @@ func (stepContext *Context) Landing(tree string, message string) error {
 	}
 	if run.inputs.Event != EventLand {
 		return fmt.Errorf("steward: only a Land event lands a change, and this run's event is %s", run.inputs.Event)
+	}
+	if len(run.invocation.steps) > 0 {
+		// A landing speaks for the whole change, and a verify of named steps has judged only some of it.
+		return errors.New("steward: a verify of named steps lands nothing, since it judged only part of the change")
 	}
 	if !isLowercaseHex(tree, 40) {
 		return fmt.Errorf("steward: a landing's tree is 40 lowercase hex digits, and was given %q", tree)

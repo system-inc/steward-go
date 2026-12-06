@@ -32,19 +32,22 @@
                 "type": "StepEnded",
                 "name": "Compile",
                 "phase": "Build",
-                "outcome": "Skipped"
+                "outcome": "Skipped",
+                "reason": "after the run failed at Version"
             },
             {
                 "type": "StepEnded",
                 "name": "Package",
                 "phase": "Package",
-                "outcome": "Skipped"
+                "outcome": "Skipped",
+                "reason": "after the run failed at Version"
             },
             {
                 "type": "StepEnded",
                 "name": "Publish",
                 "phase": "Publish",
-                "outcome": "Skipped"
+                "outcome": "Skipped",
+                "reason": "after the run failed at Version"
             },
             {
                 "type": "End",

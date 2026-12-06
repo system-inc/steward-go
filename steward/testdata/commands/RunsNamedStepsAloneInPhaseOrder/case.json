@@ -1,0 +1,46 @@
+{
+    "description": "verify --step runs only the steps named, in phase order whatever order they were given in, and records every other step Skipped, not asked, in its place; Begin names the steps asked, in the order they ran.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    },
+                    {
+                        "name": "Speed",
+                        "phase": "Measure",
+                        "does": []
+                    },
+                    {
+                        "name": "Compile",
+                        "phase": "Build",
+                        "does": []
+                    },
+                    {
+                        "name": "Format",
+                        "phase": "Preflight",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify",
+        "--step",
+        "Tests",
+        "--step=Format"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

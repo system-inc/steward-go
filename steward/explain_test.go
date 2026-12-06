@@ -69,6 +69,22 @@ func TestHelpSaysTheSteps(t *testing.T) {
 	}
 }
 
+// TestHelpSaysStepOnVerifyAlone says --step under verify's --help, given a step's name, and under no other
+// command's, since verify alone takes it.
+func TestHelpSaysStepOnVerifyAlone(t *testing.T) {
+	t.Parallel()
+	verified := runCommand(t, explainedProject(), setup{arguments: []string{"verify", "--help"}})
+	expectExit(t, verified, 0)
+	if !strings.Contains(verified.stdout, "  --step <name>               run only the step named, given once a step; every other is Skipped, not asked\n") {
+		t.Errorf("verify --help doesn't say --step:\n%s", verified.stdout)
+	}
+	measured := runCommand(t, explainedProject(), setup{arguments: []string{"measure", "--help"}})
+	expectExit(t, measured, 0)
+	if strings.Contains(measured.stdout, "--step") {
+		t.Errorf("measure --help says --step:\n%s", measured.stdout)
+	}
+}
+
 // TestExplainDeclaration writes Begin, the project's Declaration and End, and says the declaration in
 // plain words, its steps in the order they run.
 func TestExplainDeclaration(t *testing.T) {
