@@ -20,7 +20,8 @@ type listingAnswer struct {
 
 // fakeListingGo is a ToolRunner that starts nothing: each go list answers what answers holds for the module it runs
 // in, relative to root, noting each command it was handed. Its answers are written by hand to match what
-// `go list -e -f {{.ImportPath}} ./...` prints in go 1.27.4: one import path a line.
+// `go list -e -f {{.ImportPath}} ./...` prints in go 1.27.4: one import path a line. `go env GOOS GOARCH` answers
+// the GOOS the command runs with, darwin when it sets none, and amd64, a line each, as go env prints them.
 type fakeListingGo struct {
 	root    string
 	answers map[string]listingAnswer
@@ -38,6 +39,17 @@ func (fake *fakeListingGo) runner() steward.ToolRunner {
 			module, failure := filepath.Rel(fake.root, command.Directory)
 			if failure != nil {
 				return steward.ToolExit{Code: -1}, failure
+			}
+			if command.Arguments[0] == "env" {
+				// go env answers the platform the command runs with: GOOS as its variables say, on an amd64 darwin.
+				platform := "darwin"
+				for _, variable := range command.Variables {
+					if value, isGOOS := strings.CutPrefix(variable, "GOOS="); isGOOS {
+						platform = value
+					}
+				}
+				_, _ = command.StandardOutput.Write([]byte(platform + "\namd64\n"))
+				return steward.ToolExit{}, nil
 			}
 			answer := fake.answers[filepath.ToSlash(module)]
 			_, _ = command.StandardOutput.Write([]byte(answer.listed))
@@ -74,7 +86,7 @@ func TestListPackagesListsEveryModulesPackages(t *testing.T) {
 	fake := &fakeListingGo{root: root, answers: map[string]listingAnswer{
 		".":     {listed: "example.com/fixture\nexample.com/fixture/reader\n"},
 		"tools": {listed: "example.com/fixture/tools/linter\nexample.com/fixture/tools\n\n", said: "go: warning: \"./...\" matched only test files\n"},
-		"clean": {},
+		"clean": {listed: "example.com/fixture/clean\n"},
 	}}
 	listed, asked, failure := listPackagesIn(t, root, fake, ModulesPlan{
 		Flags:     []string{"-tags", "integration"},
@@ -86,7 +98,7 @@ func TestListPackagesListsEveryModulesPackages(t *testing.T) {
 	}
 	want := []ModulePackages{
 		{Module: ".", Packages: []string{"example.com/fixture", "example.com/fixture/reader"}},
-		{Module: "clean", Packages: []string{}},
+		{Module: "clean", Packages: []string{"example.com/fixture/clean"}},
 		{Module: "tools", Packages: []string{"example.com/fixture/tools", "example.com/fixture/tools/linter"}},
 	}
 	if !slices.EqualFunc(listed, want, func(got ModulePackages, wanted ModulePackages) bool {
@@ -111,6 +123,7 @@ func TestListPackagesAnswersAListingThatFailed(t *testing.T) {
 	root := fixtureWorkspace(t)
 	fake := &fakeListingGo{root: root, answers: map[string]listingAnswer{
 		".":     {listed: "example.com/fixture\n"},
+		"clean": {listed: "example.com/fixture/clean\n"},
 		"tools": {said: "go: errors parsing go.mod:\ngo.mod:3: unknown directive: requir\n", exit: 1},
 	}}
 	listed, _, failure := listPackagesIn(t, root, fake, ModulesPlan{})
@@ -122,5 +135,39 @@ func TestListPackagesAnswersAListingThatFailed(t *testing.T) {
 	listed, asked, failure := listPackagesIn(t, root, &fakeListingGo{root: root, answers: fake.answers}, ModulesPlan{Modules: []string{RootModule}})
 	if failure != nil || len(listed) != 1 || listed[0].Module != RootModule || len(asked) != 1 || asked[0].Directory != root {
 		t.Errorf("listing the root's module alone answered %+v, %v, asking %d", listed, failure, len(asked))
+	}
+}
+
+// TestListPackagesRefusesAModuleWithNoPackage refuses a module whose listing holds no package, as go's warning that
+// `./...` matched none leaves it, naming the module, the platform go env says the listing ran for, and the flags, since
+// its tests would pass having judged nothing.
+func TestListPackagesRefusesAModuleWithNoPackage(t *testing.T) {
+	t.Parallel()
+	root := fixtureWorkspace(t)
+	fake := &fakeListingGo{root: root, answers: map[string]listingAnswer{
+		".":     {listed: "example.com/fixture\n"},
+		"clean": {said: "go: warning: \"./...\" matched no packages\n"},
+		"tools": {listed: "example.com/fixture/tools\n"},
+	}}
+	for _, row := range []struct {
+		plan ModulesPlan
+		says string
+	}{
+		{ModulesPlan{Variables: map[string]string{"GOOS": "plan9"}, Flags: []string{"-tags", "integration"}},
+			"go list found no package in clean under GOOS=plan9 GOARCH=amd64 with the flags -tags integration, so its tests would judge nothing"},
+		{ModulesPlan{}, "go list found no package in clean under GOOS=darwin GOARCH=amd64 with no flags"},
+	} {
+		listed, _, failure := listPackagesIn(t, root, &fakeListingGo{root: root, answers: fake.answers}, row.plan)
+		if listed != nil || failure == nil || !strings.Contains(failure.Error(), row.says) {
+			t.Errorf("a module with no package answered %+v, %v, want a refusal saying %q", listed, failure, row.says)
+		}
+	}
+	// It is a refusal: a step that returns it ends the run Refused, exit 2.
+	ran := runChecksStepWith(t, root, (&fakeListingGo{root: root, answers: fake.answers}).runner(), func(stepContext *steward.Context) error {
+		_, failure := ListPackages(stepContext, ModulesPlan{})
+		return failure
+	})
+	if ran.exit != 2 {
+		t.Errorf("a step returning the refusal exited %d, want 2", ran.exit)
 	}
 }

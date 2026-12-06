@@ -28,7 +28,9 @@ type ModulePackages struct {
 // another platform's constraints leave out are none, as `./...` matches none of them.
 //
 // A go list that fails answers an error naming the module and holding go's own last lines, as does one that couldn't be
-// run, and nothing is listed.
+// run, and nothing is listed. A module whose listing holds no package, as a GOOS or a tag that leaves every file out,
+// or a module that isn't one, leaves it, is refused, naming the module, the platform and the flags, since go only
+// warns that `./...` matched nothing and its tests would pass having judged nothing.
 func ListPackages(stepContext *steward.Context, plan ModulesPlan) ([]ModulePackages, error) {
 	modules := plan.Modules
 	if len(modules) == 0 {
@@ -67,8 +69,38 @@ func ListPackages(stepContext *steward.Context, plan ModulesPlan) ([]ModulePacka
 				packages = append(packages, importPath)
 			}
 		}
+		if len(packages) == 0 {
+			return nil, refuseEmptyModule(stepContext, plan, module, directory)
+		}
 		slices.Sort(packages)
 		listed = append(listed, ModulePackages{Module: module, Packages: slices.Compact(packages)})
 	}
 	return listed, nil
+}
+
+// refuseEmptyModule is the refusal for a module whose listing found no package, since go only warns that `./...`
+// matched none and exits 0, and tests run over nothing would pass having judged nothing. It names the module, the
+// platform as go reads it under the plan's environment, asked of `go env GOOS GOARCH` the way the listing ran, and the
+// plan's flags, the three that decide which packages there are.
+func refuseEmptyModule(stepContext *steward.Context, plan ModulesPlan, module string, directory string) error {
+	platform := "a platform go env couldn't say"
+	var output bytes.Buffer
+	result, failure := stepContext.RunTool(steward.Tool{
+		Name:           "go",
+		Arguments:      []string{"env", "GOOS", "GOARCH"},
+		Directory:      directory,
+		StandardOutput: &output,
+		Variables:      plan.Variables,
+		Unset:          plan.Unset,
+	})
+	if failure == nil && !result.Failed() {
+		if words := strings.Fields(output.String()); len(words) == 2 {
+			platform = "GOOS=" + words[0] + " GOARCH=" + words[1]
+		}
+	}
+	flags := "no flags"
+	if len(plan.Flags) > 0 {
+		flags = "the flags " + strings.Join(plan.Flags, " ")
+	}
+	return steward.Refuse(fmt.Sprintf("go list found no package in %s under %s with %s, so its tests would judge nothing", module, platform, flags))
 }
