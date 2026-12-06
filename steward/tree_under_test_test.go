@@ -62,7 +62,7 @@ func runUnderTest(t *testing.T, root string, variables map[string]string, tools 
 // TestAToolUnderTestRunsInTheCandidatesTreeWhenBuiltFromTheBase runs a tool marked UnderTest in the candidate's laid
 // tree when the steward was built from the base, since the checkout holds the base's tree, while a tool not marked
 // runs in the checkout, and TreeUnderTest opens the laid tree. The laid tree's path is taken out of what the tool says
-// and out of the report, as the project's root is.
+// and out of the report and standard error, as the project's root is.
 func TestAToolUnderTestRunsInTheCandidatesTreeWhenBuiltFromTheBase(t *testing.T) {
 	t.Parallel()
 	root, candidate := underTestCheckout(t)
@@ -97,6 +97,9 @@ func TestAToolUnderTestRunsInTheCandidatesTreeWhenBuiltFromTheBase(t *testing.T)
 	expectScratchRun(t, ran, 1, "Started Tests", "Failure", "Ended Tests Failed", "End Failed")
 	if len(ran.failures) != 1 || ran.failures[0] != "named which.txt" {
 		t.Errorf("the report's Failure says %q, want the laid tree's path taken out", ran.failures)
+	}
+	if !strings.Contains(ran.stderr, "Tests failed: named which.txt") || strings.Contains(ran.stderr, temporary) {
+		t.Errorf("standard error names the laid tree's path, or doesn't say the Failure:\n%s", ran.stderr)
 	}
 	if len(tools.directories) != 2 || !strings.HasPrefix(tools.directories[0], temporary) || tools.directories[1] != root {
 		t.Errorf("the tools ran in %q, want the laid tree under %s, then the checkout %s", tools.directories, temporary, root)
@@ -212,5 +215,38 @@ func TestAGoWorkspaceIsReadThroughTheRoot(t *testing.T) {
 		map[string]string{"go.work": "real.work"})
 	if workspace, failure := ReadGoWorkspace(inside); failure != nil || len(workspace.Modules) != 1 || workspace.Modules[0].Directory != "." {
 		t.Errorf("a go.work linked inside the root read %+v, %v, want the root's module", workspace, failure)
+	}
+}
+
+// TestAToolUnderTestRefusesAWorkFileByPath refuses a tool marked UnderTest whose `GOWORK` names a go.work by its path,
+// when it would run in the candidate's laid tree, since go would build that file's modules, the checkout's, and judge
+// the base; `GOWORK` off runs it, and so does a path on a run that lays nothing.
+func TestAToolUnderTestRefusesAWorkFileByPath(t *testing.T) {
+	t.Parallel()
+	root, candidate := underTestCheckout(t)
+	builtFromBase := map[string]string{VariableCandidate: candidate, VariableBuiltFrom: string(BuiltFromBase), VariableBase: baseCommit}
+	for name, want := range map[string]struct {
+		variables map[string]string
+		work      string
+		exit      int
+	}{
+		"a path, laid":   {variables: builtFromBase, work: filepath.Join(root, "go.work"), exit: 2},
+		"off, laid":      {variables: builtFromBase, work: "off", exit: 0},
+		"a path, unlaid": {variables: map[string]string{VariableCandidate: candidate}, work: filepath.Join(root, "go.work"), exit: 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tools := &treeReadingTools{}
+			ran := runUnderTest(t, root, want.variables, tools, t.TempDir(), func(stepContext *Context) error {
+				_, failure := stepContext.RunTool(Tool{Name: "go", UnderTest: true, Variables: map[string]string{"GOWORK": want.work}})
+				return failure
+			})
+			if ran.exit != want.exit {
+				t.Errorf("exit %d, want %d\n%s", ran.exit, want.exit, ran.stderr)
+			}
+			if ran.exit == 2 && (len(tools.directories) != 0 || !strings.Contains(ran.stderr, "`GOWORK` names a go.work by its path")) {
+				t.Errorf("a refused tool ran in %q, or the refusal doesn't say why:\n%s", tools.directories, ran.stderr)
+			}
+		})
 	}
 }

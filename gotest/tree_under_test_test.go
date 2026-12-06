@@ -111,6 +111,9 @@ func (fake *directoryGo) runner() steward.ToolRunner {
 			if slices.Contains(command.Arguments, "-list") {
 				said += " -list"
 			}
+			if slices.Contains(command.Arguments, "-run") {
+				said += " -run"
+			}
 			fake.ran = append(fake.ran, said+" read "+strings.TrimSpace(string(content)))
 			fake.mutex.Unlock()
 			if command.Arguments[0] == "list" && strings.TrimSpace(string(content)) != "added" {
@@ -128,7 +131,8 @@ func (fake *directoryGo) commands() []string {
 	return slices.Clone(fake.ran)
 }
 
-// TestBuiltFromTheBaseGoRunsInTheCandidatesTree builds, vets, lists and tests the candidate's tree when the steward was
+// TestBuiltFromTheBaseGoRunsInTheCandidatesTree builds, vets, lists and tests the candidate's tree, and checks a go
+// test generator's golden files in it, when the steward was
 // built from the base, since the checkout holds the base's: every go runs in the candidate's laid tree, and the modules
 // are the candidate's own, so a module it adds is judged. Built from the candidate, every go runs in the checkout.
 func TestBuiltFromTheBaseGoRunsInTheCandidatesTree(t *testing.T) {
@@ -159,6 +163,9 @@ func TestBuiltFromTheBaseGoRunsInTheCandidatesTree(t *testing.T) {
 		// The fake's go test reports nothing, so the run is red; the directory it ran in is what's held here.
 		_, _ = RunTests(stepContext, Plan{Packages: []string{"example.com/fixture"},
 			Shards: []ShardRow{{Package: "example.com/fixture", Shards: 1}}})
+		// A generator's check judges the candidate's golden files with the candidate's test.
+		_ = steward.CheckGenerators(stepContext, []steward.Generator{
+			GoTestGenerator("goldens", "./parser", "TestGolden", "update", []string{"parser/testdata"})})
 		return nil
 	}
 	for name, want := range map[string]struct {
@@ -169,11 +176,11 @@ func TestBuiltFromTheBaseGoRunsInTheCandidatesTree(t *testing.T) {
 			variables: map[string]string{steward.VariableCandidate: candidate, steward.VariableBuiltFrom: string(steward.BuiltFromBase),
 				steward.VariableBase: "1111111111111111111111111111111111111111"},
 			ran: []string{"build read candidate", "build read added", "vet read candidate", "vet read added", "list read candidate", "list read added", "env read added", "test -list read candidate",
-				"test read candidate"},
+				"test read candidate", "test -run read candidate"},
 		},
 		"built from the candidate": {
 			variables: map[string]string{steward.VariableCandidate: candidate},
-			ran:       []string{"build read base", "vet read base", "list read base", "list read ", "test -list read base", "test read base"},
+			ran:       []string{"build read base", "vet read base", "list read base", "list read ", "test -list read base", "test read base", "test -run read base"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -53,7 +53,10 @@ type testKey struct {
 // runTests runs the library's tests with the race detector, and records a Unit for each package and a
 // Failure for each test that failed, with the command that runs that test alone.
 func runTests(stepContext *steward.Context) error {
-	root := stepContext.WorkingDirectory
+	root, failure := treeUnderTest(stepContext)
+	if failure != nil {
+		return failure
+	}
 	modulePath, failure := modulePathOf(root, testedModule)
 	if failure != nil {
 		return failure
@@ -70,7 +73,7 @@ func runTests(stepContext *steward.Context) error {
 		arguments = append(arguments, "-count=1")
 		variables = map[string]string{"GOCACHEPROG": ""}
 	}
-	result, failure := stepContext.RunTool(steward.Tool{Name: "go", Arguments: append(arguments, "./..."), Directory: testedDirectory, Variables: variables, StandardOutput: &events})
+	result, failure := stepContext.RunTool(steward.Tool{Name: "go", UnderTest: true, Arguments: append(arguments, "./..."), Directory: testedDirectory, Variables: variables, StandardOutput: &events})
 	if failure != nil {
 		return failure
 	}

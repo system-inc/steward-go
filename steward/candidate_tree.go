@@ -158,9 +158,7 @@ func (laid *candidateTreeLay) layOnce(stepContext *Context, candidate string) er
 		return Refuse(fmt.Sprintf("the candidate %s's tree can't be laid from %s: %v", candidate, source, failure))
 	}
 	laid.directory = directory
-	// A tool run in the tree names its files by the tree's path, as a panic's trace does, so the report's writer takes
-	// that path out of every text as it takes the project's root out, and the report names no path of the machine's.
-	stepContext.run.writer.SetRoots(append(rootsOf(directory), stepContext.run.roots...)...)
+	stepContext.run.addLaidRoots(rootsOf(directory))
 	return nil
 }
 

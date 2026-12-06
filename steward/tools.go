@@ -224,6 +224,9 @@ func (stepContext *Context) RunTool(tool Tool) (ToolResult, error) {
 			return ToolResult{}, failure
 		}
 		if tree != stepContext.WorkingDirectory {
+			if problem := workFileOutsideTree(variables); problem != "" {
+				return ToolResult{}, Refuse(fmt.Sprintf("%s can't run in the candidate's tree: %s", tool.Name, problem))
+			}
 			directory = tree
 			roots = append(rootsOf(tree), run.roots...)
 		}
@@ -520,4 +523,18 @@ func sameWriter(first io.Writer, second io.Writer) (same bool) {
 		}
 	}()
 	return first == second
+}
+
+// workFileOutsideTree says why a tool's variables can't run it in the candidate's laid tree, empty when they can: a
+// `GOWORK` naming a go.work by its path names one outside that tree, which is laid fresh, and go would build the
+// modules that file uses, the checkout's, in place of the candidate's, so the run would judge the base. `GOWORK` unset,
+// empty or off leaves go to find the tree's own go.work, or none.
+func workFileOutsideTree(variables []string) string {
+	for _, variable := range variables {
+		value, isWork := strings.CutPrefix(variable, "GOWORK=")
+		if isWork && value != "" && value != "off" {
+			return "`GOWORK` names a go.work by its path, which go would build in place of the candidate's own; leave it unset, or set it to off"
+		}
+	}
+	return ""
 }

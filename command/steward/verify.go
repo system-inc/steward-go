@@ -35,11 +35,15 @@ func checkToolchain(stepContext *steward.Context) error {
 // judged by its own repository and not here. gofmt is run from the root with the files as its arguments, so the files
 // it lists are already relative to the root.
 func checkFormat(stepContext *steward.Context) error {
-	modules, failure := gotest.Modules(stepContext.WorkingDirectory)
+	root, failure := treeUnderTest(stepContext)
 	if failure != nil {
 		return failure
 	}
-	files, failure := projectFiles(stepContext.WorkingDirectory)
+	modules, failure := gotest.Modules(root)
+	if failure != nil {
+		return failure
+	}
+	files, failure := projectFiles(root)
 	if failure != nil {
 		return failure
 	}
@@ -51,7 +55,7 @@ func checkFormat(stepContext *steward.Context) error {
 			continue
 		}
 		var standardOutput bytes.Buffer
-		result, failure := stepContext.RunTool(steward.Tool{Name: "gofmt", Arguments: append([]string{"-l"}, moduleFiles...), StandardOutput: &standardOutput})
+		result, failure := stepContext.RunTool(steward.Tool{Name: "gofmt", UnderTest: true, Arguments: append([]string{"-l"}, moduleFiles...), StandardOutput: &standardOutput})
 		if failure != nil {
 			return failure
 		}
@@ -113,13 +117,17 @@ const dashesRerun = `grep -rn -e $'\xe2\x80\x93' -e $'\xe2\x80\x94' --exclude-di
 // machine and stop reading, so this repository writes with commas and periods instead. Nexus's golden reports hold
 // dashes on purpose, since a reader must read every character a report may carry, and nexus is set aside.
 func checkDashes(stepContext *steward.Context) error {
-	files, failure := projectFiles(stepContext.WorkingDirectory)
+	root, failure := treeUnderTest(stepContext)
+	if failure != nil {
+		return failure
+	}
+	files, failure := projectFiles(root)
 	if failure != nil {
 		return failure
 	}
 	var found []string
 	for _, file := range files {
-		content, failure := readFile(stepContext.WorkingDirectory, file)
+		content, failure := readFile(root, file)
 		if failure != nil {
 			return failure
 		}
@@ -157,13 +165,17 @@ var projectWordsPattern = regexp.MustCompile(`(?i)\b(?:` + strings.Join(projectW
 // its users grows rules for them that no other project can read. Nexus is set aside: its contract lists the readers
 // of the format by name, and nexus's own rules judge it.
 func checkNames(stepContext *steward.Context) error {
-	files, failure := projectFiles(stepContext.WorkingDirectory)
+	root, failure := treeUnderTest(stepContext)
+	if failure != nil {
+		return failure
+	}
+	files, failure := projectFiles(root)
 	if failure != nil {
 		return failure
 	}
 	var found []string
 	for _, file := range files {
-		content, failure := readFile(stepContext.WorkingDirectory, file)
+		content, failure := readFile(root, file)
 		if failure != nil {
 			return failure
 		}
