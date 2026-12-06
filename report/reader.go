@@ -17,6 +17,7 @@ type Reason string
 // The reasons a report is refused, in the order Report.md's reasons table lists them.
 const (
 	ReasonLineTooLong     Reason = "LineTooLong"
+	ReasonReportTooLarge  Reason = "ReportTooLarge"
 	ReasonFrameMalformed  Reason = "FrameMalformed"
 	ReasonPieceMissing    Reason = "PieceMissing"
 	ReasonPieceOutOfOrder Reason = "PieceOutOfOrder"
@@ -71,6 +72,10 @@ const frameLineBound = 16384
 
 // piecesBound is the most pieces an object may be cut into, so a reader never holds one without end.
 const piecesBound = 64
+
+// reportFramesBound is the most bytes a report's frame lines and end line take on a log, each with its newline: 4 MiB,
+// the most a runner holds of one report. A file has no such bound.
+const reportFramesBound = 4194304
 
 const (
 	framePrefix   = "steward-report:"
@@ -281,6 +286,9 @@ type reading struct {
 	expectedObject int
 	pending        *pendingObject
 	endLineSeen    bool
+	// framedBytes are the bytes of every frame line and end line so far, each with its newline, held within
+	// reportFramesBound.
+	framedBytes int
 }
 
 type pendingObject struct {
@@ -299,8 +307,8 @@ func lineFinding(reason Reason, line int) *finding {
 	return &finding{reason: reason, line: line}
 }
 
-// logLine reads one line of a log: its length, its grammar, its order, then its pieces, then the object
-// it completes, if any.
+// logLine reads one line of a log: its length, the report's frames so far, its grammar, its order, then its pieces,
+// then the object it completes, if any.
 func (reading *reading) logLine(lineNumber int, line []byte, tooLong bool) *finding {
 	isFrame := bytes.HasPrefix(line, []byte(framePrefix))
 	isEndLine := bytes.HasPrefix(line, []byte(endLinePrefix))
@@ -312,6 +320,13 @@ func (reading *reading) logLine(lineNumber int, line []byte, tooLong bool) *find
 	}
 	if tooLong || len(line) > frameLineBound {
 		return lineFinding(ReasonLineTooLong, lineNumber)
+	}
+	if isFrame || isEndLine {
+		// Counted with its newline, as a last line without one is read as if it had one.
+		reading.framedBytes += len(line) + 1
+		if reading.framedBytes > reportFramesBound {
+			return lineFinding(ReasonReportTooLarge, lineNumber)
+		}
 	}
 	if refusedIndex >= 0 {
 		refused := lineFinding(ReasonFrameMalformed, lineNumber)
