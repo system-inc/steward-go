@@ -1,0 +1,126 @@
+package gotest
+
+import (
+	"context"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/system-inc/steward-go/steward"
+)
+
+// listingAnswer is what the fake go list prints on its standard output in one module, and how it exits.
+type listingAnswer struct {
+	listed string
+	said   string
+	exit   int
+}
+
+// fakeListingGo is a ToolRunner that starts nothing: each go list answers what answers holds for the module it runs
+// in, relative to root, noting each command it was handed. Its answers are written by hand to match what
+// `go list -e -f {{.ImportPath}} ./...` prints in go 1.27.4: one import path a line.
+type fakeListingGo struct {
+	root    string
+	answers map[string]listingAnswer
+	mutex   sync.Mutex
+	asked   []steward.ToolCommand
+}
+
+func (fake *fakeListingGo) runner() steward.ToolRunner {
+	return steward.ToolRunner{
+		Find: func(name string) (string, error) { return "/fake/bin/" + name, nil },
+		Run: func(_ context.Context, command steward.ToolCommand) (steward.ToolExit, error) {
+			fake.mutex.Lock()
+			fake.asked = append(fake.asked, command)
+			fake.mutex.Unlock()
+			module, failure := filepath.Rel(fake.root, command.Directory)
+			if failure != nil {
+				return steward.ToolExit{Code: -1}, failure
+			}
+			answer := fake.answers[filepath.ToSlash(module)]
+			_, _ = command.StandardOutput.Write([]byte(answer.listed))
+			_, _ = command.StandardError.Write([]byte(answer.said))
+			return steward.ToolExit{Code: answer.exit}, nil
+		},
+	}
+}
+
+// listPackagesIn runs ListPackages with plan as a verify step's work in the workspace at root, and answers what it
+// listed, the commands the fake was handed, and the error ListPackages answered.
+func listPackagesIn(t *testing.T, root string, fake *fakeListingGo, plan ModulesPlan) ([]ModulePackages, []steward.ToolCommand, error) {
+	t.Helper()
+	var listed []ModulePackages
+	var answered error
+	ran := runChecksStepWith(t, root, fake.runner(), func(stepContext *steward.Context) error {
+		listed, answered = ListPackages(stepContext, plan)
+		return nil
+	})
+	if ran.exit != 0 {
+		t.Fatalf("the step's run exited %d", ran.exit)
+	}
+	fake.mutex.Lock()
+	defer fake.mutex.Unlock()
+	return listed, slices.Clone(fake.asked), answered
+}
+
+// TestListPackagesListsEveryModulesPackages lists each module's packages with `go list -e -f {{.ImportPath}} ./...`
+// from the module's own directory, the plan's flags before `./...` and its variables over the run's own, so GOOS
+// reaches go list, and answers each module's import paths sorted and once, in Modules' order.
+func TestListPackagesListsEveryModulesPackages(t *testing.T) {
+	t.Parallel()
+	root := fixtureWorkspace(t)
+	fake := &fakeListingGo{root: root, answers: map[string]listingAnswer{
+		".":     {listed: "example.com/fixture\nexample.com/fixture/reader\n"},
+		"tools": {listed: "example.com/fixture/tools/linter\nexample.com/fixture/tools\n\n", said: "go: warning: \"./...\" matched only test files\n"},
+		"clean": {},
+	}}
+	listed, asked, failure := listPackagesIn(t, root, fake, ModulesPlan{
+		Flags:     []string{"-tags", "integration"},
+		Variables: map[string]string{"GOOS": "linux"},
+		Unset:     []string{"GOFLAGS"},
+	})
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	want := []ModulePackages{
+		{Module: ".", Packages: []string{"example.com/fixture", "example.com/fixture/reader"}},
+		{Module: "clean", Packages: []string{}},
+		{Module: "tools", Packages: []string{"example.com/fixture/tools", "example.com/fixture/tools/linter"}},
+	}
+	if !slices.EqualFunc(listed, want, func(got ModulePackages, wanted ModulePackages) bool {
+		return got.Module == wanted.Module && slices.Equal(got.Packages, wanted.Packages)
+	}) {
+		t.Errorf("listed %+v, want %+v", listed, want)
+	}
+	for _, command := range asked {
+		if strings.Join(command.Arguments, " ") != "list -e -f {{.ImportPath}} -tags integration ./..." {
+			t.Errorf("go was handed %q", command.Arguments)
+		}
+		if !slices.Contains(command.Variables, "GOOS=linux") || slices.ContainsFunc(command.Variables, func(variable string) bool { return strings.HasPrefix(variable, "GOFLAGS=") }) {
+			t.Errorf("go list ran with %q, want GOOS=linux and no GOFLAGS", command.Variables)
+		}
+	}
+}
+
+// TestListPackagesAnswersAListingThatFailed answers an error naming the module and holding go's own words when a go
+// list fails, and lists nothing, and lists only the modules a plan names when it names some.
+func TestListPackagesAnswersAListingThatFailed(t *testing.T) {
+	t.Parallel()
+	root := fixtureWorkspace(t)
+	fake := &fakeListingGo{root: root, answers: map[string]listingAnswer{
+		".":     {listed: "example.com/fixture\n"},
+		"tools": {said: "go: errors parsing go.mod:\ngo.mod:3: unknown directive: requir\n", exit: 1},
+	}}
+	listed, _, failure := listPackagesIn(t, root, fake, ModulesPlan{})
+	if listed != nil || failure == nil || !strings.Contains(failure.Error(), "go list couldn't list the packages of tools, exiting 1") ||
+		!strings.Contains(failure.Error(), "unknown directive: requir") {
+		t.Errorf("a failed listing answered %+v, %v", listed, failure)
+	}
+
+	listed, asked, failure := listPackagesIn(t, root, &fakeListingGo{root: root, answers: fake.answers}, ModulesPlan{Modules: []string{RootModule}})
+	if failure != nil || len(listed) != 1 || listed[0].Module != RootModule || len(asked) != 1 || asked[0].Directory != root {
+		t.Errorf("listing the root's module alone answered %+v, %v, asking %d", listed, failure, len(asked))
+	}
+}

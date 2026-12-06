@@ -114,6 +114,12 @@ type checksRan struct {
 // runChecksStep runs check as the one step of a verify in root, its go through fake, and reads the report it wrote.
 func runChecksStep(t *testing.T, root string, fake *fakeModulesGo, check func(*steward.Context) error) checksRan {
 	t.Helper()
+	return runChecksStepWith(t, root, fake.runner(t), check)
+}
+
+// runChecksStepWith is runChecksStep with the tools runner given.
+func runChecksStepWith(t *testing.T, root string, tools steward.ToolRunner, check func(*steward.Context) error) checksRan {
+	t.Helper()
 	result := checksRan{}
 	project := steward.Project{Name: "fixture", Verify: &steward.Command{Steps: []steward.Step{{
 		Name:  "Check",
@@ -132,7 +138,7 @@ func runChecksStep(t *testing.T, root string, fake *fakeModulesGo, check func(*s
 		Variables:        map[string]string{},
 		WorkingDirectory: root,
 		Now:              func() time.Time { return start.Add(time.Duration(ticks.Add(1)) * time.Millisecond) },
-		Tools:            fake.runner(t),
+		Tools:            tools,
 	})
 	read, failure := report.ReadLog(&standardOutput, report.ReadOptions{Exit: new(result.exit)})
 	if failure != nil || read.Answer != report.AnswerRead {
