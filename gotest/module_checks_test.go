@@ -225,7 +225,7 @@ func TestModulesAreWhatTheGoCommandBuilds(t *testing.T) {
 			t.Fatal(failure)
 		}
 		expectEqual(t, "the modules", modules, row.want)
-		lay, failure := steward.GoLay(steward.LaySource{Root: row.root})
+		derived, failure := steward.GoLay(steward.LaySource{Root: row.root})
 		if failure != nil {
 			t.Fatal(failure)
 		}
@@ -234,7 +234,7 @@ func TestModulesAreWhatTheGoCommandBuilds(t *testing.T) {
 			modulesGoMods = append(modulesGoMods, path.Join(module, "go.mod"))
 		}
 		laidGoMods := []string{}
-		for _, laidPath := range lay.Paths {
+		for _, laidPath := range derived.Lay.Paths {
 			if path.Base(laidPath) == "go.mod" {
 				laidGoMods = append(laidGoMods, laidPath)
 			}

@@ -34,8 +34,8 @@ type Project struct {
 	// Lay derives what a box holds before the job starts (libraries/nexus/source/steward/contract/Commands.md,
 	// explain, The lay) from the project's own pins, through a function such as GoLay. Explain calls it as it runs, so
 	// no other command reads the pins, and a lay it can't derive, or one the declaration can't hold, refuses explain,
-	// naming why. Nil declares none, as does a nil lay.
-	Lay func(LaySource) (*report.Lay, error)
+	// naming why. Nil declares none, as does a derived lay whose Lay is nil.
+	Lay func(LaySource) (DerivedLay, error)
 	// Inputs are the variables the project reads beyond the STEWARD_ ones, such as a toolchain's root. A step
 	// reads one through Context.Variable, which reads no variable this list doesn't name.
 	Inputs []string

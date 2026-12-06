@@ -64,10 +64,11 @@ func goModules(namedVersions ...string) []report.LayModule {
 // expectLay derives the lay of the project at root and holds it to the paths and modules wanted.
 func expectLay(t *testing.T, root string, paths []string, modules []report.LayModule) {
 	t.Helper()
-	lay, failure := GoLay(sourceOf(root))
+	derived, failure := GoLay(sourceOf(root))
 	if failure != nil {
 		t.Fatalf("deriving refused: %v", failure)
 	}
+	lay := derived.Lay
 	if !reflect.DeepEqual(lay.Paths, paths) {
 		t.Errorf("the lay's paths are\n  %v\nwant\n  %v", lay.Paths, paths)
 	}
@@ -80,9 +81,9 @@ func expectLay(t *testing.T, root string, paths []string, modules []report.LayMo
 // machine's path to the root.
 func expectLayRefused(t *testing.T, root string, words string) {
 	t.Helper()
-	lay, failure := GoLay(sourceOf(root))
+	derived, failure := GoLay(sourceOf(root))
 	if failure == nil {
-		t.Fatalf("deriving didn't refuse, and answered %+v", lay)
+		t.Fatalf("deriving didn't refuse, and answered %+v", derived)
 	}
 	if !strings.Contains(failure.Error(), words) {
 		t.Errorf("deriving refused saying %q, want %q", failure, words)
@@ -205,9 +206,9 @@ func TestGoLayReadsThePinsFromTheCommit(t *testing.T) {
 	expectLayRefused(t, file, ".gitmodules names the submodule README.md, and the commit "+*readHead(file)+" pins none there")
 
 	unread := layGoProject(t, map[string]string{".gitmodules": twoPins})
-	lay, failure := GoLay(LaySource{Root: unread, Commit: nil, GitDirectory: filepath.Join(unread, ".git")})
+	derived, failure := GoLay(LaySource{Root: unread, Commit: nil, GitDirectory: filepath.Join(unread, ".git")})
 	if failure == nil || !strings.Contains(failure.Error(), "the judged commit can't be read") {
-		t.Errorf("deriving with no commit answered %+v, %v", lay, failure)
+		t.Errorf("deriving with no commit answered %+v, %v", derived, failure)
 	}
 }
 
@@ -241,7 +242,7 @@ func layNestedProject(t *testing.T, structure func(gitDirectory string) string) 
 
 // TestGoLayReadsNestedSubmodules lays the submodules a submodule pins, read from its .gitmodules at its pinned commit
 // through its git directory, kept under its parent's by its name, a name holding a slash among them, each level down
-// in turn, and lays a submodule whose git directory is missing at its pin with nothing beneath it.
+// in turn, and lays a submodule whose git directory is missing at its pin with nothing beneath it, naming it unread.
 func TestGoLayReadsNestedSubmodules(t *testing.T) {
 	t.Parallel()
 	var structure, nexus string
@@ -257,6 +258,11 @@ func TestGoLayReadsNestedSubmodules(t *testing.T) {
 		{System: report.ModuleSystemGit, Name: "libraries/structure/libraries/nexus", Version: nexus},
 		{System: report.ModuleSystemGit, Name: "libraries/structure/libraries/nexus/deep", Version: exampleGitlink},
 	})
+	derived, _ := GoLay(sourceOf(root))
+	unread := []report.LayModule{{System: report.ModuleSystemGit, Name: "libraries/structure/libraries/nexus/deep", Version: exampleGitlink}}
+	if !reflect.DeepEqual(derived.UnreadBeneath, unread) {
+		t.Errorf("the submodules unread beneath are %+v, want %+v", derived.UnreadBeneath, unread)
+	}
 }
 
 // TestGoLayRefusesNestedSubmodulesItCantLay refuses, naming why, a nested submodule's path that climbs out of its
@@ -315,9 +321,9 @@ func TestGoLayRefusesNestedSubmodulesItCantLay(t *testing.T) {
 			expectLayRefused(t, root, row.says)
 			continue
 		}
-		lay, failure := GoLay(sourceOf(root))
-		if failure != nil || len(lay.Modules) != submoduleNestingDeepest {
-			t.Errorf("submodules %d levels deep laid %+v, %v, want one module a level", row.levels, lay, failure)
+		derived, failure := GoLay(sourceOf(root))
+		if failure != nil || len(derived.Lay.Modules) != submoduleNestingDeepest {
+			t.Errorf("submodules %d levels deep laid %+v, %v, want one module a level", row.levels, derived, failure)
 		}
 	}
 }
@@ -400,7 +406,7 @@ type explainRun struct {
 
 // runExplain runs explain, with the arguments given after it, of a project whose lay is derived by lay, in the
 // checkout at root with the variables given, and reads its report.
-func runExplain(t *testing.T, root string, variables map[string]string, lay func(LaySource) (*report.Lay, error), arguments ...string) explainRun {
+func runExplain(t *testing.T, root string, variables map[string]string, lay func(LaySource) (DerivedLay, error), arguments ...string) explainRun {
 	t.Helper()
 	project := Project{Name: "example", Lay: lay, Verify: &Command{Steps: []Step{{Name: "Tests", Phase: report.PhaseTest, Run: func(*Context) error { return nil }}}}}
 	var standardOutput, standardError bytes.Buffer
@@ -434,7 +440,7 @@ func declaredLay(t *testing.T, ran explainRun) *report.Lay {
 }
 
 // TestExplainWritesTheLay derives the lay as explain runs, from the checkout's root and its HEAD, writes it in the
-// Declaration, and says it in words.
+// Declaration, and says it in words, with a line for each submodule laid at its pin whose git directory isn't here.
 func TestExplainWritesTheLay(t *testing.T) {
 	t.Parallel()
 	root := layGoProject(t, map[string]string{"go.mod": singleGoMod, "go.sum": singleGoSum, ".gitmodules": twoPins})
@@ -443,11 +449,15 @@ func TestExplainWritesTheLay(t *testing.T) {
 		t.Fatalf("explain exited %d:\n%s", ran.exit, ran.stderr)
 	}
 	want, _ := GoLay(sourceOf(root))
-	if lay := declaredLay(t, ran); !reflect.DeepEqual(lay, want) {
-		t.Errorf("the Declaration's lay is %+v, want %+v", lay, want)
+	if lay := declaredLay(t, ran); !reflect.DeepEqual(lay, want.Lay) {
+		t.Errorf("the Declaration's lay is %+v, want %+v", lay, want.Lay)
 	}
-	if !strings.Contains(ran.stdout, "\nIts lay: 2 Git, 3 Go modules, derived from .gitmodules, go.mod, go.sum.\n") {
-		t.Errorf("explain doesn't say the lay:\n%s", ran.stdout)
+	// Neither submodule is fetched here, so what each pins beneath wasn't read, and explain says so of each.
+	said := "\nIts lay: 2 Git, 3 Go modules, derived from .gitmodules, go.mod, go.sum.\n" +
+		"libraries/structure is laid at " + exampleBaseA + "; what it pins beneath wasn't read, since it isn't fetched here.\n" +
+		"vendor is laid at " + exampleBaseB + "; what it pins beneath wasn't read, since it isn't fetched here.\n"
+	if !strings.Contains(ran.stdout, said) {
+		t.Errorf("explain doesn't say the lay and what it didn't read:\n%s", ran.stdout)
 	}
 }
 
@@ -456,12 +466,12 @@ func TestExplainWritesTheLay(t *testing.T) {
 // arguments derives nothing.
 func TestExplainRefusesALayItCantDerive(t *testing.T) {
 	t.Parallel()
-	unsorted := func(LaySource) (*report.Lay, error) {
-		return &report.Lay{Paths: []string{"go.sum", "go.mod"}, Modules: []report.LayModule{}}, nil
+	unsorted := func(LaySource) (DerivedLay, error) {
+		return DerivedLay{Lay: &report.Lay{Paths: []string{"go.sum", "go.mod"}, Modules: []report.LayModule{}}}, nil
 	}
 	cases := []struct {
 		name string
-		lay  func(LaySource) (*report.Lay, error)
+		lay  func(LaySource) (DerivedLay, error)
 		says string
 	}{
 		{"Underived", GoLay, "steward explain: refused: the lay can't be derived: go.sum line 1 holds 2 fields"},
@@ -484,9 +494,9 @@ func TestExplainRefusesALayItCantDerive(t *testing.T) {
 		})
 	}
 	derived := false
-	ran := runExplain(t, t.TempDir(), nil, func(LaySource) (*report.Lay, error) {
+	ran := runExplain(t, t.TempDir(), nil, func(LaySource) (DerivedLay, error) {
 		derived = true
-		return &report.Lay{Paths: []string{}, Modules: []report.LayModule{}}, nil
+		return DerivedLay{Lay: &report.Lay{Paths: []string{}, Modules: []report.LayModule{}}}, nil
 	}, "one", "two")
 	if ran.exit != 2 || derived || declaredLay(t, ran) != nil {
 		t.Errorf("a refused explain exited %d, derived %t, and declared %+v", ran.exit, derived, declaredLay(t, ran))

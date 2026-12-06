@@ -57,6 +57,7 @@ func (run *commandRun) explain() report.Outcome {
 			declared = *run.declared
 		}
 		describeDeclaration(&words, run.project.Name, declared)
+		describeUnreadBeneath(&words, run.unreadBeneath)
 		run.say("%s", strings.TrimSuffix(words.String(), "\n"))
 		return report.OutcomePassed
 	}

@@ -35,10 +35,11 @@ const (
 // the go and toolchain versions among them, lays nothing; the toolchains are the declaration's own.
 //
 // Beside them are the submodules the .gitmodules at the root names, each at the commit the judged commit's tree pins it
-// at, and the submodules each of those pins in turn, read from its own .gitmodules at that commit. The lay's paths are
-// the files it read that exist. A file that can't be read or doesn't parse is refused, naming the file and never the
-// machine's path to it.
-func GoLay(source LaySource) (*report.Lay, error) {
+// at, and the submodules each of those pins in turn, read from its own .gitmodules at that commit. A submodule whose
+// git directory isn't here is laid at its pin, and named in UnreadBeneath, since what it pins beneath wasn't read. The
+// lay's paths are the files it read that exist. A file that can't be read or doesn't parse is refused, naming the file
+// and never the machine's path to it.
+func GoLay(source LaySource) (DerivedLay, error) {
 	paths := []string{}
 	sums := []string{}
 	replaces := []goReplace{}
@@ -46,13 +47,13 @@ func GoLay(source LaySource) (*report.Lay, error) {
 	workspaceModules := map[string]bool{}
 	workspace, failure := ReadGoWorkspace(source.Root)
 	if failure != nil {
-		return nil, failure
+		return DerivedLay{}, failure
 	}
 	if workspace.HasWorkFile {
 		paths = append(paths, goWorkPath)
 		workReplaces, failure := goWorkReplaces(workspace.directives)
 		if failure != nil {
-			return nil, failure
+			return DerivedLay{}, failure
 		}
 		replaces = append(replaces, workReplaces...)
 		sums = append(sums, goWorkSumPath)
@@ -60,20 +61,20 @@ func GoLay(source LaySource) (*report.Lay, error) {
 	for _, module := range workspace.Modules {
 		// A directory above the root, or rooted anywhere else, leaves a part of its go.mod's path outside the grammar.
 		if workspace.HasWorkFile && (module.Directory == "" || !report.IsLayPath(path.Join(path.Clean(module.Use), goModName))) {
-			return nil, fmt.Errorf("%s line %d uses the module %q, outside the project's root or the grammar a runner lays a path by", goWorkPath, module.Line, module.Use)
+			return DerivedLay{}, fmt.Errorf("%s line %d uses the module %q, outside the project's root or the grammar a runner lays a path by", goWorkPath, module.Line, module.Use)
 		}
 		modPath := path.Join(module.Directory, goModName)
 		content, found, failure := readLayFile(source.Root, modPath)
 		if failure != nil {
-			return nil, failure
+			return DerivedLay{}, failure
 		}
 		if !found {
-			return nil, fmt.Errorf("%s uses the module %s, which holds no %s", goWorkPath, module.Directory, goModName)
+			return DerivedLay{}, fmt.Errorf("%s uses the module %s, which holds no %s", goWorkPath, module.Directory, goModName)
 		}
 		paths = append(paths, modPath)
 		goMod, failure := readGoMod(modPath, content)
 		if failure != nil {
-			return nil, failure
+			return DerivedLay{}, failure
 		}
 		if workspace.HasWorkFile {
 			workspaceModules[goMod.path] = true
@@ -85,7 +86,7 @@ func GoLay(source LaySource) (*report.Lay, error) {
 	for _, sumPath := range sums {
 		content, found, failure := readLayFile(source.Root, sumPath)
 		if failure != nil {
-			return nil, failure
+			return DerivedLay{}, failure
 		}
 		if !found {
 			continue
@@ -93,7 +94,7 @@ func GoLay(source LaySource) (*report.Lay, error) {
 		paths = append(paths, sumPath)
 		summed, failure := readGoSum(sumPath, content)
 		if failure != nil {
-			return nil, failure
+			return DerivedLay{}, failure
 		}
 		for _, laid := range summed {
 			if !workspaceModules[laid.Name] && !isReplacedAway(replaces, laid) {
@@ -101,15 +102,19 @@ func GoLay(source LaySource) (*report.Lay, error) {
 			}
 		}
 	}
-	gitModules, found, failure := layGitModules(source)
+	submodules, found, failure := layGitModules(source)
 	if failure != nil {
-		return nil, failure
+		return DerivedLay{}, failure
 	}
 	if found {
 		paths = append(paths, gitModulesPath)
-		modules = append(modules, gitModules...)
+		modules = append(modules, submodules.modules...)
 	}
-	return finishedLay(paths, modules)
+	lay, failure := finishedLay(paths, modules)
+	if failure != nil {
+		return DerivedLay{}, failure
+	}
+	return DerivedLay{Lay: lay, UnreadBeneath: submodules.unreadBeneath}, nil
 }
 
 // goReplace is one replace directive: the module it replaces, at one version or, when version is empty, at every
