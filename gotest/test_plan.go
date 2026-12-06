@@ -3,6 +3,7 @@ package gotest
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -90,14 +91,32 @@ type Plan struct {
 	Sampler performance.Sampler
 	// CountOnce gives every go test -count=1, so no result is replayed from Go's test cache: the run for a cache that
 	// can't be trusted. Unset, a package whose inputs didn't change replays, unless the run's STEWARD_REPLAY is None,
-	// which RunTests holds to -count=1 too.
+	// which RunTests holds to -count=1 too, as Plan.replaysNothing says.
 	CountOnce bool
 	// Flags are any other flags every go test gets, after the plan's own and before the packages, such as -work.
 	Flags []string
 	// Variables and Unset are the go tests' environment over the run's own, as steward.Tool takes them: the project's
-	// choice of Go cache, its GOFLAGS.
+	// choice of Go cache, its GOFLAGS. A run whose STEWARD_REPLAY is None hands every go test an empty `GOCACHEPROG`
+	// whatever they say, as replaysNothing says why.
 	Variables map[string]string
 	Unset     []string
+}
+
+// replaysNothing is the plan as a run whose STEWARD_REPLAY is None runs it, reading nothing kept: every go test given
+// -count=1, so Go's test cache replays no verdict, and an empty `GOCACHEPROG`, which cmd/go reads as no program, so no
+// cache program the runner hands the job answers go from what another run kept. It is set empty as
+// OwnCacheEnvironment sets it, over the run's own and the plan's, and taken out of Unset, since steward.Tool refuses a
+// name both set and unset. The plan it was handed is left as it was.
+func (plan Plan) replaysNothing() Plan {
+	plan.CountOnce = true
+	variables := maps.Clone(plan.Variables)
+	if variables == nil {
+		variables = map[string]string{}
+	}
+	variables["GOCACHEPROG"] = ""
+	plan.Variables = variables
+	plan.Unset = slices.DeleteFunc(slices.Clone(plan.Unset), func(name string) bool { return name == "GOCACHEPROG" })
+	return plan
 }
 
 // testInvocation is one go test a job starts: its arguments after the program's name, the import paths it is handed,
