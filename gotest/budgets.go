@@ -20,13 +20,13 @@ import (
 // can carry past QuietLoadPerCore by itself, and a load read while it ran would call every box busy. Past its budget
 // on a box that started quiet, the code is slower, and the step fails. Past it on a box that started loaded, the
 // unit's time says the box's wait for a core as much as the code's, so it can't say whether the code is slow: the step
-// ends NotNow, exit 75, and the run goes to a quieter box, where the same budget can judge it. A box that started
-// quiet and got busy during the run, its load as the run ended past QuietLoadPerCore and more than GotBusyFactor
-// times its load at the start, more than the run's own load explains, ends NotNow too. A box whose load at the start
-// is unknown, since the plan hands no sampler or its read answered no load, is never called quiet, so a unit past its
-// budget there is NotNow too, never red: a project whose boxes are Macs hands RunTests a sampler that fills Load, such
-// as performance.LoadSampler, or its budgets can never fail a step. A load unknown at the end changes nothing. A unit
-// that failed is red whatever its time, so a budget never turns a failure into NotNow, and go test's own -timeout
+// ends NotNow, exit 75, and the run goes to a quieter box, where the same budget can judge it. A box whose load at
+// the start is unknown, since the plan hands no sampler or its read answered no load, is never called quiet, so a
+// unit past its budget there is NotNow too, never red: a project whose boxes are Macs hands RunTests a sampler that
+// fills Load, such as performance.LoadSampler, or its budgets can never fail a step. The load as the run ended judges
+// nothing, since it holds the run's own load: an idle box can end past QuietLoadPerCore, and past any multiple of its
+// start, on the suite's work alone. It is recorded, as a Metric, to learn from real runs whether boxes get busy
+// mid-run. A unit that failed is red whatever its time, so a budget never turns a failure into NotNow, and go test's own -timeout
 // stays the outer bound of every unit, with a budget or without.
 
 // QuietLoadPerCore is the most load each of the box's cores may carry as the run starts while it still reads quiet:
@@ -34,13 +34,9 @@ import (
 // its own work.
 const QuietLoadPerCore = 1.0
 
-// GotBusyFactor is how many times its load at the start a box that started quiet may carry as the run ends, once past
-// QuietLoadPerCore, before it reads as a box that got busy during the run: double. The run's own load lifts the end,
-// and more than double it is something else's too, so a red past a budget there is NotNow instead.
-const GotBusyFactor = 2.0
-
 // The Metrics a run with a sampler writes of the box's load a core, as the run started and as it ended, so a reader
-// sees each run's times beside the load they ran under. They judge nothing.
+// sees each run's times beside the load they ran under, and real runs say whether boxes get busy mid-run. They judge
+// nothing: the start's load judges a budget as it is read, and the end's holds the run's own load.
 var (
 	startLoadMetric = report.DeclaredMetric{Name: "gotest.load.start", Unit: "load per core", Better: report.BetterLower}
 	endLoadMetric   = report.DeclaredMetric{Name: "gotest.load.end", Unit: "load per core", Better: report.BetterLower}
@@ -227,13 +223,12 @@ func (past pastBudget) Error() string {
 	return past.reason
 }
 
-// judgeBudgets judges each budgeted unit that ran and passed by its time and the box's load a core as the run started
-// and as it ended. Within its budget it is nothing. Past it on a box that started at or under QuietLoadPerCore and
-// didn't get busy during the run, it is a Failure naming the unit, its budget, its time and the load at the start,
-// and the run is red. Past it on a box that started over, or whose load at the start is unknown, since a box unread is
-// never called quiet, or that got busy during the run, it is the box's gap, and the answer is a NotNow naming the box
-// and why, with each unit past its budget with its time against its budget. The mutex is held.
-func (runner *testsRunner) judgeBudgets(start *float64, end *float64) error {
+// judgeBudgets judges each budgeted unit that ran and passed by its time and the box's load a core as the run started.
+// Within its budget it is nothing. Past it on a box that started at or under QuietLoadPerCore, it is a Failure naming
+// the unit, its budget, its time and the load, and the run is red. Past it on a box that started over, or whose load
+// at the start is unknown, since a box unread is never called quiet, it is the box's gap, and the answer is a NotNow
+// naming the box and its load, with each unit past its budget with its time against its budget. The mutex is held.
+func (runner *testsRunner) judgeBudgets(start *float64) error {
 	past := []timedUnit{}
 	for _, timed := range runner.timed {
 		if timed.seconds > timed.budget.Seconds {
@@ -251,9 +246,6 @@ func (runner *testsRunner) judgeBudgets(start *float64, end *float64) error {
 	case *start > QuietLoadPerCore:
 		gap = fmt.Sprintf("%s loaded at %.2f a core as the run started, past the %.2f a quiet box carries", box, *start,
 			QuietLoadPerCore)
-	case end != nil && *end > QuietLoadPerCore && *end > GotBusyFactor**start:
-		gap = fmt.Sprintf("%s, which got busy during the run, from %.2f load a core as it started to %.2f as it ended, "+
-			"more than %g times as much", box, *start, *end, GotBusyFactor)
 	}
 	if gap != "" {
 		// A NotNow says how far over each unit ran, its time against its budget.

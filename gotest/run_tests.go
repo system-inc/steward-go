@@ -133,15 +133,16 @@ func (red stoppedAtRed) Error() string {
 // the start, since the run's own load isn't the box's gap. Each unit or top-level test with a budget that ran and
 // passed is held to it by test2json's elapsed: within its budget it is nothing; past it on a box that started at or
 // under QuietLoadPerCore it is a Failure naming it, its budget, its time and the load, and the run is red, answering
-// an error saying it; past it on a box that started loaded, or whose load at the start is unknown, or that got busy
-// during the run, its load at the end past QuietLoadPerCore and more than GotBusyFactor times the start's, the answer
-// is steward.NotNow naming the box as the report's Machine does and why, and each unit past its budget with its time
+// an error saying it; past it on a box that started loaded, or whose load at the start is unknown, the answer is
+// steward.NotNow naming the box as the report's Machine does and its load, and each unit past its budget with its time
 // against its budget. Either way every unit is held as it reported. A unit replayed from Go's test cache, skipped or
 // failed is never held to a budget, and a red run judges none, so a budget never turns a failure into NotNow. A box
 // whose load at the start is unknown is never called quiet: a plan with no Sampler, or one whose read failed, can end
 // NotNow and never red, and says so, so a project whose boxes are Macs, where performance.DefaultSampler is refused,
 // hands a Sampler that fills Load, such as performance.LoadSampler, or its budgets never fail a step. Both reads are
-// written as the Metrics LoadMetrics declares, when the project declares them, and said in a line when it doesn't.
+// written as the Metrics LoadMetrics declares, when the project declares them, and said in a line when it doesn't. The
+// read at the end judges nothing, since it holds the run's own load; it is recorded to learn from real runs whether
+// boxes get busy mid-run.
 //
 // A run whose STEWARD_REPLAY is None reads nothing kept, and Go's test cache is a kept verdict, so every go test of
 // it runs as Plan.CountOnce runs it, -count=1, whatever the plan says.
@@ -209,7 +210,7 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 	// Budgets are judged only of a run nothing else ended, so a red is red whatever any unit's time.
 	var budgetsJudged error
 	if !runner.isStoppedHeld() {
-		budgetsJudged = runner.judgeBudgets(startLoad, endLoad)
+		budgetsJudged = runner.judgeBudgets(startLoad)
 	}
 	runs, runIndexes := runner.runs(passes)
 	ran := TestsRan{Runs: runs, Units: []TestUnit{}, Red: runner.red, written: &atomic.Bool{}}

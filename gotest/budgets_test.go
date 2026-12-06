@@ -224,8 +224,8 @@ func TestAUnitPastItsBudgetOnALoadedBoxIsNotNow(t *testing.T) {
 }
 
 // TestAFailingTestOnALoadedBoxIsStillRed holds a run whose test failed to its red, whatever the load and the time of
-// any unit past its budget beside it, on a box loaded throughout or one that got busy during the run: a budget never
-// turns a failure into NotNow.
+// any unit past its budget beside it, on a box loaded throughout or one quiet at the start and loaded at the end: a
+// budget never turns a failure into NotNow.
 func TestAFailingTestOnALoadedBoxIsStillRed(t *testing.T) {
 	t.Parallel()
 	stream := alphaSlowed(t) + slowed(t, streamOf(t, "plain.jsonl", betaPackage), betaPackage, "", 50)
@@ -234,7 +234,7 @@ func TestAFailingTestOnALoadedBoxIsStillRed(t *testing.T) {
 		sampler performance.Sampler
 	}{
 		{"loaded throughout", steadyLoad(new(24.0))},
-		{"got busy during the run", loadReads(new(4.0), new(24.0))},
+		{"quiet at the start and loaded at the end", loadReads(new(4.0), new(24.0))},
 	} {
 		result := runOnTestBox(t, Plan{Module: fixtureModule, Packages: []string{alphaPackage, betaPackage},
 			Budgets: []UnitBudget{{Unit: alphaPackage, Seconds: 30}, {Unit: betaPackage, Seconds: 30}},
@@ -395,9 +395,9 @@ func TestAShardedPackagesBudgetHoldsEachShard(t *testing.T) {
 	expectEqual(t, "the units", result.units(), manyShards(manyPackage, "Passed", "Passed", "Passed"))
 }
 
-// TestAQuietStartIsRedThoughTheEndRose holds a unit past its budget on a box that started quiet to its red, though
-// the box read busier as the run ended: past one load a core but no more than double the start's, as the run's own
-// load lifts it, or more than double the start's and still quiet.
+// TestAQuietStartIsRedThoughTheEndRose holds a unit past its budget on a box that started quiet to its red, however
+// busy the box read as the run ended, since the load at the end judges nothing: past one load a core, far past it,
+// or risen and still quiet.
 func TestAQuietStartIsRedThoughTheEndRose(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -405,15 +405,30 @@ func TestAQuietStartIsRedThoughTheEndRose(t *testing.T) {
 		start, end float64
 		perCore    string
 	}{
-		{"0.75 to 1.25, past one load a core and under double", 6, 10, "0.75"},
-		{"0.75 to 1.50, double and no more", 6, 12, "0.75"},
-		{"0.25 to 1.00, past double and still quiet", 2, 8, "0.25"},
+		{"0.75 to 1.25, past one load a core", 6, 10, "0.75"},
+		{"0.50 to 3.00, far past it", 4, 24, "0.50"},
+		{"0.25 to 1.00, risen and still quiet", 2, 8, "0.25"},
 	} {
 		result := runOnTestBox(t, Plan{Module: fixtureModule, Packages: []string{alphaPackage},
 			Budgets: []UnitBudget{{Unit: alphaPackage, Seconds: 30}}, Sampler: loadReads(new(test.start), new(test.end))},
 			alphaSlowed(t), 0)
 		expectQuietRed(t, test.name, result, test.perCore)
 	}
+}
+
+// TestALongSuitesOwnLoadAtTheEndKeepsItsRed holds a unit past its budget on an idle box, 0.10 load a core as the run
+// started, to its red naming that load, though the long suite's own load lifted the box to 1.60 a core as the run
+// ended, past one load a core and past any multiple of its start: the end's load is the run's own as much as the
+// box's, so it is recorded as its Metric beside the start's and judges nothing.
+func TestALongSuitesOwnLoadAtTheEndKeepsItsRed(t *testing.T) {
+	t.Parallel()
+	fake := &fakeTestGo{answer: func([]string) fakeAnswer { return fakeAnswer{stream: alphaSlowed(t)} }}
+	result := runPlanWith(t, Plan{Module: fixtureModule, Packages: []string{alphaPackage},
+		Budgets: []UnitBudget{{Unit: alphaPackage, Seconds: 30}}, Sampler: loadReads(new(0.8), new(12.8))}, fake,
+		planOptions{machine: testBox(), metrics: LoadMetrics()})
+	expectQuietRed(t, "the suite's own load at the end", result, "0.10")
+	expectEqual(t, "the Metrics", result.metrics(), []string{"gotest.load.start 0.10 load per core",
+		"gotest.load.end 1.60 load per core"})
 }
 
 // TestTheSuitesOwnLoadIsNotTheBoxsGap holds a unit past its budget on a box quiet before the run and after it to its
@@ -424,24 +439,6 @@ func TestTheSuitesOwnLoadIsNotTheBoxsGap(t *testing.T) {
 	result := runPlanWith(t, Plan{Module: fixtureModule, Packages: []string{alphaPackage},
 		Budgets: []UnitBudget{{Unit: alphaPackage, Seconds: 30}}, Sampler: sampler}, fake, planOptions{machine: testBox()})
 	expectQuietRed(t, "the suite's own load", result, "0.50")
-}
-
-// TestABoxThatGotBusyDuringTheRunIsNotNow holds a unit past its budget on a box that started quiet and ended past one
-// load a core and more than double its start to NotNow, naming both loads and the unit with its time against its
-// budget, and writing no Failure.
-func TestABoxThatGotBusyDuringTheRunIsNotNow(t *testing.T) {
-	t.Parallel()
-	result := runOnTestBox(t, Plan{Module: fixtureModule, Packages: []string{alphaPackage},
-		Budgets: []UnitBudget{{Unit: alphaPackage, Seconds: 30}}, Sampler: loadReads(new(4.0), new(12.0))},
-		alphaSlowed(t), 0)
-	reason := "not now, said Tests: units ran past their budgets on Test Chip 1, which got busy during the run, from " +
-		"0.50 load a core as it started to 1.50 as it ended, more than 2 times as much, so their times can't say " +
-		"whether the code is slow, and a quieter box judges them: " + alphaPackage + " took 45.20s against 30s"
-	if result.exit != 75 || result.endReason() != reason {
-		t.Errorf("the run exited %d saying %q, want 75 saying %q", result.exit, result.endReason(), reason)
-	}
-	expectEqual(t, "the Failures", result.saidFailures(), []string{})
-	expectEqual(t, "the units", result.units(), []string{alphaPackage + " Passed"})
 }
 
 // TestTheLoadsAreWrittenAsMetricsTheProjectDeclares holds the box's load a core as the run started and as it ended

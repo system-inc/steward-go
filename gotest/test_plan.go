@@ -79,12 +79,11 @@ type Plan struct {
 	// unit, with a budget or without.
 	Timeout time.Duration
 	// Budgets are how long units, or top-level tests of them, take on the project's reference machine, each judged by
-	// the box's load as the run started, as QuietLoadPerCore says, and as it ended, as GotBusyFactor says. A unit with
-	// no budget is judged by its tests and Timeout alone. A budget naming no unit the plan runs is refused, so a
-	// misspelt one never goes unjudged unseen.
+	// the box's load as the run started, as QuietLoadPerCore says. A unit with no budget is judged by its tests and
+	// Timeout alone. A budget naming no unit the plan runs is refused, so a misspelt one never goes unjudged unseen.
 	Budgets []UnitBudget
 	// Sampler reads the box's load for Budgets, once before the first go test starts and once after the last pass
-	// ends, each read written as a Metric LoadMetrics declares. Nil leaves the load unknown, and a box whose load is
+	// ends, each read written as a Metric LoadMetrics declares; the read at the end judges nothing. Nil leaves the load unknown, and a box whose load is
 	// unknown is never called quiet, so a unit past its budget ends the run NotNow and never red, as the step says on
 	// its standard output. A project whose boxes are Macs hands one that fills Load, such as performance.LoadSampler,
 	// since performance.DefaultSampler is refused there, or its budgets can never fail a step.
