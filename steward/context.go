@@ -47,6 +47,24 @@ type Context struct {
 	// toolsRoot is the scratch tree RunTool runs tools under while a generator is judged in one, empty for the
 	// project's root.
 	toolsRoot string
+	// heldBack is the first refusal or hold CandidateTree answered, which ends the step that way whatever it returns.
+	heldBack error
+}
+
+// holdBack keeps the first refusal or hold CandidateTree answered, for the run to end the step with.
+func (stepContext *Context) holdBack(failure error) {
+	stepContext.mutex.Lock()
+	defer stepContext.mutex.Unlock()
+	if stepContext.heldBack == nil {
+		stepContext.heldBack = failure
+	}
+}
+
+// heldBackNow is the refusal or hold CandidateTree answered, nil when it answered none.
+func (stepContext *Context) heldBackNow() error {
+	stepContext.mutex.Lock()
+	defer stepContext.mutex.Unlock()
+	return stepContext.heldBack
 }
 
 // ErrStepEnded is answered by a Context whose step has already ended, since an object written then

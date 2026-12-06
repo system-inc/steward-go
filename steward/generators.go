@@ -110,8 +110,10 @@ func RunGenerators(stepContext *Context, generators []Generator) error {
 //
 // An InPlace generator with no Check is judged in a scratch tree, since running it in the tree it judges would write
 // that tree, and even a tree put back afterwards is left changed by a run stopped mid-write. The candidate's tree is
-// laid into a scratch directory from git's objects, as History's doc says, reading each object Tree lists once and
-// writing each file once, with the files under Owns laid a second time beside it as the candidate holds them. The tool
+// laid into a scratch directory from git's objects by the library's one lay, the one CandidateTree lays through, held
+// to its bounds and refusing a . or .. part and two paths a disk folding case takes for one, but left writable for
+// the tool, reading each object Tree lists once and writing each file once, with the files under Owns laid a second
+// time beside it as the candidate holds them. The tool
 // runs in that tree as its root, through the generator's RunTool when it has one, and every tool the Context runs
 // meanwhile runs there too, so a RunTool that calls the Context's RunTool never runs in the judged tree. What it leaves
 // under Owns is then compared against the candidate's, never the disk's, so a working tree that differs from the

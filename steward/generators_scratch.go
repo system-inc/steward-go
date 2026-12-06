@@ -25,8 +25,8 @@ func judgeInScratch(stepContext *Context, generator Generator) (bool, error) {
 	if failure != nil {
 		return false, failure
 	}
-	read, failure := stepContext.History()
-	if failure != nil {
+	// Opening the history refuses one that holds no objects, in the words every step's refusal of it uses.
+	if _, failure := stepContext.History(); failure != nil {
 		return false, failure
 	}
 	scratch, failure := os.MkdirTemp("", "steward-generator-")
@@ -37,7 +37,7 @@ func judgeInScratch(stepContext *Context, generator Generator) (bool, error) {
 	defer os.RemoveAll(scratch)
 
 	tree, candidate := filepath.Join(scratch, "tree"), filepath.Join(scratch, "candidate")
-	laid, failure := layCandidate(read, judged.candidate, tree, candidate, generator)
+	laid, failure := layCandidate(judged.gitDirectory, judged.candidate, tree, candidate, generator)
 	var unread *unreadHistory
 	switch {
 	case errors.As(failure, &unread):
@@ -52,16 +52,6 @@ func judgeInScratch(stepContext *Context, generator Generator) (bool, error) {
 		return generatorFailed(stepContext, generator, tree, failure, note)
 	}
 	return compareGenerated(stepContext, generator, tree, made, candidate, note)
-}
-
-// unreadHistory is a read of the candidate's history that failed while its tree was laid, which the runner handed,
-// so judgeInScratch answers it as a refusal rather than a failure of the generator.
-type unreadHistory struct {
-	failure error
-}
-
-func (unread *unreadHistory) Error() string {
-	return unread.failure.Error()
 }
 
 // laidCandidate is what laying a candidate's tree found worth saying of it.
@@ -93,113 +83,58 @@ func noted(note string) string {
 	return "; " + note
 }
 
-// layCandidate lays the tree commit records into tree, as History's doc says to lay a commit, and the files it
-// records under the generator's Owns into candidate too, for the comparison once the tool has run. Only what Tree
-// lists is laid, and nothing of the disk's: a directory is made, a file is written once with its blob's bytes,
-// 0644 or 0755, a gitlink is an empty directory, and a symlink is made last, once every file and directory is
-// there, so laying follows no link. Each link is then followed through the laid tree as the system would, and one
-// that leads outside it is an error, so the tool, which runs only once this answers, never meets one. A name laid
-// twice, as two names that differ only in case are on a file system that doesn't tell them apart, is an error too,
-// since the tree laid wouldn't be the candidate's. A read of the history that fails answers an unreadHistory.
-func layCandidate(read *History, commit string, tree string, candidate string, generator Generator) (laidCandidate, error) {
+// layCandidate lays the tree commit records into tree through layTree, the library's one lay, with the files it
+// records under the generator's Owns laid into candidate too, for the comparison once the tool has run. The tree stays
+// writable, since the tool writes in it, and each gitlink is an empty directory. Each link laid is then followed
+// through the laid tree as the system would, and one that leads outside it is an error, so the tool, which runs only
+// once this answers and reads the tree through no handle rooted at it, never meets one. An owned path the candidate
+// records as anything but a file is an error too, since a generator makes only regular files. A read of the history
+// that fails answers an unreadHistory.
+func layCandidate(gitDirectory string, commit string, tree string, candidate string, generator Generator) (laidCandidate, error) {
 	var laid laidCandidate
-	entries, _, failure := read.Tree(commit, "")
+	if failure := os.Mkdir(candidate, 0o755); failure != nil {
+		return laid, fmt.Errorf("making the scratch tree: %w", unwrapPath(failure))
+	}
+	candidateRoot, failure := os.OpenRoot(candidate)
 	if failure != nil {
-		return laid, &unreadHistory{failure: failure}
+		return laid, fmt.Errorf("opening the scratch tree: %w", unwrapPath(failure))
 	}
-	for _, root := range []string{tree, candidate} {
-		if failure := os.Mkdir(root, 0o755); failure != nil {
-			return laid, fmt.Errorf("making the scratch tree: %w", unwrapPath(failure))
+	defer candidateRoot.Close()
+	besideOwned := func(entry TreeEntry, content []byte) error {
+		if !slices.ContainsFunc(generator.Owns, func(owned string) bool { return isUnder(entry.Path, owned) }) {
+			return nil
 		}
-	}
-	type link struct {
-		path   string
-		target string
-	}
-	var links []link
-	for _, entry := range entries {
-		owned := slices.ContainsFunc(generator.Owns, func(owned string) bool { return isUnder(entry.Path, owned) })
-		place := filepath.Join(tree, filepath.FromSlash(entry.Path))
 		switch entry.Mode {
-		case ModeDirectory:
-			if failure := os.Mkdir(place, 0o755); failure != nil {
-				return laid, layingFailed(entry.Path, failure)
-			}
 		case ModeGitlink, ModeSymlink:
-			if owned {
-				return laid, fmt.Errorf("the candidate records %s, under what the generator owns, as a %s, and a generator makes only regular files", entry.Path, strings.ToLower(string(entry.Mode)))
-			}
-			if entry.Mode == ModeGitlink {
-				if failure := os.Mkdir(place, 0o755); failure != nil {
-					return laid, layingFailed(entry.Path, failure)
-				}
-				laid.submodules = append(laid.submodules, entry.Path)
-				continue
-			}
-			target, failure := read.Blob(entry.Object)
-			if failure != nil {
-				return laid, &unreadHistory{failure: failure}
-			}
-			links = append(links, link{path: entry.Path, target: string(target)})
+			return fmt.Errorf("the candidate records %s, under what the generator owns, as a %s, and a generator makes only regular files", entry.Path, strings.ToLower(string(entry.Mode)))
 		case ModeRegular, ModeExecutable:
-			content, failure := read.Blob(entry.Object)
-			if failure != nil {
-				return laid, &unreadHistory{failure: failure}
+			// The candidate's side holds no link, only these files and the directories they need, so making those
+			// directories follows nothing.
+			beside := filepath.FromSlash(entry.Path)
+			if failure := candidateRoot.MkdirAll(filepath.Dir(beside), 0o755); failure != nil {
+				return fmt.Errorf("laying the candidate's %s: %w", entry.Path, unwrapPath(failure))
 			}
 			mode := fs.FileMode(0o644)
 			if entry.Mode == ModeExecutable {
 				mode = 0o755
 			}
-			if failure := layFile(place, content, mode); failure != nil {
-				return laid, layingFailed(entry.Path, failure)
-			}
-			if owned {
-				// The candidate's side holds no link, only these files and the directories they need, so making
-				// those directories follows nothing.
-				beside := filepath.Join(candidate, filepath.FromSlash(entry.Path))
-				if failure := os.MkdirAll(filepath.Dir(beside), 0o755); failure != nil {
-					return laid, layingFailed(entry.Path, failure)
-				}
-				if failure := layFile(beside, content, mode); failure != nil {
-					return laid, layingFailed(entry.Path, failure)
-				}
+			if failure := layFile(candidateRoot, beside, content, mode); failure != nil {
+				return fmt.Errorf("laying the candidate's %s: %w", entry.Path, unwrapPath(failure))
 			}
 		}
+		return nil
 	}
-	for _, laidLink := range links {
-		if failure := os.Symlink(laidLink.target, filepath.Join(tree, filepath.FromSlash(laidLink.path))); failure != nil {
-			return laid, layingFailed(laidLink.path, failure)
-		}
+	laidTree, failure := layTree(gitDirectory, commit, tree, treeLayOptions{bounds: laidTreeBounds, each: besideOwned})
+	if failure != nil {
+		return laid, failure
 	}
-	// Every link is there before any is followed, since a target can pass through a link listed after it.
-	for _, laidLink := range links {
-		if linkLeavesTree(tree, laidLink.path) {
-			return laid, fmt.Errorf("the candidate's symlink %s leads outside its tree, to %q, so no tree was laid for %s to run in", laidLink.path, laidLink.target, generator.InPlace.Name)
+	laid.submodules = laidTree.emptySubmodules
+	for _, link := range laidTree.links {
+		if linkLeavesTree(tree, link.path) {
+			return laid, fmt.Errorf("the candidate's symlink %s leads outside its tree, to %q, so no tree was laid for %s to run in", link.path, link.target, generator.InPlace.Name)
 		}
 	}
 	return laid, nil
-}
-
-// layFile writes content as a new file at place with mode, set on the file itself so the process's umask can't
-// narrow it. A file already there is an error rather than written over.
-func layFile(place string, content []byte, mode fs.FileMode) error {
-	file, failure := os.OpenFile(place, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
-	if failure != nil {
-		return failure
-	}
-	_, written := file.Write(content)
-	moded := file.Chmod(mode)
-	closed := file.Close()
-	return errors.Join(written, moded, closed)
-}
-
-// layingFailed says why the candidate's path couldn't be laid, naming the case a file system that folds names
-// meets, where two of the candidate's paths are one.
-func layingFailed(entry string, failure error) error {
-	if errors.Is(failure, fs.ErrExist) {
-		return fmt.Errorf("the candidate's %s couldn't be laid, since another of its paths is already there, as two names that differ only in case are on a file system that doesn't tell them apart", entry)
-	}
-	return fmt.Errorf("laying the candidate's %s: %w", entry, unwrapPath(failure))
 }
 
 // linkLeavesTree says whether the symlink at link, relative to root with forward slashes, leads outside root when
