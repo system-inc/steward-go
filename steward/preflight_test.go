@@ -294,30 +294,35 @@ func TestSubmodulesPinnedRefusesATreeItCantRead(t *testing.T) {
 		"the object "+exampleTreeOther+" can't be read")
 }
 
-// TestSubmodulePathsReadsGitsGrammar reads .gitmodules as git's config parser does, and refuses what git refuses.
-func TestSubmodulePathsReadsGitsGrammar(t *testing.T) {
+// TestReadSubmodulesReadsGitsGrammar reads .gitmodules as git's config parser does, each submodule as its name and
+// its path, and refuses what git refuses.
+func TestReadSubmodulesReadsGitsGrammar(t *testing.T) {
 	t.Parallel()
 	for _, given := range []struct {
 		name string
 		text string
 		want []string
 	}{
-		{name: "Plain", text: "[submodule \"a\"]\n\tpath = a\n", want: []string{"a"}},
-		{name: "OlderSpelling", text: "[submodule.A]\npath=one\n", want: []string{"one"}},
-		{name: "CapitalsAndCarriageReturns", text: "[Submodule \"A\"]\r\n\tPATH = one\r\n", want: []string{"one"}},
-		{name: "ByteOrderMark", text: "\xef\xbb\xbf[submodule \"a\"]\npath = a\n", want: []string{"a"}},
-		{name: "QuotedSpaceAndComments", text: "; a comment\n[submodule \"a b\"] # beside\n path = \" spaced dir \" # after\n", want: []string{" spaced dir "}},
-		{name: "EscapesAndContinuation", text: "[submodule \"q\\\"uote\"]\n path = one\\\n/two \\\\ x\n", want: []string{"one/two \\ x"}},
-		{name: "LastPathWins", text: "[submodule \"a\"]\npath = old\n[submodule \"b\"]\npath = b\n[submodule \"a\"]\npath = new\n", want: []string{"new", "b"}},
-		{name: "OtherSectionsAndKeys", text: "[core]\n\tpath = no\n[submodule \"a\"]\n\turl = x\n\tbranch\n\tpath = a\n", want: []string{"a"}},
-		{name: "SamePathTwice", text: "[submodule \"a\"]\npath = x\n[submodule \"b\"]\npath = x\n", want: []string{"x"}},
-		{name: "NoFinalNewline", text: "[submodule \"a\"]\npath = a", want: []string{"a"}},
+		{name: "Plain", text: "[submodule \"a\"]\n\tpath = a\n", want: []string{"a a"}},
+		{name: "OlderSpelling", text: "[submodule.A]\npath=one\n", want: []string{"a one"}},
+		{name: "CapitalsAndCarriageReturns", text: "[Submodule \"A\"]\r\n\tPATH = one\r\n", want: []string{"A one"}},
+		{name: "ByteOrderMark", text: "\xef\xbb\xbf[submodule \"a\"]\npath = a\n", want: []string{"a a"}},
+		{name: "QuotedSpaceAndComments", text: "; a comment\n[submodule \"a b\"] # beside\n path = \" spaced dir \" # after\n", want: []string{"a b  spaced dir "}},
+		{name: "EscapesAndContinuation", text: "[submodule \"q\\\"uote\"]\n path = one\\\n/two \\\\ x\n", want: []string{"q\"uote one/two \\ x"}},
+		{name: "LastPathWins", text: "[submodule \"a\"]\npath = old\n[submodule \"b\"]\npath = b\n[submodule \"a\"]\npath = new\n", want: []string{"a new", "b b"}},
+		{name: "OtherSectionsAndKeys", text: "[core]\n\tpath = no\n[submodule \"a\"]\n\turl = x\n\tbranch\n\tpath = a\n", want: []string{"a a"}},
+		{name: "SamePathTwice", text: "[submodule \"a\"]\npath = x\n[submodule \"b\"]\npath = x\n", want: []string{"a x"}},
+		{name: "NoFinalNewline", text: "[submodule \"a\"]\npath = a", want: []string{"a a"}},
 	} {
 		t.Run(given.name, func(t *testing.T) {
 			t.Parallel()
-			paths, failure := submodulePaths([]byte(given.text))
-			if failure != nil || !slices.Equal(paths, given.want) {
-				t.Errorf("read %q, %v, want %q", paths, failure, given.want)
+			submodules, failure := readSubmodules([]byte(given.text))
+			namedPaths := []string{}
+			for _, submodule := range submodules {
+				namedPaths = append(namedPaths, submodule.name+" "+submodule.path)
+			}
+			if failure != nil || !slices.Equal(namedPaths, given.want) {
+				t.Errorf("read %q, %v, want %q", namedPaths, failure, given.want)
 			}
 		})
 	}
@@ -336,9 +341,9 @@ func TestSubmodulePathsReadsGitsGrammar(t *testing.T) {
 	} {
 		t.Run(given.name, func(t *testing.T) {
 			t.Parallel()
-			paths, failure := submodulePaths([]byte(given.text))
+			submodules, failure := readSubmodules([]byte(given.text))
 			if failure == nil || !strings.Contains(failure.Error(), given.saying) {
-				t.Errorf("read %q, %v, want an error saying %q", paths, failure, given.saying)
+				t.Errorf("read %+v, %v, want an error saying %q", submodules, failure, given.saying)
 			}
 		})
 	}

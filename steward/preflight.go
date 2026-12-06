@@ -200,21 +200,21 @@ func checkSubmodulesPinned(stepContext *Context) error {
 	if kind != objectBlob {
 		return judged.unreadable(fmt.Errorf("its .gitmodules is recorded as a file and names the %s %s", objectKindWords[kind], declared.object))
 	}
-	paths, failure := submodulePaths(content)
+	submodules, failure := readSubmodules(content)
 	if failure != nil {
 		return fmt.Errorf("the candidate %s holds a .gitmodules git can't read: %w", judged.candidate, failure)
 	}
 	unpinned := []string{}
-	for _, path := range paths {
-		entry, found, failure := store.entryAt(commit.tree, path)
+	for _, submodule := range submodules {
+		entry, found, failure := store.entryAt(commit.tree, submodule.path)
 		if failure != nil {
 			return judged.unreadable(failure)
 		}
 		switch {
 		case !found:
-			unpinned = append(unpinned, fmt.Sprintf("  %s: nothing is recorded there", path))
+			unpinned = append(unpinned, fmt.Sprintf("  %s: nothing is recorded there", submodule.path))
 		case entry.mode != gitlinkMode:
-			unpinned = append(unpinned, fmt.Sprintf("  %s: recorded as %s", path, describedMode(entry.mode)))
+			unpinned = append(unpinned, fmt.Sprintf("  %s: recorded as %s", submodule.path, describedMode(entry.mode)))
 		}
 	}
 	if len(unpinned) > 0 {

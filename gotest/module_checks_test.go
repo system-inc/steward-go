@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -176,8 +177,8 @@ func (result checksRan) failures() []report.Failure {
 }
 
 // TestModulesAreTheRootThenEachWorkspaceUse lists the root's own module first, then each go.work use in lexical
-// order, each once, read from a use on its own line, a block, quoted paths and comments, and leaves out a use outside
-// the root.
+// order, bare or quoted, in a block or on its own line, an absolute one under the root read relative to it, and leaves
+// out a use outside the root.
 func TestModulesAreTheRootThenEachWorkspaceUse(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -189,13 +190,13 @@ func TestModulesAreTheRootThenEachWorkspaceUse(t *testing.T) {
 		"use ./zeta // the last, by name",
 		"use (",
 		"\t.",
-		"\t./tools",
-		"\t\"./with space\"",
 		"\t./tools/",
+		"\t\"./with space\"",
 		"\t../elsewhere",
 		"\t" + filepath.Join(root, "absolute"),
 		")",
-		"use ( ./alpha ./beta )",
+		"use `./alpha`",
+		"use ./beta",
 	}, "\n"))
 	modules, failure := Modules(root)
 	if failure != nil {
@@ -204,24 +205,62 @@ func TestModulesAreTheRootThenEachWorkspaceUse(t *testing.T) {
 	expectEqual(t, "the modules", modules, []string{".", "absolute", "alpha", "beta", "tools", "with space", "zeta"})
 }
 
-// TestModulesStartAtTheRootsOwnGoMod lists the root first for its own go.mod, with no go.work at all and with one
-// that doesn't use the root.
-func TestModulesStartAtTheRootsOwnGoMod(t *testing.T) {
+// TestModulesAreWhatTheGoCommandBuilds lists the root for its own go.mod with no go.work, and leaves it out when a
+// go.work doesn't use it, since the go command at the root then builds the workspace alone. The lay steward.GoLay
+// derives from the same root reads the same rule: the go.mod of each module listed, and none other.
+func TestModulesAreWhatTheGoCommandBuilds(t *testing.T) {
 	t.Parallel()
 	alone := t.TempDir()
 	writeFixture(t, alone, "go.mod", "module example.com/fixture\n")
 	beside := t.TempDir()
 	writeFixture(t, beside, "go.mod", "module example.com/fixture\n")
 	writeFixture(t, beside, "go.work", "go 1.27\n\nuse ./tools\n")
+	writeFixture(t, beside, "tools/go.mod", "module example.com/fixture/tools\n")
 	for _, row := range []struct {
 		root string
 		want []string
-	}{{alone, []string{"."}}, {beside, []string{".", "tools"}}} {
+	}{{alone, []string{"."}}, {beside, []string{"tools"}}} {
 		modules, failure := Modules(row.root)
 		if failure != nil {
 			t.Fatal(failure)
 		}
 		expectEqual(t, "the modules", modules, row.want)
+		derived, failure := steward.GoLay(steward.LaySource{Root: row.root})
+		if failure != nil {
+			t.Fatal(failure)
+		}
+		modulesGoMods := []string{}
+		for _, module := range modules {
+			modulesGoMods = append(modulesGoMods, path.Join(module, "go.mod"))
+		}
+		laidGoMods := []string{}
+		for _, laidPath := range derived.Lay.Paths {
+			if path.Base(laidPath) == "go.mod" {
+				laidGoMods = append(laidGoMods, laidPath)
+			}
+		}
+		expectEqual(t, "the go.mod files the lay holds", laidGoMods, modulesGoMods)
+	}
+}
+
+// TestModulesRefuseAWorkspaceTheGoCommandRefuses refuses a go.work that uses one directory twice, or doesn't read by
+// the go command's grammar, as the go command refuses it, naming the file and never the machine's path to it.
+func TestModulesRefuseAWorkspaceTheGoCommandRefuses(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		workspace string
+		says      string
+	}{
+		{"use (\n\t./tools\n\t./tools/\n)\n", "go.work line 3 uses \"./tools/\", a directory line 2 already uses"},
+		{"use ( ./alpha ./beta )\n", "go.work line 1 is a use directive that doesn't name one directory"},
+		{"use ./tools\nrequire example.com/other v1.0.0\n", "go.work line 2 holds the directive \"require\", which the go command doesn't know"},
+	} {
+		root := t.TempDir()
+		writeFixture(t, root, "go.work", row.workspace)
+		_, failure := Modules(root)
+		if failure == nil || !strings.Contains(failure.Error(), row.says) || strings.Contains(failure.Error(), root) {
+			t.Errorf("the modules of %q answered %v, want a refusal saying %q", row.workspace, failure, row.says)
+		}
 	}
 }
 

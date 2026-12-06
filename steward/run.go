@@ -95,6 +95,9 @@ type commandRun struct {
 	machine *report.Machine
 	// declared is the Declaration an explain run wrote, so the words it says hold the same lay as its report.
 	declared *report.Declaration
+	// unreadBeneath are the submodules the declared lay holds at their pin whose own submodules weren't read, for
+	// explain to name.
+	unreadBeneath []report.LayModule
 }
 
 // because keeps the first reason a run ended without judging, and later ones only on standard error.
