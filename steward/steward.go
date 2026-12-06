@@ -40,6 +40,10 @@ type Project struct {
 	// Events are the project's own events. A step's Event must match one, as a runner holding this
 	// declaration would require.
 	Events []report.DeclaredEvent
+	// BuiltFromBase says the project's steward must be built from the base, so a change can't exempt itself: a run of
+	// a command with steps whose STEWARD_BUILT_FROM isn't Base is refused before any step, and explain, which judges
+	// nothing, runs and says so. False when either build will do.
+	BuiltFromBase bool
 
 	// Each standard command the project holds. A nil one isn't held, and running it is refused, naming it.
 	Verify   *Command

@@ -1,0 +1,26 @@
+{
+    "exit": 2,
+    "report": {
+        "answer": "Read",
+        "outcome": "Refused",
+        "notes": [],
+        "objects": [
+            {
+                "type": "Begin",
+                "format": "StewardReport",
+                "version": 1,
+                "command": "Verify",
+                "project": "example",
+                "commit": "0123456789abcdef0123456789abcdef01234567",
+                "base": "fedcba9876543210fedcba9876543210fedcba98",
+                "builtFrom": "0123456789abcdef0123456789abcdef01234567"
+            },
+            {
+                "type": "End",
+                "outcome": "Refused",
+                "reason": "<any>"
+            }
+        ]
+    },
+    "framesOnStandardOutput": true
+}

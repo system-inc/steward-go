@@ -2,6 +2,7 @@ package steward_test
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -89,7 +90,7 @@ func TestExplainDeclaration(t *testing.T) {
 	if !reflect.DeepEqual(declaration.Commands, wantCommands) {
 		t.Errorf("declared commands %+v", declaration.Commands)
 	}
-	wantInputs := []string{"STEWARD_EVENT", "STEWARD_CANDIDATE", "STEWARD_BASE", "STEWARD_HISTORY", "STEWARD_TASK", "STEWARD_BASELINE", "STEWARD_CACHE", "STEWARD_REPLAY", "EXAMPLE_ROOT"}
+	wantInputs := []string{"STEWARD_EVENT", "STEWARD_CANDIDATE", "STEWARD_BASE", "STEWARD_HISTORY", "STEWARD_TASK", "STEWARD_BASELINE", "STEWARD_CACHE", "STEWARD_REPLAY", "STEWARD_BUILT_FROM", "EXAMPLE_ROOT"}
 	if !reflect.DeepEqual(declaration.Inputs, wantInputs) || declaration.Toolchains["go"] != "1.27.4" ||
 		len(declaration.Metrics) != 1 || len(declaration.Events) != 1 {
 		t.Errorf("declared %+v", declaration)
@@ -97,6 +98,39 @@ func TestExplainDeclaration(t *testing.T) {
 	for _, words := range []string{"example holds verify, measure, explain.", "verify runs, in order:", "Preflight  FirstParent  the library's own step", "Build      Compile      builds every package\n", "Test       Tests\n", "go 1.27.4", "EXAMPLE_ROOT", "build, in s, lower is better", "BlockBuilt: block String"} {
 		if !strings.Contains(result.stdout, words) {
 			t.Errorf("explain doesn't say %q:\n%s", words, result.stdout)
+		}
+	}
+}
+
+// TestExplainBuiltFromBase declares builtFrom Base for a project whose steward must be built from the base and says
+// so in words, and is never refused for its build: explain judges nothing and is how a runner learns the project
+// needs a base build. A project that needs no particular build declares none.
+func TestExplainBuiltFromBase(t *testing.T) {
+	t.Parallel()
+	builds := []struct {
+		name      string
+		variables map[string]string
+	}{
+		{name: "Unset"},
+		{name: "Candidate", variables: map[string]string{"STEWARD_BUILT_FROM": "Candidate"}},
+		{name: "Base", variables: map[string]string{"STEWARD_BUILT_FROM": "Base", "STEWARD_BASE": exampleBase}},
+	}
+	for _, build := range builds {
+		for _, needsBase := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/%t", build.name, needsBase), func(t *testing.T) {
+				t.Parallel()
+				project := explainedProject()
+				project.BuiltFromBase = needsBase
+				result := runCommand(t, project, setup{arguments: []string{"explain"}, variables: build.variables})
+				expectExit(t, result, 0)
+				read := readLog(t, result)
+				expectReport(t, read, "Begin Explain", "Declaration", "End Passed")
+				declaration := read.Objects[1].Object.(report.Declaration)
+				says := strings.Contains(result.stdout, "Its steward must be built from the base, so a change can't exempt itself.\n")
+				if declaration.BuiltFromBase != needsBase || says != needsBase {
+					t.Errorf("declares built from the base %t and says it %t, want %t:\n%s", declaration.BuiltFromBase, says, needsBase, result.stdout)
+				}
+			})
 		}
 	}
 }
