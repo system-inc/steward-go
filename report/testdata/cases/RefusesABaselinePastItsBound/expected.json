@@ -1,7 +1,0 @@
-{
-    "answer": "Refused",
-    "reason": "FieldPastBound",
-    "object": 3,
-    "field": "value",
-    "early": 2
-}

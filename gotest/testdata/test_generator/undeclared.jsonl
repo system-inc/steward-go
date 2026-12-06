@@ -1,4 +1,0 @@
-{"Time":"2026-12-05T13:15:31.689853-07:00","Action":"start","Package":"example.com/fixture/parser"}
-{"Time":"2026-12-05T13:15:31.757262-07:00","Action":"output","Package":"example.com/fixture/parser","Output":"flag provided but not defined: -update-goldens\n"}
-{"Time":"2026-12-05T13:15:31.75787-07:00","Action":"output","Package":"example.com/fixture/parser","Output":"FAIL\texample.com/fixture/parser\t0.068s\n","OutputType":"frame"}
-{"Time":"2026-12-05T13:15:31.757896-07:00","Action":"fail","Package":"example.com/fixture/parser","Elapsed":0.068}

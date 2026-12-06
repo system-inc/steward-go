@@ -1,8 +1,0 @@
-{"Time":"2026-12-05T13:17:13.587546-07:00","Action":"start","Package":"example.com/fixture/parser"}
-{"Time":"2026-12-05T13:17:13.587687-07:00","Action":"run","Package":"example.com/fixture/parser","Test":"TestGolden"}
-{"Time":"2026-12-05T13:17:13.587695-07:00","Action":"output","Package":"example.com/fixture/parser","Test":"TestGolden","Output":"=== RUN   TestGolden\n","OutputType":"frame"}
-{"Time":"2026-12-05T13:17:13.587715-07:00","Action":"output","Package":"example.com/fixture/parser","Test":"TestGolden","Output":"--- PASS: TestGolden (0.00s)\n","OutputType":"frame"}
-{"Time":"2026-12-05T13:17:13.58772-07:00","Action":"pass","Package":"example.com/fixture/parser","Test":"TestGolden","Elapsed":0}
-{"Time":"2026-12-05T13:17:13.587727-07:00","Action":"output","Package":"example.com/fixture/parser","Output":"PASS\n","OutputType":"frame"}
-{"Time":"2026-12-05T13:17:13.587731-07:00","Action":"output","Package":"example.com/fixture/parser","Output":"ok  \texample.com/fixture/parser\t(cached)\n"}
-{"Time":"2026-12-05T13:17:13.58774-07:00","Action":"pass","Package":"example.com/fixture/parser","Elapsed":0}

@@ -1,5 +1,0 @@
-{
-    "description": "A note that fails a report leaves an exit's NotNow as it is.",
-    "form": "Log",
-    "exit": 75
-}

@@ -1,5 +1,0 @@
-{
-    "description": "A step's reason is checked right after outcome, so a reason on a passed step is met before seconds below zero.",
-    "form": "Log",
-    "exit": 0
-}

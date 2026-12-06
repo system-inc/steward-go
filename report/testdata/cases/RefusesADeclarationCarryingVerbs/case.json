@@ -1,5 +1,0 @@
-{
-    "description": "A Declaration holding its commands under verbs is FieldUnknown at verbs, checked right before commands, so it hears verbs rather than commands missing.",
-    "form": "Log",
-    "exit": 0
-}

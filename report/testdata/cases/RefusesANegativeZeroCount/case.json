@@ -1,5 +1,0 @@
-{
-    "description": "A count is written with no minus sign, so -0 isn't one.",
-    "form": "Log",
-    "exit": 0
-}

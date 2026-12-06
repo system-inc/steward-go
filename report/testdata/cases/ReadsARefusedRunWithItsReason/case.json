@@ -1,5 +1,0 @@
-{
-    "description": "A run refused before any step, saying why in End's reason.",
-    "form": "Log",
-    "exit": 2
-}

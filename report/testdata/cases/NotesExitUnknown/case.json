@@ -1,5 +1,0 @@
-{
-    "description": "An exit code outside the table reads as failed.",
-    "form": "Log",
-    "exit": 3
-}

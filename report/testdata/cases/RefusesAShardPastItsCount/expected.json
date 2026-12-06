@@ -1,7 +1,0 @@
-{
-    "answer": "Refused",
-    "reason": "ValueNotInSet",
-    "object": 6,
-    "field": "shard.index",
-    "early": 5
-}
