@@ -250,3 +250,93 @@ func TestAToolUnderTestRefusesAWorkFileByPath(t *testing.T) {
 		})
 	}
 }
+
+// generatorCheckout is a checkout whose working tree holds the base's generated file, gen/out.txt as the generator
+// makes it, and whose history holds a candidate whose gen/out.txt is candidateOut, with which.txt in each saying whose
+// tree it is.
+func generatorCheckout(t *testing.T, candidateOut laidFile) (root string, candidate string) {
+	t.Helper()
+	root, _, candidate = candidateCheckout(t, map[string]laidFile{"which.txt": regular("candidate\n"), "gen/out.txt": candidateOut})
+	for name, content := range map[string]string{"which.txt": "base\n", "gen/out.txt": "made\n"} {
+		if failure := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755); failure != nil {
+			t.Fatal(failure)
+		}
+		if failure := os.WriteFile(filepath.Join(root, name), []byte(content), 0o644); failure != nil {
+			t.Fatal(failure)
+		}
+	}
+	return root, candidate
+}
+
+// madeGenerator is a Write generator that makes gen/out.txt as made, after running a tool that says whose tree it
+// ran in, kept in said.
+func madeGenerator(said *string) Generator {
+	return Generator{Name: "out", Owns: []string{"gen"}, Write: func(stepContext *Context, output string) error {
+		result, failure := stepContext.RunTool(Tool{Name: "go"})
+		if failure != nil {
+			return failure
+		}
+		*said = string(result.Output)
+		if failure := os.MkdirAll(filepath.Join(output, "gen"), 0o755); failure != nil {
+			return failure
+		}
+		return os.WriteFile(filepath.Join(output, "gen", "out.txt"), []byte("made\n"), 0o644)
+	}}
+}
+
+// TestBuiltFromTheBaseGeneratorsJudgeTheCandidate checks a Write generator's files against the candidate's tree and
+// runs its tools there, and runs a generator's Check in that tree, when the steward was built from the base, so a
+// candidate whose generated file drifted fails though the checkout's, the base's, matches. Built from the candidate,
+// the checkout is judged and passes.
+func TestBuiltFromTheBaseGeneratorsJudgeTheCandidate(t *testing.T) {
+	t.Parallel()
+	root, candidate := generatorCheckout(t, regular("drifted\n"))
+	builtFromBase := map[string]string{VariableCandidate: candidate, VariableBuiltFrom: string(BuiltFromBase), VariableBase: baseCommit}
+	for name, want := range map[string]struct {
+		variables map[string]string
+		exit      int
+		read      string
+	}{
+		"built from the base":      {variables: builtFromBase, exit: 1, read: "candidate"},
+		"built from the candidate": {variables: map[string]string{VariableCandidate: candidate}, exit: 0, read: "base"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var said string
+			tools := &treeReadingTools{}
+			ran := runUnderTest(t, root, want.variables, tools, t.TempDir(), func(stepContext *Context) error {
+				return CheckGenerators(stepContext, []Generator{madeGenerator(&said)})
+			})
+			if ran.exit != want.exit || said != "read "+want.read+" at which.txt\n" {
+				t.Errorf("exit %d with the Write's tool saying %q, want exit %d and its tool reading the %s's which.txt\n%s", ran.exit, said, want.exit, want.read, ran.stderr)
+			}
+			checked := &treeReadingTools{}
+			check := Generator{Name: "checked", Owns: []string{"gen"}, InPlace: &Tool{Name: "go"}, Check: &Tool{Name: "go"}}
+			ran = runUnderTest(t, root, want.variables, checked, t.TempDir(), func(stepContext *Context) error {
+				return CheckGenerators(stepContext, []Generator{check})
+			})
+			if ran.exit != 0 || len(checked.directories) != 1 || (want.read == "candidate") == (checked.directories[0] == root) {
+				t.Errorf("the Check ran in %q, exit %d, want the %s's tree\n%s", checked.directories, ran.exit, want.read, ran.stderr)
+			}
+		})
+	}
+}
+
+// TestAGeneratorsFileIsReadThroughTheTree never reads a candidate's generated file that is a link leading out of its
+// tree, even when what it leads to is what the generator makes, so such a candidate never passes.
+func TestAGeneratorsFileIsReadThroughTheTree(t *testing.T) {
+	t.Parallel()
+	outside := filepath.Join(t.TempDir(), "out.txt")
+	if failure := os.WriteFile(outside, []byte("made\n"), 0o644); failure != nil {
+		t.Fatal(failure)
+	}
+	root, candidate := generatorCheckout(t, symlink(outside))
+	variables := map[string]string{VariableCandidate: candidate, VariableBuiltFrom: string(BuiltFromBase), VariableBase: baseCommit}
+	var said string
+	ran := runUnderTest(t, root, variables, &treeReadingTools{}, t.TempDir(), func(stepContext *Context) error {
+		return CheckGenerators(stepContext, []Generator{madeGenerator(&said)})
+	})
+	if ran.exit == 0 {
+		t.Errorf("a generated file linked out of the tree passed:\n%s", ran.stderr)
+	}
+}
