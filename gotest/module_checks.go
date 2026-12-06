@@ -4,6 +4,7 @@ import (
 	"maps"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -80,6 +81,16 @@ func runInModules(stepContext *steward.Context, plan ModulesPlan, command module
 		}
 		modules = listed
 	}
+	// The tree the modules are judged in names which file a position means, as positionsIn says.
+	tree, failure := stepContext.TreeUnderTest()
+	if failure != nil {
+		return failure
+	}
+	defer tree.Close()
+	exists := func(file string) bool {
+		_, statFailure := tree.Lstat(filepath.FromSlash(file))
+		return statFailure == nil
+	}
 	arguments := append(append(append([]string{command.subcommand}, command.arguments...), plan.Flags...), "./...")
 	anyFailed := false
 	for _, module := range modules {
@@ -110,7 +121,7 @@ func runInModules(stepContext *steward.Context, plan ModulesPlan, command module
 			continue
 		}
 		anyFailed = true
-		for _, finding := range positionsIn(module, string(result.Output)) {
+		for _, finding := range positionsIn(module, string(result.Output), exists) {
 			finding.Rule = command.rule
 			if failure := stepContext.Finding(finding); failure != nil {
 				return failure
@@ -132,8 +143,12 @@ func runInModules(stepContext *steward.Context, plan ModulesPlan, command module
 }
 
 // positionsIn are the Findings, their rule unset, of every line of output that names a place in the project's own
-// files, each file made relative to the root from module, the directory go ran in.
-func positionsIn(module string, output string) []report.Finding {
+// files, each file made relative to the root from module, the directory go ran in. go names a file relative to the
+// directory it ran in, unless the relative path would be longer than the whole one, as for a file outside a deep
+// module on a short root, and then by its whole path, which RunTool has already made relative to the root. The two
+// read alike, so a file read relative to the module that exists names that file, and otherwise one read relative to
+// the root that exists does; exists says whether a path relative to the root names anything in the tree judged.
+func positionsIn(module string, output string, exists func(file string) bool) []report.Finding {
 	findings := []report.Finding{}
 	for line := range strings.SplitSeq(output, "\n") {
 		parts := positionPattern.FindStringSubmatch(strings.TrimSuffix(line, "\r"))
@@ -146,6 +161,9 @@ func positionsIn(module string, output string) []report.Finding {
 			continue
 		}
 		file := path.Join(module, parts[1])
+		if !exists(file) && exists(parts[1]) && !strings.HasPrefix(parts[1], "../") {
+			file = path.Clean(parts[1])
+		}
 		// A path that leaves the root is in a file outside the project, and a Finding names only the project's own.
 		if file == ".." || strings.HasPrefix(file, "../") {
 			continue
