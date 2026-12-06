@@ -94,7 +94,8 @@ func signingRoot(t *testing.T) string {
 }
 
 // TestReadSigningHoldsWithNoIdentity holds a release on a box the runner handed no identity, NotNow, since it would
-// publish what it never signed, and skips the step on a dry run, saying the box holds no signing key.
+// publish what it never signed, and skips the step on a dry run with the contract's reason, its standard error naming
+// the variable that held no identity.
 func TestReadSigningHoldsWithNoIdentity(test *testing.T) {
 	test.Parallel()
 	for _, unset := range []struct {
@@ -122,9 +123,13 @@ func TestReadSigningHoldsWithNoIdentity(test *testing.T) {
 			test.Errorf("an identity %s on a dry run gives %v exiting %d, want Work Skipped, its only step, exiting 2",
 				unset.name, got, dryRun.exit)
 		}
-		wantReason := "no signing key on this box, since SIGNING_IDENTITY names no identity to sign with"
-		if reason := skipReason(dryRun, "Work"); reason != wantReason {
-			test.Errorf("an identity %s on a dry run skips with the reason %q", unset.name, reason)
+		if reason := skipReason(dryRun, "Work"); reason != NoSigningKey {
+			test.Errorf("an identity %s on a dry run skips with the reason %q, want %q",
+				unset.name, reason, NoSigningKey)
+		}
+		if said := "SIGNING_IDENTITY names no identity to sign with"; !strings.Contains(dryRun.errors, said) {
+			test.Errorf("an identity %s on a dry run says %q on standard error, want it to say %q",
+				unset.name, dryRun.errors, said)
 		}
 	}
 }

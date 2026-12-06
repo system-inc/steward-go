@@ -50,8 +50,11 @@ func TestReleaseDryRunSkipsSigningOnABoxWithNoKey(test *testing.T) {
 	if got := result.steps(); !slices.Equal(got, wantSteps) {
 		test.Errorf("steps %v, want %v", got, wantSteps)
 	}
-	if reason := skipReason(result, StepSigning); !strings.HasPrefix(reason, NoSigningKey) {
-		test.Errorf("Signing skipped with the reason %q, want one saying %q", reason, NoSigningKey)
+	if reason := skipReason(result, StepSigning); reason != NoSigningKey {
+		test.Errorf("Signing skipped with the reason %q, want %q", reason, NoSigningKey)
+	}
+	if said := "SIGNING_IDENTITY names no identity to sign with"; !strings.Contains(result.errors, said) {
+		test.Errorf("Signing skipped saying %q on standard error, want it to say %q", result.errors, said)
 	}
 	if result.report.Outcome != report.OutcomePassed {
 		test.Errorf("the run ended %s, want Passed", result.report.Outcome)

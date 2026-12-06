@@ -58,7 +58,7 @@ const (
 	packedReferenceDelta = 7
 )
 
-// errorObjectMissing says no loose object and no pack holds the object asked for.
+// errorObjectMissing says no loose object and no pack holds the object asked for, in the store or its alternates.
 var errorObjectMissing = fmt.Errorf("no loose object and no pack holds it: %w", fs.ErrNotExist)
 
 // The modes a tree records an entry under that a reader tells apart: a submodule's pin, which names a commit of
@@ -252,12 +252,31 @@ func newObjectStore(gitDirectory string) objectStore {
 	return objectStore{directory: filepath.Join(commonDirectoryOf(gitDirectory), "objects")}
 }
 
-// holds says whether the store holds an object, loose or packed, without reading it. A name that isn't one is held
-// by no store. Anything but the object's absence that stops the look is an error.
+// holds says whether the store holds an object, loose or packed, in its own directory or an alternate's, without
+// reading it. A name that isn't one is held by no store. Anything but the object's absence that stops the look is an
+// error, an alternate that can't be read among them.
 func (store objectStore) holds(name string) (bool, error) {
 	if !isLowercaseHex(name, 40) {
 		return false, nil
 	}
+	held, failure := store.holdsHere(name)
+	if failure != nil || held {
+		return held, failure
+	}
+	alternates, failure := readAlternates(store.directory)
+	if failure != nil {
+		return false, failure
+	}
+	for _, alternate := range alternates {
+		if held, failure := alternate.holdsHere(name); failure != nil || held {
+			return held, failure
+		}
+	}
+	return false, nil
+}
+
+// holdsHere says whether the store's own directory holds an object, loose or packed, leaving its alternates unread.
+func (store objectStore) holdsHere(name string) (bool, error) {
 	_, failure := os.Lstat(filepath.Join(store.directory, name[:2], name[2:]))
 	if failure == nil {
 		return true, nil
@@ -334,20 +353,47 @@ func (store objectStore) read(name string) (objectKind, []byte, error) {
 	return whole.kind, content, nil
 }
 
-// readPlace reads the one entry at place: a loose object or a pack entry by its name, or a pack entry by its offset.
+// readPlace reads the one entry at place: a loose object or a pack entry by its name, in the store's own directory
+// and then its alternates', or a pack entry by its offset.
 func (store objectStore) readPlace(place objectPlace) (storedEntry, error) {
-	if place.name != "" {
-		kind, content, failure := store.readLoose(place.name)
-		if failure == nil {
-			return storedEntry{kind: kind, content: content}, nil
-		}
-		if !errors.Is(failure, fs.ErrNotExist) {
-			return storedEntry{}, failure
-		}
-		if place, failure = store.findPacked(place.name); failure != nil {
-			return storedEntry{}, failure
+	if place.name == "" {
+		return readPackPlace(place)
+	}
+	entry, failure := store.readNamed(place.name)
+	if !errors.Is(failure, errorObjectMissing) {
+		return entry, failure
+	}
+	alternates, failure := readAlternates(store.directory)
+	if failure != nil {
+		return storedEntry{}, failure
+	}
+	for _, alternate := range alternates {
+		if entry, failure := alternate.readNamed(place.name); !errors.Is(failure, errorObjectMissing) {
+			return entry, failure
 		}
 	}
+	return storedEntry{}, errorObjectMissing
+}
+
+// readNamed reads the entry named from the store's own directory, loose or packed, leaving its alternates unread, and
+// answers errorObjectMissing when neither holds it.
+func (store objectStore) readNamed(name string) (storedEntry, error) {
+	kind, content, failure := store.readLoose(name)
+	if failure == nil {
+		return storedEntry{kind: kind, content: content}, nil
+	}
+	if !errors.Is(failure, fs.ErrNotExist) {
+		return storedEntry{}, failure
+	}
+	place, failure := store.findPacked(name)
+	if failure != nil {
+		return storedEntry{}, failure
+	}
+	return readPackPlace(place)
+}
+
+// readPackPlace reads the pack entry at place's offset in its pack.
+func readPackPlace(place objectPlace) (storedEntry, error) {
 	entry, failure := readPackEntry(place.packPath, place.offset)
 	if failure != nil {
 		return storedEntry{}, fmt.Errorf("the pack %s: %w", filepath.Base(place.packPath), failure)
@@ -400,12 +446,21 @@ func kindOfWord(word string) objectKind {
 	return ""
 }
 
-// findPacked finds the pack that holds an object, through the pack indexes of the store, and its offset there.
+// findPacked finds the pack that holds an object, through the pack indexes of the store's own directory, and its
+// offset there. A store with no pack directory holds no packs, and one whose pack directory can't be read is an error,
+// never an object missing, since what it holds can't be known.
 func (store objectStore) findPacked(name string) (objectPlace, error) {
-	// Glob fails only on a malformed pattern, and this one is fixed.
-	indexes, _ := filepath.Glob(filepath.Join(store.directory, "pack", "pack-*.idx"))
+	packDirectory := filepath.Join(store.directory, "pack")
+	listed, failure := os.ReadDir(packDirectory)
+	if failure != nil && !errors.Is(failure, fs.ErrNotExist) {
+		return objectPlace{}, fmt.Errorf("the pack directory can't be read: %w", unwrapPath(failure))
+	}
 	raw, _ := hex.DecodeString(name)
-	for _, indexPath := range indexes {
+	for _, listedEntry := range listed {
+		if !strings.HasPrefix(listedEntry.Name(), "pack-") || !strings.HasSuffix(listedEntry.Name(), ".idx") {
+			continue
+		}
+		indexPath := filepath.Join(packDirectory, listedEntry.Name())
 		offset, found, failure := findInPackIndex(indexPath, raw)
 		if failure != nil {
 			return objectPlace{}, fmt.Errorf("the pack index %s: %w", filepath.Base(indexPath), failure)

@@ -15,8 +15,8 @@ import (
 )
 
 // Holds Problems to the entry the contract names, on small repositories written here whose `steward` is a `/bin/sh`
-// script running a fake steward, the toolchain it needs, from a minimal `PATH`: a whole entry finds nothing, and each
-// fault planted in one is found and named by the check it breaks.
+// script running a fake steward from a minimal `PATH`: a whole entry finds nothing, and each fault planted in one is
+// found and named by the check it breaks.
 
 // fakeStewardSource is a fake steward as a shell script: it says its help, refuses a command it doesn't hold or an
 // argument explain doesn't take with 2, naming it as a real steward does, and answers explain with the framed report
@@ -81,12 +81,8 @@ type fakeRepository struct {
 	environment   []string
 }
 
-// toolchainGuard is the line a whole entry opens with: a toolchain the box lacks is NotNow, said on standard error.
-const toolchainGuard = `command -v fake-steward > /dev/null 2>&1 ||
-	{ echo "steward: no fake-steward on PATH, the box's gap" >&2; exit 75; }`
-
 // writeFakeRepository writes a repository whose root holds the entry body after `#!/bin/sh`, or no entry when body
-// is nil, with the mode given. The fake steward, its toolchain, lives beside the tree on a `PATH` of its own, before
+// is nil, with the mode given. The fake steward lives beside the tree on a `PATH` of its own, before
 // links to the shell's tools it and the entries run, so the tree holds only the entry and a file of its own.
 func writeFakeRepository(test *testing.T, body *string, permissions os.FileMode) fakeRepository {
 	test.Helper()
@@ -95,14 +91,14 @@ func writeFakeRepository(test *testing.T, body *string, permissions os.FileMode)
 		root:          filepath.Join(directory, "repository"),
 		scratchParent: filepath.Join(directory, "scratch"),
 	}
-	toolchain, tools := filepath.Join(directory, "toolchain"), filepath.Join(directory, "tools")
+	stewardDirectory, tools := filepath.Join(directory, "steward"), filepath.Join(directory, "tools")
 	reportFile := filepath.Join(directory, "explain.log")
-	for _, made := range []string{repository.root, repository.scratchParent, toolchain, tools} {
+	for _, made := range []string{repository.root, repository.scratchParent, stewardDirectory, tools} {
 		if failure := os.Mkdir(made, 0o755); failure != nil {
 			test.Fatal(failure)
 		}
 	}
-	for _, program := range []string{"sh", "cat", "dirname", "env", "grep", "mkdir"} {
+	for _, program := range []string{"sh", "bash", "cat", "dirname", "env", "grep", "mkdir"} {
 		found, failure := exec.LookPath(program)
 		if failure != nil {
 			test.Fatalf("%s isn't on this machine's PATH: %v", program, failure)
@@ -115,7 +111,7 @@ func writeFakeRepository(test *testing.T, body *string, permissions os.FileMode)
 		test.Fatal(failure)
 	}
 	source := fakeStewardSource(reportFile, repository.scratchParent)
-	if failure := os.WriteFile(filepath.Join(toolchain, "fake-steward"), []byte(source), 0o755); failure != nil {
+	if failure := os.WriteFile(filepath.Join(stewardDirectory, "fake-steward"), []byte(source), 0o755); failure != nil {
 		test.Fatal(failure)
 	}
 	readme := filepath.Join(repository.root, "README.md")
@@ -132,7 +128,7 @@ func writeFakeRepository(test *testing.T, body *string, permissions os.FileMode)
 			test.Fatal(failure)
 		}
 	}
-	repository.environment = []string{"PATH=" + toolchain + string(os.PathListSeparator) + tools}
+	repository.environment = []string{"PATH=" + stewardDirectory + string(os.PathListSeparator) + tools}
 	return repository
 }
 
@@ -150,9 +146,8 @@ func (repository fakeRepository) check(test *testing.T, options Options) []Probl
 	return problems
 }
 
-// wholeEntry is an entry that holds: it says its toolchain is missing when it is, and execs the steward with every
-// argument as given.
-var wholeEntry = toolchainGuard + "\nexec fake-steward \"$@\""
+// wholeEntry is an entry that holds: it execs the steward with every argument as given.
+var wholeEntry = `exec fake-steward "$@"`
 
 func TestAWholeEntryHoldsAndTheCheckLeavesNoScratchBehind(test *testing.T) {
 	test.Parallel()
@@ -178,6 +173,20 @@ func TestARunnersVariablesNeverReachTheEntry(test *testing.T) {
 	}
 }
 
+// An entry whose shell is found on the `PATH` through `/usr/bin/env`, and that runs the shell's tools before anything
+// else, holds, since the check runs every entry on the `PATH` it is given and never on one of its own.
+func TestAnEntryThatFindsItsShellOnThePathAndRunsToolsFirstHolds(test *testing.T) {
+	test.Parallel()
+	repository := writeFakeRepository(test, &wholeEntry, 0o755)
+	source := "#!/usr/bin/env bash\ngrep -q . README.md\nexec fake-steward \"$@\"\n"
+	if failure := os.WriteFile(filepath.Join(repository.root, "steward"), []byte(source), 0o755); failure != nil {
+		test.Fatal(failure)
+	}
+	if problems := repository.check(test, Options{}); len(problems) > 0 {
+		test.Errorf("an entry that finds its shell on the PATH has problems: %+v", problems)
+	}
+}
+
 // faultRow is one fault planted in an entry: the checks that find it, in the order the check runs them, and words
 // one of their messages holds.
 type faultRow struct {
@@ -188,11 +197,6 @@ type faultRow struct {
 	part        string
 }
 
-// guarded is an entry body after the toolchain guard, so the fault planted is the one the row names.
-func guarded(body string) *string {
-	return new(toolchainGuard + "\n" + body)
-}
-
 var faultRows = []faultRow{
 	{name: "NoEntry", permissions: 0o755, checks: []Check{CheckPresent}, part: "there is no steward at the root"},
 	{
@@ -200,37 +204,27 @@ var faultRows = []faultRow{
 		checks: []Check{CheckExecutable}, part: "its mode is 644",
 	},
 	{
-		name: "EveryFailingExitTurnedInto1", body: guarded(`fake-steward "$@" || exit 1`), permissions: 0o755,
+		name: "EveryFailingExitTurnedInto1", body: new(`fake-steward "$@" || exit 1`), permissions: 0o755,
 		checks: []Check{CheckUnknownCommand, CheckArguments},
 		part:   "exited 1, where the steward refuses an unknown command with 2",
 	},
 	{
-		name: "StandardOutputSwallowed", body: guarded(`exec fake-steward "$@" > /dev/null`), permissions: 0o755,
+		name: "StandardOutputSwallowed", body: new(`exec fake-steward "$@" > /dev/null`), permissions: 0o755,
 		checks: []Check{CheckHelp, CheckExplain}, part: "printed no report that reads on standard output",
 	},
 	{
-		name: "StandardErrorSwallowed", body: guarded(`exec fake-steward "$@" 2> /dev/null`), permissions: 0o755,
+		name: "StandardErrorSwallowed", body: new(`exec fake-steward "$@" 2> /dev/null`), permissions: 0o755,
 		checks: []Check{CheckUnknownCommand, CheckArguments},
 		part:   "didn't name steward-entry-check-unknown on standard error",
 	},
 	{
-		name: "ArgumentsSplit", body: guarded(`exec fake-steward $*`), permissions: 0o755,
+		name: "ArgumentsSplit", body: new(`exec fake-steward $*`), permissions: 0o755,
 		checks: []Check{CheckArguments}, part: "didn't name the flag whole on standard error",
 	},
 	{
-		name: "AnExitOfItsOwn", body: guarded("fake-steward \"$@\"\nexit 3"), permissions: 0o755,
+		name: "AnExitOfItsOwn", body: new("fake-steward \"$@\"\nexit 3"), permissions: 0o755,
 		checks: []Check{CheckHelp, CheckUnknownCommand, CheckExplain, CheckExplain, CheckArguments},
 		part:   "./steward --help exited 3, where help exits 0; standard error said nothing",
-	},
-	{
-		name: "NoToolchainHeld", body: new(`exec fake-steward "$@"`), permissions: 0o755,
-		checks: []Check{CheckToolchain},
-		part:   "with no toolchain on PATH, exited 127, where a toolchain the box lacks is NotNow, 75",
-	},
-	{
-		name: "NoToolchainSaidNothing", body: new("command -v fake-steward > /dev/null 2>&1 || exit 75\n" +
-			`exec fake-steward "$@"`), permissions: 0o755,
-		checks: []Check{CheckToolchain}, part: "said nothing on standard error, where it says what the box lacks",
 	},
 	{
 		name: "WritesIntoTheTree", body: new("echo built > steward-built\n" + wholeEntry), permissions: 0o755,
@@ -265,7 +259,7 @@ func TestAnEntryThatNeverEndsIsStoppedAtTheBound(test *testing.T) {
 	for _, problem := range problems {
 		checks = append(checks, problem.Check)
 	}
-	want := []Check{CheckHelp, CheckUnknownCommand, CheckExplain, CheckArguments, CheckToolchain}
+	want := []Check{CheckHelp, CheckUnknownCommand, CheckExplain, CheckArguments}
 	if !slices.Equal(checks, want) {
 		test.Errorf("found %v, want %v: %+v", checks, want, problems)
 	}
