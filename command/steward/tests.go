@@ -10,20 +10,19 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/system-inc/steward-go/source/gotest"
 	"github.com/system-inc/steward-go/source/report"
 	"github.com/system-inc/steward-go/source/steward"
 )
 
-// testedModule is the module whose tests verify runs: the library itself, at the repository's root.
-const testedModule = "."
-
-// testedDirectory is testedModule as a tool's directory, which names the root by naming none.
-const testedDirectory = ""
-
-// goInTestedModule is a go command a person runs from the root to rerun part of the tests, the root being the
-// tested module, so it needs no -C.
-func goInTestedModule(arguments ...string) string {
-	return shellCommand(append([]string{"go"}, arguments...)...)
+// goInModule is a go command a person runs from the root to rerun part of one module's tests, reaching a module other
+// than the root's own with -C, as the library's Build and Vet reruns do.
+func goInModule(module string, arguments ...string) string {
+	words := []string{"go"}
+	if module != gotest.RootModule {
+		words = append(words, "-C", module)
+	}
+	return shellCommand(append(words, arguments...)...)
 }
 
 // testEvent is one line of go test -json (go doc test2json), with the fields this steward reads.
@@ -50,16 +49,42 @@ type testKey struct {
 	test       string
 }
 
-// runTests runs the library's tests with the race detector, and records a Unit for each package and a
-// Failure for each test that failed, with the command that runs that test alone.
+// runTests runs the tests of every module the run judges with the race detector, the library's at the root and this
+// steward's own beside it, and records a Unit for each package and a Failure for each test that failed, with the
+// command that runs that test alone. The modules and their packages are those gotest.ListPackages lists, the modules
+// Build and Vet judge, and each module's tests run from its own directory, as theirs do. Every module is tested even
+// after one fails, so one run says all there is to fix.
 func runTests(stepContext *steward.Context) error {
 	root, failure := treeUnderTest(stepContext)
 	if failure != nil {
 		return failure
 	}
-	modulePath, failure := modulePathOf(root, testedModule)
+	listed, failure := gotest.ListPackages(stepContext, gotest.ModulesPlan{})
 	if failure != nil {
 		return failure
+	}
+	testsRun := uint64(0)
+	for _, module := range listed {
+		ran, failure := testModule(stepContext, root, module)
+		if failure != nil {
+			return failure
+		}
+		testsRun += ran
+	}
+	return stepContext.Count("tests", testsRun)
+}
+
+// testModule runs one module's tests from the module's own directory and records what runTests says it does for them,
+// answering how many tests ran.
+func testModule(stepContext *steward.Context, root string, module gotest.ModulePackages) (uint64, error) {
+	modulePath, failure := modulePathOf(root, module.Module)
+	if failure != nil {
+		return 0, failure
+	}
+	// A tool's directory is relative to the root with no `.` segment, so the root's own module runs in the root.
+	directory := module.Module
+	if module.Module == gotest.RootModule {
+		directory = ""
 	}
 	// go test writes its events on standard output, taken whole here to be parsed, however long; what it says
 	// outside them goes to standard error, which the result keeps.
@@ -73,9 +98,9 @@ func runTests(stepContext *steward.Context) error {
 		arguments = append(arguments, "-count=1")
 		variables = map[string]string{"GOCACHEPROG": ""}
 	}
-	result, failure := stepContext.RunTool(steward.Tool{Name: "go", UnderTest: true, Arguments: append(arguments, "./..."), Directory: testedDirectory, Variables: variables, StandardOutput: &events})
+	result, failure := stepContext.RunTool(steward.Tool{Name: "go", UnderTest: true, Arguments: append(arguments, module.Packages...), Directory: directory, Variables: variables, StandardOutput: &events})
 	if failure != nil {
-		return failure
+		return 0, failure
 	}
 
 	var packages []packageResult
@@ -111,7 +136,7 @@ func runTests(stepContext *steward.Context) error {
 		}
 	}
 	if failure := scanner.Err(); failure != nil {
-		return fmt.Errorf("go test's output couldn't be read: %v", failure)
+		return 0, fmt.Errorf("go test's output in %s couldn't be read: %v", module.Module, failure)
 	}
 
 	for _, tested := range packages {
@@ -126,13 +151,10 @@ func runTests(stepContext *steward.Context) error {
 			// go's test cache replays a verdict only when every input it depends on is the same.
 			outcome = report.StepReplayed
 		}
-		unit := report.UnitEnded{Name: rootRelative(modulePath, tested.name), Outcome: outcome, Seconds: tested.seconds}
+		unit := report.UnitEnded{Name: rootRelative(module.Module, modulePath, tested.name), Outcome: outcome, Seconds: tested.seconds}
 		if failure := stepContext.Unit(unit); failure != nil {
-			return failure
+			return 0, failure
 		}
-	}
-	if failure := stepContext.Count("tests", testsRun); failure != nil {
-		return failure
 	}
 
 	recorded := false
@@ -145,13 +167,13 @@ func runTests(stepContext *steward.Context) error {
 		}
 		recorded = true
 		if failure := stepContext.Failure(report.Failure{
-			Where:   new(rootRelative(modulePath, failed.importPath)),
+			Where:   new(rootRelative(module.Module, modulePath, failed.importPath)),
 			Test:    new(failed.test),
 			Message: failed.test + " failed",
 			Lines:   testOutput[failed],
-			Rerun:   new(goInTestedModule("test", "-race", "-run", runPattern(failed.test), packageArgument(modulePath, failed.importPath))),
+			Rerun:   new(goInModule(module.Module, "test", "-race", "-run", runPattern(failed.test), packageArgument(modulePath, failed.importPath))),
 		}); failure != nil {
-			return failure
+			return 0, failure
 		}
 	}
 	for _, tested := range packages {
@@ -160,24 +182,29 @@ func runTests(stepContext *steward.Context) error {
 			continue
 		}
 		recorded = true
+		where := rootRelative(module.Module, modulePath, tested.name)
 		if failure := stepContext.Failure(report.Failure{
-			Where:   new(rootRelative(modulePath, tested.name)),
-			Message: rootRelative(modulePath, tested.name) + " failed outside any test, in its build or its process",
+			Where:   new(where),
+			Message: where + " failed outside any test, in its build or its process",
 			Lines:   packageOutput[tested.name],
-			Rerun:   new(goInTestedModule("test", "-race", packageArgument(modulePath, tested.name))),
+			Rerun:   new(goInModule(module.Module, "test", "-race", packageArgument(modulePath, tested.name))),
 		}); failure != nil {
-			return failure
+			return 0, failure
 		}
 	}
-	// go test failed and named nothing that did, so its own words are all there is.
+	// go test failed and named nothing that did, so its own words are all there is. It is recorded rather than
+	// answered, so the next module's tests still run.
 	if result.Failed() && !recorded {
-		return stepContext.Fail(report.Failure{
-			Message: "go test failed without naming a package or a test that did",
+		if failure := stepContext.Failure(report.Failure{
+			Where:   new(module.Module),
+			Message: "go test failed in " + module.Module + " without naming a package or a test that did",
 			Lines:   result.Lines(),
-			Rerun:   new(goInTestedModule("test", "-race", "./...")),
-		})
+			Rerun:   new(goInModule(module.Module, "test", "-race", "./...")),
+		}); failure != nil {
+			return 0, failure
+		}
 	}
-	return nil
+	return testsRun, nil
 }
 
 // modulePathOf reads the module path a go.mod declares, so a package's import path can be said relative to
@@ -195,13 +222,14 @@ func modulePathOf(root string, module string) (string, error) {
 	return "", fmt.Errorf("%s/go.mod declares no module path", module)
 }
 
-// rootRelative is a package's directory relative to the project's root, such as source/steward or source/release.
-func rootRelative(modulePath string, importPath string) string {
+// rootRelative is a package's directory relative to the project's root, such as source/steward or command/steward,
+// read from its import path and the module it lies in, the module's directory and its path.
+func rootRelative(module string, modulePath string, importPath string) string {
 	if importPath == modulePath {
-		return testedModule
+		return module
 	}
 	if inside, found := strings.CutPrefix(importPath, modulePath+"/"); found {
-		return path.Join(testedModule, inside)
+		return path.Join(module, inside)
 	}
 	return importPath
 }
