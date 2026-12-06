@@ -225,10 +225,15 @@ func commandList() string {
 	return strings.Join(words, ", ")
 }
 
-// validateProject refuses a project whose declaration a report couldn't hold or a person couldn't call:
-// a step with no name, a name used twice, a phase outside the contract's set, a step with nothing to run,
-// or a flag whose name is malformed, repeated or already taken.
+// validateProject refuses a project whose declaration a report couldn't hold or a person couldn't call: an input the
+// library reads itself, a step with no name, a name used twice, a phase outside the contract's set, a step with
+// nothing to run, or a flag whose name is malformed, repeated or already taken.
 func validateProject(project Project) error {
+	for _, input := range project.Inputs {
+		if slices.Contains(stewardVariables, input) || slices.Contains(libraryVariables, input) {
+			return fmt.Errorf("the project declares the input %s, which the library reads itself and names in every declaration, so a project reads it through the library's helpers", input)
+		}
+	}
 	for _, known := range commandWords {
 		held := heldCommand(project, known.command)
 		if held == nil {

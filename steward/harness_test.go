@@ -74,6 +74,20 @@ type ran struct {
 	directory string
 }
 
+// answered is the next answer a step handed on answers, read once its run has ended. A step hands its answer before it
+// returns, so a run that never reached the step, refused before it ran, fails the test at once, saying what the run
+// said, rather than waiting on an answer that will never come.
+func answered(t *testing.T, answers <-chan error, result ran) error {
+	t.Helper()
+	select {
+	case answer := <-answers:
+		return answer
+	default:
+		t.Fatalf("the step never answered; the run exited %d saying:\n%s", result.exit, result.stderr)
+		return nil
+	}
+}
+
 // fakeClock moves half a second each time it is read, so every run's seconds are the same on any machine.
 func fakeClock() func() time.Time {
 	var ticks atomic.Int64

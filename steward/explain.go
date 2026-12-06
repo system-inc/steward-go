@@ -13,16 +13,16 @@ import (
 	"github.com/system-inc/steward-go/report"
 )
 
-// declarationOf is what the project checks and needs, as explain's report holds it. Its inputs name every
-// STEWARD_ variable, since Run reads each of them strictly before any step, and then the project's own. Each
-// command's steps hold the library's FirstParent, since any command that runs steps may run on Land with a base, and
-// a report that shows a step the declaration never named would leave a person asking where it came from; its
-// description says it is the library's and when it runs. It says builtFrom Base when the project's steward must be
-// built from the base.
+// declarationOf is what the project checks and needs, as explain's report holds it. Its inputs name every STEWARD_
+// variable, since Run reads each of them strictly before any step, then each variable the library's own helpers read
+// (libraryVariables), and then the project's own. Each command's steps hold the library's FirstParent, since any
+// command that runs steps may run on Land with a base, and a report that shows a step the declaration never named would
+// leave a person asking where it came from; its description says it is the library's and when it runs. It says
+// builtFrom Base when the project's steward must be built from the base.
 func declarationOf(project Project) report.Declaration {
 	declaration := report.Declaration{
 		Toolchains:    project.Toolchains,
-		Inputs:        append(slices.Clone(stewardVariables), project.Inputs...),
+		Inputs:        slices.Concat(stewardVariables, libraryVariables, project.Inputs),
 		Metrics:       project.Metrics,
 		Events:        project.Events,
 		BuiltFromBase: project.BuiltFromBase,
