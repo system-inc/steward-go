@@ -20,11 +20,13 @@ const gitModulesPath = ".gitmodules"
 
 // LaySource is where a project's lay is derived from: the project's root, holding its pins, the commit the run
 // judges, whose tree pins each submodule, and the git directory holding that commit. Commit is nil and GitDirectory
-// empty when the run can't read them, and a lay that needs them is refused rather than guessed.
+// empty when the run can't read them, and a lay that needs them is refused rather than guessed. GoFlags is GOFLAGS as
+// the run was handed it, whose -mod flag decides whether a Go project builds from vendor/.
 type LaySource struct {
 	Root         string
 	Commit       *string
 	GitDirectory string
+	GoFlags      string
 }
 
 // DerivedLay is what a project's Lay derives: the lay explain's Declaration holds, and what explain says beside it
@@ -74,7 +76,7 @@ func (run *commandRun) laySource(commit *string) LaySource {
 	if run.inputs.History != nil {
 		gitDirectory = historyGitDirectory(root, *run.inputs.History)
 	}
-	return LaySource{Root: root, Commit: commit, GitDirectory: gitDirectory}
+	return LaySource{Root: root, Commit: commit, GitDirectory: gitDirectory, GoFlags: run.environment.Variables["GOFLAGS"]}
 }
 
 // describeLay says a declaration's lay, when it holds one. A lay may hold thousands of modules, so it is said by how
