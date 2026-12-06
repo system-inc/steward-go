@@ -381,3 +381,36 @@ func TestToolchainVersionsForAnUndeclaredToolchain(t *testing.T) {
 		t.Errorf("the refusal doesn't name the toolchain: %s", result.stderr)
 	}
 }
+
+// TestAStepReadsTheMachineTheReportSays hands a step the Machine the run wrote, as its own copy, so a change to it
+// leaves the next read whole, and hands nil on a run that read nothing.
+func TestAStepReadsTheMachineTheReportSays(t *testing.T) {
+	t.Parallel()
+	read := []string{}
+	project := verifyProject(steward.Step{Name: "Tests", Phase: report.PhaseTest, Run: func(stepContext *steward.Context) error {
+		first := stepContext.Machine()
+		if first == nil {
+			read = append(read, "none")
+			return nil
+		}
+		read = append(read, machineWords(*first))
+		*first.Model = "changed"
+		first.Toolchains["go"] = "changed"
+		read = append(read, machineWords(*stepContext.Machine()))
+		return nil
+	}})
+	project.Toolchains = map[string]string{"go": "1.27.4"}
+	exit, _, written, _ := runOnMachine(t, project, &fakeMachine{system: "darwin", commands: macCommands()}, map[string]string{})
+	if exit != 0 || written == nil {
+		t.Fatalf("exit %d with Machine %v, want 0 and a Machine", exit, written)
+	}
+	if want := []string{machineWords(*written), machineWords(*written)}; !reflect.DeepEqual(read, want) {
+		t.Errorf("the step read\n  %s\nwant\n  %s", strings.Join(read, "\n  "), strings.Join(want, "\n  "))
+	}
+
+	read = nil
+	expectExit(t, runCommand(t, project, setup{arguments: []string{"verify"}}), 0)
+	if !reflect.DeepEqual(read, []string{"none"}) {
+		t.Errorf("a run that read no machine handed the step %v, want none", read)
+	}
+}

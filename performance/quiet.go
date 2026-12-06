@@ -8,15 +8,22 @@ import (
 	"time"
 )
 
-// Sample is one reading of how busy the machine was: how many of its cores were busy, on average, across Seconds.
+// Sample is one reading of how busy the machine was: how many of its cores were busy, on average, across Seconds, and
+// its load as the system said it when the read ended.
 type Sample struct {
 	BusyCores float64
 	Seconds   float64
+	// Load is the machine's one-minute load average when the read ended: how many threads were running or waiting
+	// for a core. Busy cores stop at the machine's cores however much waits, and the load goes on past them, so it is
+	// what says a machine has more to run than cores to run it. Nil when the sampler doesn't read it, which a
+	// measurement never needs.
+	Load *float64
 }
 
-// Sampler reads the machine once, as iostat's report over a couple of seconds does, so one read spans its own
-// seconds. A project may hand its own; one that hands none reads DefaultSampler, which reads the system's own files and
-// runs no program. A read that fails is skipped, and a run with no read at all can't be read as quiet.
+// Sampler reads the machine once, and one read spans its own seconds: DefaultSampler's a couple of seconds, as
+// iostat's report does, and LoadSampler's the minute a load average spans, read at once. A project may hand its own;
+// one that hands none reads DefaultSampler, which reads the system's own files and runs no program. A read that fails
+// is skipped, and a run with no read at all can't be read as quiet.
 type Sampler func(sampling context.Context) (Sample, error)
 
 // Quiet is how a run judges that its machine was quiet enough to trust a number. Holding the machine helps, and is
