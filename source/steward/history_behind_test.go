@@ -12,8 +12,8 @@ import (
 
 // historyBehindRows are the histories a candidate is looked for in (nexus's contract/Commands.md, Inputs):
 // STEWARD_HISTORY a repository that lacks it holds the run, NotNow (75), since the runner's copy of the history is
-// behind; STEWARD_HISTORY no repository, and the checkout's own history with STEWARD_HISTORY unset, refuse it, exit 2.
-// Each names the candidate.
+// behind; STEWARD_HISTORY no repository, one whose pack directory can't be read, and the checkout's own history with
+// STEWARD_HISTORY unset, refuse it, exit 2. Each names the candidate.
 var historyBehindRows = []struct {
 	name    string
 	history string
@@ -22,12 +22,13 @@ var historyBehindRows = []struct {
 }{
 	{name: "ARepositoryThatLacksIt", history: "Repository", exit: 75, saying: "the history is behind it"},
 	{name: "NoRepository", history: "NotARepository", exit: 2, saying: "can't be read from STEWARD_HISTORY"},
+	{name: "AnUnreadablePackDirectory", history: "UnreadablePack", exit: 2, saying: "the pack directory can't be read"},
 	{name: "TheCheckoutsOwn", history: "", exit: 2, saying: "the checkout's history"},
 }
 
 // historyBehindVariables are the variables given and a candidate neither the checkout nor the history holds, with
-// STEWARD_HISTORY a directory under root of the kind named, a repository holding no objects or a directory that is
-// none, or unset when kind is empty.
+// STEWARD_HISTORY a directory under root of the kind named, a repository holding no objects, one whose pack directory
+// no one may read, or a directory that is none, or unset when kind is empty.
 func historyBehindVariables(test *testing.T, root string, kind string, given map[string]string) map[string]string {
 	test.Helper()
 	variables := maps.Clone(given)
@@ -37,14 +38,37 @@ func historyBehindVariables(test *testing.T, root string, kind string, given map
 	}
 	history := filepath.Join(root, "history")
 	directory := history
-	if kind == "Repository" {
+	switch kind {
+	case "Repository":
 		directory = filepath.Join(history, "objects")
+	case "UnreadablePack":
+		directory = filepath.Join(history, "objects", "pack")
 	}
 	if failure := os.MkdirAll(directory, 0o755); failure != nil {
 		test.Fatal(failure)
 	}
+	if kind == "UnreadablePack" {
+		unreadable(test, directory)
+	}
 	variables[VariableHistory] = history
 	return variables
+}
+
+// unreadable takes every permission from directory for the rest of the test, and gives them back as it ends so the
+// test's own directory can be removed. A test run where the directory still reads, as for root, is skipped.
+func unreadable(test *testing.T, directory string) {
+	test.Helper()
+	if failure := os.Chmod(directory, 0); failure != nil {
+		test.Fatal(failure)
+	}
+	test.Cleanup(func() {
+		if failure := os.Chmod(directory, 0o755); failure != nil {
+			test.Error(failure)
+		}
+	})
+	if _, failure := os.ReadDir(directory); failure == nil {
+		test.Skip("a directory with no permissions still reads here, as it does for root")
+	}
 }
 
 // expectHistoryBehind holds a run to the exit a row names, its standard error naming the candidate and saying the

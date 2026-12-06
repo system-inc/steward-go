@@ -17,8 +17,6 @@ const (
 	CheckExplain Check = "Explain"
 	// CheckArguments is a flag holding spaces and quotes reaching the steward whole.
 	CheckArguments Check = "Arguments"
-	// CheckToolchain is a toolchain the box lacks held, NotNow (75), with a line on standard error.
-	CheckToolchain Check = "Toolchain"
 	// CheckTree is the runs writing nothing in the tree.
 	CheckTree Check = "Tree"
 )

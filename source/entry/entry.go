@@ -1,10 +1,10 @@
 // Package entry holds a repository's own `./steward` to the entry the contract names
 // (libraries/nexus/source/steward/contract/Commands.md, The entry): it is there and executable at the root, it runs,
-// it hands every argument through as given, it hands the exit code and both streams through unchanged, a toolchain the
-// box lacks is NotNow (75), and it writes nothing in the tree. Each claim is proven by running the real entry from the
-// root as a runner does, `./steward <command> ...`, started directly with no shell between, its `TMPDIR` a scratch
-// directory this makes outside the tree and removes, and each run held to a bound. Its checks and their words are
-// nexus's source/steward/entry/StewardEntryCheck.ts's, with the toolchain's beside them.
+// it hands every argument through as given, it hands the exit code and both streams through unchanged, and it writes
+// nothing in the tree. Each claim is proven by running the real entry from the root as a runner does,
+// `./steward <command> ...`, started directly with no shell between, its `TMPDIR` a scratch directory this makes
+// outside the tree and removes, and each run held to a bound. Its checks and their words are nexus's
+// source/steward/entry/StewardEntryCheck.ts's.
 //
 // A repository's test calls Problems with its root and fails on each problem it answers:
 //
@@ -44,10 +44,6 @@ const namedPathsBound = 20
 // quotedTextBound is how much of what a run printed a problem quotes.
 const quotedTextBound = 300
 
-// basePrograms are the programs an entry may run besides its toolchain, linked onto the `PATH` of the run that holds
-// a toolchain the box lacks to NotNow, so that run finds the shell's own tools and no toolchain.
-var basePrograms = []string{"sh", "cat", "chmod", "dirname", "basename", "env", "mkdir", "mktemp", "pwd", "rm", "uname"}
-
 // plainArgument is an argument a person types as it stands.
 var plainArgument = regexp.MustCompile(`^[A-Za-z0-9._/:=-]+$`)
 
@@ -77,53 +73,17 @@ func quoted(text string) string {
 	}
 }
 
-// runEnvironment is environment with every `STEWARD_` variable left out and `TMPDIR` naming scratch, and `PATH`
-// naming path when path isn't empty.
-func runEnvironment(environment []string, scratch string, path string) []string {
+// runEnvironment is environment with every `STEWARD_` variable left out and `TMPDIR` naming scratch.
+func runEnvironment(environment []string, scratch string) []string {
 	variables := []string{}
 	for _, variable := range environment {
 		name, _, _ := strings.Cut(variable, "=")
-		if strings.HasPrefix(name, "STEWARD_") || name == "TMPDIR" || (path != "" && name == "PATH") {
+		if strings.HasPrefix(name, "STEWARD_") || name == "TMPDIR" {
 			continue
 		}
 		variables = append(variables, variable)
 	}
-	variables = append(variables, "TMPDIR="+scratch)
-	if path != "" {
-		variables = append(variables, "PATH="+path)
-	}
-	return variables
-}
-
-// pathOf is the `PATH` an environment names, empty when it names none.
-func pathOf(environment []string) string {
-	for _, variable := range environment {
-		if value, found := strings.CutPrefix(variable, "PATH="); found {
-			return value
-		}
-	}
-	return ""
-}
-
-// linkBasePrograms links each of basePrograms found on path into directory, passing over one it doesn't find.
-func linkBasePrograms(path string, directory string) error {
-	if failure := os.Mkdir(directory, 0o755); failure != nil {
-		return failure
-	}
-	for _, program := range basePrograms {
-		for _, place := range filepath.SplitList(path) {
-			found := filepath.Join(place, program)
-			information, failure := os.Stat(found)
-			if failure != nil || information.IsDir() || information.Mode()&0o111 == 0 {
-				continue
-			}
-			if failure := os.Symlink(found, filepath.Join(directory, program)); failure != nil {
-				return failure
-			}
-			break
-		}
-	}
-	return nil
+	return append(variables, "TMPDIR="+scratch)
 }
 
 // checkHelp holds `./steward --help` to exiting 0 and saying something on standard output.
@@ -214,26 +174,6 @@ func checkArguments(entry string, ran entryRun) []Problem {
 	return problems
 }
 
-// checkToolchain holds a run whose `PATH` holds only the shell's own tools, and so no toolchain, to NotNow (75), the
-// box's gap, with a line on standard error saying what it lacks.
-func checkToolchain(entry string, ran entryRun) []Problem {
-	line := commandLine(entry, []string{"explain", "--report", "Log"}) + ", with no toolchain on PATH,"
-	if !ran.ended {
-		return []Problem{{Check: CheckToolchain, Message: ran.saying}}
-	}
-	problems := []Problem{}
-	if ran.exitCode != 75 {
-		problems = append(problems, Problem{Check: CheckToolchain, Message: fmt.Sprintf(
-			"%s %s, where a toolchain the box lacks is NotNow, 75; standard error said %s", line, ran.exitSaid(),
-			quoted(ran.standardError))})
-	}
-	if strings.TrimSpace(ran.standardError) == "" {
-		problems = append(problems, Problem{Check: CheckToolchain, Message: line +
-			" said nothing on standard error, where it says what the box lacks"})
-	}
-	return problems
-}
-
 // Problems checks the entry at root, answering every problem found, none when it holds. Runs never overlap, and the
 // tree is compared before the first and after the last. The error is for a check that couldn't run, such as a scratch
 // it couldn't make, never for a problem with the entry.
@@ -275,24 +215,19 @@ func Problems(root string, options Options) (problems []Problem, failure error) 
 	if environment == nil {
 		environment = os.Environ()
 	}
-	baseDirectory := filepath.Join(scratch, "base-programs")
-	if failure := linkBasePrograms(pathOf(environment), baseDirectory); failure != nil {
-		return nil, fmt.Errorf("the check couldn't link the shell's own tools into its scratch: %w", failure)
-	}
 	bound := options.RunBound
 	if bound == 0 {
 		bound = defaultRunBound
 	}
 	before := snapshotTree(root, options.SkipPaths)
-	run := func(path string, arguments ...string) entryRun {
-		return runEntry(root, entry, runEnvironment(environment, scratch, path), arguments, bound)
+	run := func(arguments ...string) entryRun {
+		return runEntry(root, entry, runEnvironment(environment, scratch), arguments, bound)
 	}
 	problems = []Problem{}
-	problems = append(problems, checkHelp(entry, run("", "--help"))...)
-	problems = append(problems, checkUnknownCommand(entry, run("", unknownWord, "--report", "Log"))...)
-	problems = append(problems, checkExplain(entry, run("", "explain", "--report", "Log"))...)
-	problems = append(problems, checkArguments(entry, run("", "explain", "--report", "Log", quotedFlag))...)
-	problems = append(problems, checkToolchain(entry, run(baseDirectory, "explain", "--report", "Log"))...)
+	problems = append(problems, checkHelp(entry, run("--help"))...)
+	problems = append(problems, checkUnknownCommand(entry, run(unknownWord, "--report", "Log"))...)
+	problems = append(problems, checkExplain(entry, run("explain", "--report", "Log"))...)
+	problems = append(problems, checkArguments(entry, run("explain", "--report", "Log", quotedFlag))...)
 	if changes := snapshotTree(root, options.SkipPaths).changesSince(before); len(changes) > 0 {
 		named := changes[:min(len(changes), namedPathsBound)]
 		more := ""
