@@ -34,9 +34,10 @@ const (
 // fetches and checks against go.sum in its place, so that version is laid as go.sum names it. Every other directive,
 // the go and toolchain versions among them, lays nothing; the toolchains are the declaration's own.
 //
-// Beside them are the submodules the .gitmodules at the root names, each at the commit the judged commit's tree pins
-// it at. The lay's paths are the files it read that exist. A file that can't be read or doesn't parse is refused,
-// naming the file and never the machine's path to it.
+// Beside them are the submodules the .gitmodules at the root names, each at the commit the judged commit's tree pins it
+// at, and the submodules each of those pins in turn, read from its own .gitmodules at that commit. The lay's paths are
+// the files it read that exist. A file that can't be read or doesn't parse is refused, naming the file and never the
+// machine's path to it.
 func GoLay(source LaySource) (*report.Lay, error) {
 	paths := []string{}
 	sums := []string{}

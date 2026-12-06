@@ -190,9 +190,10 @@ func TestGoLayOfReplacedModules(t *testing.T) {
 // its checkout holds, and refuses a submodule its tree pins nothing at, and submodules when the commit can't be read.
 func TestGoLayReadsThePinsFromTheCommit(t *testing.T) {
 	t.Parallel()
-	// The submodule's own checkout is at another commit, which the lay never reads.
-	root := layGoProject(t, map[string]string{".gitmodules": twoPins, "vendor/.git": "gitdir: ../.git/modules/vendor\n"})
-	layGoFiles(t, root, map[string]string{".git/modules/vendor/HEAD": strings.Repeat("d4", 20) + "\n"})
+	// The submodule's own checkout is at another commit, which the lay never reads. Its git directory is kept apart
+	// from the modules directory, where the lay would read the submodules it pins.
+	root := layGoProject(t, map[string]string{".gitmodules": twoPins, "vendor/.git": "gitdir: ../.git/checkouts/vendor\n"})
+	layGoFiles(t, root, map[string]string{".git/checkouts/vendor/HEAD": strings.Repeat("d4", 20) + "\n"})
 	expectLay(t, root, []string{".gitmodules"}, []report.LayModule{
 		{System: report.ModuleSystemGit, Name: "libraries/structure", Version: exampleBaseA},
 		{System: report.ModuleSystemGit, Name: "vendor", Version: exampleBaseB},
@@ -207,6 +208,117 @@ func TestGoLayReadsThePinsFromTheCommit(t *testing.T) {
 	lay, failure := GoLay(LaySource{Root: unread, Commit: nil, GitDirectory: filepath.Join(unread, ".git")})
 	if failure == nil || !strings.Contains(failure.Error(), "the judged commit can't be read") {
 		t.Errorf("deriving with no commit answered %+v, %v", lay, failure)
+	}
+}
+
+// layCommit lays a commit in the repository whose git directory is gitDirectory, on a tree of the entries given beside
+// a .gitmodules holding gitmodules when it isn't empty, and answers the commit.
+func layCommit(t *testing.T, gitDirectory string, gitmodules string, entries ...gitTreeEntry) string {
+	t.Helper()
+	if gitmodules != "" {
+		entries = append(entries, gitTreeEntry{mode: "100644", name: ".gitmodules", object: writeLoose(t, gitDirectory, objectBlob, []byte(gitmodules))})
+	}
+	tree := writeLoose(t, gitDirectory, objectTree, treeText(entries...))
+	return writeLoose(t, gitDirectory, objectCommit, commitOn(tree, "area: a change"))
+}
+
+// structurePin is a .gitmodules naming one submodule, libraries/structure, by the name git keeps its git directory
+// under.
+const structurePin = "[submodule \"structure\"]\n\tpath = libraries/structure\n"
+
+// layNestedProject lays a checkout whose .gitmodules names libraries/structure, pinned at the commit structure lays
+// in that submodule's git directory, and answers its root.
+func layNestedProject(t *testing.T, structure func(gitDirectory string) string) string {
+	t.Helper()
+	root := pinnedCheckout(t, func(gitDirectory string) []gitTreeEntry {
+		pinned := structure(filepath.Join(gitDirectory, "modules", "structure"))
+		return withGitmodules(t, gitDirectory, structurePin,
+			directoryOf(t, gitDirectory, "libraries", gitTreeEntry{mode: gitlinkMode, name: "structure", object: pinned}))
+	})
+	layGoFiles(t, root, map[string]string{".gitmodules": structurePin})
+	return root
+}
+
+// TestGoLayReadsNestedSubmodules lays the submodules a submodule pins, read from its .gitmodules at its pinned commit
+// through its git directory, kept under its parent's by its name, a name holding a slash among them, each level down
+// in turn, and lays a submodule whose git directory is missing at its pin with nothing beneath it.
+func TestGoLayReadsNestedSubmodules(t *testing.T) {
+	t.Parallel()
+	var structure, nexus string
+	root := layNestedProject(t, func(gitDirectory string) string {
+		nexusDirectory := filepath.Join(gitDirectory, "modules", "libraries", "nexus")
+		nexus = layCommit(t, nexusDirectory, "[submodule \"deep\"]\n\tpath = deep\n", gitTreeEntry{mode: gitlinkMode, name: "deep", object: exampleGitlink})
+		structure = layCommit(t, gitDirectory, "[submodule \"libraries/nexus\"]\n\tpath = libraries/nexus\n",
+			directoryOf(t, gitDirectory, "libraries", gitTreeEntry{mode: gitlinkMode, name: "nexus", object: nexus}))
+		return structure
+	})
+	expectLay(t, root, []string{".gitmodules"}, []report.LayModule{
+		{System: report.ModuleSystemGit, Name: "libraries/structure", Version: structure},
+		{System: report.ModuleSystemGit, Name: "libraries/structure/libraries/nexus", Version: nexus},
+		{System: report.ModuleSystemGit, Name: "libraries/structure/libraries/nexus/deep", Version: exampleGitlink},
+	})
+}
+
+// TestGoLayRefusesNestedSubmodulesItCantLay refuses, naming why, a nested submodule's path that climbs out of its
+// parent, a nested submodule its parent's commit pins nothing at, a submodule pinned at a commit its git directory
+// doesn't hold, a submodule whose name git refuses, a submodule whose git directory is a repository it sits within,
+// and submodules nested past the levels a lay reads.
+func TestGoLayRefusesNestedSubmodulesItCantLay(t *testing.T) {
+	t.Parallel()
+	escaping := layNestedProject(t, func(gitDirectory string) string {
+		return layCommit(t, gitDirectory, "[submodule \"up\"]\n\tpath = ../up\n")
+	})
+	expectLayRefused(t, escaping, "libraries/structure/.gitmodules names the submodule \"../up\", a path outside the submodule libraries/structure")
+	var unpinnedCommit string
+	unpinned := layNestedProject(t, func(gitDirectory string) string {
+		unpinnedCommit = layCommit(t, gitDirectory, "[submodule \"missing\"]\n\tpath = missing\n")
+		return unpinnedCommit
+	})
+	expectLayRefused(t, unpinned, "libraries/structure/.gitmodules names the submodule missing, and the commit "+unpinnedCommit+" pins none there")
+	unfetched := layGoProject(t, map[string]string{".gitmodules": twoPins, ".git/modules/vendor/objects/info/packs": ""})
+	expectLayRefused(t, unfetched, "the submodule vendor is pinned at "+exampleBaseB+", which can't be read from its git directory")
+	misnamed := layGoProject(t, map[string]string{".gitmodules": "[submodule \"../outside\"]\n\tpath = vendor\n"})
+	expectLayRefused(t, misnamed, "the submodule vendor is named \"../outside\", which git refuses")
+
+	// The vendor submodule's git directory is the project's own, so it sits within itself.
+	within := layGoProject(t, map[string]string{".gitmodules": twoPins})
+	if failure := os.MkdirAll(filepath.Join(within, ".git", "modules"), 0o755); failure != nil {
+		t.Fatal(failure)
+	}
+	if failure := os.Symlink(filepath.Join(within, ".git"), filepath.Join(within, ".git", "modules", "vendor")); failure != nil {
+		t.Fatal(failure)
+	}
+	expectLayRefused(t, within, "the submodule vendor is a repository it sits within, a cycle")
+
+	for _, row := range []struct {
+		levels int
+		says   string
+	}{{submoduleNestingDeepest, ""}, {submoduleNestingDeepest + 1, "names submodules 9 levels down, past the 8 a lay reads"}} {
+		root := pinnedCheckout(t, func(gitDirectory string) []gitTreeEntry {
+			// Each level's repository is kept under the one above's modules directory, by the name n.
+			directories := []string{gitDirectory}
+			for range submoduleNestingDeepest {
+				directories = append(directories, filepath.Join(directories[len(directories)-1], "modules", "n"))
+			}
+			pinned := exampleGitlink
+			for level := submoduleNestingDeepest; level >= 1; level-- {
+				gitmodules, entries := "", []gitTreeEntry{}
+				if level < row.levels {
+					gitmodules, entries = "[submodule \"n\"]\n\tpath = n\n", []gitTreeEntry{{mode: gitlinkMode, name: "n", object: pinned}}
+				}
+				pinned = layCommit(t, directories[level], gitmodules, entries...)
+			}
+			return withGitmodules(t, gitDirectory, "[submodule \"n\"]\n\tpath = n\n", gitTreeEntry{mode: gitlinkMode, name: "n", object: pinned})
+		})
+		layGoFiles(t, root, map[string]string{".gitmodules": "[submodule \"n\"]\n\tpath = n\n"})
+		if row.says != "" {
+			expectLayRefused(t, root, row.says)
+			continue
+		}
+		lay, failure := GoLay(sourceOf(root))
+		if failure != nil || len(lay.Modules) != submoduleNestingDeepest {
+			t.Errorf("submodules %d levels deep laid %+v, %v, want one module a level", row.levels, lay, failure)
+		}
 	}
 }
 
@@ -249,7 +361,7 @@ func TestGoLayRefusesWhatItCantDeriveWhole(t *testing.T) {
 		{"ModSpaceOtherThanASCII", map[string]string{"go.mod": "module\u00a0example.com/project\n"}, "go.mod line 1: it holds the character"},
 		{"SumGoModTwice", map[string]string{"go.mod": module, "go.sum": "example.com/alpha v1.2.0/go.mod/go.mod h1:one=\n"}, "go.sum line 1 names the version \"v1.2.0/go.mod/go.mod\", which isn't a module version"},
 		{"SumVersionWithNoV", map[string]string{"go.mod": module, "go.sum": "example.com/alpha 1.2.0 h1:one=\n"}, "go.sum line 1 names the version \"1.2.0\", which isn't a module version"},
-		{"SubmoduleAboveTheRoot", map[string]string{".gitmodules": "[submodule \"up\"]\n\tpath = ../outside\n"}, ".gitmodules names the submodule \"../outside\", a path outside the grammar"},
+		{"SubmoduleAboveTheRoot", map[string]string{".gitmodules": "[submodule \"up\"]\n\tpath = ../outside\n"}, ".gitmodules names the submodule \"../outside\", a path outside the project's root or the grammar"},
 		{"GitmodulesThatDoesntRead", map[string]string{".gitmodules": "[submodule \"up\"]\n\tpath = \"vendor\n"}, ".gitmodules doesn't read as git reads it"},
 	}
 	for _, refused := range cases {

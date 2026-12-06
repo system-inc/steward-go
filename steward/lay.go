@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -121,47 +122,179 @@ func checkLayModuleText(place string, field string, value string) error {
 	return nil
 }
 
+// submoduleNestingDeepest bounds how many levels of submodules a lay reads, the root's own the first, so a chain of
+// submodules each pinning another ends in a refusal rather than a walk as long as the histories it reads.
+const submoduleNestingDeepest = 8
+
 // layGitModules are the submodules the .gitmodules at the project's root names, each with the commit the judged
-// commit's tree pins at its path, a gitlink, read from git's own files and never from the submodule's checkout. Found
-// is false when the root holds no .gitmodules. A path outside the lay's grammar, a commit that can't be read, and a
-// path its tree pins no submodule at are each refused, naming why.
+// commit's tree pins at its path, a gitlink, read from git's own files and never from the submodule's checkout, and
+// beneath each the submodules it pins in turn. Found is false when the root holds no .gitmodules. A path outside the
+// lay's grammar, a commit that can't be read, and a path its tree pins no submodule at are each refused, naming why.
 func layGitModules(source LaySource) (modules []report.LayModule, found bool, failure error) {
 	content, found, failure := readLayFile(source.Root, gitModulesPath)
 	if failure != nil || !found {
 		return nil, found, failure
 	}
-	paths, failure := submodulePaths(content)
+	submodules, failure := readSubmodules(content)
 	if failure != nil {
 		return nil, true, fmt.Errorf("%s doesn't read as git reads it: %w", gitModulesPath, failure)
 	}
-	modules = []report.LayModule{}
-	var store objectStore
-	var tree string
-	for _, path := range paths {
-		if !report.IsLayPath(path) {
-			return nil, true, fmt.Errorf("%s names the submodule %q, a path outside the grammar a runner lays a path by", gitModulesPath, path)
+	walk := submoduleWalk{modules: []report.LayModule{}}
+	if len(submodules) == 0 {
+		return walk.modules, true, nil
+	}
+	if source.Commit == nil || source.GitDirectory == "" {
+		// The paths are held to the grammar first, since a path no box lays is refused whatever the commit pins.
+		if failure := checkSubmodulePaths(gitModulesPath, "the project's root", submodules); failure != nil {
+			return nil, true, failure
 		}
-		if tree == "" {
-			if source.Commit == nil || source.GitDirectory == "" {
-				return nil, true, fmt.Errorf("%s names submodules, and the judged commit can't be read, so the commits they're pinned at can't be", gitModulesPath)
-			}
-			store = newObjectStore(source.GitDirectory)
-			commit, failure := store.readCommit(*source.Commit)
-			if failure != nil {
-				return nil, true, fmt.Errorf("%s names submodules, and the judged commit can't be read: %w", gitModulesPath, failure)
-			}
-			tree = commit.tree
+		return nil, true, fmt.Errorf("%s names submodules, and the judged commit can't be read, so the commits they're pinned at can't be", gitModulesPath)
+	}
+	project := submoduleRepository{gitDirectory: source.GitDirectory, store: newObjectStore(source.GitDirectory), commit: *source.Commit}
+	commit, failure := project.store.readCommit(project.commit)
+	if failure != nil {
+		return nil, true, fmt.Errorf("%s names submodules, and the judged commit can't be read: %w", gitModulesPath, failure)
+	}
+	project.tree = commit.tree
+	if failure := walk.lay(project, gitModulesPath, submodules, []string{}); failure != nil {
+		return nil, true, failure
+	}
+	return walk.modules, true, nil
+}
+
+// submoduleRepository is one repository a lay reads submodule pins from: the project's own or a submodule's, its
+// git directory and store, the commit it is at, and that commit's tree. Path is where it is checked out relative to
+// the project's root, empty for the project's own.
+type submoduleRepository struct {
+	path         string
+	gitDirectory string
+	store        objectStore
+	commit       string
+	tree         string
+}
+
+// submoduleWalk is the lay of a project's submodules as layGitModules reads them, each level down from the root's.
+type submoduleWalk struct {
+	modules []report.LayModule
+}
+
+// lay lays each of submodules, which the .gitmodules at file in repository names, at the commit repository's tree
+// pins it at, then the submodules each pins in turn. Enclosing are the objects directories of the repositories
+// repository sits within, its own last, so a submodule found within itself is refused as a cycle.
+func (walk *submoduleWalk) lay(repository submoduleRepository, file string, submodules []gitSubmodule, enclosing []string) error {
+	if len(submodules) == 0 {
+		return nil
+	}
+	parent := "the project's root"
+	if repository.path != "" {
+		parent = "the submodule " + repository.path
+	}
+	if failure := checkSubmodulePaths(file, parent, submodules); failure != nil {
+		return failure
+	}
+	if len(enclosing) >= submoduleNestingDeepest {
+		return fmt.Errorf("%s names submodules %d levels down, past the %d a lay reads", file, len(enclosing)+1, submoduleNestingDeepest)
+	}
+	objects, failure := filepath.EvalSymlinks(repository.store.directory)
+	if failure != nil {
+		return fmt.Errorf("the objects of %s can't be read: %w", parent, unwrapPath(failure))
+	}
+	enclosing = append(slices.Clone(enclosing), objects)
+	for _, submodule := range submodules {
+		laidPath := path.Join(repository.path, submodule.path)
+		if !report.IsLayPath(laidPath) {
+			return fmt.Errorf("%s names the submodule %q, at %s, outside the grammar a runner lays a path by", file, submodule.path, laidPath)
 		}
-		entry, pinned, failure := store.entryAt(tree, path)
+		entry, pinned, failure := repository.store.entryAt(repository.tree, submodule.path)
 		if failure != nil {
-			return nil, true, fmt.Errorf("the submodule %s's pin can't be read: %w", path, failure)
+			return fmt.Errorf("the submodule %s's pin can't be read: %w", laidPath, failure)
 		}
 		if !pinned || entry.mode != gitlinkMode {
-			return nil, true, fmt.Errorf("%s names the submodule %s, and the commit %s pins none there", gitModulesPath, path, *source.Commit)
+			return fmt.Errorf("%s names the submodule %s, and the commit %s pins none there", file, submodule.path, repository.commit)
 		}
-		modules = append(modules, report.LayModule{System: report.ModuleSystemGit, Name: path, Version: entry.object})
+		walk.modules = append(walk.modules, report.LayModule{System: report.ModuleSystemGit, Name: laidPath, Version: entry.object})
+		if len(walk.modules) > report.LayModulesBound {
+			return fmt.Errorf("the lay holds more than the %d modules it may in submodules alone", report.LayModulesBound)
+		}
+		if failure := walk.layWithin(repository, submodule, laidPath, entry.object, enclosing); failure != nil {
+			return failure
+		}
 	}
-	return modules, true, nil
+	return nil
+}
+
+// layWithin lays the submodules the submodule at laidPath pins, read from its .gitmodules at the commit it is pinned
+// at, through its git directory under its parent's modules directory, where git keeps it by its name. A submodule
+// whose git directory is missing has never been fetched there, and is laid at its pin with nothing read beneath it,
+// as the root's submodules are laid without their checkouts.
+func (walk *submoduleWalk) layWithin(parent submoduleRepository, submodule gitSubmodule, laidPath string, commit string, enclosing []string) error {
+	if !isSubmoduleName(submodule.name) {
+		return fmt.Errorf("the submodule %s is named %q, which git refuses, since its git directory would leave its parent's", laidPath, submodule.name)
+	}
+	gitDirectory := filepath.Join(parent.gitDirectory, "modules", filepath.FromSlash(submodule.name))
+	if _, failure := os.Stat(gitDirectory); errors.Is(failure, fs.ErrNotExist) {
+		return nil
+	} else if failure != nil {
+		return fmt.Errorf("the submodule %s's git directory can't be read: %w", laidPath, unwrapPath(failure))
+	}
+	repository := submoduleRepository{path: laidPath, gitDirectory: gitDirectory, store: newObjectStore(gitDirectory), commit: commit}
+	if objects, failure := filepath.EvalSymlinks(repository.store.directory); failure == nil && slices.Contains(enclosing, objects) {
+		return fmt.Errorf("the submodule %s is a repository it sits within, a cycle no lay ends", laidPath)
+	}
+	read, failure := repository.store.readCommit(commit)
+	if failure != nil {
+		return fmt.Errorf("the submodule %s is pinned at %s, which can't be read from its git directory: %w", laidPath, commit, failure)
+	}
+	repository.tree = read.tree
+	declared, found, failure := repository.store.entryAt(repository.tree, gitModulesPath)
+	if failure != nil {
+		return fmt.Errorf("the submodule %s's %s can't be read: %w", laidPath, gitModulesPath, failure)
+	}
+	if !found {
+		return nil
+	}
+	file := path.Join(laidPath, gitModulesPath)
+	if declared.mode != "100644" && declared.mode != "100755" {
+		return fmt.Errorf("the commit %s records %s as %s, not a file, so git reads no submodule from it", commit, file, describedMode(declared.mode))
+	}
+	kind, content, failure := repository.store.read(declared.object)
+	if failure != nil {
+		return fmt.Errorf("%s can't be read: %w", file, failure)
+	}
+	if kind != objectBlob {
+		return fmt.Errorf("%s is recorded as a file and names the %s %s", file, objectKindWords[kind], declared.object)
+	}
+	submodules, failure := readSubmodules(content)
+	if failure != nil {
+		return fmt.Errorf("%s doesn't read as git reads it: %w", file, failure)
+	}
+	return walk.lay(repository, file, submodules, enclosing)
+}
+
+// checkSubmodulePaths holds each path a .gitmodules names to the grammar a runner lays a path by, relative to the
+// repository the file is in, so a path that climbs out of it, or is rooted anywhere else, is refused.
+func checkSubmodulePaths(file string, parent string, submodules []gitSubmodule) error {
+	for _, submodule := range submodules {
+		if !report.IsLayPath(submodule.path) {
+			return fmt.Errorf("%s names the submodule %q, a path outside %s or the grammar a runner lays a path by", file, submodule.path, parent)
+		}
+	}
+	return nil
+}
+
+// isSubmoduleName says whether git accepts a submodule's name, as its check_submodule_name does: a name that isn't
+// empty and holds no `..` between separators of either system, so the git directory it names stays within its
+// parent's modules directory. A name starting with a separator is joined beneath that directory all the same.
+func isSubmoduleName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for part := range strings.FieldsFuncSeq(name, func(character rune) bool { return character == '/' || character == '\\' }) {
+		if part == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 // compareLayModules orders two lay modules by system, then name, then version, each by code points.

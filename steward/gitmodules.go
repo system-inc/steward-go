@@ -8,12 +8,20 @@ import (
 	"strings"
 )
 
-// submodulePaths reads the paths a .gitmodules names its submodules at: each `submodule.<name>.path`, the last one a
-// submodule sets winning, as git reads them, in the order the submodules are first named. It reads the file by git's
-// own config grammar and answers an error for anything git wouldn't read, never a guess at what was meant: a line
-// that isn't a section, a variable or a comment, a value with an escape git rejects or a quote left open, a variable
-// outside any section, and a submodule's path given with no value.
-func submodulePaths(content []byte) ([]string, error) {
+// gitSubmodule is one submodule a .gitmodules names: its name, which names its git directory under its parent's
+// modules directory, and the path it is checked out at.
+type gitSubmodule struct {
+	name string
+	path string
+}
+
+// readSubmodules reads the submodules a .gitmodules names: each `submodule.<name>.path`, the last one a submodule
+// sets winning, as git reads them, in the order the submodules are first named, and a path two submodules share once,
+// under the first one's name. It reads the file by git's own config grammar and answers an error for anything git
+// wouldn't read, never a guess at what was meant: a line that isn't a section, a variable or a comment, a value with
+// an escape git rejects or a quote left open, a variable outside any section, and a submodule's path given with no
+// value.
+func readSubmodules(content []byte) ([]gitSubmodule, error) {
 	settings, failure := parseGitConfig(content)
 	if failure != nil {
 		return nil, failure
@@ -32,13 +40,14 @@ func submodulePaths(content []byte) ([]string, error) {
 		}
 		paths[setting.subsection] = *setting.value
 	}
-	answered := []string{}
+	submodules := []gitSubmodule{}
 	for _, name := range order {
-		if !slices.Contains(answered, paths[name]) {
-			answered = append(answered, paths[name])
+		shared := slices.ContainsFunc(submodules, func(earlier gitSubmodule) bool { return earlier.path == paths[name] })
+		if !shared {
+			submodules = append(submodules, gitSubmodule{name: name, path: paths[name]})
 		}
 	}
-	return answered, nil
+	return submodules, nil
 }
 
 // configSetting is one variable a config file sets: its section and key lowercased, as git compares them, its
