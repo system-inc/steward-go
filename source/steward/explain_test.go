@@ -106,7 +106,8 @@ func TestExplainDeclaration(t *testing.T) {
 	if !reflect.DeepEqual(declaration.Commands, wantCommands) {
 		t.Errorf("declared commands %+v", declaration.Commands)
 	}
-	wantInputs := []string{"STEWARD_EVENT", "STEWARD_CANDIDATE", "STEWARD_BASE", "STEWARD_HISTORY", "STEWARD_TASK", "STEWARD_BASELINE", "STEWARD_CACHE", "STEWARD_REPLAY", "STEWARD_BUILT_FROM",
+	wantInputs := []string{"STEWARD_EVENT", "STEWARD_CANDIDATE", "STEWARD_BASE", "STEWARD_HISTORY", "STEWARD_TASK",
+		"STEWARD_BASELINE", "STEWARD_CACHE", "STEWARD_ARTIFACTS", "STEWARD_REPLAY", "STEWARD_BUILT_FROM",
 		"CGO_ENABLED", "GO111MODULE", "GOAMD64", "GOARCH", "GOARM64", "GOEXPERIMENT", "GOFLAGS", "GOOS", "GOTOOLCHAIN", "GOWORK", "EXAMPLE_ROOT"}
 	if !reflect.DeepEqual(declaration.Inputs, wantInputs) || declaration.Toolchains["go"] != "1.27.4" ||
 		len(declaration.Metrics) != 1 || len(declaration.Events) != 1 {

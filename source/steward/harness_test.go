@@ -22,14 +22,16 @@ const (
 
 // setup is how one test runs a command: its arguments, the variables a runner hands it, whether standard
 // output is a terminal, the project's root, a fresh temporary directory when empty, the fake that runs
-// its outside tools, none when zero, and the command's deadline, the clock's when nil.
+// its outside tools, none when zero, the command's deadline, the clock's when nil, and the steward's own program,
+// none when empty.
 type setup struct {
-	arguments []string
-	variables map[string]string
-	terminal  bool
-	directory string
-	tools     steward.ToolRunner
-	deadline  *testDeadline
+	arguments  []string
+	variables  map[string]string
+	terminal   bool
+	directory  string
+	tools      steward.ToolRunner
+	deadline   *testDeadline
+	executable string
 }
 
 // testDeadline is a command's deadline that passes when the test calls pass, never on the clock, so a busy machine
@@ -116,6 +118,7 @@ func runCommand(t *testing.T, project steward.Project, given setup) ran {
 		Now:                      fakeClock(),
 		Tools:                    given.tools,
 		Deadline:                 deadlineOf(given.deadline),
+		Executable:               given.executable,
 	})
 	return ran{exit: exit, stdout: stdout.String(), stderr: stderr.String(), directory: given.directory}
 }

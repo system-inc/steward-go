@@ -119,6 +119,10 @@ type Environment struct {
 	// project's root. Empty, a step that asks for the candidate's tree is refused, since the run has nowhere of its own
 	// to copy it.
 	TemporaryDirectory string
+	// Executable is the path of the steward's own program, which a run built from the base reads to refuse a judge
+	// built from a cache a step's code can write, as `go run` builds one. FromProcess hands os.Executable's answer;
+	// empty reads none.
+	Executable string
 	// Deadline starts a command's deadline of length on parent: a context done once the deadline has passed, whose
 	// cause is then context.DeadlineExceeded. Nil is context.WithTimeout's clock, as a real run's is. A test hands
 	// one it ends itself, so the deadline passes when the test says, never when a busy machine's clock does.
@@ -144,6 +148,11 @@ func FromProcess() Environment {
 	}
 	// A working directory that can't be read stays empty, and Run refuses rather than guess one.
 	workingDirectory, _ := os.Getwd()
+	// An executable that can't be read stays empty, and a run built from the base reads no program to refuse.
+	executable, executableFailure := os.Executable()
+	if executableFailure != nil {
+		executable = ""
+	}
 	isTerminal := false
 	if information, failure := os.Stdout.Stat(); failure == nil {
 		isTerminal = information.Mode()&os.ModeCharDevice != 0
@@ -162,7 +171,8 @@ func FromProcess() Environment {
 			ReadFile: os.ReadFile,
 			Cores:    runtime.NumCPU,
 		},
-		Tools: ToolRunner{Find: exec.LookPath, Run: runToolCommand},
+		Tools:      ToolRunner{Find: exec.LookPath, Run: runToolCommand},
+		Executable: executable,
 	}
 }
 

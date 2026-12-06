@@ -173,6 +173,21 @@ func TestRefusals(t *testing.T) {
 		{name: "ReplayOutsideItsSet", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_REPLAY": "Sometimes"}, says: "STEWARD_REPLAY", report: true},
 		{name: "ReplayEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_REPLAY": ""}, says: "STEWARD_REPLAY", report: true},
 		{name: "CacheMissing", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_CACHE": "kept"}, says: "STEWARD_CACHE", report: true},
+		{name: "ArtifactsMissing", arguments: []string{"verify"},
+			variables: map[string]string{"STEWARD_ARTIFACTS": "missing"},
+			says:      "STEWARD_ARTIFACTS names no directory that can be read", report: true},
+		{name: "ArtifactsEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_ARTIFACTS": ""},
+			says: "STEWARD_ARTIFACTS is set but empty", report: true},
+		{
+			name: "ArtifactsAFile", arguments: []string{"verify"},
+			variables: map[string]string{"STEWARD_ARTIFACTS": "kept"},
+			says:      "STEWARD_ARTIFACTS names a file, and it must name a directory", report: true,
+			prepare: func(test *testing.T, directory string) {
+				if failure := os.WriteFile(filepath.Join(directory, "kept"), []byte("a file"), 0o644); failure != nil {
+					test.Fatal(failure)
+				}
+			},
+		},
 		{name: "TaskEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_TASK": ""}, says: "STEWARD_TASK", report: true},
 		{name: "StepNotHeld", arguments: []string{"verify", "--step", "Bench"}, says: `--step "Bench" names no step verify holds`, report: true},
 		{name: "StepTwice", arguments: []string{"verify", "--step", "Tests", "--step=Tests"}, says: `--step "Tests" was given twice`, report: true},
@@ -1215,8 +1230,10 @@ func TestFlagsAndVariables(t *testing.T) {
 func TestInputsReachTheStep(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
-	if failure := os.Mkdir(filepath.Join(directory, "cache"), 0o755); failure != nil {
-		t.Fatal(failure)
+	for _, made := range []string{"cache", "artifacts"} {
+		if failure := os.Mkdir(filepath.Join(directory, made), 0o755); failure != nil {
+			t.Fatal(failure)
+		}
 	}
 	seen := make(chan steward.Inputs, 1)
 	project := verifyProject(step(&journal{}, "Tests", report.PhaseTest, func(stepContext *steward.Context) error {
@@ -1229,6 +1246,7 @@ func TestInputsReachTheStep(t *testing.T) {
 		"STEWARD_TASK":      "finish the reader",
 		"STEWARD_BASELINE":  base64.StdEncoding.EncodeToString([]byte(`{"build":41.2}`)),
 		"STEWARD_CACHE":     "cache",
+		"STEWARD_ARTIFACTS": "artifacts",
 		"STEWARD_BASE":      exampleBase,
 		"STEWARD_REPLAY":    "None",
 	}})
@@ -1236,6 +1254,7 @@ func TestInputsReachTheStep(t *testing.T) {
 	inputs := <-seen
 	if inputs.Event != report.RunEventPush || *inputs.Candidate != exampleCommit || *inputs.Task != "finish the reader" ||
 		string(inputs.Baseline) != `{"build":41.2}` || *inputs.Cache != "cache" || inputs.History != nil ||
+		inputs.Artifacts == nil || *inputs.Artifacts != "artifacts" ||
 		inputs.Base == nil || *inputs.Base != exampleBase || inputs.Replay != steward.ReplayNone {
 		t.Errorf("the step saw %+v", inputs)
 	}

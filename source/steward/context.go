@@ -288,6 +288,173 @@ func (stepContext *Context) Artifact(artifact report.Artifact) error {
 	return stepContext.write(artifact)
 }
 
+// KeepArtifact keeps something release made, the file at file, a path relative to the project's root with forward
+// slashes or an absolute one, as the Artifact name, and records that Artifact for the step. The Artifact's sha256
+// and byte count are read from the bytes kept, never handed. With `STEWARD_ARTIFACTS` set the bytes are written there
+// under name too (libraries/nexus/source/steward/contract/Commands.md, Inputs), with the file's own permission bits,
+// so an executable is kept executable, and nothing beyond them: the file is written whole first, beside its name
+// under a name starting with a dot, and linked into place only if no file of that name is there, so a runner reading
+// the directory never meets half a file and a file the directory held before is never taken for this run's. The
+// Artifact is recorded only once the file is there, and an Artifact the report refuses takes its file away again, so
+// the directory holds no file without its Artifact and the report no kept Artifact without its file. With it unset
+// only the Artifact is recorded.
+//
+// name is one file name, with no slash and not starting with a dot, . and .. among them, since a file in
+// `STEWARD_ARTIFACTS` whose name starts with a dot is one a keep writes first. A name kept already this run is
+// refused, naming it, since it names one file. Only release keeps an artifact. An Artifact naming where something was
+// published, with no bytes in hand or with bytes kept already, is recorded through Artifact instead, which writes no
+// file.
+func (stepContext *Context) KeepArtifact(name string, file string) error {
+	return stepContext.keepArtifact(name, func() (io.ReadCloser, fs.FileMode, error) {
+		path := filepath.FromSlash(file)
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(stepContext.WorkingDirectory, path)
+		}
+		information, failure := os.Lstat(path)
+		if failure != nil {
+			return nil, 0, failure
+		}
+		if !information.Mode().IsRegular() {
+			return nil, 0, errors.New("it isn't a regular file")
+		}
+		opened, failure := os.Open(path)
+		if failure != nil {
+			return nil, 0, failure
+		}
+		return opened, information.Mode().Perm(), nil
+	})
+}
+
+// KeepArtifactBytes keeps content as the Artifact name, as KeepArtifact keeps a file's bytes, written with mode's
+// permission bits and nothing beyond them: 0o755 for an executable, 0o644 for a file only read.
+func (stepContext *Context) KeepArtifactBytes(name string, content []byte, mode fs.FileMode) error {
+	return stepContext.keepArtifact(name, func() (io.ReadCloser, fs.FileMode, error) {
+		return io.NopCloser(bytes.NewReader(content)), mode.Perm(), nil
+	})
+}
+
+// keepArtifact is KeepArtifact's work, its bytes and the permission bits they are kept with read from what open
+// answers.
+func (stepContext *Context) keepArtifact(name string, open func() (io.ReadCloser, fs.FileMode, error)) error {
+	run := stepContext.run
+	if stepContext.isEnded() {
+		return ErrStepEnded
+	}
+	if run.command != report.CommandRelease {
+		return errors.New("steward: only release keeps an artifact with its bytes")
+	}
+	if !isArtifactName(name) {
+		return fmt.Errorf("steward: an artifact's name is one file name, with no slash and not starting with a dot, "+
+			"and was given %q", name)
+	}
+	if !run.claimArtifactName(name) {
+		return fmt.Errorf("steward: the artifact %s was kept already in this run, and a name is one file", name)
+	}
+	kept := false
+	defer func() {
+		if !kept {
+			run.releaseArtifactName(name)
+		}
+	}()
+	content, mode, failure := open()
+	if failure != nil {
+		return fmt.Errorf("steward: the artifact %s's file can't be read: %w", name, unwrapPath(failure))
+	}
+	defer content.Close() // Ignored: the bytes were only read, and what was read is checked as it is copied.
+	if stepContext.Inputs.Artifacts == nil {
+		artifact, failure := describeArtifact(name, content, io.Discard)
+		if failure != nil {
+			return failure
+		}
+		if failure := stepContext.Artifact(artifact); failure != nil {
+			return failure
+		}
+		kept = true
+		return nil
+	}
+	directory := *stepContext.Inputs.Artifacts
+	if !filepath.IsAbs(directory) {
+		directory = filepath.Join(stepContext.WorkingDirectory, directory)
+	}
+	path := filepath.Join(directory, name)
+	artifact, failure := writeArtifactFile(name, content, mode, directory, path)
+	if failure != nil {
+		return failure
+	}
+	if failure := stepContext.Artifact(artifact); failure != nil {
+		if removeFailure := os.Remove(path); removeFailure != nil {
+			return fmt.Errorf("steward: the artifact %s was refused by the report (%w), and its file in %s can't be "+
+				"removed: %w", name, failure, VariableArtifacts, unwrapPath(removeFailure))
+		}
+		return failure
+	}
+	kept = true
+	return nil
+}
+
+// JudgedSet is the set of things a step judges, its modules, packages or test files, read by read from a tree's own
+// configuration (libraries/nexus/source/steward/contract/Commands.md, Inputs, wall 4). Built from the base with
+// STEWARD_CANDIDATE naming the candidate, the set is the base's together with what the candidate adds: read from the
+// checkout, the base's tree, and from the candidate's copied tree, it is every name the base's set holds that still
+// exists in the candidate's tree, in the base's order, then every name the candidate's set holds that the base's
+// doesn't, in the candidate's order, none twice. A candidate that drops a name from its configuration while keeping
+// what it names is still judged on it, so a change can't excuse itself from a check by delisting it. Otherwise the set
+// is read once from the tree TreeUnderTest opens, the tree whose code the step runs, and answered as read.
+//
+// stillExists says whether a name the base's set holds is still in the candidate's tree, or answers why the tree can't
+// say. Nil reads a name as a path relative to the tree's root, with forward slashes, that is still there as a file,
+// directory or link, the link itself and not where it points; a name that is no such path is never there. A tree that
+// can't be copied answers as CandidateTree's does, and an error read or stillExists answers is answered as it is.
+func (stepContext *Context) JudgedSet(
+	read func(tree string) ([]string, error), stillExists func(tree string, name string) (bool, error),
+) ([]string, error) {
+	exists := stillExists
+	if exists == nil {
+		exists = pathStillExists
+	}
+	tree, failure := stepContext.underTestDirectory()
+	if failure != nil {
+		return nil, failure
+	}
+	if stepContext.Inputs.BuiltFrom != BuiltFromBase || stepContext.Inputs.Candidate == nil {
+		return read(tree)
+	}
+	baseNames, failure := read(stepContext.WorkingDirectory)
+	if failure != nil {
+		return nil, failure
+	}
+	candidateNames, failure := read(tree)
+	if failure != nil {
+		return nil, failure
+	}
+	judged := []string{}
+	seen := map[string]bool{}
+	for _, name := range baseNames {
+		if seen[name] {
+			continue
+		}
+		there, failure := exists(tree, name)
+		if failure != nil {
+			return nil, failure
+		}
+		if there {
+			judged = append(judged, name)
+			seen[name] = true
+		}
+	}
+	named := map[string]bool{}
+	for _, name := range baseNames {
+		named[name] = true
+	}
+	for _, name := range candidateNames {
+		if !named[name] && !seen[name] {
+			judged = append(judged, name)
+			seen[name] = true
+		}
+	}
+	return judged, nil
+}
+
 // Baseline records what the next run compares against, handed back to it in STEWARD_BASELINE. The value
 // is any value encoding/json writes, or JSON text already written as a json.RawMessage. A report holds
 // one Baseline.

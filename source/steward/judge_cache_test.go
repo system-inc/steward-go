@@ -1,0 +1,75 @@
+package steward_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/system-inc/steward-go/source/report"
+	"github.com/system-inc/steward-go/source/steward"
+)
+
+// runStarted runs verify of a project with one step, built from builtFrom, its own program at executable.
+func runStarted(test *testing.T, executable string, builtFrom steward.BuiltFrom, arguments ...string) ran {
+	test.Helper()
+	command := arguments
+	if len(command) == 0 {
+		command = []string{"verify"}
+	}
+	return runCommand(test, verifyProject(step(&journal{}, "Tests", report.PhaseTest, nil)), setup{
+		arguments:  command,
+		executable: executable,
+		variables:  map[string]string{steward.VariableBuiltFrom: string(builtFrom), steward.VariableBase: exampleBase},
+	})
+}
+
+// TestAJudgeStartedByGoRunIsRefusedWhenBuiltFromTheBase holds the run to libraries/nexus/source/steward/contract/
+// Commands.md's entry: a steward built from the base whose own program `go run` built, from go's build cache, which a
+// step's code can write, refuses before any step, explain included, exit 2, its report holding no step, its reason
+// naming go run; built from the candidate, a person's run, it runs.
+func TestAJudgeStartedByGoRunIsRefusedWhenBuiltFromTheBase(test *testing.T) {
+	test.Parallel()
+	for _, executable := range []string{
+		"/tmp/go-build1422259703/b001/exe/steward",
+		"/private/var/folders/xy/T/go-build640813726/b001/exe/steward",
+	} {
+		for _, arguments := range [][]string{{"verify"}, {"explain"}} {
+			fromBase := runStarted(test, executable, steward.BuiltFromBase, arguments...)
+			expectExit(test, fromBase, 2)
+			read := readLog(test, fromBase)
+			// Explain says its declaration before the refusal, as on every refused explain, and judges nothing.
+			want := map[string]string{
+				"verify":  "Begin Verify End Refused",
+				"explain": "Begin Explain Declaration End Refused",
+			}
+			if said := strings.Join(describe(read), " "); said != want[arguments[0]] {
+				test.Errorf("%s started at %s wrote %s, want %s", arguments[0], executable, said, want[arguments[0]])
+			}
+			end, isEnd := read.Objects[len(read.Objects)-1].Object.(report.End)
+			if !isEnd || end.Reason == nil || !strings.Contains(*end.Reason, "go run") {
+				test.Errorf("the refusal's reason is %v, want it to name go run", end.Reason)
+			}
+			if !strings.Contains(fromBase.stderr, "go run") {
+				test.Errorf("standard error doesn't name go run:\n%s", fromBase.stderr)
+			}
+			fromCandidate := runStarted(test, executable, steward.BuiltFromCandidate, arguments...)
+			expectExit(test, fromCandidate, 0)
+		}
+	}
+}
+
+// TestAJudgeBuiltColdRuns runs a steward built from the base whose program lies anywhere `go run` doesn't build one:
+// the entry's scratch, a path that only looks like go run's, and none read.
+func TestAJudgeBuiltColdRuns(test *testing.T) {
+	test.Parallel()
+	for _, executable := range []string{
+		"",
+		"/tmp/steward-go-steward.Ab12Cd/steward",
+		"/tmp/go-build/b001/exe/steward",
+		"/tmp/go-buildings1/b001/exe/steward",
+		"/tmp/go-build1422259703/b001/steward",
+		"/tmp/exe/go-build1422259703/steward",
+		"/tmp/go-build1422259703/b001/exe/steward/inner",
+	} {
+		expectExit(test, runStarted(test, executable, steward.BuiltFromBase), 0)
+	}
+}
