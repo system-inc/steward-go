@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,14 +53,29 @@ func (inputs SigningInputs) variables() []string {
 	return names
 }
 
-// ReadSigning reads the signing the runner handed in, refusing the run when the identity isn't set.
+// NoSigningKey is why a step that signs skips on a dry run on a box that holds no signing key, in the contract's words
+// (libraries/nexus/source/steward/contract/Commands.md, release).
+const NoSigningKey = "no signing key on this box"
+
+// ReadSigning reads the signing the runner handed in. A box the runner handed no identity holds no signing key: under
+// --dry-run the step skips with exactly the contract's reason, NoSigningKey, and says on its standard error which
+// variable held no identity, since the runner keeps signing and publishing with itself and builds on its own boxes
+// with --dry-run; without it the release is held, NotNow, since it would publish what it never signed.
 func ReadSigning(stepContext *steward.Context, inputs SigningInputs) (Signing, error) {
 	if inputs.IdentityVariable == "" {
 		return Signing{}, fmt.Errorf("release: signing names no variable for its identity")
 	}
 	identity, set := stepContext.Variable(inputs.IdentityVariable)
 	if !set || identity == "" {
-		return Signing{}, steward.Refuse("the release signs its Mac binaries, and " + inputs.IdentityVariable + " names no identity to sign with")
+		if _, dryRun := stepContext.Flag("dry-run"); dryRun {
+			said := inputs.IdentityVariable + " names no identity to sign with, so signing is skipped\n"
+			if _, failure := io.WriteString(stepContext.StandardError, said); failure != nil {
+				return Signing{}, fmt.Errorf("release: saying why signing is skipped: %w", failure)
+			}
+			return Signing{}, steward.Skip(NoSigningKey)
+		}
+		return Signing{}, steward.NotNow(NoSigningKey + ": the release signs its Mac binaries, and " +
+			inputs.IdentityVariable + " names no identity to sign with, so it is published from a box that holds one")
 	}
 	signing := Signing{Identity: identity}
 	if inputs.NotaryProfileVariable != "" {

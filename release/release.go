@@ -30,7 +30,8 @@ type Declaration struct {
 	// Build is how its binaries are built.
 	Build Build
 	// Signing, when set, signs and notarizes its Mac binaries with the identity the runner hands in. --expect-sums is
-	// then held to the binaries before they are signed, and SHA256SUMS sums them signed, as they ship.
+	// then held to the binaries before they are signed, and SHA256SUMS sums them signed, as they ship. A dry run the
+	// runner handed no identity skips the signing, and Sums holds the binaries as built to --expect-sums.
 	Signing *SigningInputs
 	// Npm, when set, packages its binaries for npm and publishes them.
 	Npm *Npm
@@ -88,8 +89,11 @@ type releaseRun struct {
 	version string
 	commit  string
 	built   Built
-	sums    string
-	packed  Packages
+	// signed is true once the Signing step signed the binaries, and false when the declaration doesn't sign or a dry
+	// run on a box with no signing key skipped it, so Sums holds the binaries to --expect-sums as built.
+	signed bool
+	sums   string
+	packed Packages
 }
 
 // Command is the release command for the declaration: it checks the version and that something shipped changed,
@@ -131,16 +135,20 @@ func (declaration Declaration) Command() *steward.Command {
 			if _, failure := WriteUnsignedSums(stepContext, run.built); failure != nil {
 				return failure
 			}
-			return SignBuilt(stepContext, signing, run.built)
+			if failure := SignBuilt(stepContext, signing, run.built); failure != nil {
+				return failure
+			}
+			run.signed = true
+			return nil
 		}})
-		sumsDescription = "writes SHA256SUMS of the binaries signed, as they ship"
+		sumsDescription = "writes SHA256SUMS of the binaries as they ship, signed unless a dry run skipped the signing"
 	}
 	steps = append(steps, steward.Step{Name: StepSums, Phase: report.PhaseBuild, Description: sumsDescription, Run: func(stepContext *steward.Context) error {
 		sums, failure := WriteSums(stepContext, run.built)
 		if failure != nil {
 			return failure
 		}
-		if declaration.Signing == nil {
+		if !run.signed {
 			if failure := CheckExpectedSums(stepContext, run.built); failure != nil {
 				return failure
 			}

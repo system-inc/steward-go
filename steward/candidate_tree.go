@@ -43,13 +43,14 @@ func (stepContext *Context) Candidate() (string, bool) {
 // the tree reads nothing outside; copyTree's refusals hold, a path reaching out of the tree, case twins on a disk that
 // folds case and a copy past its bounds (CopiedTreeFilesMost, CopiedTreeBytesMost, CopiedTreePathBytesMost,
 // CopiedTreeDepthMost) among them; and each submodule is copied at its gitlink from objects the history holds, a commit
-// it doesn't hold refused and never fetched. A candidate the history doesn't hold is refused, naming it.
+// it doesn't hold refused and never fetched. A candidate the history doesn't hold is refused, naming it, but for one
+// STEWARD_HISTORY's repository is behind on, which holds the run, naming it.
 //
 // A tree that can't be copied answers a refusal (exit 2), and one the machine can't write, a scratch it can't make
-// among them, answers a hold (NotNow, 75). Either ends the run that way even when the step goes on without returning
-// it, since the tree it would have judged was never copied. Root.Name is the tree's directory, for a tool the step runs
-// on it; such a tool reads it unrooted, so a step running the candidate's own code there names it as the thing under
-// test.
+// among them, or a candidate STEWARD_HISTORY's repository is behind on, answers a hold (NotNow, 75). Either ends the
+// run that way even when the step goes on without returning it, since the tree it would have judged was never copied.
+// Root.Name is the tree's directory, for a tool the step runs on it; such a tool reads it unrooted, so a step running
+// the candidate's own code there names it as the thing under test.
 func (stepContext *Context) CandidateTree() (*os.Root, error) {
 	directory, failure := stepContext.candidateDirectory()
 	if failure != nil {
@@ -119,14 +120,20 @@ func (copied *candidateTreeCopy) copy(stepContext *Context, candidate string) (s
 }
 
 // copyOnce copies candidate's tree read-only, with its submodules, into a scratch directory of the run's own. What the
-// tree or the history gets wrong refuses the run, and what the machine can't write holds it for later.
+// tree or the history gets wrong refuses the run, and what the machine can't write, or a history behind the candidate,
+// holds it for later.
 func (copied *candidateTreeCopy) copyOnce(stepContext *Context, candidate string) error {
 	gitDirectory, source, found := stepGitDirectory(stepContext)
 	if !found {
 		return Refuse(fmt.Sprintf("the checkout holds no git directory and %s is unset, so the candidate %s can't be copied", VariableHistory, candidate))
 	}
 	if _, failure := openGitDirectory(gitDirectory); failure != nil {
-		return Refuse(fmt.Sprintf("the history can't be read from %s: %v", source, failure))
+		return Refuse(fmt.Sprintf(
+			"the history of the candidate %s can't be read from %s: %v", candidate, source, failure,
+		))
+	}
+	if behind := candidateBehind(stepContext.WorkingDirectory, stepContext.Inputs.History, candidate); behind != nil {
+		return behind
 	}
 	if held, failure := newObjectStore(gitDirectory).holds(candidate); failure != nil || !held {
 		if failure != nil {

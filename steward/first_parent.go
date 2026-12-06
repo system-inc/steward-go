@@ -2,6 +2,7 @@ package steward
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 
@@ -74,4 +75,26 @@ func historyGitDirectory(root string, history string) string {
 		return gitDirectory
 	}
 	return history
+}
+
+// candidateBehind is the hold for a candidate STEWARD_HISTORY's repository doesn't hold
+// (libraries/nexus/source/steward/contract/Commands.md, Inputs): the runner names the candidate from its own merge,
+// so a history that is a repository and lacks it is the runner's copy of the history behind, never the change, and
+// another try may pass. It is nil when the history is unset, isn't a repository, holds the candidate, or can't be
+// looked in, each read and refused as before.
+func candidateBehind(root string, history *string, candidate string) error {
+	if history == nil {
+		return nil
+	}
+	store := newObjectStore(historyGitDirectory(root, *history))
+	if information, failure := os.Stat(store.directory); failure != nil || !information.IsDir() {
+		return nil
+	}
+	if held, failure := store.holds(candidate); failure != nil || held {
+		return nil
+	}
+	return NotNow(fmt.Sprintf(
+		"%s doesn't hold the candidate %s, so the runner's copy of the history is behind it",
+		VariableHistory, candidate,
+	))
 }
