@@ -10,7 +10,8 @@
                 "format": "StewardReport",
                 "version": 1,
                 "command": "Verify",
-                "project": "example"
+                "project": "example",
+                "base": "fedcba9876543210fedcba9876543210fedcba98"
             },
             {
                 "type": "StepStarted",
