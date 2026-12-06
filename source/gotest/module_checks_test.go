@@ -2,8 +2,11 @@ package gotest
 
 import (
 	"bytes"
+	"compress/zlib"
 	"context"
+	"crypto/sha1"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -102,6 +105,32 @@ func writeFixture(t *testing.T, root string, name string, contents string) {
 	if failure := os.WriteFile(file, []byte(contents), 0o644); failure != nil {
 		t.Fatal(failure)
 	}
+}
+
+// installSourceOf is the install source of the tree at root, beside a git directory written for it whose one commit
+// is on an empty tree, so its install reads the pins of a commit that pins no submodule.
+func installSourceOf(test *testing.T, root string) steward.InstallSource {
+	test.Helper()
+	gitDirectory := filepath.Join(test.TempDir(), "git")
+	writeObject := func(kind string, content string) string {
+		whole := fmt.Sprintf("%s %d\x00%s", kind, len(content), content)
+		sum := sha1.Sum([]byte(whole))
+		name := hex.EncodeToString(sum[:])
+		var deflated bytes.Buffer
+		writer := zlib.NewWriter(&deflated)
+		if _, failure := writer.Write([]byte(whole)); failure != nil {
+			test.Fatal(failure)
+		}
+		if failure := writer.Close(); failure != nil {
+			test.Fatal(failure)
+		}
+		writeFixture(test, gitDirectory, path.Join("objects", name[:2], name[2:]), deflated.String())
+		return name
+	}
+	tree := writeObject("tree", "")
+	commit := writeObject("commit", "tree "+tree+"\nauthor A <a@example.com> 0 +0000\n"+
+		"committer A <a@example.com> 0 +0000\n\nfixture\n")
+	return steward.InstallSource{Root: root, Commit: &commit, GitDirectory: gitDirectory}
 }
 
 // checksRan is what one verify of a single step left: its exit, its report, and what the step's function answered.
@@ -231,7 +260,7 @@ func TestModulesAreWhatTheGoCommandBuilds(t *testing.T) {
 			t.Fatal(failure)
 		}
 		expectEqual(t, "the modules", modules, row.want)
-		derived, failure := steward.GoInstall(steward.InstallSource{Root: row.root})
+		derived, failure := steward.GoInstall(installSourceOf(t, row.root))
 		if failure != nil {
 			t.Fatal(failure)
 		}

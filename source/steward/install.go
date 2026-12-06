@@ -18,14 +18,17 @@ import (
 // gitModulesPath is where git keeps a checkout's submodules, at the project's root.
 const gitModulesPath = ".gitmodules"
 
-// InstallSource is where a project's install is derived from: the project's root, holding its pins, the commit the run
-// judges, whose tree pins each submodule, and the git directory holding that commit. Commit is nil and GitDirectory
-// empty when the run can't read them, and an install that needs them is refused rather than guessed. GoFlags is GOFLAGS
-// as the run was handed it, whose -mod flag decides whether a Go project builds from vendor/.
+// InstallSource is where a project's install is derived from: the project's root, holding its pins, the commit explain
+// explains, whose tree records the .gitmodules and pins each submodule, and the git directory holding that commit.
+// Commit is nil and GitDirectory empty when the run can't read them, and an install that needs them is refused rather
+// than guessed. FromHistory says GitDirectory is STEWARD_HISTORY's, the runner's copy of the history, so one that lacks
+// Commit is behind it and holds the run rather than refusing it. GoFlags is `GOFLAGS` as the run was handed it, whose
+// -mod flag decides whether a Go project builds from vendor/.
 type InstallSource struct {
 	Root         string
 	Commit       *string
 	GitDirectory string
+	FromHistory  bool
 	GoFlags      string
 }
 
@@ -39,8 +42,9 @@ type DerivedInstall struct {
 	UnreadBeneath []report.InstallModule
 }
 
-// writeDeclaration writes explain's Declaration, with the install the project derives when the run was accepted, and
-// answers why the run is refused when the install can't be derived or the declaration can't hold it. A refused run
+// writeDeclaration writes explain's Declaration, with the install the project derives from commit when the run was
+// accepted, and answers why the run is refused, or held when the install says NotNow, when the install can't be
+// derived or the declaration can't hold it. A refused run
 // reads nothing it needn't, so its Declaration holds no install. An install the report can't hold is left out rather
 // than cut, since a cut install would name modules other than the project's.
 func (run *commandRun) writeDeclaration(accepted bool, commit *string) error {
@@ -68,7 +72,7 @@ func (run *commandRun) writeDeclaration(accepted bool, commit *string) error {
 	return problem
 }
 
-// installSource is where this run's install is derived from: the project's root, the commit the run judges, the git
+// installSource is where this run's install is derived from: the project's root, the commit explained, the git
 // directory STEWARD_HISTORY names, or the checkout's own when it is unset, and the run's GOFLAGS.
 func (run *commandRun) installSource(commit *string) InstallSource {
 	goFlags, _ := run.environment.variable("GOFLAGS")
@@ -77,7 +81,10 @@ func (run *commandRun) installSource(commit *string) InstallSource {
 	if run.inputs.History != nil {
 		gitDirectory = historyGitDirectory(root, *run.inputs.History)
 	}
-	return InstallSource{Root: root, Commit: commit, GitDirectory: gitDirectory, GoFlags: goFlags}
+	return InstallSource{
+		Root: root, Commit: commit, GitDirectory: gitDirectory, FromHistory: run.inputs.History != nil,
+		GoFlags: goFlags,
+	}
 }
 
 // describeInstall says a declaration's install, when it holds one. An install may hold thousands of modules, so it is
@@ -158,14 +165,53 @@ func checkInstallModuleText(place string, field string, value string) error {
 // of submodules each pinning another ends in a refusal rather than a walk as long as the histories it reads.
 const submoduleNestingDeepest = 8
 
-// installGitModules are the submodules the .gitmodules at the project's root names, each with the commit the judged
-// commit's tree pins at its path, a gitlink, read from git's own files and never from the submodule's checkout, and
-// beneath each the submodules it pins in turn. Found is false when the root holds no .gitmodules. A path outside the
+// installGitModules are the submodules the .gitmodules in the explained commit's tree names, each with the commit
+// that tree pins at its path, a gitlink, and beneath each the submodules it pins in turn, all read from git's own
+// files, never from the tree or a submodule's checkout, so a .gitmodules changed in the tree and never committed
+// changes nothing. Found is false when the commit records no .gitmodules. With no git directory or no commit to read
+// them from it is refused, naming what the run needs, whatever the tree holds, since only the commit says whether it
+// pins any submodule (Commands.md, explain, The install). A history that can't be read is refused, and
+// STEWARD_HISTORY's lacking the commit holds the run, NotNow, as a candidate's copy is held. A path outside the
 // install's grammar, a commit that can't be read, and a path its tree pins no submodule at are each refused, naming
 // why.
 func installGitModules(source InstallSource) (walk submoduleWalk, found bool, failure error) {
 	walk = submoduleWalk{modules: []report.InstallModule{}, unreadBeneath: []report.InstallModule{}}
-	content, found, failure := readInstallFile(source.Root, gitModulesPath)
+	if source.GitDirectory == "" {
+		return walk, false, fmt.Errorf(
+			"the pins are read from the commit explained, in %s's repository or the checkout's own git directory, "+
+				"and there is neither: hand %s",
+			VariableHistory, VariableHistory,
+		)
+	}
+	if source.Commit == nil {
+		return walk, false, fmt.Errorf(
+			"the run names no commit to read its pins from: %s and %s are unset, and the checkout's HEAD can't be read",
+			VariableCandidate, VariableBase,
+		)
+	}
+	history := "the checkout's history"
+	if source.FromHistory {
+		history = VariableHistory
+	}
+	if _, failure := openGitDirectory(source.GitDirectory); failure != nil {
+		return walk, false, fmt.Errorf("the history can't be read from %s: %w", history, failure)
+	}
+	project := submoduleRepository{
+		gitDirectory: source.GitDirectory, store: newObjectStore(source.GitDirectory), commit: *source.Commit,
+	}
+	if source.FromHistory {
+		if behind := historyBehind(project.store, "the explained commit", project.commit); behind != nil {
+			return walk, false, behind
+		}
+	}
+	commit, failure := project.store.readCommit(project.commit)
+	if failure != nil {
+		return walk, false, fmt.Errorf(
+			"the explained commit %s can't be read from %s: %w", project.commit, history, failure,
+		)
+	}
+	project.tree = commit.tree
+	content, found, failure := committedGitmodules(project, gitModulesPath)
 	if failure != nil || !found {
 		return walk, found, failure
 	}
@@ -173,26 +219,38 @@ func installGitModules(source InstallSource) (walk submoduleWalk, found bool, fa
 	if failure != nil {
 		return walk, true, fmt.Errorf("%s doesn't read as git reads it: %w", gitModulesPath, failure)
 	}
-	if len(submodules) == 0 {
-		return walk, true, nil
-	}
-	if source.Commit == nil || source.GitDirectory == "" {
-		// The paths are held to the grammar first, since a path no box installs is refused whatever the commit pins.
-		if failure := checkSubmodulePaths(gitModulesPath, "the project's root", submodules); failure != nil {
-			return walk, true, failure
-		}
-		return walk, true, fmt.Errorf("%s names submodules, and the judged commit can't be read, so the commits they're pinned at can't be", gitModulesPath)
-	}
-	project := submoduleRepository{gitDirectory: source.GitDirectory, store: newObjectStore(source.GitDirectory), commit: *source.Commit}
-	commit, failure := project.store.readCommit(project.commit)
-	if failure != nil {
-		return walk, true, fmt.Errorf("%s names submodules, and the judged commit can't be read: %w", gitModulesPath, failure)
-	}
-	project.tree = commit.tree
 	if failure := walk.install(project, gitModulesPath, submodules, []string{}); failure != nil {
 		return walk, true, failure
 	}
 	return walk, true, nil
+}
+
+// committedGitmodules reads the .gitmodules repository's commit records at its root, found false when it records none,
+// and refuses one recorded as anything but a file. File names it in words, by its path from the project's root.
+func committedGitmodules(repository submoduleRepository, file string) (content []byte, found bool, failure error) {
+	declared, found, failure := repository.store.entryAt(repository.tree, gitModulesPath)
+	if failure != nil {
+		return nil, false, fmt.Errorf("%s can't be read: %w", file, failure)
+	}
+	if !found {
+		return nil, false, nil
+	}
+	if declared.mode != "100644" && declared.mode != "100755" {
+		return nil, false, fmt.Errorf(
+			"the commit %s records %s as %s, not a file, so git reads no submodule from it",
+			repository.commit, file, describedMode(declared.mode),
+		)
+	}
+	kind, content, failure := repository.store.read(declared.object)
+	if failure != nil {
+		return nil, false, fmt.Errorf("%s can't be read: %w", file, failure)
+	}
+	if kind != objectBlob {
+		return nil, false, fmt.Errorf(
+			"%s is recorded as a file and names the %s %s", file, objectKindWords[kind], declared.object,
+		)
+	}
+	return content, true, nil
 }
 
 // submoduleRepository is one repository an install reads submodule pins from: the project's own or a submodule's, its
@@ -283,23 +341,10 @@ func (walk *submoduleWalk) installWithin(parent submoduleRepository, submodule g
 		return fmt.Errorf("the submodule %s is pinned at %s, which can't be read from its git directory: %w", submodulePath, commit, failure)
 	}
 	repository.tree = read.tree
-	declared, found, failure := repository.store.entryAt(repository.tree, gitModulesPath)
-	if failure != nil {
-		return fmt.Errorf("the submodule %s's %s can't be read: %w", submodulePath, gitModulesPath, failure)
-	}
-	if !found {
-		return nil
-	}
 	file := path.Join(submodulePath, gitModulesPath)
-	if declared.mode != "100644" && declared.mode != "100755" {
-		return fmt.Errorf("the commit %s records %s as %s, not a file, so git reads no submodule from it", commit, file, describedMode(declared.mode))
-	}
-	kind, content, failure := repository.store.read(declared.object)
-	if failure != nil {
-		return fmt.Errorf("%s can't be read: %w", file, failure)
-	}
-	if kind != objectBlob {
-		return fmt.Errorf("%s is recorded as a file and names the %s %s", file, objectKindWords[kind], declared.object)
+	content, found, failure := committedGitmodules(repository, file)
+	if failure != nil || !found {
+		return failure
 	}
 	submodules, failure := readSubmodules(content)
 	if failure != nil {

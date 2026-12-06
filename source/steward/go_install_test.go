@@ -33,11 +33,16 @@ func writeGoFiles(t *testing.T, root string, files map[string]string) {
 const twoPins = "[submodule \"structure\"]\n\tpath = libraries/structure\n\turl = https://example.com/structure.git\n[submodule \"vendor\"]\n\tpath = vendor\n\turl = https://example.com/vendor.git\n"
 
 // writeGoProject writes a checkout whose HEAD is a commit whose tree pins libraries/structure at exampleBaseA and
-// vendor at exampleBaseB, with files written at its root, and answers its root.
+// vendor at exampleBaseB, with files written at its root, and answers its root. The commit records the .gitmodules
+// among files when they hold one, and twoPins otherwise, since an install reads the commit's and never the tree's.
 func writeGoProject(t *testing.T, files map[string]string) string {
 	t.Helper()
+	gitmodules, given := files[gitModulesPath]
+	if !given {
+		gitmodules = twoPins
+	}
 	root := pinnedCheckout(t, func(gitDirectory string) []gitTreeEntry {
-		return withGitmodules(t, gitDirectory, twoPins,
+		return withGitmodules(t, gitDirectory, gitmodules,
 			directoryOf(t, gitDirectory, "libraries", gitTreeEntry{mode: gitlinkMode, name: "structure", object: exampleBaseA}),
 			gitTreeEntry{mode: gitlinkMode, name: "vendor", object: exampleBaseB},
 		)
@@ -100,8 +105,8 @@ const singleGoMod = "module example.com/project\n\ngo 1.27\n\ntoolchain go1.27.4
 const singleGoSum = "example.com/alpha v1.2.0 h1:one=\nexample.com/alpha v1.2.0/go.mod h1:two=\n\nexample.com/beta v0.3.1 h1:three=\r\nexample.com/beta v0.3.1/go.mod h1:four=\nexample.com/gamma v0.0.0-20251201000000-abcdefabcdef/go.mod h1:five=\n"
 
 // TestGoInstallOfOneModule installs every module version go.sum names once, whether by its zip line or its go.mod line
-// alone, sorted, beside the submodules each at the commit the judged commit pins it at; the go and toolchain directives
-// install nothing.
+// alone, sorted, beside the submodules each at the commit the explained commit pins it at; the go and toolchain
+// directives install nothing.
 func TestGoInstallOfOneModule(t *testing.T) {
 	t.Parallel()
 	root := writeGoProject(t, map[string]string{"go.mod": singleGoMod, "go.sum": singleGoSum, ".gitmodules": twoPins})
@@ -115,16 +120,35 @@ func TestGoInstallOfOneModule(t *testing.T) {
 // no module.
 func TestGoInstallNamesOnlyTheFilesItRead(t *testing.T) {
 	t.Parallel()
-	expectInstall(t, t.TempDir(), []string{}, []report.InstallModule{})
+	expectInstall(t, writeGoFilesAt(t, nil), []string{}, []report.InstallModule{})
 	expectInstall(t, writeGoFilesAt(t, map[string]string{"go.mod": "module example.com/project\n"}), []string{"go.mod"}, []report.InstallModule{})
 }
 
-// writeGoFilesAt writes files at a fresh root with no checkout, and answers it.
+// writeGoFilesAt writes files at the root of a checkout whose `HEAD` is a commit that pins no submodule, and answers
+// it.
 func writeGoFilesAt(t *testing.T, files map[string]string) string {
 	t.Helper()
-	root := t.TempDir()
+	root := pinnedCheckout(t, func(gitDirectory string) []gitTreeEntry {
+		readme := writeLoose(t, gitDirectory, objectBlob, []byte("hello\n"))
+		return []gitTreeEntry{{mode: "100644", name: "README.md", object: readme}}
+	})
 	writeGoFiles(t, root, files)
 	return root
+}
+
+// writeTreeWithNoGit writes files at a fresh root with no checkout, as a tree a runner copied is, and answers it.
+func writeTreeWithNoGit(test *testing.T, files map[string]string) string {
+	test.Helper()
+	root := test.TempDir()
+	writeGoFiles(test, root, files)
+	return root
+}
+
+// sourceWithFlags is the install source of the checkout at root, as sourceOf reads it, with the `GOFLAGS` given.
+func sourceWithFlags(root string, goFlags string) InstallSource {
+	source := sourceOf(root)
+	source.GoFlags = goFlags
+	return source
 }
 
 // TestGoInstallOfAWorkspace reads the go.work, its go.work.sum, and each module it uses, and installs no module the
@@ -195,7 +219,7 @@ func TestGoInstallOfAVendoredProject(t *testing.T) {
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
-			derived, failure := GoInstall(InstallSource{Root: writeGoFilesAt(t, row.files), GoFlags: row.goFlags})
+			derived, failure := GoInstall(sourceWithFlags(writeGoFilesAt(t, row.files), row.goFlags))
 			if failure != nil {
 				t.Fatalf("deriving refused: %v", failure)
 			}
@@ -220,7 +244,7 @@ func TestGoInstallOfAVendoredProject(t *testing.T) {
 	}{{workspaceVendor, true}, {moduleVendor, false}} {
 		files := maps.Clone(workspace)
 		files["vendor/modules.txt"] = row.vendor
-		derived, failure := GoInstall(InstallSource{Root: writeGoFilesAt(t, files)})
+		derived, failure := GoInstall(sourceOf(writeGoFilesAt(t, files)))
 		if failure != nil {
 			t.Fatalf("deriving refused: %v", failure)
 		}
@@ -308,8 +332,8 @@ func TestGoInstallOfReplacedModules(t *testing.T) {
 	expectInstall(t, workspace, []string{"go.mod", "go.sum", "go.work"}, goModules("example.com/other v1.0.0"))
 }
 
-// TestGoInstallReadsThePinsFromTheCommit installs each submodule at the commit the judged commit's tree pins, never at
-// what its checkout holds, and refuses a submodule its tree pins nothing at, and submodules when the commit can't be
+// TestGoInstallReadsThePinsFromTheCommit installs each submodule at the commit the explained commit's tree pins, never
+// at what its checkout holds, and refuses a submodule its tree pins nothing at, and submodules when the commit can't be
 // read.
 func TestGoInstallReadsThePinsFromTheCommit(t *testing.T) {
 	t.Parallel()
@@ -329,9 +353,36 @@ func TestGoInstallReadsThePinsFromTheCommit(t *testing.T) {
 
 	unread := writeGoProject(t, map[string]string{".gitmodules": twoPins})
 	derived, failure := GoInstall(InstallSource{Root: unread, Commit: nil, GitDirectory: filepath.Join(unread, ".git")})
-	if failure == nil || !strings.Contains(failure.Error(), "the judged commit can't be read") {
+	noCommit := "the run names no commit to read its pins from: STEWARD_CANDIDATE and STEWARD_BASE are unset"
+	if failure == nil || !strings.Contains(failure.Error(), noCommit) {
 		t.Errorf("deriving with no commit answered %+v, %v", derived, failure)
 	}
+}
+
+// TestGoInstallReadsGitmodulesFromTheCommit installs the submodules the commit's own .gitmodules names, so one changed
+// or removed in the tree and never committed changes nothing, and one only the tree holds installs nothing.
+func TestGoInstallReadsGitmodulesFromTheCommit(test *testing.T) {
+	test.Parallel()
+	pinned := []report.InstallModule{
+		{System: report.ModuleSystemGit, Name: "libraries/structure", Version: exampleBaseA},
+		{System: report.ModuleSystemGit, Name: "vendor", Version: exampleBaseB},
+	}
+	changed := writeGoProject(test, nil)
+	uncommitted := "[submodule \"structure\"]\n\tpath = libraries/structure\n" +
+		"[submodule \"missing\"]\n\tpath = libraries/missing\n"
+	writeGoFiles(test, changed, map[string]string{gitModulesPath: uncommitted})
+	expectInstall(test, changed, []string{".gitmodules"}, pinned)
+
+	// writeGoProject writes no .gitmodules in the tree when files name none, so the commit's is the only one.
+	removed := writeGoProject(test, nil)
+	expectInstall(test, removed, []string{".gitmodules"}, pinned)
+
+	treeOnly := pinnedCheckout(test, func(gitDirectory string) []gitTreeEntry {
+		readme := writeLoose(test, gitDirectory, objectBlob, []byte("hello\n"))
+		return []gitTreeEntry{{mode: "100644", name: "README.md", object: readme}}
+	})
+	writeGoFiles(test, treeOnly, map[string]string{gitModulesPath: twoPins})
+	expectInstall(test, treeOnly, []string{}, []report.InstallModule{})
 }
 
 // writeCommit writes a commit in the repository whose git directory is gitDirectory, on a tree of the entries given
@@ -469,7 +520,9 @@ func TestGoInstallRefusesWhatItCantDeriveWhole(t *testing.T) {
 		{"SumLineOfTwoFields", map[string]string{"go.mod": module, "go.sum": "example.com/alpha v1.2.0 h1:one=\nexample.com/beta v0.3.1\n"}, "go.sum line 2 holds 2 fields"},
 		{"SumLineOfNoVersion", map[string]string{"go.mod": module, "go.sum": "example.com/alpha /go.mod h1:one=\n"}, "go.sum line 1 names a module whose version is empty"},
 		{"SumNamePastBound", map[string]string{"go.mod": module, "go.sum": "example.com/" + strings.Repeat("a", report.TextBound) + " v1.0.0 h1:one=\n"}, "go.sum line 1 names a module whose name is empty, holds a control character, or is past 400 characters"},
-		{"ModulesPastBound", map[string]string{"go.mod": module, "go.sum": pastBound.String()}, "the install holds 8193 modules, past the 8192 it may"},
+		// The go.sum's 8193 modules beside the two submodules the commit pins.
+		{"ModulesPastBound", map[string]string{"go.mod": module, "go.sum": pastBound.String()},
+			"the install holds 8195 modules, past the 8192 it may"},
 		{"ModNamesNoModule", map[string]string{"go.mod": "go 1.27\n"}, "go.mod names no module"},
 		{"ModBlockLeftOpen", map[string]string{"go.mod": module + "require (\n\texample.com/alpha v1.2.0\n"}, "go.mod line 2 opens a require block that is never closed"},
 		{"ModQuoteLeftOpen", map[string]string{"go.mod": "module \"example.com/project\n"}, "go.mod line 1: a quoted word isn't closed on its line"},
@@ -632,7 +685,7 @@ func TestExplainRefusesAnInstallItCantDerive(t *testing.T) {
 func TestExplainReadsThePinsFromTheHistory(t *testing.T) {
 	t.Parallel()
 	history := writeGoProject(t, nil)
-	root := writeGoFilesAt(t, map[string]string{".gitmodules": twoPins})
+	root := writeTreeWithNoGit(t, map[string]string{".gitmodules": twoPins})
 	ran := runExplain(t, root, map[string]string{"STEWARD_HISTORY": history, "STEWARD_CANDIDATE": *readHead(history)}, GoInstall)
 	if ran.exit != 0 {
 		t.Fatalf("explain exited %d:\n%s", ran.exit, ran.stderr)
@@ -643,5 +696,115 @@ func TestExplainReadsThePinsFromTheHistory(t *testing.T) {
 	}
 	if install := declaredInstall(t, ran); install == nil || !reflect.DeepEqual(install.Modules, want) {
 		t.Errorf("the Declaration's install is %+v, want the modules %+v", install, want)
+	}
+}
+
+// TestExplainReadsThePinsFromTheHistoryInATreeWithNoGit derives, in a tree copied with no .git and no .gitmodules of
+// its own, the same install as in the checkout it was copied from, reading the pins and the .gitmodules naming them
+// from the commit in STEWARD_HISTORY.
+func TestExplainReadsThePinsFromTheHistoryInATreeWithNoGit(test *testing.T) {
+	test.Parallel()
+	files := map[string]string{"go.mod": singleGoMod, "go.sum": singleGoSum}
+	checkout := writeGoProject(test, files)
+	inCheckout := runExplain(test, checkout, nil, GoInstall)
+	copied := writeTreeWithNoGit(test, files)
+	inputs := map[string]string{"STEWARD_HISTORY": checkout, "STEWARD_CANDIDATE": *readHead(checkout)}
+	inCopy := runExplain(test, copied, inputs, GoInstall)
+	if inCheckout.exit != 0 || inCopy.exit != 0 {
+		test.Fatalf("explain exited %d in the checkout and %d in the copy:\n%s%s",
+			inCheckout.exit, inCopy.exit, inCheckout.stderr, inCopy.stderr)
+	}
+	want, copiedInstall := declaredInstall(test, inCheckout), declaredInstall(test, inCopy)
+	if want == nil || len(want.Modules) != 5 || !reflect.DeepEqual(copiedInstall, want) {
+		test.Errorf("the copy's install is %+v, want the checkout's %+v", copiedInstall, want)
+	}
+}
+
+// TestExplainReadsThePinsOfTheCommitItExplains reads the pins from STEWARD_CANDIDATE when it is set, whatever the
+// steward was built from, and from STEWARD_BASE when only the base is named, as an Ask of one commit names it.
+func TestExplainReadsThePinsOfTheCommitItExplains(test *testing.T) {
+	test.Parallel()
+	history := writeGoProject(test, nil)
+	base := *readHead(history)
+	gitDirectory := filepath.Join(history, ".git")
+	structure := gitTreeEntry{mode: gitlinkMode, name: "structure", object: exampleBaseA}
+	candidate := writeCommit(test, gitDirectory, twoPins,
+		directoryOf(test, gitDirectory, "libraries", structure),
+		gitTreeEntry{mode: gitlinkMode, name: "vendor", object: exampleGitlink},
+	)
+	cases := []struct {
+		name      string
+		variables map[string]string
+		vendor    string
+	}{
+		{"Candidate", map[string]string{"STEWARD_CANDIDATE": candidate, "STEWARD_BASE": base}, exampleGitlink},
+		{"CandidateBuiltFromTheBase", map[string]string{
+			"STEWARD_CANDIDATE": candidate, "STEWARD_BASE": base, "STEWARD_BUILT_FROM": "Base",
+		}, exampleGitlink},
+		{"AskOfOneCommit", map[string]string{"STEWARD_BASE": base, "STEWARD_BUILT_FROM": "Base"}, exampleBaseB},
+	}
+	for _, row := range cases {
+		test.Run(row.name, func(test *testing.T) {
+			test.Parallel()
+			variables := maps.Clone(row.variables)
+			variables["STEWARD_HISTORY"] = history
+			ran := runExplain(test, writeTreeWithNoGit(test, nil), variables, GoInstall)
+			if ran.exit != 0 {
+				test.Fatalf("explain exited %d:\n%s", ran.exit, ran.stderr)
+			}
+			want := []report.InstallModule{
+				{System: report.ModuleSystemGit, Name: "libraries/structure", Version: exampleBaseA},
+				{System: report.ModuleSystemGit, Name: "vendor", Version: row.vendor},
+			}
+			if install := declaredInstall(test, ran); install == nil || !reflect.DeepEqual(install.Modules, want) {
+				test.Errorf("the Declaration's install is %+v, want the modules %+v", install, want)
+			}
+		})
+	}
+}
+
+// TestExplainRefusesOrHoldsWhenThePinsCantBeRead refuses explain in a tree with neither a .git nor STEWARD_HISTORY to
+// read the pins from, whether or not the tree holds a .gitmodules, since only the commit says what it pins, and with a
+// STEWARD_HISTORY that is no repository, and holds it, NotNow, when STEWARD_HISTORY's repository lacks the commit,
+// since the runner's copy of the history is then behind.
+func TestExplainRefusesOrHoldsWhenThePinsCantBeRead(test *testing.T) {
+	test.Parallel()
+	history := writeGoProject(test, nil)
+	base := *readHead(history)
+	noHistory := "steward explain: refused: the install can't be derived: " +
+		"the pins are read from the commit explained, in STEWARD_HISTORY's repository " +
+		"or the checkout's own git directory, and there is neither: hand STEWARD_HISTORY"
+	cases := []struct {
+		name       string
+		gitmodules bool
+		variables  map[string]string
+		exit       int
+		says       string
+	}{
+		{"NoHistory", true, nil, 2, noHistory},
+		{"NoHistoryNorGitmodules", false, nil, 2, noHistory},
+		{"HistoryNoRepository", true, map[string]string{"STEWARD_HISTORY": test.TempDir(), "STEWARD_CANDIDATE": base},
+			2,
+			"the history can't be read from STEWARD_HISTORY: it holds no objects directory"},
+		{"HistoryBehind", true, map[string]string{"STEWARD_HISTORY": history, "STEWARD_CANDIDATE": exampleGitlink}, 75,
+			"steward explain: not now: the install can't be derived: " +
+				"STEWARD_HISTORY doesn't hold the explained commit " + exampleGitlink},
+	}
+	for _, row := range cases {
+		test.Run(row.name, func(test *testing.T) {
+			test.Parallel()
+			files := map[string]string{"go.mod": "module example.com/project\n"}
+			if row.gitmodules {
+				files[gitModulesPath] = twoPins
+			}
+			root := writeTreeWithNoGit(test, files)
+			ran := runExplain(test, root, row.variables, GoInstall)
+			if ran.exit != row.exit || !strings.Contains(ran.stderr, row.says) {
+				test.Errorf("explain exited %d saying\n%s\nwant %d saying %q", ran.exit, ran.stderr, row.exit, row.says)
+			}
+			if install := declaredInstall(test, ran); install != nil {
+				test.Errorf("the Declaration holds the install %+v", install)
+			}
+		})
 	}
 }

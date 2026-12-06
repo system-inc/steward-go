@@ -176,7 +176,7 @@ var (
 	sha256Kind       = &kind{form: formHex, length: 64}
 	lineKind         = grammarKind(isLine)
 	relativePathKind = grammarKind(isRelativePath)
-	fileNameKind     = grammarKind(isFileName)
+	artifactNameKind = grammarKind(isArtifactName)
 	eventNameKind    = grammarKind(eventNamePattern.MatchString)
 	eventFieldKind   = grammarKind(eventFieldNamePattern.MatchString)
 	phaseKind        = enumerationKind("Prepare", "Preflight", "Build", "Check", "Test", "Measure", "Package", "Publish", "Deploy")
@@ -314,7 +314,7 @@ var objectShapes = map[ObjectType]*kind{
 	),
 	TypeArtifact: shapeKind(
 		field{name: "step", kind: plainText},
-		field{name: "name", kind: fileNameKind},
+		field{name: "name", kind: artifactNameKind},
 		field{name: "bytes", kind: countKind},
 		field{name: "sha256", kind: sha256Kind},
 		field{name: "where", kind: plainText, presence: optional},
@@ -765,9 +765,11 @@ func breaksLine(character rune) bool {
 	return unicode.In(character, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp)
 }
 
-// isFileName holds a name to one file: no slash or backslash, and not `.` or `..`.
-func isFileName(name string) bool {
-	return !strings.ContainsAny(name, "/\\") && name != "." && name != ".."
+// isArtifactName holds an Artifact's name to one file that never starts with a dot: no slash or backslash, and no
+// leading `.`, so neither `.` nor `..`. A dot-name is hidden where it lands, and a runner keeping what a release wrote
+// in STEWARD_ARTIFACTS passes it over, as a temporary file a killed write left behind is.
+func isArtifactName(name string) bool {
+	return !strings.ContainsAny(name, "/\\") && !strings.HasPrefix(name, ".")
 }
 
 func isLowercaseHex(text string, length int) bool {
