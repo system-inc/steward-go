@@ -39,7 +39,7 @@ var project = steward.Project{
 		{Name: "Vet", Phase: report.PhaseCheck, Run: vetModules, Description: "go vet finds nothing in any module"},
 		{Name: "Fixtures", Phase: report.PhaseCheck, Run: checkFixtures, Description: "libraries/nexus is checked out at the commit this repository pins, the contract and the golden reports as that commit holds them"},
 		{Name: "Names", Phase: report.PhaseCheck, Run: checkNames, Description: "no file of this repository's own names a project that uses this library"},
-		{Name: "Tests", Phase: report.PhaseTest, Run: runTests, Description: "the library's tests pass with the race detector, nexus's golden reports among them"},
+		{Name: "Tests", Phase: report.PhaseTest, Run: runTests, Description: "every module's tests pass with the race detector, the library's and this steward's own, nexus's golden reports among them"},
 		{Name: "Launcher", Phase: report.PhaseTest, Run: runLauncherTests, Description: "release's npm launcher passes its tests under the pinned node"},
 	}},
 }
