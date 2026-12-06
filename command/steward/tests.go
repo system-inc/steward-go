@@ -62,11 +62,15 @@ func runTests(stepContext *steward.Context) error {
 	// outside them goes to standard error, which the result keeps.
 	var events bytes.Buffer
 	arguments := []string{"test", "-race", "-json"}
-	// Go's test cache is a kept verdict, and a run whose STEWARD_REPLAY is None reads nothing kept.
+	// Go's test cache is a kept verdict, and a run whose STEWARD_REPLAY is None reads nothing kept: -count=1 so go
+	// replays no result, and an empty `GOCACHEPROG`, which go reads as no program, so no cache program the runner
+	// hands the job answers from what another run kept.
+	var variables map[string]string
 	if stepContext.Inputs.Replay == steward.ReplayNone {
 		arguments = append(arguments, "-count=1")
+		variables = map[string]string{"GOCACHEPROG": ""}
 	}
-	result, failure := stepContext.RunTool(steward.Tool{Name: "go", Arguments: append(arguments, "./..."), Directory: testedDirectory, StandardOutput: &events})
+	result, failure := stepContext.RunTool(steward.Tool{Name: "go", Arguments: append(arguments, "./..."), Directory: testedDirectory, Variables: variables, StandardOutput: &events})
 	if failure != nil {
 		return failure
 	}
