@@ -449,6 +449,7 @@ func (runner *testsRunner) runShardedJob(job testJob) {
 	var listing bytes.Buffer
 	result, runError := runner.stepContext.RunTool(steward.Tool{
 		Name:           "go",
+		UnderTest:      true,
 		Arguments:      listArguments,
 		Directory:      plan.Directory,
 		StandardOutput: &listing,

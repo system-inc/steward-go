@@ -83,8 +83,16 @@ type Tool struct {
 	// Name is the program, found on the path the steward runs with.
 	Name      string
 	Arguments []string
-	// Directory is where it runs, relative to the project's root with forward slashes. Empty is the root.
+	// Directory is where it runs, relative to the project's root with forward slashes, or to the tree under test when
+	// UnderTest is set. Empty is the root.
 	Directory string
+	// UnderTest says the tool runs the candidate's own code as the thing under test, such as a build or a test run of
+	// it, so it runs in the tree Context.TreeUnderTest opens: built from the base, with STEWARD_CANDIDATE naming the
+	// candidate, the candidate's tree, laid read-only, since the checkout holds the base's; on any other run the
+	// project's root, as without it. A tree that can't be laid answers its refusal or hold, as CandidateTree's does,
+	// and the tool isn't run. A tool that only reads the steward's own settings leaves it unset, so on a run built from
+	// the base it reads the checkout's, which are landed code.
+	UnderTest bool
 	// StandardOutput, when set, takes what the tool writes on standard output, whole and as written, for a step
 	// that reads it, such as one that parses a tool's report. The result's Output then keeps standard error
 	// alone. Unset, both streams go to Output, in the order the tool wrote them.
@@ -185,7 +193,8 @@ func (result ToolResult) Lines() []string {
 //
 // While a generator with no Check is judged in a scratch tree laid from the candidate, the tool runs under that
 // tree in place of the project's root, whoever asks, the generator's own RunTool among them, and the tree's path is
-// taken out of what it says as the root's is, so its words name paths relative to the tree it ran in.
+// taken out of what it says as the root's is, so its words name paths relative to the tree it ran in. A Tool marked
+// UnderTest runs in the tree under test the same way, which on a run built from the base is the candidate's laid tree.
 func (stepContext *Context) RunTool(tool Tool) (ToolResult, error) {
 	run := stepContext.run
 	if run.environment.Tools.Find == nil || run.environment.Tools.Run == nil {
@@ -204,9 +213,20 @@ func (stepContext *Context) RunTool(tool Tool) (ToolResult, error) {
 	}
 	directory := stepContext.WorkingDirectory
 	roots := run.roots
-	if root := stepContext.toolsRootNow(); root != "" {
+	switch root := stepContext.toolsRootNow(); {
+	case root != "":
+		// A generator judged in a scratch tree runs every tool there, its tree laid from the candidate already.
 		directory = root
 		roots = append(rootsOf(root), run.roots...)
+	case tool.UnderTest:
+		tree, failure := stepContext.underTestDirectory()
+		if failure != nil {
+			return ToolResult{}, failure
+		}
+		if tree != stepContext.WorkingDirectory {
+			directory = tree
+			roots = append(rootsOf(tree), run.roots...)
+		}
 	}
 	if tool.Directory != "" {
 		directory = filepath.Join(directory, filepath.FromSlash(tool.Directory))

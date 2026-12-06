@@ -50,14 +50,53 @@ func (stepContext *Context) Candidate() (string, bool) {
 // since the tree it would have judged was never laid. Root.Name is the tree's directory, for a tool the step runs on
 // it; such a tool reads it unrooted, so a step running the candidate's own code there names it as the thing under test.
 func (stepContext *Context) CandidateTree() (*os.Root, error) {
-	directory := stepContext.WorkingDirectory
-	if candidate := stepContext.Inputs.Candidate; candidate != nil {
-		var failure error
-		if directory, failure = stepContext.run.candidateTree.lay(stepContext, *candidate); failure != nil {
-			stepContext.holdBack(failure)
-			return nil, failure
-		}
+	directory, failure := stepContext.candidateDirectory()
+	if failure != nil {
+		return nil, failure
 	}
+	return stepContext.openTree(directory)
+}
+
+// TreeUnderTest opens the tree whose code a step runs as the thing under test, through a handle rooted at it, which
+// the step closes. Built from the base, with STEWARD_CANDIDATE naming the candidate, that is the candidate's tree as
+// CandidateTree lays it, since the checkout then holds the base's tree and running the code there would judge the
+// base. On any other run it is the checkout, which holds the candidate's tree, or is the tree to judge when
+// STEWARD_CANDIDATE is unset, so nothing is laid. A tree that can't be laid or opened answers as CandidateTree's does,
+// and ends the run that way. A tool that runs the candidate's code there asks RunTool for it with Tool.UnderTest.
+func (stepContext *Context) TreeUnderTest() (*os.Root, error) {
+	directory, failure := stepContext.underTestDirectory()
+	if failure != nil {
+		return nil, failure
+	}
+	return stepContext.openTree(directory)
+}
+
+// candidateDirectory is the directory of the tree the run judges, CandidateTree's, laying the candidate's tree when
+// STEWARD_CANDIDATE is set. A lay that failed is held back for the run to end with.
+func (stepContext *Context) candidateDirectory() (string, error) {
+	candidate := stepContext.Inputs.Candidate
+	if candidate == nil {
+		return stepContext.WorkingDirectory, nil
+	}
+	directory, failure := stepContext.run.candidateTree.lay(stepContext, *candidate)
+	if failure != nil {
+		stepContext.holdBack(failure)
+		return "", failure
+	}
+	return directory, nil
+}
+
+// underTestDirectory is the directory of the tree TreeUnderTest opens: the candidate's laid tree when the steward was
+// built from the base and a candidate is named, and the checkout otherwise.
+func (stepContext *Context) underTestDirectory() (string, error) {
+	if stepContext.Inputs.BuiltFrom != BuiltFromBase {
+		return stepContext.WorkingDirectory, nil
+	}
+	return stepContext.candidateDirectory()
+}
+
+// openTree opens directory as a tree a step reads through, holding the run back when it can't be opened.
+func (stepContext *Context) openTree(directory string) (*os.Root, error) {
 	root, failure := os.OpenRoot(directory)
 	if failure != nil {
 		held := NotNow(fmt.Sprintf("the tree to judge can't be opened: %v", unwrapPath(failure)))
@@ -119,6 +158,9 @@ func (laid *candidateTreeLay) layOnce(stepContext *Context, candidate string) er
 		return Refuse(fmt.Sprintf("the candidate %s's tree can't be laid from %s: %v", candidate, source, failure))
 	}
 	laid.directory = directory
+	// A tool run in the tree names its files by the tree's path, as a panic's trace does, so the report's writer takes
+	// that path out of every text as it takes the project's root out, and the report names no path of the machine's.
+	stepContext.run.writer.SetRoots(append(rootsOf(directory), stepContext.run.roots...)...)
 	return nil
 }
 

@@ -122,9 +122,19 @@ func describeUnreadBeneath(words *strings.Builder, unread []report.LayModule) {
 }
 
 // readLayFile reads a file under the project's root by its path in the lay, found false when it isn't there. Any
-// other failure is refused, naming the file and not the machine's path to it.
+// other failure is refused, naming the file and not the machine's path to it. It reads through a handle rooted at
+// root, so a link that leads out of the root reads nothing outside it and is refused, as a candidate's laid tree
+// holds every read to it (Commands.md, Where a candidate is laid).
 func readLayFile(root string, path string) (content []byte, found bool, failure error) {
-	content, failure = os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
+	tree, failure := os.OpenRoot(root)
+	if errors.Is(failure, fs.ErrNotExist) {
+		return nil, false, nil
+	}
+	if failure != nil {
+		return nil, false, fmt.Errorf("the project's root can't be opened to read %s: %w", path, unwrapPath(failure))
+	}
+	defer tree.Close()
+	content, failure = tree.ReadFile(filepath.FromSlash(path))
 	if errors.Is(failure, fs.ErrNotExist) {
 		return nil, false, nil
 	}

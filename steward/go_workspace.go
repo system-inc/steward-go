@@ -148,7 +148,15 @@ func (workspace GoWorkspace) BuildsFromVendor(goFlags string) (bool, error) {
 // vendorsByDefault says whether the go command at root builds from vendor/ with no -mod flag, its go version read from
 // versionFile, the go.work in a workspace or the root's go.mod outside one.
 func vendorsByDefault(root string, versionFile string, inWorkspace bool) (bool, error) {
-	information, failure := os.Stat(filepath.Join(root, goVendorPath))
+	tree, failure := os.OpenRoot(root)
+	if errors.Is(failure, fs.ErrNotExist) {
+		return false, nil
+	}
+	if failure != nil {
+		return false, fmt.Errorf("the project's root can't be opened to read %s: %w", goVendorPath, unwrapPath(failure))
+	}
+	defer tree.Close()
+	information, failure := tree.Stat(goVendorPath)
 	switch {
 	case errors.Is(failure, fs.ErrNotExist):
 		return false, nil
@@ -179,7 +187,7 @@ func vendorsByDefault(root string, versionFile string, inWorkspace bool) (bool, 
 	if version == "" || !goVersionAtLeast(version, 1, 14) {
 		return false, nil
 	}
-	forWorkspace, failure := vendorIsForWorkspace(root)
+	forWorkspace, failure := vendorIsForWorkspace(tree)
 	if failure != nil {
 		return false, failure
 	}
@@ -188,9 +196,9 @@ func vendorsByDefault(root string, versionFile string, inWorkspace bool) (bool, 
 
 // vendorIsForWorkspace says whether vendor/modules.txt was written for a workspace: its first line, within its first
 // 512 bytes as the go command reads it, a `## ` line whose entries, split by semicolons, hold `workspace`. A vendor
-// directory with no modules.txt is a module's.
-func vendorIsForWorkspace(root string) (bool, error) {
-	file, failure := os.Open(filepath.Join(root, filepath.FromSlash(goVendorModulesPath)))
+// directory with no modules.txt is a module's. It reads through tree, the handle rooted at the project's root.
+func vendorIsForWorkspace(tree *os.Root) (bool, error) {
+	file, failure := tree.Open(filepath.FromSlash(goVendorModulesPath))
 	if errors.Is(failure, fs.ErrNotExist) {
 		return false, nil
 	}

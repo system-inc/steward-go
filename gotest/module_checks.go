@@ -35,6 +35,10 @@ var positionPattern = regexp.MustCompile(`^(?:\./)?([^\s:]+\.go):(\d+):(\d+): (.
 // for each module go vet failed in, with its last lines and the command that reruns it. Every module is vetted even
 // after one fails, so one run says all there is to fix. It answers steward.ErrStepFailed when any module failed, so a
 // step that calls it before more work stops there, and the error that stopped it when go couldn't be run at all.
+//
+// It judges the candidate's code, so every go runs as a steward.Tool marked UnderTest, in the tree
+// steward.Context.TreeUnderTest opens, and empty Modules are that tree's: built from the base, the candidate's laid
+// tree, never the checkout, which holds the base's.
 func VetModules(stepContext *steward.Context, plan ModulesPlan) error {
 	return runInModules(stepContext, plan, moduleCommand{subcommand: "vet", rule: "Vet", failed: "go vet found problems in "})
 }
@@ -43,7 +47,7 @@ func VetModules(stepContext *steward.Context, plan ModulesPlan) error {
 // compile error stops a run before its tests, named by its file and line: a Unit for each module, a Finding with the
 // rule Build for each place a compile error names in the project's own files, and a Failure for each module that
 // didn't build, with its last lines and the command that reruns it. Every module is built even after one fails, and
-// it answers as VetModules does.
+// it answers and chooses its tree as VetModules does.
 //
 // It writes nothing into the project's tree. A module whose `./...` is a single main package would have its
 // executable written into the module's directory, so every go build is handed `-o` naming the null device, which go
@@ -70,7 +74,7 @@ type moduleCommand struct {
 func runInModules(stepContext *steward.Context, plan ModulesPlan, command moduleCommand) error {
 	modules := plan.Modules
 	if len(modules) == 0 {
-		listed, failure := Modules(stepContext.WorkingDirectory)
+		listed, failure := modulesUnderTest(stepContext)
 		if failure != nil {
 			return failure
 		}
@@ -86,6 +90,7 @@ func runInModules(stepContext *steward.Context, plan ModulesPlan, command module
 		}
 		result, failure := stepContext.RunTool(steward.Tool{
 			Name:      "go",
+			UnderTest: true,
 			Arguments: arguments,
 			Directory: directory,
 			Variables: plan.Variables,

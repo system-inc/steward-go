@@ -19,8 +19,9 @@ type ModulePackages struct {
 
 // ListPackages lists every package of the plan's modules, each module's as `go list -e ./...` finds them run from the
 // module's own directory, so a step hands RunTests import paths without listing them itself. Empty Modules is every
-// module Modules lists. Each go list runs through stepContext.RunTool with the plan's Flags before `./...` and its
-// Variables and Unset over the run's own environment, as VetModules and BuildModules run theirs, so the packages are
+// module of the tree under test, as VetModules reads them. Each go list runs through stepContext.RunTool, in that tree,
+// with the plan's Flags before `./...` and its Variables and Unset over the run's own environment, as VetModules and
+// BuildModules run theirs, so the packages are
 // those the tests will build: GOOS among Variables chooses the platform whose build constraints decide them, and a
 // -tags among Flags the tags. Each is listed by `-f {{.ImportPath}}`, one a line, and -e keeps a package that doesn't
 // load among them, so the go test that runs it reports why rather than a listing leaving it out unseen. A directory
@@ -34,7 +35,7 @@ type ModulePackages struct {
 func ListPackages(stepContext *steward.Context, plan ModulesPlan) ([]ModulePackages, error) {
 	modules := plan.Modules
 	if len(modules) == 0 {
-		listed, failure := Modules(stepContext.WorkingDirectory)
+		listed, failure := modulesUnderTest(stepContext)
 		if failure != nil {
 			return nil, failure
 		}
@@ -51,6 +52,7 @@ func ListPackages(stepContext *steward.Context, plan ModulesPlan) ([]ModulePacka
 		var output bytes.Buffer
 		result, failure := stepContext.RunTool(steward.Tool{
 			Name:           "go",
+			UnderTest:      true,
 			Arguments:      arguments,
 			Directory:      directory,
 			StandardOutput: &output,
@@ -87,6 +89,7 @@ func refuseEmptyModule(stepContext *steward.Context, plan ModulesPlan, module st
 	var output bytes.Buffer
 	result, failure := stepContext.RunTool(steward.Tool{
 		Name:           "go",
+		UnderTest:      true,
 		Arguments:      []string{"env", "GOOS", "GOARCH"},
 		Directory:      directory,
 		StandardOutput: &output,
