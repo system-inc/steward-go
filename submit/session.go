@@ -157,12 +157,12 @@ func (session *session) dirtyPaths() ([]string, error) {
 	return dirty, nil
 }
 
-// changedFiles are where head leaves origin's base, which submit fetched, and the files head changes against it, as
-// `git diff --name-only --no-renames` names them, deleted ones among them.
-func (session *session) changedFiles(base string, head string) (string, []string, error) {
-	forkPoint, failure := session.git("merge-base", "refs/remotes/origin/"+base, head)
+// changedFiles are where head leaves baseRef, the ref submit fetched origin's base into, and the files head changes
+// against it, as `git diff --name-only --no-renames` names them, deleted ones among them.
+func (session *session) changedFiles(baseRef string, head string) (string, []string, error) {
+	forkPoint, failure := session.git("merge-base", baseRef, head)
 	if failure != nil {
-		return "", nil, fmt.Errorf("reading where %s leaves origin's %s: %w", short(head), base, failure)
+		return "", nil, fmt.Errorf("reading where %s leaves %s: %w", short(head), strings.TrimPrefix(baseRef, "refs/remotes/"), failure)
 	}
 	forkPoint = strings.TrimSpace(forkPoint)
 	names, failure := session.git("diff", "--name-only", "--no-renames", "-z", forkPoint, head)
