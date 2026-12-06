@@ -396,3 +396,31 @@ func TestModulesThatPassRecordNothingElse(t *testing.T) {
 			result.exit, result.answered, len(result.findings()), len(result.failures()))
 	}
 }
+
+// TestAPositionGoNamesByItsWholePathIsTheRootsFile names a file go vet prints by its whole path as the project's own
+// file relative to the root, never joined onto the module go ran in as well. go prints a file outside the directory it
+// ran in by its whole path when that is shorter than the relative one, as on a short root with a deep module, and
+// RunTool takes the root out of it, so what reaches the Finding is already relative to the root.
+func TestAPositionGoNamesByItsWholePathIsTheRootsFile(t *testing.T) {
+	t.Parallel()
+	root := fixtureWorkspace(t)
+	writeFixture(t, root, "pkg/broken.go", "package pkg\n")
+	writeFixture(t, root, "tools/go.mod", "module example.com/fixture/tools\n\ngo 1.27\n")
+	writeFixture(t, root, "tools/tools.go", "package tools\n")
+	tools := steward.ToolRunner{
+		Find: func(name string) (string, error) { return "/fake/bin/" + name, nil },
+		Run: func(cancel context.Context, command steward.ToolCommand) (steward.ToolExit, error) {
+			if filepath.Base(command.Directory) != "tools" {
+				return steward.ToolExit{}, nil
+			}
+			_, _ = fmt.Fprintf(command.StandardError, "# example.com/fixture/pkg\n%s:3:28: a finding in the root's package\n", filepath.Join(root, "pkg", "broken.go"))
+			return steward.ToolExit{Code: 1}, nil
+		},
+	}
+	ran := runChecksStepWith(t, root, tools, func(stepContext *steward.Context) error {
+		return VetModules(stepContext, ModulesPlan{Modules: []string{RootModule, "tools"}})
+	})
+	if findings := ran.findings(); !slices.Equal(findings, []string{"pkg/broken.go:3:28 Vet a finding in the root's package"}) {
+		t.Errorf("the findings are %q, want the root's pkg/broken.go", findings)
+	}
+}
