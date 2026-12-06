@@ -32,7 +32,10 @@ const (
 // module the workspace uses is built from its directory and isn't laid, and nor is a module a replace directive
 // replaces: by a directory, which is the project's own files, or by another module's version, which the go command
 // fetches and checks against go.sum in its place, so that version is laid as go.sum names it. Every other directive,
-// the go and toolchain versions among them, lays nothing; the toolchains are the declaration's own.
+// the go and toolchain versions among them, lays nothing; the toolchains are the declaration's own. A project the go
+// command builds from vendor/ alone, as GoWorkspace.BuildsFromVendor decides it from the files and source's GOFLAGS,
+// fetches no module, so its go.sum files are read for nothing and lay none, and vendor/modules.txt, which names what
+// vendor/ holds, is among the paths instead.
 //
 // Beside them are the submodules the .gitmodules at the root names, each at the commit the judged commit's tree pins it
 // at, and the submodules each of those pins in turn, read from its own .gitmodules at that commit. A submodule whose
@@ -46,6 +49,10 @@ func GoLay(source LaySource) (DerivedLay, error) {
 	// workspaceModules are the module paths the workspace uses, each built from its directory.
 	workspaceModules := map[string]bool{}
 	workspace, failure := ReadGoWorkspace(source.Root)
+	if failure != nil {
+		return DerivedLay{}, failure
+	}
+	vendored, failure := workspace.BuildsFromVendor(source.GoFlags)
 	if failure != nil {
 		return DerivedLay{}, failure
 	}
@@ -81,6 +88,18 @@ func GoLay(source LaySource) (DerivedLay, error) {
 		}
 		replaces = append(replaces, goMod.replaces...)
 		sums = append(sums, path.Join(module.Directory, goSumName))
+	}
+	if vendored {
+		// The build reads every module from vendor/, which the checkout holds, and fetches none, so no go.sum is read
+		// and none of the modules it names is laid.
+		sums = []string{}
+		_, found, failure := readLayFile(source.Root, goVendorModulesPath)
+		if failure != nil {
+			return DerivedLay{}, failure
+		}
+		if found {
+			paths = append(paths, goVendorModulesPath)
+		}
 	}
 	modules := []report.LayModule{}
 	for _, sumPath := range sums {

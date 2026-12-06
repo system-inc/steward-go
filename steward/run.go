@@ -235,13 +235,13 @@ func (run *commandRun) execute() report.Outcome {
 		defer run.stopMachineRead()
 		run.machineRead = startMachineRead(machineContext, run.environment.Machine, run.project)
 	}
-	inputs, inputProblem := readInputs(run.environment.Variables, run.environment.WorkingDirectory)
+	inputs, inputProblem := readInputs(run.environment)
 	run.inputs = inputs
 	// The commit judged is the runner's candidate when it names one, and otherwise the checkout's own HEAD,
 	// absent when it can't be read rather than guessed. A candidate set but unreadable is refused below, and
 	// the checkout's HEAD was never what the runner asked to judge, so Begin names neither.
 	commit := inputs.Candidate
-	if _, candidateSet := run.environment.Variables[VariableCandidate]; !candidateSet {
+	if _, candidateSet := run.environment.variable(VariableCandidate); !candidateSet {
 		commit = readHead(run.environment.WorkingDirectory)
 	}
 	// The steward was built from the base when the runner says so, and otherwise from the code it judges. Inputs
@@ -253,7 +253,7 @@ func (run *commandRun) execute() report.Outcome {
 	// Begin names the event the runner set, so a proof's report never reads as a land's. One the inputs couldn't be
 	// read for is named nowhere, as the base isn't, since the inputs read in its place are none.
 	var event *report.RunEvent
-	if _, eventSet := run.environment.Variables[VariableEvent]; eventSet && inputProblem == nil {
+	if _, eventSet := run.environment.variable(VariableEvent); eventSet && inputProblem == nil {
 		event = &inputs.Event
 	}
 	// The FirstParent step exists only on Land or Proof with a base: on any other run there is no merge to hold the
