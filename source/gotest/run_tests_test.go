@@ -80,8 +80,22 @@ type fakeAnswer struct {
 	finished chan struct{}
 }
 
+// askedOfGo are the arguments a step asked go for, read from those a fake go was handed. steward.RunTool hands every go
+// marked UnderTest -trimpath right after a subcommand that builds, and every go this package runs is marked UnderTest,
+// so a subcommand that builds without it is an error, and with it the flag is taken out, leaving the step's own.
+func askedOfGo(arguments []string) ([]string, error) {
+	switch {
+	case len(arguments) > 1 && arguments[1] == "-trimpath":
+		return slices.Delete(slices.Clone(arguments), 1, 2), nil
+	case len(arguments) > 0 && slices.Contains([]string{"build", "install", "list", "run", "test", "vet"}, arguments[0]):
+		return nil, fmt.Errorf("go %q was handed no -trimpath after its subcommand", arguments)
+	}
+	return arguments, nil
+}
+
 // fakeTestGo is a ToolRunner that starts nothing: go is found under /fake/bin, and each go test does what answer says of
-// its arguments, or answerCommand of its whole command when it is set, noting when it starts and how it ends, in order.
+// the arguments the step asked for (askedOfGo), or answerCommand of its whole command when it is set, noting when it
+// starts and how it ends, in order. A go test handed no -trimpath can't be run.
 type fakeTestGo struct {
 	answer        func(arguments []string) fakeAnswer
 	answerCommand func(command steward.ToolCommand) fakeAnswer
@@ -107,6 +121,11 @@ func (fake *fakeTestGo) runner() steward.ToolRunner {
 	return steward.ToolRunner{
 		Find: func(name string) (string, error) { return "/fake/bin/" + name, nil },
 		Run: func(cancel context.Context, command steward.ToolCommand) (steward.ToolExit, error) {
+			asked, untrimmed := askedOfGo(command.Arguments)
+			if untrimmed != nil {
+				return steward.ToolExit{Code: -1}, untrimmed
+			}
+			command.Arguments = asked
 			words := strings.Join(command.Arguments, " ")
 			fake.mutex.Lock()
 			fake.commands = append(fake.commands, command)

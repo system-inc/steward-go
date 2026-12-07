@@ -33,6 +33,11 @@ func (fake *fakeListingGo) runner() steward.ToolRunner {
 	return steward.ToolRunner{
 		Find: func(name string) (string, error) { return "/fake/bin/" + name, nil },
 		Run: func(_ context.Context, command steward.ToolCommand) (steward.ToolExit, error) {
+			asked, untrimmed := askedOfGo(command.Arguments)
+			if untrimmed != nil {
+				return steward.ToolExit{Code: -1}, untrimmed
+			}
+			command.Arguments = asked
 			fake.mutex.Lock()
 			fake.asked = append(fake.asked, command)
 			fake.mutex.Unlock()
