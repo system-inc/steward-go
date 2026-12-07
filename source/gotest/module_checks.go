@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/system-inc/steward-go/source/release"
+	"github.com/system-inc/steward-go/source/gomodule"
 	"github.com/system-inc/steward-go/source/report"
 	"github.com/system-inc/steward-go/source/steward"
 )
@@ -203,11 +203,12 @@ func runInModules(stepContext *steward.Context, plan ModulesPlan, command module
 // plan runs in the parent alone. Each module's packages keep the plan's order, each named once.
 //
 // A package that is a pattern rather than an import path, that no module read holds, or that a module the plan doesn't
-// run in holds is refused, as is a module whose go.mod can't be read or names no path, and two modules naming one
-// path, which the go command refuses too, since then which module holds a package can't be said.
+// run in holds is refused, as is a module whose go.mod can't be read, doesn't read by the go command's grammar or names
+// no path, and two modules naming one path, which the go command refuses too, since then which module holds a package
+// can't be said.
 func packagesByModule(tree *os.Root, judged []string, running []string, packages []string) (map[string][]string, error) {
 	// modulesByPath is each module's directory by its path.
-	modulesByPath := map[string]string{}
+	modulesByPath := gomodule.Modules{}
 	pathsByModule := map[string]string{}
 	for _, module := range slices.Concat(judged, running) {
 		if _, read := pathsByModule[module]; read {
@@ -227,7 +228,16 @@ func packagesByModule(tree *os.Root, judged []string, running []string, packages
 			return nil, steward.Refuse(fmt.Sprintf("%s can't be read, so which of the plan's packages the module %s "+
 				"holds can't be said: %v", goMod, module, failure))
 		}
-		modulePath := release.ModulePath(string(contents))
+		goModFile, failure := gomodule.ParseMod(goMod, contents)
+		if failure != nil {
+			return nil, steward.Refuse(fmt.Sprintf("%v, so which of the plan's packages the module %s holds can't be "+
+				"said", failure, module))
+		}
+		modulePath, failure := goModFile.ModulePath()
+		if failure != nil {
+			return nil, steward.Refuse(fmt.Sprintf("%v, so which of the plan's packages the module %s holds can't be "+
+				"said", failure, module))
+		}
 		if modulePath == "" {
 			return nil, steward.Refuse(fmt.Sprintf("%s names no module path, so which of the plan's packages the "+
 				"module %s holds can't be said", goMod, module))
@@ -246,16 +256,12 @@ func packagesByModule(tree *os.Root, judged []string, running []string, packages
 			return nil, steward.Refuse(fmt.Sprintf("the plan's package %q is a pattern rather than an import path, "+
 				"so no module can be said to hold it", importPath))
 		}
-		holder, longest := "", ""
-		for modulePath, module := range modulesByPath {
-			if (importPath == modulePath || strings.HasPrefix(importPath, modulePath+"/")) && len(modulePath) > len(longest) {
-				holder, longest = module, modulePath
-			}
-		}
-		if holder == "" {
+		modulePath, isHeld := modulesByPath.ModuleHolding(importPath)
+		if !isHeld {
 			return nil, steward.Refuse(fmt.Sprintf("the plan's package %s is held by no module judged, so it can't be "+
 				"run in any", importPath))
 		}
+		holder := modulesByPath[modulePath]
 		if !slices.Contains(running, holder) {
 			return nil, steward.Refuse(fmt.Sprintf("the plan's package %s is held by the module %s, which the plan's "+
 				"modules leave out, so it can't be run", importPath, holder))
