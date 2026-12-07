@@ -2,14 +2,18 @@ package gotest
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/system-inc/steward-go/source/tree"
 )
@@ -353,71 +357,318 @@ func walkOfNames(acts func(name string) bool) func(root string) (string, error) 
 	}
 }
 
-// PlantUnjudgedNames shows a walk of Go files passes a folder of documents by and acts on a Go file and a go.mod
-// planted beside it. A walk that comes to read every name is refused for the folder, one that passes Go files by is
-// refused by the Go file's name, and a planting with no folder, no controls or no way to lay or answer, or a fixture
-// that can't be laid, is refused, so a guard that plants nothing never reads as a proof.
-func TestPlantingUnjudgedNamesShowsAWalkPassesThemBy(test *testing.T) {
-	test.Parallel()
-	goWalk := func(name string) bool { return strings.HasSuffix(name, ".go") || name == "go.mod" }
-	planted := func(test *testing.T, acts func(name string) bool) PlantedNames {
-		return PlantedNames{
-			Lay: func() (string, error) {
-				root := test.TempDir()
-				return root, writeFiles(root, goFilesFixture)
-			},
-			Answer:   walkOfNames(acts),
-			Unjudged: unjudgedFolder,
-			Controls: []string{"notes/deeper/control.go", "notes/go.mod"},
-			Plant: func(root string, control string) error {
-				return writeFiles(root, map[string]string{control: "package control\n"})
-			},
+// goWalk acts on the names a walk of Go files acts on: a Go file and a go.mod.
+func goWalk(name string) bool { return strings.HasSuffix(name, ".go") || name == "go.mod" }
+
+// plantedGoFiles plants unjudgedFolder in goFilesFixture, and a Go file and a go.mod as its controls, reading each
+// answer by read.
+func plantedGoFiles[Answer any](test *testing.T, read func(root string) (Answer, error)) PlantedNames[Answer] {
+	return PlantedNames[Answer]{
+		Lay: func() (string, error) {
+			root := test.TempDir()
+			return root, writeFiles(root, goFilesFixture)
+		},
+		Read:     read,
+		Unjudged: unjudgedFolder,
+		Controls: []string{"notes/deeper/control.go", "notes/go.mod"},
+		Plant: func(root string, control string) error {
+			return writeFiles(root, map[string]string{control: "package control\n"})
+		},
+	}
+}
+
+// requireRefused fails the test unless failures are refused, one each, in order, each holding its line.
+func requireRefused(test *testing.T, failures []string, refused []string) {
+	test.Helper()
+	if len(failures) != len(refused) {
+		test.Fatalf("said %q, want %d refusals", failures, len(refused))
+	}
+	for index, line := range refused {
+		if !strings.Contains(failures[index], line) {
+			test.Errorf("said %q, want %q", failures[index], line)
 		}
 	}
+}
+
+// PlantUnjudgedNames shows a walk of Go files passes a folder of documents by and acts on a Go file and a go.mod
+// planted beside it, and hands back its answers without the folder and with it. A walk that comes to read every name
+// is refused for the folder, one that passes Go files by is refused by the Go file's name, and one whose reading of a
+// control stops its goroutine, as a test's FailNow does, is refused by that control's name, never read as moved. A
+// planting with no folder, no controls or no way to lay or read, a fixture that can't be laid, or one reading fewer
+// than one control at once, is refused, so a guard that plants nothing never reads as a proof.
+func TestPlantingUnjudgedNamesShowsAWalkPassesThemBy(test *testing.T) {
+	test.Parallel()
 	for _, row := range []struct {
 		name    string
-		planted func(test *testing.T) PlantedNames
+		planted func(test *testing.T) PlantedNames[string]
 		refused []string
 	}{
-		{name: "a walk of Go files", planted: func(test *testing.T) PlantedNames { return planted(test, goWalk) }},
-		{name: "a walk that reads every name", planted: func(test *testing.T) PlantedNames {
-			return planted(test, func(string) bool { return true })
+		{name: "a walk of Go files", planted: func(test *testing.T) PlantedNames[string] {
+			return plantedGoFiles(test, walkOfNames(goWalk))
+		}},
+		{name: "a walk that reads every name", planted: func(test *testing.T) PlantedNames[string] {
+			return plantedGoFiles(test, walkOfNames(func(string) bool { return true }))
 		}, refused: []string{"the answer moved with the unjudged folder"}},
-		{name: "a walk that passes Go files by", planted: func(test *testing.T) PlantedNames {
-			return planted(test, func(name string) bool { return name == "go.mod" })
+		{name: "a walk that passes Go files by", planted: func(test *testing.T) PlantedNames[string] {
+			return plantedGoFiles(test, walkOfNames(func(name string) bool { return name == "go.mod" }))
 		}, refused: []string{"notes/deeper/control.go left the answer as it was"}},
-		{name: "no folder planted", planted: func(test *testing.T) PlantedNames {
-			names := planted(test, goWalk)
+		{name: "a reading that stops before it answers", planted: func(test *testing.T) PlantedNames[string] {
+			return plantedGoFiles(test, func(root string) (string, error) {
+				if _, statError := os.Stat(filepath.Join(root, "notes", "deeper", "control.go")); statError == nil {
+					runtime.Goexit()
+				}
+				return walkOfNames(goWalk)(root)
+			})
+		}, refused: []string{"notes/deeper/control.go: its reading stopped before it gave an answer"}},
+		{name: "no folder planted", planted: func(test *testing.T) PlantedNames[string] {
+			names := plantedGoFiles(test, walkOfNames(goWalk))
 			names.Unjudged = nil
 			return names
 		}, refused: []string{"it plants no unjudged name"}},
-		{name: "no controls", planted: func(test *testing.T) PlantedNames {
-			names := planted(test, goWalk)
+		{name: "no controls", planted: func(test *testing.T) PlantedNames[string] {
+			names := plantedGoFiles(test, walkOfNames(goWalk))
 			names.Controls = nil
 			return names
 		}, refused: []string{"it plants no control"}},
-		{name: "no answer", planted: func(test *testing.T) PlantedNames {
-			names := planted(test, goWalk)
-			names.Answer = nil
+		{name: "no way to read", planted: func(test *testing.T) PlantedNames[string] {
+			names := plantedGoFiles(test, walkOfNames(goWalk))
+			names.Read = nil
 			return names
 		}, refused: []string{"it says no way"}},
-		{name: "a fixture that can't be laid", planted: func(test *testing.T) PlantedNames {
-			names := planted(test, goWalk)
+		{name: "a fixture that can't be laid", planted: func(test *testing.T) PlantedNames[string] {
+			names := plantedGoFiles(test, walkOfNames(goWalk))
 			names.Lay = func() (string, error) { return "", errors.New("no room") }
 			return names
 		}, refused: []string{"laying the fixture: no room"}},
+		{name: "fewer than one control at once", planted: func(test *testing.T) PlantedNames[string] {
+			names := plantedGoFiles(test, walkOfNames(goWalk))
+			names.Parallel = -1
+			return names
+		}, refused: []string{"it reads -1 controls at once, fewer than one"}},
 	} {
 		test.Run(row.name, func(test *testing.T) {
 			test.Parallel()
-			failures := PlantUnjudgedNames(row.planted(test))
-			if len(failures) != len(row.refused) {
-				test.Fatalf("said %q, want %d refusals", failures, len(row.refused))
+			_, _, failures := PlantUnjudgedNames(row.planted(test))
+			requireRefused(test, failures, row.refused)
+		})
+	}
+	test.Run("its answers handed back", func(test *testing.T) {
+		test.Parallel()
+		without, with, failures := PlantUnjudgedNames(plantedGoFiles(test, walkOfNames(goWalk)))
+		requireRefused(test, failures, nil)
+		if want := "go.mod\nkept/kept.go\ntop.go"; without != want || with != want {
+			test.Errorf("handed back %q without the folder and %q with it, want %q each", without, with, want)
+		}
+	})
+}
+
+// listedWalk is a walk's answer that lists every directory it enters, as go's walk of a module's packages does, and
+// the files whose names it acts on, each by its slash path below the root.
+type listedWalk struct {
+	directories []string
+	files       []string
+}
+
+// listingWalk is a walk's listedWalk over root: every directory, and each file whose name acts, as acts says.
+func listingWalk(acts func(name string) bool) func(root string) (listedWalk, error) {
+	return func(root string) (listedWalk, error) {
+		var answer listedWalk
+		walkError := filepath.WalkDir(root, func(place string, entry fs.DirEntry, pathError error) error {
+			if pathError != nil {
+				return pathError
 			}
-			for index, refused := range row.refused {
-				if !strings.Contains(failures[index], refused) {
-					test.Errorf("said %q, want %q", failures[index], refused)
+			relative, relativeError := filepath.Rel(root, place)
+			switch {
+			case entry.IsDir():
+				answer.directories = append(answer.directories, filepath.ToSlash(relative))
+			case acts(entry.Name()):
+				answer.files = append(answer.files, filepath.ToSlash(relative))
+			}
+			return relativeError
+		})
+		return answer, walkError
+	}
+}
+
+// listedDifference is how with differs from without once with's directories are narrowed to without's, since the
+// walk lists a directory a planting adds by any name, empty when they are the same.
+func listedDifference(with listedWalk, without listedWalk) string {
+	narrowed := with
+	narrowed.directories = slices.DeleteFunc(slices.Clone(with.directories), func(directory string) bool {
+		return !slices.Contains(without.directories, directory)
+	})
+	if slices.Equal(narrowed.directories, without.directories) && slices.Equal(narrowed.files, without.files) {
+		return ""
+	}
+	return fmt.Sprintf("%v with it, %v without", narrowed, without)
+}
+
+// pointedWalk is a walk's answer holding what it found by a pointer, as an answer holding a parsed file does.
+type pointedWalk struct {
+	files *[]string
+}
+
+// PlantUnjudgedNames compares two answers as the reader says. A walk that lists every directory it enters, the
+// folder's among them, is refused when its answers are compared whole, and shows it passes the folder by when compared
+// by its own Difference, which leaves out the directories the answer without the folder holds none of, while that
+// Difference still refuses a walk that passes Go files by. And an answer holding pointers is compared by what they
+// point to, so its walk of Go files shows the folder passed by and each control acted on.
+func TestPlantingUnjudgedNamesComparesAnswersAsTheReaderSays(test *testing.T) {
+	test.Parallel()
+	for _, row := range []struct {
+		name       string
+		acts       func(name string) bool
+		difference func(with listedWalk, without listedWalk) string
+		refused    []string
+	}{
+		{name: "a listing walk compared by its own difference", acts: goWalk, difference: listedDifference},
+		{name: "a listing walk compared whole", acts: goWalk,
+			refused: []string{"the answer moved with the unjudged folder"}},
+		{name: "a listing walk that passes Go files by", acts: func(name string) bool { return name == "go.mod" },
+			difference: listedDifference, refused: []string{"notes/deeper/control.go left the answer as it was"}},
+	} {
+		test.Run(row.name, func(test *testing.T) {
+			test.Parallel()
+			planted := plantedGoFiles(test, listingWalk(row.acts))
+			planted.Difference = row.difference
+			_, _, failures := PlantUnjudgedNames(planted)
+			requireRefused(test, failures, row.refused)
+		})
+	}
+	test.Run("an answer holding pointers", func(test *testing.T) {
+		test.Parallel()
+		_, _, failures := PlantUnjudgedNames(plantedGoFiles(test, func(root string) (pointedWalk, error) {
+			answer, walkError := walkOfNames(goWalk)(root)
+			files := strings.Split(answer, "\n")
+			return pointedWalk{files: &files}, walkError
+		}))
+		requireRefused(test, failures, nil)
+	})
+}
+
+// PlantUnjudgedNames reads its controls in parallel, as many at once as Parallel says and never more, and refuses them
+// in the order of Controls whichever ends first: four controls read four at a time each wait for the others to arrive,
+// and a walk that passes every Go file by, its six controls read two at a time, is refused by each control in turn.
+func TestPlantingUnjudgedNamesReadsItsControlsInParallel(test *testing.T) {
+	test.Parallel()
+	controlled := func(root string) bool {
+		planted, globError := filepath.Glob(filepath.Join(root, "notes", "control*.go"))
+		return globError == nil && len(planted) > 0
+	}
+	controls := func(count int) []string {
+		names := make([]string, 0, count)
+		for index := range count {
+			names = append(names, fmt.Sprintf("notes/control%d.go", index))
+		}
+		return names
+	}
+	test.Run("four at once", func(test *testing.T) {
+		test.Parallel()
+		var arriving sync.WaitGroup
+		arriving.Add(4)
+		arrived := make(chan struct{})
+		go func() {
+			arriving.Wait()
+			close(arrived)
+		}()
+		planted := plantedGoFiles(test, func(root string) (string, error) {
+			if controlled(root) {
+				arriving.Done()
+				select {
+				case <-arrived:
+				case <-time.After(10 * time.Second):
+					return "", errors.New("the other controls never arrived while this one was read")
 				}
 			}
+			return walkOfNames(goWalk)(root)
+		})
+		planted.Controls = controls(4)
+		planted.Parallel = 4
+		_, _, failures := PlantUnjudgedNames(planted)
+		requireRefused(test, failures, nil)
+	})
+	test.Run("two at once", func(test *testing.T) {
+		test.Parallel()
+		var counting sync.Mutex
+		reading, most := 0, 0
+		planted := plantedGoFiles(test, func(root string) (string, error) {
+			if controlled(root) {
+				counting.Lock()
+				reading++
+				most = max(most, reading)
+				counting.Unlock()
+				time.Sleep(20 * time.Millisecond)
+				counting.Lock()
+				reading--
+				counting.Unlock()
+			}
+			return walkOfNames(func(name string) bool { return name == "go.mod" })(root)
+		})
+		planted.Controls = controls(6)
+		planted.Parallel = 2
+		_, _, failures := PlantUnjudgedNames(planted)
+		refused := []string{}
+		for _, control := range planted.Controls {
+			refused = append(refused, control+" left the answer as it was")
+		}
+		requireRefused(test, failures, refused)
+		if most > 2 {
+			test.Errorf("read %d controls at once, want two at most", most)
+		}
+	})
+}
+
+// vendorWalk is a walk's answer over root holding root's own path: every Go file, and every directory named vendor,
+// each by its absolute path, a line each.
+func vendorWalk(root string) (string, error) {
+	var answer []string
+	walkError := filepath.WalkDir(root, func(place string, entry fs.DirEntry, pathError error) error {
+		if pathError == nil && ((entry.IsDir() && entry.Name() == "vendor") || strings.HasSuffix(entry.Name(), ".go")) {
+			answer = append(answer, place)
+		}
+		return pathError
+	})
+	return strings.Join(answer, "\n"), walkError
+}
+
+// PlantUnjudgedNames reads a reader InPlace before and after each planting in one fixture, preparing each control's
+// fixture first. A walk whose answer holds its fixture's root, which no two fixtures share, shows the folder passed by
+// and a Go file in a vendor directory acted on, each read in place, its directory made before it; while read in
+// fixtures of their own, its answers are refused for the folder. A document in a vendor directory is refused, its
+// directory made before the answer it is held to, so the directory alone can't stand for its name acted on. A
+// planting that prepares a control and reads no answer before planting it, or whose preparing fails, is refused.
+func TestPlantingUnjudgedNamesPreparesEachControlInPlace(test *testing.T) {
+	test.Parallel()
+	prepare := func(root string, control string) error {
+		return os.MkdirAll(filepath.Dir(filepath.Join(root, filepath.FromSlash(control))), 0o755)
+	}
+	for _, row := range []struct {
+		name     string
+		controls []string
+		inPlace  bool
+		prepare  func(root string, control string) error
+		refused  []string
+	}{
+		{name: "a Go file in a vendor directory", controls: []string{"vendor/control.go"}, inPlace: true,
+			prepare: prepare},
+		{name: "a document in a vendor directory", controls: []string{"vendor/control.go", "vendor/control.txt"},
+			inPlace: true, prepare: prepare, refused: []string{"vendor/control.txt left the answer as it was"}},
+		{name: "read in fixtures of their own", controls: []string{"vendor/control.go"},
+			refused: []string{"the answer moved with the unjudged folder"}},
+		{name: "prepared and never read before", controls: []string{"vendor/control.go"}, prepare: prepare,
+			refused: []string{"it prepares each control and reads no answer before planting one"}},
+		{name: "a preparation that fails", controls: []string{"vendor/control.go"}, inPlace: true,
+			prepare: func(string, string) error { return errors.New("no room") },
+			refused: []string{"vendor/control.go: preparing it: no room"}},
+	} {
+		test.Run(row.name, func(test *testing.T) {
+			test.Parallel()
+			planted := plantedGoFiles(test, vendorWalk)
+			planted.Controls = row.controls
+			planted.InPlace = row.inPlace
+			planted.Prepare = row.prepare
+			_, _, failures := PlantUnjudgedNames(planted)
+			requireRefused(test, failures, row.refused)
 		})
 	}
 }

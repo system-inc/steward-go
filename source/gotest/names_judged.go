@@ -11,9 +11,12 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/system-inc/steward-go/source/tree"
@@ -308,14 +311,19 @@ func stringLiteral(expression ast.Expr) (string, string) {
 	return value, ""
 }
 
-// PlantedNames is what UnjudgedNamesGuard hands PlantUnjudgedNames: how to lay the reader's fixture and read its
-// answer, the folder of names its declaration matches none of, and the names it matches, each planted alone.
-type PlantedNames struct {
+// PlantedNames is what UnjudgedNamesGuard hands PlantUnjudgedNames, for a reader whose walks answer an Answer: how to
+// lay the reader's fixture, read its answer and tell two answers apart, the folder of names its declaration matches
+// none of, the names it matches, each planted alone, and how many of those are read at once.
+type PlantedNames[Answer any] struct {
 	// Lay lays the reader's fixture, a tree its walks act on, in a new directory each call, and answers its root.
 	Lay func() (string, error)
-	// Answer is what the reader's walks answer over the tree at root, written out so two answers can be compared and a
-	// difference shown.
-	Answer func(root string) (string, error)
+	// Read is what the reader's walks answer over the tree at root.
+	Read func(root string) (Answer, error)
+	// Difference is how with, an answer read with a name planted, differs from without, the answer it is held to, in
+	// words, empty when the two are the same: a reader whose walks list every directory they enter by design compares
+	// what is left once the directories without holds none of are taken out, and one whose answer holds pointers
+	// compares what they point to. None compares the two by reflect.DeepEqual and shows each as `%+v` does.
+	Difference func(with Answer, without Answer) string
 	// Unjudged is a folder of files whose names the reader's declaration matches none of, each a slash path below the
 	// fixture's root to its contents: a document, notes and data, one named in capitals, at more than one depth.
 	Unjudged map[string]string
@@ -326,17 +334,38 @@ type PlantedNames struct {
 	// Plant plants control, one of Controls, below root as the reader's walks would act on it: a Go file that parses,
 	// a directory where the walk acts on one.
 	Plant func(root string, control string) error
+	// InPlace reads each answer and the one it is held to in one fixture, before a planting and after it, for an
+	// answer that holds its fixture's root, such as an absolute path: the folder planted in the fixture read without
+	// it, and each control in a fixture laid with the folder, read before the control and after it, two answers a
+	// control. Otherwise each answer is read in a fixture of its own, laid for it, as a reader that records what it
+	// reads once for each directory needs, and each control's answer is held to the folder's, one answer a control;
+	// the folder's answer, read in another fixture than the one without it, shows the answer holds no fixture's root.
+	InPlace bool
+	// Prepare readies control's fixture at root before the answer it is held to is read, such as by making the
+	// directory it is planted in, so the answer can move only by the control's own name; none prepares nothing. Only
+	// InPlace reads an answer before the planting, so a planted that prepares and isn't InPlace is refused.
+	Prepare func(root string, control string) error
+	// Parallel is how many controls are read at once, each in a fixture of its own, so Lay, Read, Prepare and Plant
+	// are called from more than one goroutine at a time: zero reads as many at once as runtime.GOMAXPROCS, as `go
+	// test` runs parallel tests by default, and one reads them one after another. The folder's answers are read
+	// first, on the caller's goroutine.
+	Parallel int
 }
 
-// PlantUnjudgedNames is why planted fails to show a reader's walks pass by every name its declaration leaves out and
-// act on each it keeps, one line each, empty when it shows both. Unjudged, planted in a fixture, leaves its answer as
-// it was without it, so a key that the folder moves no part of replays an answer the folder could not have changed;
-// and each of Controls, planted in a fixture beside Unjudged, moves the answer the fixture and the folder give, so a
-// walk that comes to pass that name by is refused, by the control's name. A planted with no Unjudged, no Controls or
-// a function missing shows neither, and is refused.
-func PlantUnjudgedNames(planted PlantedNames) []string {
-	if planted.Lay == nil || planted.Answer == nil || planted.Plant == nil {
-		return []string{"it says no way to lay the fixture, read its answer or plant a control"}
+// PlantUnjudgedNames is the answers a reader's walks give without planted's Unjudged and with it, each the zero
+// Answer where it wasn't read, for whatever else the reader's test holds them to, and why planted fails to show the
+// walks pass by every name its declaration leaves out and act on each it keeps, one line each, empty when it shows
+// both. Unjudged, planted in a fixture, leaves its answer as it was without it (Difference), so a key that the folder
+// moves no part of replays an answer the folder could not have changed; and each of Controls, planted beside Unjudged,
+// moves the answer the fixture and the folder give, so a walk that comes to pass that name by is refused, by the
+// control's name, in the order of Controls. A control whose reading stops its goroutine before it answers, as a
+// test's FailNow does in a goroutine the test didn't start, is refused, never read as moved. A planted with no
+// Unjudged, no Controls or a function missing shows neither, and is refused, as is one that prepares a control and
+// reads no answer before planting it, or reads fewer than one control at once.
+func PlantUnjudgedNames[Answer any](planted PlantedNames[Answer]) (Answer, Answer, []string) {
+	var unread Answer
+	if planted.Lay == nil || planted.Read == nil || planted.Plant == nil {
+		return unread, unread, []string{"it says no way to lay the fixture, read its answer or plant a control"}
 	}
 	var failures []string
 	if len(planted.Unjudged) == 0 {
@@ -345,60 +374,138 @@ func PlantUnjudgedNames(planted PlantedNames) []string {
 	if len(planted.Controls) == 0 {
 		failures = append(failures, "it plants no control, so nothing shows its walks act on a name they keep")
 	}
+	if planted.Prepare != nil && !planted.InPlace {
+		failures = append(failures, "it prepares each control and reads no answer before planting one, which only "+
+			"InPlace reads")
+	}
+	if planted.Parallel < 0 {
+		failures = append(failures, fmt.Sprintf("it reads %d controls at once, fewer than one", planted.Parallel))
+	}
 	if len(failures) > 0 {
-		return failures
+		return unread, unread, failures
 	}
-	root, without, laidFailure := laidAnswer(planted, nil)
+	difference := planted.Difference
+	if difference == nil {
+		difference = deepDifference[Answer]
+	}
+	root, laidFailure := laidFixture(planted, nil)
 	if laidFailure != "" {
-		return []string{laidFailure}
+		return unread, unread, []string{laidFailure}
 	}
-	if writeError := writeFiles(root, planted.Unjudged); writeError != nil {
-		return []string{"planting the unjudged folder: " + writeError.Error()}
+	without, readError := planted.Read(root)
+	if readError != nil {
+		return unread, unread, []string{"reading the answer: " + readError.Error()}
 	}
-	with, answerError := planted.Answer(root)
-	switch {
-	case answerError != nil:
-		failures = append(failures, "reading the answer with the unjudged folder: "+answerError.Error())
-	case with != without:
-		failures = append(failures, fmt.Sprintf("the answer moved with the unjudged folder: %q with it, %q without",
-			with, without))
-	}
-	for _, control := range planted.Controls {
-		root, alone, laidFailure := laidAnswer(planted, planted.Unjudged)
+	if !planted.InPlace {
+		root, laidFailure = laidFixture(planted, planted.Unjudged)
 		if laidFailure != "" {
-			failures = append(failures, control+": "+laidFailure)
-			continue
+			return without, unread, []string{laidFailure}
 		}
-		if plantError := planted.Plant(root, control); plantError != nil {
-			failures = append(failures, control+": planting it: "+plantError.Error())
-			continue
-		}
-		moved, answerError := planted.Answer(root)
-		switch {
-		case answerError != nil:
-			failures = append(failures, control+": reading the answer with it planted: "+answerError.Error())
-		case moved == alone:
-			failures = append(failures, control+" left the answer as it was, so the walks pass its name by")
-		}
+	} else if writeError := writeFiles(root, planted.Unjudged); writeError != nil {
+		return without, unread, []string{"planting the unjudged folder: " + writeError.Error()}
 	}
-	return failures
+	with, readError := planted.Read(root)
+	if readError != nil {
+		return without, unread, []string{"reading the answer with the unjudged folder: " + readError.Error()}
+	}
+	if moved := difference(with, without); moved != "" {
+		failures = append(failures, "the answer moved with the unjudged folder: "+moved)
+	}
+	return without, with, append(failures, readControls(planted, difference, with)...)
 }
 
-// laidAnswer lays planted's fixture with files planted in it, and answers its root and the answer over it, or why it
-// couldn't, empty when it could.
-func laidAnswer(planted PlantedNames, files map[string]string) (string, string, string) {
+// readControls is why each of planted's Controls fails to move its answer, in the order of Controls, read Parallel at
+// a time, each control's answer held by difference to with, the folder's answer, unless planted reads InPlace.
+func readControls[Answer any](
+	planted PlantedNames[Answer],
+	difference func(with Answer, without Answer) string,
+	with Answer,
+) []string {
+	atOnce := planted.Parallel
+	if atOnce == 0 {
+		atOnce = runtime.GOMAXPROCS(0)
+	}
+	slots := make(chan struct{}, atOnce)
+	refusals := make([]string, len(planted.Controls))
+	var reading sync.WaitGroup
+	for index, control := range planted.Controls {
+		reading.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			// A reading that stops its goroutine, as FailNow does, still runs this, and leaves no refusal of its own,
+			// so its control is refused here rather than read as moved.
+			answered := false
+			defer func() {
+				if !answered {
+					refusals[index] = control + ": its reading stopped before it gave an answer"
+				}
+			}()
+			refusals[index] = readControl(planted, difference, with, control)
+			answered = true
+		})
+	}
+	reading.Wait()
+	return slices.DeleteFunc(refusals, func(refusal string) bool { return refusal == "" })
+}
+
+// readControl is why control fails to move planted's answer, empty when it moves it: planted in a fixture laid with
+// the folder, its answer is held to with, or for planted InPlace, to the answer that fixture gave once prepared
+// (Prepare) and before the planting.
+func readControl[Answer any](
+	planted PlantedNames[Answer],
+	difference func(with Answer, without Answer) string,
+	with Answer,
+	control string,
+) string {
+	root, laidFailure := laidFixture(planted, planted.Unjudged)
+	if laidFailure != "" {
+		return control + ": " + laidFailure
+	}
+	alone := with
+	if planted.InPlace {
+		if planted.Prepare != nil {
+			if prepareError := planted.Prepare(root, control); prepareError != nil {
+				return control + ": preparing it: " + prepareError.Error()
+			}
+		}
+		var readError error
+		if alone, readError = planted.Read(root); readError != nil {
+			return control + ": reading the answer before it: " + readError.Error()
+		}
+	}
+	if plantError := planted.Plant(root, control); plantError != nil {
+		return control + ": planting it: " + plantError.Error()
+	}
+	moved, readError := planted.Read(root)
+	switch {
+	case readError != nil:
+		return control + ": reading the answer with it planted: " + readError.Error()
+	case difference(moved, alone) == "":
+		return control + " left the answer as it was, so the walks pass its name by"
+	}
+	return ""
+}
+
+// deepDifference is how with differs from without by reflect.DeepEqual, which follows a pointer to what it points to,
+// each shown as `%+v` shows it, empty when the two are deeply equal.
+func deepDifference[Answer any](with Answer, without Answer) string {
+	if reflect.DeepEqual(with, without) {
+		return ""
+	}
+	return fmt.Sprintf("%+v with it, %+v without", with, without)
+}
+
+// laidFixture lays planted's fixture with files planted in it, and answers its root, or why it couldn't, empty when
+// it could.
+func laidFixture[Answer any](planted PlantedNames[Answer], files map[string]string) (string, string) {
 	root, layError := planted.Lay()
 	if layError != nil {
-		return "", "", "laying the fixture: " + layError.Error()
+		return "", "laying the fixture: " + layError.Error()
 	}
 	if writeError := writeFiles(root, files); writeError != nil {
-		return "", "", "planting the unjudged folder: " + writeError.Error()
+		return "", "planting the unjudged folder: " + writeError.Error()
 	}
-	answer, answerError := planted.Answer(root)
-	if answerError != nil {
-		return "", "", "reading the answer: " + answerError.Error()
-	}
-	return root, answer, ""
+	return root, ""
 }
 
 // writeFiles writes each of files, a slash path below root to its contents, making the directories it needs.
