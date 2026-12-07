@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/system-inc/steward-go/source/gomodule"
 	"github.com/system-inc/steward-go/source/tree"
 )
 
@@ -372,7 +373,7 @@ func parseBatch(output string, objects []string) (map[string][]byte, error) {
 // ownModules are the project's own modules as one commit's tree resolves them.
 type ownModules struct {
 	// paths maps each module path a build serves from the tree to its directory.
-	paths map[string]string
+	paths gomodule.Modules
 	// directories are each module's directory, the root's first.
 	directories []string
 	// outside are the local replace targets outside the tree, each as joined to the directory that names it.
@@ -381,25 +382,37 @@ type ownModules struct {
 
 // modules are the project's own modules: the root's, each the workspace uses, and each directory a local `replace` in
 // the workspace or in one of those modules' go.mod files serves a module from. A replace target's own replaces are
-// left out, since Go reads replaces only from the workspace and the modules it builds in.
+// left out, since Go reads replaces only from the workspace and the modules it builds in. A go.work or go.mod the go
+// command's grammar refuses is refused, naming it, so what it is built from counts as changed.
 func (listed *listing) modules(git Git) (ownModules, error) {
-	modules := ownModules{paths: map[string]string{}, directories: []string{"."}}
-	workspaceReplaces := []localReplace{}
+	modules := ownModules{paths: gomodule.Modules{}, directories: []string{"."}}
+	workspaceReplaces := []gomodule.Replace{}
 	if object := listed.objects["go.work"]; object != "" {
 		contents, failure := listed.readObjects(git, []string{object})
 		if failure != nil {
 			return ownModules{}, failure
 		}
-		for _, directory := range WorkspaceUses(string(contents[object])) {
-			if !slices.Contains(modules.directories, directory) {
+		goWork, failure := gomodule.ParseWork("go.work", contents[object])
+		if failure != nil {
+			return ownModules{}, failure
+		}
+		uses, failure := goWork.Uses()
+		if failure != nil {
+			return ownModules{}, failure
+		}
+		for _, use := range uses {
+			if directory := path.Clean(use.Directory); !slices.Contains(modules.directories, directory) {
 				modules.directories = append(modules.directories, directory)
 			}
 		}
-		workspaceReplaces = localReplaces(string(contents[object]))
+		if workspaceReplaces, failure = goWork.Replaces(); failure != nil {
+			return ownModules{}, failure
+		}
 	}
-	moduleReplaces := map[string][]localReplace{}
+	moduleReplaces := map[string][]gomodule.Replace{}
 	for _, directory := range modules.directories {
-		object := listed.objects[path.Join(directory, "go.mod")]
+		goModPath := path.Join(directory, "go.mod")
+		object := listed.objects[goModPath]
 		if object == "" {
 			continue
 		}
@@ -407,10 +420,20 @@ func (listed *listing) modules(git Git) (ownModules, error) {
 		if failure != nil {
 			return ownModules{}, failure
 		}
-		if modulePath := ModulePath(string(contents[object])); modulePath != "" {
+		goMod, failure := gomodule.ParseMod(goModPath, contents[object])
+		if failure != nil {
+			return ownModules{}, failure
+		}
+		modulePath, failure := goMod.ModulePath()
+		if failure != nil {
+			return ownModules{}, failure
+		}
+		if modulePath != "" {
 			modules.paths[modulePath] = directory
 		}
-		moduleReplaces[directory] = localReplaces(string(contents[object]))
+		if moduleReplaces[directory], failure = goMod.Replaces(); failure != nil {
+			return ownModules{}, failure
+		}
 	}
 	for _, directory := range slices.Clone(modules.directories) {
 		modules.serve(directory, moduleReplaces[directory])
@@ -421,14 +444,18 @@ func (listed *listing) modules(git Git) (ownModules, error) {
 	return modules, nil
 }
 
-// serve adds each of replaces, named in the file in directory, as a module served from its target, or as outside when
-// its target is outside the tree.
-func (modules *ownModules) serve(directory string, replaces []localReplace) {
+// serve adds each of replaces that a directory serves, named in the file in directory, as a module served from that
+// directory, or as outside when the directory is outside the tree. A replace whose replacement is another module at a
+// version is left out, since the go.sum beside it pins that.
+func (modules *ownModules) serve(directory string, replaces []gomodule.Replace) {
 	for _, replace := range replaces {
-		target := strings.ReplaceAll(replace.target, `\`, "/")
+		if !replace.IsDirectory() {
+			continue
+		}
+		target := strings.ReplaceAll(replace.NewPath, `\`, "/")
 		served := path.Join(directory, target)
 		if path.IsAbs(target) || hasDriveLetter(target) {
-			served = replace.target
+			served = replace.NewPath
 		}
 		if path.IsAbs(target) || hasDriveLetter(target) || served == ".." || strings.HasPrefix(served, "../") {
 			if !slices.Contains(modules.outside, served) {
@@ -436,7 +463,7 @@ func (modules *ownModules) serve(directory string, replaces []localReplace) {
 			}
 			continue
 		}
-		modules.paths[replace.modulePath] = served
+		modules.paths[replace.Path] = served
 		if !slices.Contains(modules.directories, served) {
 			modules.directories = append(modules.directories, served)
 		}
@@ -446,7 +473,7 @@ func (modules *ownModules) serve(directory string, replaces []localReplace) {
 // importClosure is every directory of modules, the project's own by path, that starts' imports reach, starts included, reading
 // every Go file but the tests whatever its build tags, so the set holds every file any target's build could link. A
 // file that doesn't parse imports nothing, and its directory is still compared.
-func (listed *listing) importClosure(git Git, modules map[string]string, starts []string) ([]string, error) {
+func (listed *listing) importClosure(git Git, modules gomodule.Modules, starts []string) ([]string, error) {
 	seen, queue := map[string]bool{}, []string{}
 	for _, start := range starts {
 		start = path.Clean(start)
@@ -543,117 +570,16 @@ func (listed *listing) builtInputs(git Git, directory string) (string, error) {
 	return strings.Join(entries, "\n"), nil
 }
 
-// ownDirectory is the directory of an import path in one of the project's own modules, by the longest module path
-// that holds it.
-func ownDirectory(modules map[string]string, importPath string) (string, bool) {
-	longest := ""
-	for modulePath := range modules {
-		if (importPath == modulePath || strings.HasPrefix(importPath, modulePath+"/")) && len(modulePath) > len(longest) {
-			longest = modulePath
-		}
-	}
-	if longest == "" {
+// ownDirectory is the directory of an import path in one of the project's own modules, by the module that holds it.
+func ownDirectory(modules gomodule.Modules, importPath string) (string, bool) {
+	modulePath, held := modules.ModuleHolding(importPath)
+	if !held {
 		return "", false
 	}
-	return path.Join(modules[longest], strings.TrimPrefix(importPath, longest)), true
-}
-
-// ModulePath is the path a go.mod's `module` line names, empty when it names none.
-func ModulePath(goMod string) string {
-	for line := range strings.SplitSeq(goMod, "\n") {
-		words := strings.Fields(withoutComment(line))
-		if len(words) == 2 && words[0] == "module" {
-			return unquote(words[1])
-		}
-	}
-	return ""
-}
-
-// WorkspaceUses are the directories a go.work's `use` lines name, each cleaned, in the order given.
-func WorkspaceUses(goWork string) []string {
-	uses := []string{}
-	inBlock := false
-	for line := range strings.SplitSeq(goWork, "\n") {
-		words := strings.Fields(withoutComment(line))
-		switch {
-		case inBlock && len(words) == 1 && words[0] == ")":
-			inBlock = false
-		case inBlock && len(words) == 1:
-			uses = append(uses, path.Clean(unquote(words[0])))
-		case len(words) == 2 && words[0] == "use" && words[1] == "(":
-			inBlock = true
-		case len(words) == 2 && words[0] == "use":
-			uses = append(uses, path.Clean(unquote(words[1])))
-		}
-	}
-	return uses
-}
-
-// localReplace is a go.mod or go.work `replace` that serves a module from a directory.
-type localReplace struct {
-	// modulePath is the module replaced, which imports name.
-	modulePath string
-	// target is the directory as written, relative to the file's directory unless it is absolute.
-	target string
-}
-
-// localReplaces are the replaces in a go.mod or go.work whose target is a directory, in the order given. A replace whose
-// target is another module at a version is left out, since the go.sum beside it pins that.
-func localReplaces(goMod string) []localReplace {
-	replaces := []localReplace{}
-	inBlock := false
-	for line := range strings.SplitSeq(goMod, "\n") {
-		words := strings.Fields(withoutComment(line))
-		switch {
-		case inBlock && len(words) == 1 && words[0] == ")":
-			inBlock = false
-			continue
-		case !inBlock && len(words) == 2 && words[0] == "replace" && words[1] == "(":
-			inBlock = true
-			continue
-		case !inBlock && len(words) > 0 && words[0] == "replace":
-			words = words[1:]
-		case !inBlock:
-			continue
-		}
-		// What's left is `old [version] => new [version]`, and a directory takes no version.
-		arrow := slices.Index(words, "=>")
-		if arrow < 1 || arrow > 2 || len(words) != arrow+2 {
-			continue
-		}
-		if target := unquote(words[arrow+1]); isDirectoryPath(target) {
-			replaces = append(replaces, localReplace{modulePath: unquote(words[0]), target: target})
-		}
-	}
-	return replaces
-}
-
-// isDirectoryPath says whether a replace's target is a directory rather than a module, by Go's rule, which reads both
-// Unix and Windows spellings since a go.mod moves between systems.
-func isDirectoryPath(target string) bool {
-	for _, prefix := range []string{"./", `.\`, "../", `..\`, "/", `\`} {
-		if strings.HasPrefix(target, prefix) {
-			return true
-		}
-	}
-	return target == "." || target == ".." || hasDriveLetter(target)
+	return path.Join(modules[modulePath], strings.TrimPrefix(importPath, modulePath)), true
 }
 
 // hasDriveLetter says whether target starts with a Windows drive, such as `C:`.
 func hasDriveLetter(target string) bool {
 	return len(target) >= 2 && target[1] == ':' && ('A' <= target[0] && target[0] <= 'Z' || 'a' <= target[0] && target[0] <= 'z')
-}
-
-// withoutComment is line without a `//` comment.
-func withoutComment(line string) string {
-	before, _, _ := strings.Cut(line, "//")
-	return before
-}
-
-// unquote is word without the quotes a go.mod may put around a path.
-func unquote(word string) string {
-	if unquoted, failure := strconv.Unquote(word); failure == nil {
-		return unquoted
-	}
-	return word
 }

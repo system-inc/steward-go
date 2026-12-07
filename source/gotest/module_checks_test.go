@@ -471,8 +471,9 @@ func packagesWorkspace(t *testing.T) string {
 }
 
 // TestNamedPackagesRunOnlyInTheModuleThatHoldsThem vets two packages the root's module holds: go vet runs in the root
-// alone, handed those import paths in place of `./...`, tools holding none of them doesn't run and has no Unit, and the
-// Failure's rerun names the packages the root ran.
+// alone, handed those import paths in place of `./...`, tools holding none of them doesn't run and has no Unit, each
+// package has a Unit of its own, Failed since the root's go vet failed, and the Failure's rerun names the packages the
+// root ran.
 func TestNamedPackagesRunOnlyInTheModuleThatHoldsThem(t *testing.T) {
 	t.Parallel()
 	root := packagesWorkspace(t)
@@ -486,7 +487,7 @@ func TestNamedPackagesRunOnlyInTheModuleThatHoldsThem(t *testing.T) {
 	expectEqual(t, "the go commands", fake.commands(), []string{
 		".: go vet -tags integration example.com/fixture/lib example.com/fixture",
 	})
-	expectEqual(t, "the units", result.units(), []string{". Failed"})
+	expectEqual(t, "the units", result.units(), []string{"example.com/fixture/lib Failed", "example.com/fixture Failed"})
 	saidFailures := []string{}
 	for _, failure := range result.failures() {
 		saidFailures = append(saidFailures, said(failure))
@@ -499,10 +500,27 @@ func TestNamedPackagesRunOnlyInTheModuleThatHoldsThem(t *testing.T) {
 	}
 }
 
+// TestNamedPackagesThatPassHaveAUnitEach vets two packages the root's module holds, and go vet passes there: each
+// package has a Unit of its own, Passed, no Finding and no Failure, and the step passes.
+func TestNamedPackagesThatPassHaveAUnitEach(t *testing.T) {
+	t.Parallel()
+	root := packagesWorkspace(t)
+	fake := &fakeModulesGo{root: root, answers: map[string]checkAnswer{}}
+	result := runChecksStep(t, root, fake, func(stepContext *steward.Context) error {
+		return VetModules(stepContext, ModulesPlan{Packages: []string{"example.com/fixture", "example.com/fixture/lib"}})
+	})
+	expectEqual(t, "the go commands", fake.commands(), []string{".: go vet example.com/fixture example.com/fixture/lib"})
+	expectEqual(t, "the units", result.units(), []string{"example.com/fixture Passed", "example.com/fixture/lib Passed"})
+	if result.exit != 0 || result.answered != nil || len(result.findings()) != 0 || len(result.failures()) != 0 {
+		t.Errorf("the run exited %d, answered %v, with %d findings and %d Failures, want 0, nil, none and none",
+			result.exit, result.answered, len(result.findings()), len(result.failures()))
+	}
+}
+
 // TestANamedPackageIsHeldByTheLongestModulePath builds packages of a workspace whose tools module nests in the root's
 // and extends its path: a package under tools' path runs in tools, never the root, and one whose path only starts with
 // tools' path's letters, example.com/fixture/toolsmith, is the root's, since a module's path holds a package only up to
-// a slash. Each module's rerun names its own packages.
+// a slash. Each package's Unit carries its own module's outcome, and each module's rerun names its own packages.
 func TestANamedPackageIsHeldByTheLongestModulePath(t *testing.T) {
 	t.Parallel()
 	root := packagesWorkspace(t)
@@ -517,7 +535,8 @@ func TestANamedPackageIsHeldByTheLongestModulePath(t *testing.T) {
 		".: " + built + "example.com/fixture/toolsmith",
 		"tools: " + built + "example.com/fixture/tools/linter example.com/fixture/tools",
 	})
-	expectEqual(t, "the units", result.units(), []string{". Passed", "tools Failed"})
+	expectEqual(t, "the units", result.units(), []string{"example.com/fixture/toolsmith Passed",
+		"example.com/fixture/tools/linter Failed", "example.com/fixture/tools Failed"})
 	saidFailures := []string{}
 	for _, failure := range result.failures() {
 		saidFailures = append(saidFailures, said(failure))
@@ -553,6 +572,34 @@ func TestNamedPackagesThatCantBeRunAreRefused(t *testing.T) {
 		if result.exit != 2 || result.answered == nil || !strings.Contains(result.answered.Error(), row.says) {
 			t.Errorf("the packages %q exited %d answering %v, want 2 and a refusal saying %q",
 				row.plan.Packages, result.exit, result.answered, row.says)
+		}
+		expectEqual(t, "the go commands of a refused plan", fake.commands(), []string{})
+	}
+}
+
+// TestNamedPackagesOfAModuleWhoseGoModDoesntReadAreRefused refuses, before any go runs, a plan naming packages when a
+// module's go.mod is one the go command refuses or names no path, so which module holds a package is never guessed
+// from a go.mod read in part.
+func TestNamedPackagesOfAModuleWhoseGoModDoesntReadAreRefused(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		goMod string
+		says  string
+	}{
+		{"module example.com/fixture/tools\n\nreplce example.com/a => ./a\n", `tools/go.mod line 3 holds the directive "replce", ` +
+			"which the go command doesn't know, so which of the plan's packages the module tools holds can't be said"},
+		{"module\n", "tools/go.mod line 1 is a module directive that doesn't name one module, so which of the plan's " +
+			"packages the module tools holds can't be said"},
+		{"go 1.27\n", "tools/go.mod names no module path, so which of the plan's packages the module tools holds can't be said"},
+	} {
+		root := packagesWorkspace(t)
+		writeFixture(t, root, "tools/go.mod", row.goMod)
+		fake := &fakeModulesGo{root: root, answers: map[string]checkAnswer{}}
+		result := runChecksStep(t, root, fake, func(stepContext *steward.Context) error {
+			return VetModules(stepContext, ModulesPlan{Packages: []string{"example.com/fixture"}})
+		})
+		if result.exit != 2 || result.answered == nil || !strings.Contains(result.answered.Error(), row.says) {
+			t.Errorf("the go.mod %q exited %d answering %v, want 2 and a refusal saying %q", row.goMod, result.exit, result.answered, row.says)
 		}
 		expectEqual(t, "the go commands of a refused plan", fake.commands(), []string{})
 	}
