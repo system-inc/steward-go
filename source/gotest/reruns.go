@@ -35,6 +35,11 @@ type RerunRecord struct {
 	// RaceBinaries is every race tested package's test binary fingerprint under -race, which the race runs' reruns are
 	// read against; nil when none was read, against which a race run reads no cause.
 	RaceBinaries map[string]string `json:"raceBinaries,omitempty"`
+	// OpenedDirectories is each tested package's directories of the tree under test its test opened, by its import path
+	// (ExplainReruns fills it): go test keys a directory a test opened by its entries, so a change to them reruns the
+	// test whatever it imports, and a caller can read which change will rerun which test before it runs. Nil when the
+	// tree's objects weren't read, since nothing then says which path is a directory.
+	OpenedDirectories map[string][]string `json:"openedDirectories,omitempty"`
 }
 
 // RerunInputs is what ExplainReruns reads one run's reruns from.
@@ -74,6 +79,10 @@ type Rerun struct {
 	Package string
 	// Cause is why it ran (CauseOfRerun).
 	Cause string
+	// Changed is the paths of the tree under test its own test log says it read whose key moved since the last run
+	// (ReadsChanged), which Cause names (ChangedReadsSaid), so a caller that says its own cause names the same; empty
+	// when none moved or nothing could say, the log, the last record's tree or this run's not read.
+	Changed []string
 	// LogMissing is why its test log wasn't found, so no read of it is named; empty when it was.
 	LogMissing string
 }
@@ -174,6 +183,7 @@ func ExplainReruns(inputs RerunInputs) (RerunReport, error) {
 				Work:       run.Work,
 				Package:    ranPackage,
 				Cause:      CauseOfRerun(ranPackage, runBinaries, runLast, inputs.Environment, changed),
+				Changed:    changed,
 				LogMissing: unfound,
 			})
 		}
@@ -185,6 +195,8 @@ func ExplainReruns(inputs RerunInputs) (RerunReport, error) {
 		Tree:         inputs.Objects,
 		Stamp:        tree.StampScheme,
 		RaceBinaries: raceBinaries,
+		OpenedDirectories: openedDirectories(inputs.Reads, directories, inputs.Tree, inputs.Objects, inputs.Last,
+			binaries),
 	}
 	report.Unread = errors.Join(unread...)
 	return report, nil
@@ -270,12 +282,7 @@ func CauseOfRerun(ran string, binaries map[string]string, last *RerunRecord, env
 			"times of the paths it reads moved", last.Stamp, tree.StampScheme))
 	}
 	if len(changed) > 0 {
-		shown := changed[:min(len(changed), readsChangedShown)]
-		reads := "it reads " + strings.Join(shown, ", ")
-		if rest := len(changed) - len(shown); rest > 0 {
-			reads += fmt.Sprintf(" and %d more", rest)
-		}
-		causes = append(causes, reads+", which changed since the last run")
+		causes = append(causes, ChangedReadsSaid(changed))
 	}
 	if len(last.Moved) > 0 {
 		causes = append(causes, fmt.Sprintf("the last run's tests left %d path(s) off the stamp, %s", len(last.Moved),
@@ -288,6 +295,68 @@ func CauseOfRerun(ran string, binaries map[string]string, last *RerunRecord, env
 		return "unexplained: its test binary is the last run's, and no path or variable the record names moved"
 	}
 	return "its test binary is the last run's, so an input it reads changed: " + strings.Join(causes, "; ")
+}
+
+// ChangedReadsSaid is the words a cause names changed by, the paths a rerun's own test log says it read whose key moved
+// since the last run (ReadsChanged): the first readsChangedShown of them and a count of the rest.
+func ChangedReadsSaid(changed []string) string {
+	shown := changed[:min(len(changed), readsChangedShown)]
+	reads := "it reads " + strings.Join(shown, ", ")
+	if rest := len(changed) - len(shown); rest > 0 {
+		reads += fmt.Sprintf(" and %d more", rest)
+	}
+	return reads + ", which changed since the last run"
+}
+
+// openedDirectories is RerunRecord.OpenedDirectories: for each package with a test log in reads (TestReads), every
+// run's log of it read together, the directories of the tree under test at root its test opened (TreeReads), each once
+// and sorted, the root as `.`, read against objects, this run's tree (TreeObjects), which says which path is a
+// directory; a package whose log opened none holds an empty list, so it reads as recorded. directories names each
+// package's directory (TestBinaries), and a log of a package with none there is passed over, since its paths can't be
+// placed. Each tested package of listed (TestBinaries) with no log read, since go replayed it, holds the last record's
+// entry unchanged, and one with none there holds nothing. Nil when objects is.
+func openedDirectories(reads map[string]map[string][]string, directories map[string]string, root string,
+	objects map[string]string, last *RerunRecord, listed map[string]string,
+) map[string][]string {
+	if objects == nil {
+		return nil
+	}
+	opened := map[string]map[string]bool{}
+	for _, logs := range reads {
+		for importPath, log := range logs {
+			directory, placed := directories[importPath]
+			if !placed || directory == "" {
+				continue
+			}
+			if opened[importPath] == nil {
+				opened[importPath] = map[string]bool{}
+			}
+			for _, read := range TreeReads(log, directory, root) {
+				if read.Kind == "open" && (read.Path == "." || isDirectoryObject(objects[read.Path])) {
+					opened[importPath][read.Path] = true
+				}
+			}
+		}
+	}
+	recorded := map[string][]string{}
+	for importPath, held := range opened {
+		// Never nil, which JSON writes as null: a package whose log opened no directory is held as an empty list.
+		sorted := slices.AppendSeq(make([]string, 0, len(held)), maps.Keys(held))
+		slices.Sort(sorted)
+		recorded[importPath] = sorted
+	}
+	if last == nil {
+		return recorded
+	}
+	for importPath := range listed {
+		if _, read := recorded[importPath]; read {
+			continue
+		}
+		if carried, held := last.OpenedDirectories[importPath]; held {
+			recorded[importPath] = carried
+		}
+	}
+	return recorded
 }
 
 // changedVariables names each variable whose line, as RerunRecord.Environment says the tests' environment, differs

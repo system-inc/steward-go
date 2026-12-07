@@ -56,7 +56,7 @@ func TestAReadIsNamedAsGoTestsKeyReadsIt(t *testing.T) {
 		"vendored":         "160000 commit pin-two",
 	}
 	log := []string{
-		logHeaderLine, "chdir ..", logHeaderLine, "open data.txt", "stat .", "stat ../vendored", "open data.txt",
+		LogHeaderLine, "chdir ..", LogHeaderLine, "open data.txt", "stat .", "stat ../vendored", "open data.txt",
 		"open /etc/hosts", "getenv HOME",
 	}
 	for _, row := range []struct {
@@ -74,13 +74,13 @@ func TestAReadIsNamedAsGoTestsKeyReadsIt(t *testing.T) {
 		{"a statted directory, one entry's content changed", &RerunRecord{Tree: last}, map[string]string{
 			"package": "040000 tree c", "package/data.txt": "100644 blob two", "package/renamed.go": "100644 blob same",
 			"vendored": "160000 commit pin-one",
-		}, []string{logHeaderLine, "stat ."}, []string{}},
+		}, []string{LogHeaderLine, "stat ."}, []string{}},
 		{"a directory opened, a subdirectory's names moved", &RerunRecord{Tree: last}, now,
-			[]string{logHeaderLine, "open .."}, []string{"."}},
-		{"the same directory opened", &RerunRecord{Tree: last}, now, []string{logHeaderLine, "open ."},
+			[]string{LogHeaderLine, "open .."}, []string{"."}},
+		{"the same directory opened", &RerunRecord{Tree: last}, now, []string{LogHeaderLine, "open ."},
 			[]string{"package"}},
 		{"an absolute path in the tree after a chdir", &RerunRecord{Tree: last}, now,
-			[]string{logHeaderLine, "chdir /", "open " + filepath.Join(directory, "data.txt"), "stat package"},
+			[]string{LogHeaderLine, "chdir /", "open " + filepath.Join(directory, "data.txt"), "stat package"},
 			[]string{"package/data.txt"}},
 	} {
 		if said := readsNamed(row.log, directory, root, row.last, row.now); !slices.Equal(said, row.want) {
@@ -99,10 +99,40 @@ func TestAReadThroughALinkedRootIsNamed(t *testing.T) {
 	if linkError := os.Symlink(resolvedRoot, linkedRoot); linkError != nil {
 		t.Fatal(linkError)
 	}
-	said := ReadsChanged([]string{logHeaderLine, "open " + filepath.Join(resolvedRoot, "a.txt")},
+	said := ReadsChanged([]string{LogHeaderLine, "open " + filepath.Join(resolvedRoot, "a.txt")},
 		filepath.Join(linkedRoot, "package"), linkedRoot, map[string]string{"a.txt": "100644 blob one"},
 		map[string]string{"a.txt": "100644 blob two"})
 	if !slices.Equal(said, []string{"a.txt"}) {
 		t.Errorf("a read through the resolved root named %q, want a.txt", said)
+	}
+}
+
+// TestTreeReadsNamesEachReadInTheTree names each open and stat a log holds in the tree, in the log's order and each
+// time it is read: a relative path from the package's directory and from each chdir after it, an absolute path
+// through the root as handed or with its links followed, and every log starting from the package's directory again
+// at its header line. A read outside the tree, a variable, a chdir and a line that names no path aren't named.
+func TestTreeReadsNamesEachReadInTheTree(test *testing.T) {
+	test.Parallel()
+	resolvedRoot := filepath.Join(resolvedTemporaryDirectory(test), "tree")
+	makeDirectories(test, resolvedRoot)
+	linkedRoot := filepath.Join(filepath.Dir(resolvedRoot), "link")
+	if linkError := os.Symlink(resolvedRoot, linkedRoot); linkError != nil {
+		test.Fatal(linkError)
+	}
+	log := []string{
+		LogHeaderLine, "open data.txt", "stat .", "getenv HOME", "open /etc/hosts", "chdir ..", "stat go.mod",
+		"open .", "chdir /", "open " + filepath.Join(resolvedRoot, "internal"), "stat ..", LogHeaderLine,
+		"stat ../vendored", "open data.txt", "chdir",
+	}
+	want := []TreeRead{
+		{Kind: "open", Path: "package/data.txt"}, {Kind: "stat", Path: "package"}, {Kind: "stat", Path: "go.mod"},
+		{Kind: "open", Path: "."}, {Kind: "open", Path: "internal"}, {Kind: "stat", Path: "vendored"},
+		{Kind: "open", Path: "package/data.txt"},
+	}
+	if reads := TreeReads(log, filepath.Join(linkedRoot, "package"), linkedRoot); !slices.Equal(reads, want) {
+		test.Errorf("the reads are %+v, want %+v", reads, want)
+	}
+	if reads := TreeReads(nil, filepath.Join(linkedRoot, "package"), linkedRoot); len(reads) != 0 {
+		test.Errorf("no log read %+v", reads)
 	}
 }

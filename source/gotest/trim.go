@@ -9,7 +9,9 @@
 //
 // ExplainReruns says, for each test package that ran rather than replayed, why: its test binary changed, an input it
 // reads changed while its binary didn't, or nothing it can name moved. It reads the runs' own test logs and compares
-// against the record the last run left, which it takes as an input and answers anew, never keeping it itself.
+// against the record the last run left, which it takes as an input and answers anew, never keeping it itself. Its
+// parts stand alone for a caller that says a cause of its own: TreeReads walks a log's reads in the tree, ReadsChanged
+// names those whose key moved, and ChangedReadsSaid says them.
 //
 // RunTests runs a Plan's go tests as a steward's Test step: its packages, its -race runs, the packages expected to
 // rerun in a first pass, jobs side by side or in series, each package read as a unit as its stream says it and held
@@ -49,11 +51,12 @@ import (
 // result.
 const logFlag = "test.testlogfile"
 
-// logHeaderLine is the line that opens every test log; go reads a log without it as no log (testlogMagic in cmd/go).
-// logHeader is the line with its newline, as the log holds it.
+// LogHeaderLine is the line that opens every test log; go reads a log without it as no log (testlogMagic in cmd/go).
+// TestReads keeps it at the start of each log it joins, so a caller walking a log itself, as TreeReads does, starts
+// again from the package's directory at each. logHeader is the line with its newline, as the log holds it.
 const (
-	logHeaderLine = "# test log"
-	logHeader     = logHeaderLine + "\n"
+	LogHeaderLine = "# test log"
+	logHeader     = LogHeaderLine + "\n"
 )
 
 // startingDirectory is the directory the binary started in, read before any test runs: go starts it in the package's
