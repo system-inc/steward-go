@@ -419,11 +419,12 @@ func (stepContext *Context) keepArtifact(name string, open func() (io.ReadCloser
 // JudgedSet is the set of things a step judges, its modules, packages or test files, read by read from a tree's own
 // configuration (libraries/nexus/source/steward/contract/Commands.md, Inputs, wall 4). Built from the base with
 // STEWARD_CANDIDATE naming the candidate, the set is the base's together with what the candidate adds: read from the
-// checkout, the base's tree, and from the candidate's copied tree, it is every name the base's set holds that still
-// exists in the candidate's tree, in the base's order, then every name the candidate's set holds that the base's
-// doesn't, in the candidate's order, none twice. A candidate that drops a name from its configuration while keeping
-// what it names is still judged on it, so a change can't excuse itself from a check by delisting it. Otherwise the set
-// is read once from the tree TreeUnderTest opens, the tree whose code the step runs, and answered as read.
+// checkout, the base's tree, and from the candidate's read-only copy, never the work tree a tool adds to, it is every
+// name the base's set holds that still exists in the candidate's tree, in the base's order, then every name the
+// candidate's set holds that the base's doesn't, in the candidate's order, none twice. A candidate that drops a name
+// from its configuration while keeping what it names is still judged on it, so a change can't excuse itself from a
+// check by delisting it. Otherwise the set is read once from the tree TreeUnderTest opens, the tree whose code the
+// step runs, and answered as read.
 //
 // stillExists says whether a name the base's set holds is still in the candidate's tree, or answers why the tree can't
 // say. Nil reads a name as a path relative to the tree's root, with forward slashes, that is still there as a file,

@@ -1,7 +1,6 @@
 package report
 
 import (
-	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -27,8 +26,6 @@ const (
 	maximumCount         = 9007199254740991
 	stewardReportFormat  = "StewardReport"
 	stewardReportVersion = 1
-	// refusedFormat is the format word of a steward outside this contract, VersionUnknown with words naming it.
-	refusedFormat = "StewardRecord"
 	// stepsAskedBound is how many steps a run of named steps may ask, as Begin's steps names them.
 	stepsAskedBound = 256
 	// InstallPathsBound and InstallModulesBound are how many paths and modules an install holds, so a steward deriving
@@ -106,9 +103,6 @@ type field struct {
 	name     string
 	kind     *kind
 	presence presence
-	// refusedName is a field a steward outside this contract spells in this one's place. Checked right before this
-	// field, it is FieldUnknown naming itself, so such an object hears that name rather than this field missing.
-	refusedName string
 	// after checks what depends on this field, right after it passes.
 	after func(object *jsonValue, path string) *finding
 }
@@ -123,18 +117,10 @@ type finding struct {
 	// an object; zero names none.
 	line         int
 	objectNumber int
-	// words name what was refused by name, for people; empty for any other reason.
-	words string
 }
 
 func fieldFinding(reason Reason, path string) *finding {
 	return &finding{reason: reason, path: path, named: true}
-}
-
-// refusedByName says in words that a prefix, a format or a field a steward outside this contract writes is refused
-// by name, and what this contract writes in its place.
-func refusedByName(what string, refused string, contract string) string {
-	return fmt.Sprintf("the %s %q is refused by name; this contract's is %q", what, refused, contract)
 }
 
 func textKind(bound int) *kind {
@@ -228,7 +214,7 @@ var objectShapes = map[ObjectType]*kind{
 	TypeBegin: shapeKind(
 		field{name: "format", kind: &kind{form: formFormat}},
 		field{name: "version", kind: &kind{form: formVersion}},
-		field{name: "command", refusedName: "verb", kind: enumerationKind("Verify", "Measure", "Release", "Generate", "Explain")},
+		field{name: "command", kind: enumerationKind("Verify", "Measure", "Release", "Generate", "Explain")},
 		field{name: "project", kind: plainText},
 		field{name: "commit", kind: commitKind, presence: optional},
 		field{name: "base", kind: commitKind, presence: optional},
@@ -319,7 +305,7 @@ var objectShapes = map[ObjectType]*kind{
 		field{name: "fields", kind: mapKind(eventFieldKind, &kind{form: formEventFieldValue}, eventFieldsBound)},
 	),
 	TypeDeclaration: shapeKind(
-		field{name: "commands", refusedName: "verbs", kind: mapKind(
+		field{name: "commands", kind: mapKind(
 			enumerationKind("Verify", "Measure", "Release", "Generate"),
 			shapeKind(field{name: "steps", kind: arrayKind(shapeKind(
 				field{name: "name", kind: plainText},
@@ -341,7 +327,7 @@ var objectShapes = map[ObjectType]*kind{
 			declaredEventsBound,
 		)},
 		field{name: "builtFrom", kind: enumerationKind("Base"), presence: optional},
-		field{name: "install", refusedName: "lay", presence: optional, kind: shapeKind(
+		field{name: "install", presence: optional, kind: shapeKind(
 			field{name: "paths", kind: installPathsKind},
 			field{name: "modules", kind: installModulesKind},
 		)},
@@ -419,11 +405,6 @@ func checkShape(shape *kind, object *jsonValue, path string, topLevel bool) *fin
 	for _, listed := range shape.fields {
 		if listed.presence == dependent {
 			continue
-		}
-		if listed.refusedName != "" && object.member(listed.refusedName) != nil {
-			refused := fieldFinding(ReasonFieldUnknown, joinPath(path, listed.refusedName))
-			refused.words = refusedByName("field", listed.refusedName, listed.name)
-			return refused
 		}
 		fieldPath := joinPath(path, listed.name)
 		value := object.member(listed.name)
@@ -524,11 +505,6 @@ func checkValue(expected *kind, value *jsonValue, path string) *finding {
 	case formFormat:
 		if value.kind != jsonString {
 			return fieldFinding(ReasonFieldWrongType, path)
-		}
-		if value.text == refusedFormat {
-			refused := fieldFinding(ReasonVersionUnknown, path)
-			refused.words = refusedByName("format", refusedFormat, stewardReportFormat)
-			return refused
 		}
 		if value.text != stewardReportFormat {
 			return fieldFinding(ReasonVersionUnknown, path)
