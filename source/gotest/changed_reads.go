@@ -47,10 +47,45 @@ func readsNamed(log []string, directory string, root string, last *RerunRecord, 
 //   - a directory it opened by each entry's stat: its entries' names, its files' modes and blobs, and each
 //     subdirectory's names and kinds.
 //
-// A submodule's gitlink is a directory on disk, keyed as one. A path is the log's own, read from directory, the
-// tested package's, and each chdir after it, every log starting from that directory again at its `# test log` line,
-// and named from root with forward slashes. A path outside the tree, the module cache's or the system's, isn't named.
+// A submodule's gitlink is a directory on disk, keyed as one. A path is read and named as TreeReads reads and names it,
+// so a path outside the tree, the module cache's or the system's, isn't named.
 func ReadsChanged(log []string, directory string, root string, last map[string]string, now map[string]string) []string {
+	before, after := directoryEntries(last), directoryEntries(now)
+	changed, said := []string{}, map[string]bool{}
+	for _, read := range TreeReads(log, directory, root) {
+		if said[read.Path] {
+			continue
+		}
+		moved := last[read.Path] != now[read.Path]
+		// The root is no entry of the tree's objects, and a directory all the same.
+		if read.Path == "." || isDirectoryObject(last[read.Path]) || isDirectoryObject(now[read.Path]) {
+			moved = entryStampInput(before[read.Path]) != entryStampInput(after[read.Path])
+			if read.Kind == "open" {
+				moved = !maps.Equal(entryKeys(before, before[read.Path]), entryKeys(after, after[read.Path]))
+			}
+		}
+		if moved {
+			said[read.Path] = true
+			changed = append(changed, read.Path)
+		}
+	}
+	return changed
+}
+
+// TreeRead is one path a test log says its test opened or statted in the tree under test (TreeReads).
+type TreeRead struct {
+	// Kind is `open` or `stat`, as the log says the read.
+	Kind string
+	// Path is the path named from the tree's root with forward slashes, `.` for the root itself.
+	Path string
+}
+
+// TreeReads is each open and stat log, a package's test log (TestReads), holds whose path is in the tree under test at
+// root, in the order the log holds them, each time it is read. A path is the log's own, read from directory, the tested
+// package's, and each chdir after it, every log starting from that directory again at its header line
+// (LogHeaderLine), and named from root, as handed or with its links followed, with forward slashes. A path outside
+// the tree, the module cache's or the system's, is left out.
+func TreeReads(log []string, directory string, root string) []TreeRead {
 	roots := []string{filepath.Clean(root)}
 	if resolved, resolveError := filepath.EvalSymlinks(root); resolveError == nil && resolved != roots[0] {
 		roots = append(roots, resolved)
@@ -64,11 +99,10 @@ func ReadsChanged(log []string, directory string, root string, last map[string]s
 		}
 		return "", false
 	}
-	before, after := directoryEntries(last), directoryEntries(now)
 	working := directory
-	changed, said := []string{}, map[string]bool{}
+	reads := []TreeRead{}
 	for _, line := range log {
-		if line == logHeaderLine {
+		if line == LogHeaderLine {
 			working = directory
 			continue
 		}
@@ -84,24 +118,11 @@ func ReadsChanged(log []string, directory string, root string, last map[string]s
 			working = readPath
 			continue
 		}
-		relative, inTree := within(readPath)
-		if !inTree || said[relative] {
-			continue
-		}
-		moved := last[relative] != now[relative]
-		// The root is no entry of the tree's objects, and a directory all the same.
-		if relative == "." || isDirectoryObject(last[relative]) || isDirectoryObject(now[relative]) {
-			moved = entryStampInput(before[relative]) != entryStampInput(after[relative])
-			if kind == "open" {
-				moved = !maps.Equal(entryKeys(before, before[relative]), entryKeys(after, after[relative]))
-			}
-		}
-		if moved {
-			said[relative] = true
-			changed = append(changed, relative)
+		if relative, inTree := within(readPath); inTree {
+			reads = append(reads, TreeRead{Kind: kind, Path: relative})
 		}
 	}
-	return changed
+	return reads
 }
 
 // isDirectoryObject reports whether an object of the tree under test is a directory on disk: a tree, or a submodule's
