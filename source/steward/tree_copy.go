@@ -58,6 +58,10 @@ type treeCopyOptions struct {
 	// readOnly leaves no file or directory of the tree writable once it is copied: files 0444, or 0555 when the tree
 	// records them executable, and directories 0555.
 	readOnly bool
+	// directoriesWritable, beside readOnly, leaves every directory of the tree its owner's write permission while each
+	// file stays read-only, as the run's work tree is copied: a step adds what it makes beside the files, but changes
+	// none of them by writing it.
+	directoriesWritable bool
 	// submodules copies each gitlink with its commit's tree, read from the history's own store or from the repositories
 	// under its modules directory, where git keeps a submodule's objects. Without it, each gitlink is copied as an
 	// empty directory, as git's own checkout leaves a submodule it wasn't asked to fill.
@@ -159,7 +163,7 @@ func copyTree(gitDirectory string, commit string, directory string, options tree
 			return copiedTree{}, copier.writeFailed(link.path, failure)
 		}
 	}
-	if options.readOnly {
+	if options.readOnly && !options.directoriesWritable {
 		// The modes leave nothing writable to the run's accounts, the way the contract's first wall says. The run's own
 		// account owns what it copied, so code it runs could give a mode back; a second account, which owns the tree
 		// and runs nothing of the candidate's, is what makes the wall absolute, and is the runner's to bring

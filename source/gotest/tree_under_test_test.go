@@ -105,7 +105,8 @@ func (objects looseObjects) commit(files map[string]string) string {
 // directoryGo is a ToolRunner whose go reads which.txt in the directory it runs in, says it, and for go list prints
 // the module's package unless it read added, noting each subcommand and what it read, so a test sees which tree each
 // go ran in. In a directory whose go.work uses no module there, it answers as go 1.27.4 does: it says so, and go list
-// -e prints the pattern it was handed and exits 0, while any other go exits 1.
+// -e prints the pattern it was handed and exits 0, while any other go exits 1. Its git, which writes the work tree's
+// index on a run built from the base, passes and is not noted.
 type directoryGo struct {
 	mutex sync.Mutex
 	ran   []string
@@ -115,6 +116,9 @@ func (fake *directoryGo) runner() steward.ToolRunner {
 	return steward.ToolRunner{
 		Find: func(name string) (string, error) { return "/fake/bin/" + name, nil },
 		Run: func(cancel context.Context, command steward.ToolCommand) (steward.ToolExit, error) {
+			if command.Path == "/fake/bin/git" {
+				return steward.ToolExit{}, nil
+			}
 			content, _ := os.ReadFile(filepath.Join(command.Directory, "which.txt"))
 			fake.mutex.Lock()
 			said := command.Arguments[0]

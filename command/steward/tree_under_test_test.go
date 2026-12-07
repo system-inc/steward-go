@@ -81,7 +81,8 @@ func commitFiles(t *testing.T, root string, files map[string]string) string {
 	return write("commit", fmt.Appendf(nil, "tree %s\nauthor %s\ncommitter %s\n\narea: a change\n", tree(""), signature, signature))
 }
 
-// directoryTools is a ToolRunner that starts nothing and notes each program's name and the directory it ran in.
+// directoryTools is a ToolRunner that starts nothing and notes each program's name and the directory it ran in, but
+// for git, which writes the work tree's index on a run built from the base before any step's tool runs there.
 type directoryTools struct {
 	mutex sync.Mutex
 	ran   []string
@@ -91,6 +92,9 @@ func (tools *directoryTools) runner() steward.ToolRunner {
 	return steward.ToolRunner{
 		Find: func(name string) (string, error) { return "/fake/bin/" + name, nil },
 		Run: func(cancel context.Context, command steward.ToolCommand) (steward.ToolExit, error) {
+			if command.Path == "/fake/bin/git" {
+				return steward.ToolExit{}, nil
+			}
 			tools.mutex.Lock()
 			tools.ran = append(tools.ran, filepath.Base(command.Path)+" "+command.Directory)
 			tools.mutex.Unlock()
@@ -101,8 +105,8 @@ func (tools *directoryTools) runner() steward.ToolRunner {
 
 // TestBuiltFromTheBaseTheStepsJudgeTheCandidate runs each of this steward's steps that judges the project's own files
 // on a run built from the base, where the checkout holds the base's tree: the dash and name checks read the candidate's
-// files, and gofmt, go test and node run in the candidate's copied tree. Built from the candidate, each judges the
-// checkout.
+// files, and gofmt, go test and node run in the run's work tree, a copy of the candidate's. Built from the candidate,
+// each judges the checkout.
 func TestBuiltFromTheBaseTheStepsJudgeTheCandidate(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
