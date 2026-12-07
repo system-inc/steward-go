@@ -13,7 +13,7 @@ type reportState struct {
 	objectCount int
 	command     string
 	// event is the event Begin names, empty when it names none. A Landing follows only a Land's Begin, or one naming
-	// none.
+	// none, and a StepEnded says its scope only after a Proof's, an Ask's, or one naming none, which means Ask.
 	event         string
 	typeCounts    map[ObjectType]int
 	openStep      *stepKey
@@ -58,7 +58,7 @@ func (state *reportState) admit(text []byte) (*jsonValue, ObjectType, *finding) 
 	if !parsed {
 		return nil, "", &finding{reason: ReasonNotJson}
 	}
-	objectType, failed := checkObjectShape(object, len(text))
+	objectType, failed := checkObjectShape(object, len(text), state.event)
 	if failed != nil {
 		return nil, "", failed
 	}

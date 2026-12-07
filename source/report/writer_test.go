@@ -529,6 +529,48 @@ func TestWriterRefusesAnObjectPastItsPieces(t *testing.T) {
 
 // TestWriterRefusesWhatAReaderWould checks the writer refuses, with the reader's own reason and field,
 // what a reader would refuse, and that the report goes on unharmed after.
+// TestWriterWritesAScopeAsOneLine holds a step's scope to what its reason is held to: one line, the root taken out, and
+// past its bound cut to it and saying so, never refused, so a step's end is never lost for the words that say what it
+// judged.
+func TestWriterWritesAScopeAsOneLine(t *testing.T) {
+	t.Parallel()
+	for _, reportForm := range forms {
+		t.Run(reportForm.name, func(t *testing.T) {
+			t.Parallel()
+			var output bytes.Buffer
+			writer := reportForm.newWriter(&output)
+			writer.SetRoots("/work/example")
+			for _, object := range []Object{
+				Begin{Command: CommandVerify, Project: "example", Event: new(RunEventAsk)},
+				StepStarted{Name: "Vet", Phase: PhaseCheck},
+				StepEnded{Name: "Vet", Phase: PhaseCheck, Outcome: StepPassed, Scope: new("3 of 9 packages:\nthe 1 changed under /work/example/wire")},
+				StepStarted{Name: "Tests", Phase: PhaseTest},
+				StepEnded{Name: "Tests", Phase: PhaseTest, Outcome: StepFailed, Scope: new(strings.Repeat("s", 500))},
+				End{Outcome: OutcomeFailed},
+			} {
+				if failure := writer.Write(object); failure != nil {
+					t.Fatalf("writing %s: %v", object.Type(), failure)
+				}
+			}
+			if failure := writer.Close(); failure != nil {
+				t.Fatal(failure)
+			}
+			read, failure := reportForm.read(&output, ReadOptions{})
+			if failure != nil || read.Answer != AnswerRead {
+				t.Fatalf("the report doesn't read: %v %v", failure, read.Refusal)
+			}
+			vetted := read.Objects[2].Object.(StepEnded)
+			if vetted.Scope == nil || *vetted.Scope != "3 of 9 packages: the 1 changed under wire" {
+				t.Errorf("Vet's scope is %v, want one line with the root taken out", vetted.Scope)
+			}
+			tested := read.Objects[4].Object.(StepEnded)
+			if tested.Scope == nil || utf8.RuneCountInString(*tested.Scope) != TextBound || !strings.HasSuffix(*tested.Scope, "[cut from 500 characters]") {
+				t.Errorf("Tests' scope is %v, want it cut to %d characters, saying so", tested.Scope, TextBound)
+			}
+		})
+	}
+}
+
 func TestWriterRefusesWhatAReaderWould(t *testing.T) {
 	t.Parallel()
 	begin := Begin{Command: CommandVerify, Project: "example"}
@@ -554,6 +596,18 @@ func TestWriterRefusesWhatAReaderWould(t *testing.T) {
 		{name: "SecondsNotFinite", before: []Object{begin, started}, object: StepEnded{Name: "Tests", Phase: PhaseTest, Outcome: StepPassed, Seconds: math.Inf(1)}, reason: ReasonValueNotInSet, field: "seconds"},
 		{name: "PartNotANumber", before: []Object{begin, started}, object: StepEnded{Name: "Tests", Phase: PhaseTest, Outcome: StepPassed, Seconds: 1, Parts: []Part{{Name: "a", Seconds: math.NaN()}}}, reason: ReasonValueNotInSet, field: "parts.0.seconds"},
 		{name: "ReasonOnAStepThatPassed", before: []Object{begin, started}, object: StepEnded{Name: "Tests", Phase: PhaseTest, Outcome: StepPassed, Seconds: 1, Reason: new("skipped")}, reason: ReasonFieldUnknown, field: "reason"},
+		{name: "ScopeInALand",
+			before: []Object{Begin{Command: CommandVerify, Project: "example", Event: new(RunEventLand)}, started},
+			object: StepEnded{Name: "Tests", Phase: PhaseTest, Outcome: StepPassed, Seconds: 1, Scope: new("3 of 9 packages")},
+			reason: ReasonFieldUnknown, field: "scope"},
+		{name: "ScopeInAFill",
+			before: []Object{Begin{Command: CommandVerify, Project: "example", Event: new(RunEventFill)}, started},
+			object: StepEnded{Name: "Tests", Phase: PhaseTest, Outcome: StepPassed, Seconds: 1, Scope: new("3 of 9 packages")},
+			reason: ReasonFieldUnknown, field: "scope"},
+		{name: "ScopeOnASkippedStep",
+			before: []Object{Begin{Command: CommandVerify, Project: "example", Event: new(RunEventProof)}},
+			object: StepEnded{Name: "Tests", Phase: PhaseTest, Outcome: StepSkipped, Scope: new("3 of 9 packages")},
+			reason: ReasonFieldUnknown, field: "scope"},
 		{name: "MeasuredWithoutAValue", before: []Object{begin}, object: Metric{Name: "m", Unit: "s", Better: BetterLower, Measured: MeasurementMeasured}, reason: ReasonFieldMissing, field: "value"},
 		{name: "UnchangedWithAValue", before: []Object{begin}, object: Metric{Name: "m", Value: new(1.0), Unit: "s", Better: BetterLower, Measured: MeasurementUnchanged}, reason: ReasonFieldUnknown, field: "value"},
 		{name: "CountPastWhatAFloatHolds", before: []Object{begin}, object: Count{Name: "c", Value: maximumCount + 1}, reason: ReasonValueNotInSet, field: "value"},
