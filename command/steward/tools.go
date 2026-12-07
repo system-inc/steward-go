@@ -107,7 +107,7 @@ func shellCommand(words ...string) string {
 }
 
 // treeUnderTest is the directory of the tree a step judges, as steward.Context.TreeUnderTest opens it: built from the
-// base, the candidate's copied tree, since the checkout holds the base's; the checkout otherwise.
+// base, the candidate's read-only copy, since the checkout holds the base's; the checkout otherwise.
 func treeUnderTest(stepContext *steward.Context) (string, error) {
 	tree, failure := stepContext.TreeUnderTest()
 	if failure != nil {

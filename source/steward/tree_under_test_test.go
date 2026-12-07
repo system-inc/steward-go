@@ -16,7 +16,8 @@ import (
 const baseCommit = "1111111111111111111111111111111111111111"
 
 // treeReadingTools is a ToolRunner whose one program reads which.txt in the directory it runs in and says what it
-// read and where, noting each directory, so a test sees which tree a tool ran in.
+// read and where, noting each directory, so a test sees which tree a tool ran in. Its git, which writes the work tree's
+// index on a run built from the base, passes and is not noted.
 type treeReadingTools struct {
 	mutex       sync.Mutex
 	directories []string
@@ -26,6 +27,9 @@ func (tools *treeReadingTools) runner() ToolRunner {
 	return ToolRunner{
 		Find: func(name string) (string, error) { return "/fake/bin/" + name, nil },
 		Run: func(cancel context.Context, command ToolCommand) (ToolExit, error) {
+			if command.Path == "/fake/bin/git" {
+				return ToolExit{}, nil
+			}
 			tools.mutex.Lock()
 			tools.directories = append(tools.directories, command.Directory)
 			tools.mutex.Unlock()
@@ -59,16 +63,18 @@ func runUnderTest(t *testing.T, root string, variables map[string]string, tools 
 	return runVerifyStepIn(t, "verify", root, variables, tools.runner(), temporary, project)
 }
 
-// TestAToolUnderTestRunsInTheCandidatesTreeWhenBuiltFromTheBase runs a tool marked UnderTest in the candidate's copied
-// tree when the steward was built from the base, since the checkout holds the base's tree, while a tool not marked
-// runs in the checkout, and TreeUnderTest opens the copied tree. The copied tree's path is taken out of what the tool
-// says and out of the report and standard error, as the project's root is.
+// TestAToolUnderTestRunsInTheCandidatesTreeWhenBuiltFromTheBase runs a tool marked UnderTest in the run's work tree,
+// a copy of the candidate's tree, when the steward was built from the base, since the checkout holds the base's tree,
+// while a tool not marked runs in the checkout, and TreeUnderTest opens the candidate's read-only copy, a tree apart
+// from the work tree. Each copied tree's path is taken out of what the tool says and out of the report and standard
+// error, as the project's root is.
 func TestAToolUnderTestRunsInTheCandidatesTreeWhenBuiltFromTheBase(t *testing.T) {
 	t.Parallel()
 	root, candidate := underTestCheckout(t)
 	variables := map[string]string{VariableCandidate: candidate, VariableBuiltFrom: string(BuiltFromBase), VariableBase: baseCommit}
 	tools := &treeReadingTools{}
 	temporary := t.TempDir()
+	judged := ""
 	ran := runUnderTest(t, root, variables, tools, temporary, func(stepContext *Context) error {
 		underTest, failure := stepContext.RunTool(Tool{Name: "go", UnderTest: true})
 		if failure != nil {
@@ -92,6 +98,7 @@ func TestAToolUnderTestRunsInTheCandidatesTreeWhenBuiltFromTheBase(t *testing.T)
 		if content, failure := tree.ReadFile("which.txt"); failure != nil || string(content) != "candidate\n" {
 			t.Errorf("TreeUnderTest read %q, %v, want the candidate's", content, failure)
 		}
+		judged = tree.Name()
 		return stepContext.Fail(report.Failure{Message: "named " + filepath.Join(tree.Name(), "which.txt")})
 	})
 	expectScratchRun(t, ran, 1, "Started Tests", "Failure", "Ended Tests Failed", "End Failed")
@@ -101,8 +108,8 @@ func TestAToolUnderTestRunsInTheCandidatesTreeWhenBuiltFromTheBase(t *testing.T)
 	if !strings.Contains(ran.stderr, "Tests failed: named which.txt") || strings.Contains(ran.stderr, temporary) {
 		t.Errorf("standard error names the copied tree's path, or doesn't say the Failure:\n%s", ran.stderr)
 	}
-	if len(tools.directories) != 2 || !strings.HasPrefix(tools.directories[0], temporary) || tools.directories[1] != root {
-		t.Errorf("the tools ran in %q, want the copied tree under %s, then the checkout %s", tools.directories, temporary, root)
+	if len(tools.directories) != 2 || !strings.HasPrefix(tools.directories[0], temporary) || tools.directories[0] == judged || tools.directories[1] != root {
+		t.Errorf("the tools ran in %q, want the work tree under %s apart from the read-only copy %s, then the checkout %s", tools.directories, temporary, judged, root)
 	}
 }
 
