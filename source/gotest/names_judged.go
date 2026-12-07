@@ -1,0 +1,413 @@
+package gotest
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/system-inc/steward-go/source/tree"
+)
+
+// NamesJudged is a whole-tree reader's declaration of the names its walks act on. A whole-tree reader is a test package
+// that walks a repository from its root on purpose, a census of every Go file for one, which Go's test cache can only
+// key on every directory the walk lists, each entry's size and time among it (cmd/go's hashOpen), so a file added
+// anywhere reruns it. A project that keys such a reader itself, by the names and modes of the tree's paths (the names
+// part, Key) and the contents of the files it judges (a part of the project's own), can narrow the names part to the
+// names the walks act on: a walk that lists every directory it enters and passes every other name by unread gives the
+// same answer whatever those other names are, so a folder of documents alone moves nothing, and a new folder holding a
+// Go file moves it.
+//
+// A declaration can't be proven the way a read can, since a walk lists everything it enters and a test log shows the
+// listing, never which names in it the walk acted on. So it is proven by a test in the reader's own package,
+// UnjudgedNamesGuard, which plants a folder of names the declaration matches none of and shows the answer unchanged,
+// and plants each of a few names it matches and shows the answer moved (PlantUnjudgedNames); and the project's own
+// test holds each declaring reader to that test, to a reason and to controls the declaration keeps (Unproven).
+//
+// Names match as a case-insensitive volume finds them, macOS's default, where a stat of go.mod finds Go.mod and a walk
+// acts on it as on go.mod: a pattern and a path written in ASCII match with their letters folded, and a path holding
+// any other character is kept whatever the patterns say. Folding it as the volume does takes Unicode's full case
+// folding, a ligature as the letters it joins, and its forms normalized, which the standard library doesn't carry, and
+// keeping a name the walk passes by costs a rerun, where leaving out one it acts on would replay a stale pass.
+type NamesJudged struct {
+	// Patterns are the names the reader's walks act on, each a slash-separated pattern TreePatternMatches reads, such
+	// as `**/*.go` or `**/vendor`, written in ASCII. None keeps every name. A pattern matching no path of the tree is no
+	// error: a name the tree doesn't hold yet is one whose arrival the key must still see.
+	Patterns []string
+	// StatedByName are the paths, patterns as Patterns are, whose existence and kind the reader's tests ask by a stat,
+	// never its size or time, which the names part keeps beside Patterns. They narrow nothing by themselves: a
+	// declaration with no Patterns keeps every name.
+	StatedByName []string
+	// Reason is why the reader's walks act on no name but these, which a reader declaring them must say.
+	Reason string
+}
+
+// UnjudgedNamesGuard is the test a reader declaring NamesJudged holds in its own package, which plants a folder of
+// names its declaration matches none of, then each of its controls, and shows its answer stays and moves
+// (PlantUnjudgedNames). Unproven finds it by its name.
+const UnjudgedNamesGuard = "TestItsWalkPassesByUnjudgedNames"
+
+// JudgedControlsName is the variable a test file of a reader declaring NamesJudged holds at its top level: names its
+// walks act on, slash paths below its fixture's root, each a string literal, so Unproven reads them by parsing, and
+// UnjudgedNamesGuard plants each (PlantedNames.Controls).
+const JudgedControlsName = "judgedControls"
+
+// symbolicLinkMode is the mode `git ls-tree` gives a symbolic link, as the tree package reads it.
+const symbolicLinkMode = "120000"
+
+// TreePatternMatches reports whether entryPath matches pattern, both slash separated: each segment by path.Match, and a
+// `**` segment standing for any number of segments, none included. A malformed segment matches nothing.
+func TreePatternMatches(pattern string, entryPath string) bool {
+	return treeSegmentsMatch(strings.Split(pattern, "/"), strings.Split(entryPath, "/"))
+}
+
+// treeSegmentsMatch is TreePatternMatches over the segments left of each.
+func treeSegmentsMatch(pattern []string, segments []string) bool {
+	if len(pattern) == 0 {
+		return len(segments) == 0
+	}
+	if pattern[0] == "**" {
+		for skipped := 0; skipped <= len(segments); skipped++ {
+			if treeSegmentsMatch(pattern[1:], segments[skipped:]) {
+				return true
+			}
+		}
+		return false
+	}
+	if len(segments) == 0 {
+		return false
+	}
+	matched, matchError := path.Match(pattern[0], segments[0])
+	return matchError == nil && matched && treeSegmentsMatch(pattern[1:], segments[1:])
+}
+
+// Keyed reports which paths of entries, a tree's listing as tree.ParseListing reads `git ls-tree -r -t -z`, the names
+// part of a reader declaring judged holds: every path for a declaration of no Patterns, or one holding a pattern it
+// can't read (patternsUnread), which Key refuses; and otherwise each path it keeps by its name (keeps), each symbolic
+// link and submodule gitlink, since a walk can reach judged files through either and its name says nothing of what is
+// behind it, and every directory holding one of those at any depth, the listings a walk reads on its way to them.
+func (judged NamesJudged) Keyed(entries []tree.Entry) func(entryPath string) bool {
+	if len(judged.Patterns) == 0 || len(judged.patternsUnread()) > 0 {
+		return func(string) bool { return true }
+	}
+	keyed := map[string]bool{}
+	for _, entry := range entries {
+		if entry.Type != "commit" && entry.Mode != symbolicLinkMode && !judged.keeps(entry.Path) {
+			continue
+		}
+		keyed[entry.Path] = true
+		for directory := path.Dir(entry.Path); directory != "." && directory != "/"; directory = path.Dir(directory) {
+			keyed[directory] = true
+		}
+	}
+	return func(entryPath string) bool { return keyed[entryPath] }
+}
+
+// Key is the names part of the key of a reader declaring judged over entries, a tree's listing as Keyed reads it: the
+// sha256, in hex, of the mode and path of each path Keyed holds, in path order, less each passedBy reports, a path
+// below a directory the reader's walks never enter, whose listing they never read; nil passes none by. A path added,
+// removed, renamed or made another kind among them moves it, and an edit to a file's contents doesn't, since what the
+// reader reads of a file's bytes is a part of its key of the caller's own. A declaration holding a pattern it can't
+// read is refused, so a reader whose names can't be read gets no key and is never replayed.
+func (judged NamesJudged) Key(entries []tree.Entry, passedBy func(entryPath string) bool) (string, error) {
+	if unread := judged.patternsUnread(); len(unread) > 0 {
+		return "", errors.New("the names it judges can't be read: " + strings.Join(unread, "; "))
+	}
+	keyed := judged.Keyed(entries)
+	sorted := slices.SortedFunc(slices.Values(entries), func(first tree.Entry, second tree.Entry) int {
+		return strings.Compare(first.Path, second.Path)
+	})
+	names := sha256.New()
+	for _, entry := range sorted {
+		if !keyed(entry.Path) || (passedBy != nil && passedBy(entry.Path)) {
+			continue
+		}
+		fmt.Fprintf(names, "%s %s\x00", entry.Mode, entry.Path)
+	}
+	return hex.EncodeToString(names.Sum(nil)), nil
+}
+
+// AbsenceKeyed reports whether the names part of a reader declaring judged would move were entryPath, a slash path
+// from the tree's root that the tree doesn't hold, to arrive as a file: always for a declaration Keyed keeps every
+// path for, and otherwise for a path it would keep by its name (keeps), or one with a `.git` segment in any case,
+// which git never holds in a tree, so the tree itself keys its absence. A reader's read proof vouches for an absence
+// its test read only when this holds, or when a part of its key of the caller's own would hold the path, as a contents
+// part holds each file it judges; any other is a name its walks pass by, whose arrival would move nothing.
+func (judged NamesJudged) AbsenceKeyed(entryPath string) bool {
+	if len(judged.Patterns) == 0 || len(judged.patternsUnread()) > 0 {
+		return true
+	}
+	if slices.ContainsFunc(strings.Split(entryPath, "/"), func(segment string) bool {
+		return strings.EqualFold(segment, ".git")
+	}) {
+		return true
+	}
+	return judged.keeps(entryPath)
+}
+
+// keeps reports whether judged's names part holds entryPath by its name: a path holding a character outside ASCII,
+// which it can't fold as a case-insensitive volume does, or one a pattern of Patterns or StatedByName matches with the
+// letters of both folded.
+func (judged NamesJudged) keeps(entryPath string) bool {
+	if !isASCII(entryPath) {
+		return true
+	}
+	folded := strings.ToLower(entryPath)
+	return slices.ContainsFunc(slices.Concat(judged.Patterns, judged.StatedByName), func(pattern string) bool {
+		return TreePatternMatches(strings.ToLower(pattern), folded)
+	})
+}
+
+// patternsUnread is why each pattern of judged's Patterns and StatedByName can't narrow its names part, one line
+// each, empty when every one can: one holding a character outside ASCII, which it can't fold, or a segment path.Match
+// can't read, which would match nothing and so leave out the names it means to keep.
+func (judged NamesJudged) patternsUnread() []string {
+	var unread []string
+	for _, pattern := range slices.Concat(judged.Patterns, judged.StatedByName) {
+		if !isASCII(pattern) {
+			unread = append(unread, "its pattern "+strconv.Quote(pattern)+" holds a character outside ASCII, "+
+				"which it can't fold as a case-insensitive volume does")
+			continue
+		}
+		for segment := range strings.SplitSeq(pattern, "/") {
+			if _, matchError := path.Match(segment, ""); matchError != nil {
+				unread = append(unread, fmt.Sprintf("its pattern %q doesn't read: %v", pattern, matchError))
+				break
+			}
+		}
+	}
+	return unread
+}
+
+// isASCII reports whether text holds no character outside ASCII.
+func isASCII(text string) bool {
+	for index := range len(text) {
+		if text[index] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+// Unproven is why judged stands unproven by testFiles, the reader's package's test files, one line each, empty when it
+// stands, since its key trusts each pattern only as far as those tests show it: a declaration of Patterns says its
+// Reason, holds UnjudgedNamesGuard, and declares JudgedControlsName, each control a name written in ASCII that it
+// keeps (keeps), so a pattern dropped from it while its walk still acts on that name is refused here; and every
+// pattern of it reads (patternsUnread). A declaration of no Patterns keeps every name, and stands with no test.
+func (judged NamesJudged) Unproven(testFiles []string) []string {
+	if len(judged.Patterns) == 0 {
+		return nil
+	}
+	unproven := judged.patternsUnread()
+	if strings.TrimSpace(judged.Reason) == "" {
+		unproven = append(unproven, "declares the names its walks act on and says no reason")
+	}
+	if !slices.ContainsFunc(testFiles, func(file string) bool {
+		contents, readError := os.ReadFile(file)
+		return readError == nil && strings.Contains(string(contents), "func "+UnjudgedNamesGuard+"(")
+	}) {
+		unproven = append(unproven, "declares the names its walks act on, and none of its tests is "+
+			UnjudgedNamesGuard+", which shows its walks pass every other name by")
+	}
+	controls, declared, unread := judgedControlsOf(testFiles)
+	unproven = append(unproven, unread...)
+	if !declared {
+		return append(unproven, "declares the names its walks act on, and none of its tests declares "+
+			JudgedControlsName+", the names "+UnjudgedNamesGuard+" plants to show each moves its answer")
+	}
+	if len(controls) == 0 && len(unread) == 0 {
+		unproven = append(unproven, "declares an empty "+JudgedControlsName+", so no name shows its walks act")
+	}
+	for _, control := range controls {
+		switch {
+		case !isASCII(control):
+			unproven = append(unproven, "its control "+strconv.Quote(control)+" holds a character outside ASCII, "+
+				"which the key keeps whatever the patterns say, so it shows no pattern holds it")
+		case !judged.keeps(control):
+			unproven = append(unproven, "its control "+control+" matches no pattern of the names it judges, so "+
+				"its walks act on a name its key doesn't hold")
+		}
+	}
+	return unproven
+}
+
+// judgedControlsOf is the JudgedControlsName testFiles declare at their top level, each element's value, whether any
+// declares it, and why an element or a file can't be read, one line each: a file that doesn't read or parse, or an
+// element that is no string literal, which only a run could read.
+func judgedControlsOf(testFiles []string) ([]string, bool, []string) {
+	var controls []string
+	var unread []string
+	declared := false
+	for _, file := range testFiles {
+		parsed, parseError := parser.ParseFile(token.NewFileSet(), file, nil, parser.SkipObjectResolution)
+		if parseError != nil {
+			unread = append(unread, "its test file "+file+" doesn't parse: "+parseError.Error())
+			continue
+		}
+		for _, declaration := range parsed.Decls {
+			general, isGeneral := declaration.(*ast.GenDecl)
+			if !isGeneral || general.Tok != token.VAR {
+				continue
+			}
+			for _, specification := range general.Specs {
+				value, isValue := specification.(*ast.ValueSpec)
+				if !isValue {
+					continue
+				}
+				for index, name := range value.Names {
+					if name.Name != JudgedControlsName {
+						continue
+					}
+					declared = true
+					var literal *ast.CompositeLit
+					if index < len(value.Values) {
+						literal, _ = value.Values[index].(*ast.CompositeLit)
+					}
+					if literal == nil {
+						unread = append(unread, "its "+JudgedControlsName+" in "+file+" is no composite literal")
+						continue
+					}
+					for _, element := range literal.Elts {
+						control, why := stringLiteral(element)
+						if why != "" {
+							unread = append(unread, "its "+JudgedControlsName+" in "+file+" holds "+why)
+							continue
+						}
+						controls = append(controls, control)
+					}
+				}
+			}
+		}
+	}
+	return controls, declared, unread
+}
+
+// stringLiteral is the value of expression, a Go string literal, or why it is none.
+func stringLiteral(expression ast.Expr) (string, string) {
+	literal, isLiteral := expression.(*ast.BasicLit)
+	if !isLiteral || literal.Kind != token.STRING {
+		return "", fmt.Sprintf("an element that is no string literal, a %T", expression)
+	}
+	value, unquoteError := strconv.Unquote(literal.Value)
+	if unquoteError != nil {
+		return "", "the literal " + literal.Value + ", which doesn't unquote"
+	}
+	return value, ""
+}
+
+// PlantedNames is what UnjudgedNamesGuard hands PlantUnjudgedNames: how to lay the reader's fixture and read its
+// answer, the folder of names its declaration matches none of, and the names it matches, each planted alone.
+type PlantedNames struct {
+	// Lay lays the reader's fixture, a tree its walks act on, in a new directory each call, and answers its root.
+	Lay func() (string, error)
+	// Answer is what the reader's walks answer over the tree at root, written out so two answers can be compared and a
+	// difference shown.
+	Answer func(root string) (string, error)
+	// Unjudged is a folder of files whose names the reader's declaration matches none of, each a slash path below the
+	// fixture's root to its contents: a document, notes and data, one named in capitals, at more than one depth.
+	Unjudged map[string]string
+	// Controls are names the reader's walks act on, slash paths below the fixture's root, one for each pattern of its
+	// declaration the fixture can show acted on: the test file's JudgedControlsName, which Unproven holds to the
+	// declaration.
+	Controls []string
+	// Plant plants control, one of Controls, below root as the reader's walks would act on it: a Go file that parses,
+	// a directory where the walk acts on one.
+	Plant func(root string, control string) error
+}
+
+// PlantUnjudgedNames is why planted fails to show a reader's walks pass by every name its declaration leaves out and
+// act on each it keeps, one line each, empty when it shows both. Unjudged, planted in a fixture, leaves its answer as
+// it was without it, so a key that the folder moves no part of replays an answer the folder could not have changed;
+// and each of Controls, planted in a fixture beside Unjudged, moves the answer the fixture and the folder give, so a
+// walk that comes to pass that name by is refused, by the control's name. A planted with no Unjudged, no Controls or
+// a function missing shows neither, and is refused.
+func PlantUnjudgedNames(planted PlantedNames) []string {
+	if planted.Lay == nil || planted.Answer == nil || planted.Plant == nil {
+		return []string{"it says no way to lay the fixture, read its answer or plant a control"}
+	}
+	var failures []string
+	if len(planted.Unjudged) == 0 {
+		failures = append(failures, "it plants no unjudged name, so nothing shows its walks pass one by")
+	}
+	if len(planted.Controls) == 0 {
+		failures = append(failures, "it plants no control, so nothing shows its walks act on a name they keep")
+	}
+	if len(failures) > 0 {
+		return failures
+	}
+	root, without, laidFailure := laidAnswer(planted, nil)
+	if laidFailure != "" {
+		return []string{laidFailure}
+	}
+	if writeError := writeFiles(root, planted.Unjudged); writeError != nil {
+		return []string{"planting the unjudged folder: " + writeError.Error()}
+	}
+	with, answerError := planted.Answer(root)
+	switch {
+	case answerError != nil:
+		failures = append(failures, "reading the answer with the unjudged folder: "+answerError.Error())
+	case with != without:
+		failures = append(failures, fmt.Sprintf("the answer moved with the unjudged folder: %q with it, %q without",
+			with, without))
+	}
+	for _, control := range planted.Controls {
+		root, alone, laidFailure := laidAnswer(planted, planted.Unjudged)
+		if laidFailure != "" {
+			failures = append(failures, control+": "+laidFailure)
+			continue
+		}
+		if plantError := planted.Plant(root, control); plantError != nil {
+			failures = append(failures, control+": planting it: "+plantError.Error())
+			continue
+		}
+		moved, answerError := planted.Answer(root)
+		switch {
+		case answerError != nil:
+			failures = append(failures, control+": reading the answer with it planted: "+answerError.Error())
+		case moved == alone:
+			failures = append(failures, control+" left the answer as it was, so the walks pass its name by")
+		}
+	}
+	return failures
+}
+
+// laidAnswer lays planted's fixture with files planted in it, and answers its root and the answer over it, or why it
+// couldn't, empty when it could.
+func laidAnswer(planted PlantedNames, files map[string]string) (string, string, string) {
+	root, layError := planted.Lay()
+	if layError != nil {
+		return "", "", "laying the fixture: " + layError.Error()
+	}
+	if writeError := writeFiles(root, files); writeError != nil {
+		return "", "", "planting the unjudged folder: " + writeError.Error()
+	}
+	answer, answerError := planted.Answer(root)
+	if answerError != nil {
+		return "", "", "reading the answer: " + answerError.Error()
+	}
+	return root, answer, ""
+}
+
+// writeFiles writes each of files, a slash path below root to its contents, making the directories it needs.
+func writeFiles(root string, files map[string]string) error {
+	for filePath, contents := range files {
+		place := filepath.Join(root, filepath.FromSlash(filePath))
+		if makeError := os.MkdirAll(filepath.Dir(place), 0o755); makeError != nil {
+			return makeError
+		}
+		if writeError := os.WriteFile(place, []byte(contents), 0o644); writeError != nil {
+			return writeError
+		}
+	}
+	return nil
+}
