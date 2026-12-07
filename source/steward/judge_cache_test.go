@@ -73,3 +73,27 @@ func TestAJudgeBuiltColdRuns(test *testing.T) {
 		expectExit(test, runStarted(test, executable, steward.BuiltFromBase), 0)
 	}
 }
+
+// TestACutBuiltFromTheBaseRefusesAJudgeStartedByGoRun holds a Cut to the same entry: the base it judges built the
+// steward, which the entry builds cold, so a program `go run` built from go's build cache, which a step's code can
+// write, is refused before any step, exit 2, and one built cold runs.
+func TestACutBuiltFromTheBaseRefusesAJudgeStartedByGoRun(test *testing.T) {
+	test.Parallel()
+	cut := map[string]string{
+		steward.VariableEvent: string(report.RunEventCut), steward.VariableBase: exampleBase,
+		steward.VariableBuiltFrom: string(steward.BuiltFromBase),
+	}
+	project := verifyProject(step(&journal{}, "Tests", report.PhaseTest, nil))
+	byGoRun := runCommand(test, project, setup{
+		arguments: []string{"verify"}, executable: "/tmp/go-build1422259703/b001/exe/steward", variables: cut,
+	})
+	expectExit(test, byGoRun, 2)
+	expectReport(test, readLog(test, byGoRun), "Begin Verify", "End Refused")
+	if !strings.Contains(byGoRun.stderr, "go run") {
+		test.Errorf("standard error doesn't name go run:\n%s", byGoRun.stderr)
+	}
+	cold := runCommand(test, project, setup{
+		arguments: []string{"verify"}, executable: "/tmp/steward-go-steward.Ab12Cd/steward", variables: cut,
+	})
+	expectExit(test, cold, 0)
+}

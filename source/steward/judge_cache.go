@@ -14,10 +14,10 @@ var goRunWork = regexp.MustCompile(`^go-build[0-9]+$`)
 
 // judgeCacheProblem refuses a steward built from the base whose own program may have been built from a cache a step's
 // code can write (libraries/nexus/source/steward/contract/Commands.md, The entry): the entry builds the judge cold, or
-// from a cache written only by Fill and Push, never from one a step's code can write. Go decides what a build reads
-// from its cache by each action's id and never checks a cached output again, so a planted entry in a cache a
-// candidate's code writes would become the judge. What the steward can see of its own build is where its program
-// lies: `go run` builds it in a `go-build` directory of its own from go's build cache, the one the box's go uses for
+// from a cache written only by Fill, Cut and Push, never from one a step's code can write. Go decides what a build
+// reads from its cache by each action's id and never checks a cached output again, so a planted entry in a cache a
+// candidate's code writes would become the judge. What the steward can see of its own build is where its program lies:
+// `go run` builds it in a `go-build` directory of its own from go's build cache, the one the box's go uses for
 // everything, which the code a step runs can write, so a program started there is refused. The entry builds with
 // `go build` into scratch, with `GOCACHE` a fresh directory of its own. A steward built from the candidate is the
 // candidate's code already, and is never refused for this. executable is the steward's own program, as

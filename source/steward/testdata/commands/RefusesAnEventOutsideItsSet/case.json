@@ -1,5 +1,5 @@
 {
-    "description": "STEWARD_EVENT set to a word outside Land, Proof, Fill, Push and Ask is refused, never read as unset, exit 2.",
+    "description": "STEWARD_EVENT set to a word outside Land, Proof, Fill, Cut, Push and Ask is refused, never read as unset, exit 2.",
     "project": {
         "name": "example",
         "toolchains": {},
