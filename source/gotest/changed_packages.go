@@ -90,10 +90,14 @@ func (selection Selection) ImportPaths() []string {
 // It says on the step's standard output how many packages it judges and which, or why it judges every one. It writes
 // no Finding, since a Finding is a problem a check reported: the report names a scoped step's packages through the
 // Units the step's run of them writes, one a package, as RunTests and, with ModulesPlan.Packages named, VetModules and
-// BuildModules write them.
+// BuildModules write them. It tells the steward what part of the tree the step judges, through
+// steward.Context.JudgesPart, `14 of 140 packages: the 3 changed and their importers`, which the steward writes as the
+// scope of the step's end, or that it judges the whole, through steward.Context.JudgesWhole, when the selection is
+// whole or holds every package listed.
 func Importers(stepContext *steward.Context, changed steward.ChangedPaths, scope Scope) (Selection, error) {
 	return selectPackages(stepContext, changed, scope, reach{
-		words: "the packages it changes and every package that imports one",
+		words:     "the packages it changes and every package that imports one",
+		followers: "importers",
 		reaches: func(listing *scopeListing, listed buildPackage, changed map[string]bool) bool {
 			return slices.ContainsFunc(listed.Deps, func(dependency string) bool { return changed[dependency] }) ||
 				listing.testBinaryReaches(listed.ImportPath, changed)
@@ -104,10 +108,12 @@ func Importers(stepContext *steward.Context, changed steward.ChangedPaths, scope
 // Readers selects the packages go test judges for changed, as Changed reads it: the changed packages, and every package
 // whose test binary depends on one, as go list -test's Deps of the binary say, through its tests, its external tests
 // and whatever they import. A package with no test files builds no test binary, so only a change to it selects it. It
-// is whole when Importers is, for the same reasons, and says what it judges as Importers does.
+// is whole when Importers is, for the same reasons, and says what it judges as Importers does, its scope `12 of 140
+// packages: the 3 changed and their readers`.
 func Readers(stepContext *steward.Context, changed steward.ChangedPaths, scope Scope) (Selection, error) {
 	return selectPackages(stepContext, changed, scope, reach{
-		words: "the packages it changes and every package whose tests read one",
+		words:     "the packages it changes and every package whose tests read one",
+		followers: "readers",
 		reaches: func(listing *scopeListing, listed buildPackage, changed map[string]bool) bool {
 			return listing.testBinaryReaches(listed.ImportPath, changed)
 		},
@@ -124,11 +130,12 @@ func (listing *scopeListing) testBinaryReaches(importPath string, changed map[st
 	})
 }
 
-// reach is what one selection follows: whether a listed package is reached from the changed ones, and how the step's
-// standard output says what it judges.
+// reach is what one selection follows: whether a listed package is reached from the changed ones, how the step's
+// standard output says what it judges, and what the step's scope calls the packages reached beside the changed ones.
 type reach struct {
-	words   string
-	reaches func(listing *scopeListing, listed buildPackage, changed map[string]bool) bool
+	words     string
+	followers string
+	reaches   func(listing *scopeListing, listed buildPackage, changed map[string]bool) bool
 }
 
 // scopeListedFields are the fields Importers and Readers ask of go list: what names a package, its test variants and
@@ -162,6 +169,7 @@ func selectPackages(stepContext *steward.Context, changed steward.ChangedPaths, 
 	}
 	whole := func(reason string) (Selection, error) {
 		_, _ = fmt.Fprintf(stepContext.StandardOutput, "judging every package: %s\n", reason)
+		stepContext.JudgesWhole()
 		return Selection{Whole: reason}, nil
 	}
 	if !changed.Known {
@@ -205,6 +213,15 @@ func selectPackages(stepContext *steward.Context, changed steward.ChangedPaths, 
 	}
 	_, _ = fmt.Fprintf(stepContext.StandardOutput, "judging %d of %d packages, %s:\n  %s\n", len(selected),
 		len(listing.packages), followed.words, strings.Join(selected, "\n  "))
+	// A selection that reached every package listed judged the whole, and says so, so its end reads as whole.
+	if len(selected) == len(listing.packages) {
+		stepContext.JudgesWhole()
+		return selection, nil
+	}
+	if failure := stepContext.JudgesPart(fmt.Sprintf("%d of %d packages: the %d changed and their %s", len(selected),
+		len(listing.packages), len(changedPackages), followed.followers)); failure != nil {
+		return Selection{}, failure
+	}
 	return selection, nil
 }
 

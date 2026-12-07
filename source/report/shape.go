@@ -250,18 +250,9 @@ var objectShapes = map[ObjectType]*kind{
 		field{name: "name", kind: plainText},
 		field{name: "phase", kind: phaseKind},
 	),
-	TypeStepEnded: shapeKind(
-		field{name: "name", kind: plainText},
-		field{name: "phase", kind: phaseKind},
-		field{name: "outcome", kind: stepOutcomeKind, after: stepReasonAsOutcome},
-		field{name: "seconds", kind: secondsKind},
-		field{name: "parts", presence: optional, kind: arrayKind(shapeKind(
-			field{name: "name", kind: plainText},
-			field{name: "seconds", kind: secondsKind},
-			field{name: "beside", kind: &kind{form: formTrueOnly}, presence: optional},
-		), 0)},
-		field{name: "reason", kind: lineKind, presence: dependent},
-	),
+	// StepEnded in a report whose Begin names an event other than Proof or Ask, where no step says its scope.
+	// checkObjectShape takes stepEndedScopedShape in its place in any other.
+	TypeStepEnded: stepEndedShape(false),
 	TypeUnitEnded: shapeKind(
 		field{name: "step", kind: plainText},
 		field{name: "name", kind: plainText},
@@ -375,8 +366,34 @@ var objectShapes = map[ObjectType]*kind{
 	),
 }
 
-// checkObjectShape checks one object's type and fields, answering the first reason it meets.
-func checkObjectShape(object *jsonValue, textLength int) (ObjectType, *finding) {
+// stepEndedShape is StepEnded's fields, in its table's order, with its scope allowed or not by the event Begin names.
+func stepEndedShape(scopeAllowed bool) *kind {
+	return shapeKind(
+		field{name: "name", kind: plainText},
+		field{name: "phase", kind: phaseKind},
+		field{name: "outcome", kind: stepOutcomeKind, after: stepReasonAndScopeAsOutcome(scopeAllowed)},
+		field{name: "seconds", kind: secondsKind},
+		field{name: "parts", presence: optional, kind: arrayKind(shapeKind(
+			field{name: "name", kind: plainText},
+			field{name: "seconds", kind: secondsKind},
+			field{name: "beside", kind: &kind{form: formTrueOnly}, presence: optional},
+		), 0)},
+		field{name: "reason", kind: lineKind, presence: dependent},
+		field{name: "scope", kind: lineKind, presence: dependent},
+	)
+}
+
+// stepEndedScopedShape is StepEnded's shape in a report whose Begin names Proof or Ask, or no event, where a step may
+// say its scope.
+var stepEndedScopedShape = stepEndedShape(true)
+
+// scopedEvents are the events whose steps may say their scope: Proof, Ask, and none, which means Ask.
+var scopedEvents = []string{string(RunEventProof), string(RunEventAsk), ""}
+
+// checkObjectShape checks one object's type and fields, answering the first reason it meets. event is the event the
+// report's Begin names, empty when it names none, which means Ask, or no Begin has been read, since a StepEnded may say
+// its scope only in a Proof or an Ask.
+func checkObjectShape(object *jsonValue, textLength int, event string) (ObjectType, *finding) {
 	typeValue := object.member("type")
 	if typeValue == nil || typeValue.kind != jsonString {
 		return "", fieldFinding(ReasonTypeUnknown, "type")
@@ -385,6 +402,9 @@ func checkObjectShape(object *jsonValue, textLength int) (ObjectType, *finding) 
 	shape, known := objectShapes[objectType]
 	if !known {
 		return "", fieldFinding(ReasonTypeUnknown, "type")
+	}
+	if objectType == TypeStepEnded && slices.Contains(scopedEvents, event) {
+		shape = stepEndedScopedShape
 	}
 	if objectType == TypeBaseline && object.member("value") != nil && textLength > baselineBound {
 		// Value is Baseline's only field and holds any JSON, so its bound is the first thing that can fail.
@@ -668,6 +688,27 @@ func stepReasonAsOutcome(object *jsonValue, path string) *finding {
 		return fieldFinding(ReasonFieldUnknown, reasonPath)
 	}
 	return checkValue(lineKind, reason, reasonPath)
+}
+
+// stepReasonAndScopeAsOutcome checks a StepEnded's reason and then its scope right after `outcome`, which decides
+// whether each may be there, the scope by the event Begin names too: a step says what part of the tree it judged only
+// when it judged less than the whole, which only a Proof or an Ask may, and a Skipped step judged nothing. scopeAllowed
+// says whether the report's Begin names Proof or Ask, or no event.
+func stepReasonAndScopeAsOutcome(scopeAllowed bool) func(object *jsonValue, path string) *finding {
+	return func(object *jsonValue, path string) *finding {
+		if failed := stepReasonAsOutcome(object, path); failed != nil {
+			return failed
+		}
+		scopePath := joinPath(path, "scope")
+		scope := object.member("scope")
+		if scope == nil {
+			return nil
+		}
+		if !scopeAllowed || StepOutcome(object.member("outcome").text) == StepSkipped {
+			return fieldFinding(ReasonFieldUnknown, scopePath)
+		}
+		return checkValue(lineKind, scope, scopePath)
+	}
 }
 
 // moduleNameAndVersionAsSystem checks an install module's name and then its version right after `system`, which decides

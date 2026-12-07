@@ -49,6 +49,13 @@ type Context struct {
 	toolsRoot string
 	// heldBack is the first refusal or hold CandidateTree answered, which ends the step that way whatever it returns.
 	heldBack error
+	// changeRead is true once ChangedPaths answered the step a Known change, which it may judge less than the whole
+	// tree by, so its end carries a scope unless it said, through JudgesWhole, that it judged the whole.
+	changeRead bool
+	// judgedParts are the words each JudgesPart said, made one line, in the order said and each once.
+	judgedParts []string
+	// judgedWhole is true once the step said, through JudgesWhole, that it judged the whole tree.
+	judgedWhole bool
 }
 
 // holdBack keeps the first refusal or hold CandidateTree answered, for the run to end the step with.

@@ -331,6 +331,7 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 			})
 		}
 		builder.optionalLine("reason", value.Reason)
+		builder.optionalLine("scope", value.Scope)
 	case UnitEnded:
 		builder.text("step", value.Step, TextBound)
 		builder.text("name", value.Name, TextBound)

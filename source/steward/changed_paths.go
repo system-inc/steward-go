@@ -33,7 +33,80 @@ type ChangedPaths struct {
 // nothing to read the change against; with no STEWARD_CANDIDATE an Ask names the base alone, one commit with no
 // change, and the tree judged is the checkout, which may hold edits no commit records; and a history that can't be
 // read, or doesn't hold either commit, says nothing of what changed.
+//
+// A step that reads a Known change may judge less than the whole tree by it, so once it has, the steward writes a scope
+// on the step's end (Report.md, StepEnded) unless the step ends Skipped: the words JudgesPart was handed, or, when the
+// step said nothing through JudgesPart or JudgesWhole, words saying it may have judged less than the whole. A step
+// can't forget the scope, and a step's end without one always means the whole tree.
 func (stepContext *Context) ChangedPaths() ChangedPaths {
+	changed := stepContext.readChangedPaths()
+	if changed.Known {
+		stepContext.mutex.Lock()
+		stepContext.changeRead = true
+		stepContext.mutex.Unlock()
+	}
+	return changed
+}
+
+// unsaidScope is the scope of a step that read a Known change and said nothing of what it judged through JudgesPart or
+// JudgesWhole: it may have judged less than the whole tree, so its end says so rather than reading as whole.
+const unsaidScope = "less than the whole tree may have been judged: the step read what the change touches and " +
+	"didn't say what part"
+
+// JudgesPart says the step judges less than the whole tree, with words saying what part and why for a person, such as
+// `12 of 140 packages: the 3 changed and their readers`, as gotest's Importers and Readers say it of the packages they
+// select. The steward writes the words, made one line and cut to the report's bound, as the scope of the step's end,
+// unless the step ends Skipped, since a skipped step judged nothing. A step that says it judges several parts has each
+// written, in the order said and each once, joined by `; `. Words that are empty once made one line are written as
+// words saying the step didn't say what part.
+//
+// Only a Proof or an Ask judges less than the whole tree, as ChangedPaths reads a Known change on no other event, so on
+// any other JudgesPart fails the step, as Fail does, and answers ErrStepFailed for the step to return: a step that
+// judged part of a Land judged less than a Land must.
+func (stepContext *Context) JudgesPart(words string) error {
+	event := stepContext.Inputs.Event
+	if event != report.RunEventProof && event != report.RunEventAsk {
+		return stepContext.Fail(report.Failure{Message: fmt.Sprintf("the step judges part of the tree (%s), and a %s "+
+			"judges the whole tree: only a Proof or an Ask may judge part of it", words, event)})
+	}
+	line := report.OneLine(words)
+	if line == "" {
+		line = unsaidScope
+	}
+	stepContext.mutex.Lock()
+	defer stepContext.mutex.Unlock()
+	if !slices.Contains(stepContext.judgedParts, line) {
+		stepContext.judgedParts = append(stepContext.judgedParts, line)
+	}
+	return nil
+}
+
+// JudgesWhole says the step judges the whole tree though it read the change through ChangedPaths, as gotest's Importers
+// and Readers say it when they select every package, so the step's end carries no scope. It never takes back a part
+// JudgesPart said: a step that said it judges part ends with that scope whatever else it says.
+func (stepContext *Context) JudgesWhole() {
+	stepContext.mutex.Lock()
+	defer stepContext.mutex.Unlock()
+	stepContext.judgedWhole = true
+}
+
+// scope is the scope the step's end carries, nil when the step judged the whole tree: the parts JudgesPart said, or,
+// when the step read a Known change and said neither that nor JudgesWhole, words saying it may have judged less.
+func (stepContext *Context) scope() *string {
+	stepContext.mutex.Lock()
+	defer stepContext.mutex.Unlock()
+	switch {
+	case len(stepContext.judgedParts) > 0:
+		return new(strings.Join(stepContext.judgedParts, "; "))
+	case stepContext.changeRead && !stepContext.judgedWhole:
+		return new(unsaidScope)
+	}
+	return nil
+}
+
+// readChangedPaths is ChangedPaths' read, which leaves the step's scope as it was. SkipUnlessChanged reads through it,
+// since a step it lets run judges what it would have judged without it: its skip says what it skipped, in its reason.
+func (stepContext *Context) readChangedPaths() ChangedPaths {
 	inputs := stepContext.Inputs
 	if inputs.Event != report.RunEventProof && inputs.Event != report.RunEventAsk {
 		return ChangedPaths{Whole: fmt.Sprintf("a %s judges the whole tree, and only a Proof or an Ask may judge what "+
@@ -83,7 +156,7 @@ func SkipUnlessChanged(stepContext *Context, patterns []string) error {
 			return failure
 		}
 	}
-	changed := stepContext.ChangedPaths()
+	changed := stepContext.readChangedPaths()
 	if !changed.Known {
 		return nil
 	}

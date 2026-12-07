@@ -2,8 +2,10 @@ package steward
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/system-inc/steward-go/source/report"
 )
@@ -172,5 +174,129 @@ func TestMatchPath(t *testing.T) {
 		if _, failure := MatchPath(pattern, "wire/a"); failure == nil {
 			t.Errorf("MatchPath accepted the pattern %q, which names no path", pattern)
 		}
+	}
+}
+
+// scopeOf is the scope a step's end carries in ran, empty for none.
+func scopeOf(ran firstParentRun, step string) string {
+	if scope := ran.scopes[step]; scope != nil {
+		return *scope
+	}
+	return ""
+}
+
+// TestAScopedStepEndsWithItsScope ends a Proof's step that read the change and said what part it judges with those
+// words, each part said once and joined, and one that read the change and said nothing with words saying it may have
+// judged less, so a step can't forget its scope; a step that said it judged the whole, or never read the change, ends
+// with none, and so does a step that read it and ended Skipped, which judged nothing.
+func TestAScopedStepEndsWithItsScope(t *testing.T) {
+	t.Parallel()
+	root, base, candidate := changeCheckout(t)
+	proof := map[string]string{"STEWARD_EVENT": "Proof", "STEWARD_BASE": base, "STEWARD_CANDIDATE": candidate}
+	reading := func(then func(*Context) error) func(*Context) error {
+		return func(stepContext *Context) error {
+			if changed := stepContext.ChangedPaths(); !changed.Known {
+				t.Errorf("the change read whole: %s", changed.Whole)
+			}
+			return then(stepContext)
+		}
+	}
+	ran := runStepsWithFirstParent(t, root, proof, []Step{
+		{Name: "Said", Phase: report.PhaseCheck, Run: reading(func(stepContext *Context) error {
+			for _, words := range []string{"2 of 9 packages:\nthe 1 changed and their importers", "2 of 9 packages: the 1 changed and their importers", "1 of 9 packages: the 1 changed and their readers"} {
+				if failure := stepContext.JudgesPart(words); failure != nil {
+					return failure
+				}
+			}
+			stepContext.JudgesWhole()
+			return nil
+		})},
+		{Name: "Unsaid", Phase: report.PhaseCheck, Run: reading(func(*Context) error { return nil })},
+		{Name: "Whole", Phase: report.PhaseCheck, Run: reading(func(stepContext *Context) error {
+			stepContext.JudgesWhole()
+			return nil
+		})},
+		{Name: "Unread", Phase: report.PhaseCheck, Run: func(*Context) error { return nil }},
+		{Name: "Watching", Phase: report.PhaseCheck, Run: func(stepContext *Context) error {
+			return SkipUnlessChanged(stepContext, []string{"wire/"})
+		}},
+		{Name: "Failing", Phase: report.PhaseTest, Run: reading(func(stepContext *Context) error {
+			if failure := stepContext.JudgesPart("1 of 9 packages: the 1 changed and their readers"); failure != nil {
+				return failure
+			}
+			return errors.New("a test failed")
+		})},
+	})
+	if ran.exit != 1 {
+		t.Fatalf("the run exited %d, want 1 for the step that failed:\n%s", ran.exit, ran.stderr)
+	}
+	for step, want := range map[string]string{
+		"Said":     "2 of 9 packages: the 1 changed and their importers; 1 of 9 packages: the 1 changed and their readers",
+		"Unsaid":   unsaidScope,
+		"Whole":    "",
+		"Unread":   "",
+		"Watching": "",
+		"Failing":  "1 of 9 packages: the 1 changed and their readers",
+	} {
+		if got := scopeOf(ran, step); got != want {
+			t.Errorf("%s ended with the scope %q, want %q", step, got, want)
+		}
+	}
+	// A person's terminal keeps the report back, so the step's line says its scope.
+	if !strings.Contains(ran.stdout, "\nFailing Failed 0.0s, judged 1 of 9 packages: the 1 changed and their readers\n") {
+		t.Errorf("the run said\n%s\nwant Failing's line to say its scope", ran.stdout)
+	}
+	// A step that reads the change, says a part and then skips itself judged nothing, so its end carries no scope.
+	skipped := runStepsWithFirstParent(t, root, proof, []Step{{Name: "Skipping", Phase: report.PhaseTest, Run: reading(func(stepContext *Context) error {
+		if failure := stepContext.JudgesPart("1 of 9 packages"); failure != nil {
+			return failure
+		}
+		return Skip("nothing to test here")
+	})}})
+	if got := scopeOf(skipped, "Skipping"); got != "" || !slices.Contains(skipped.objects, "Ended Skipping Skipped") {
+		t.Errorf("a step that skipped itself ended %v with the scope %q, want Skipped with none", skipped.objects, got)
+	}
+}
+
+// TestALandNeverEndsWithAScope ends no step of a Land with a scope: the change is never read there, and a step that
+// says it judges part of a Land fails, since a Land judges the whole tree.
+func TestALandNeverEndsWithAScope(t *testing.T) {
+	t.Parallel()
+	root, base, candidate := changeCheckout(t)
+	land := map[string]string{"STEWARD_EVENT": "Land", "STEWARD_BASE": base, "STEWARD_CANDIDATE": candidate}
+	ran := runStepsWithFirstParent(t, root, land, []Step{{Name: "Tests", Phase: report.PhaseTest, Run: func(stepContext *Context) error {
+		if changed := stepContext.ChangedPaths(); changed.Known {
+			t.Errorf("a Land read the change %v", changed.Paths)
+		}
+		return nil
+	}}})
+	expectObjects(t, ran, "Started FirstParent", "Ended FirstParent Passed", "Started Tests", "Ended Tests Passed", "End Passed")
+	if got := scopeOf(ran, "Tests"); got != "" {
+		t.Errorf("a Land's step ended with the scope %q, want none", got)
+	}
+	answered := error(nil)
+	ran = runStepsWithFirstParent(t, root, land, []Step{{Name: "Tests", Phase: report.PhaseTest, Run: func(stepContext *Context) error {
+		answered = stepContext.JudgesPart("1 of 9 packages: the 1 changed and their readers")
+		return answered
+	}}})
+	if !errors.Is(answered, ErrStepFailed) || scopeOf(ran, "Tests") != "" || ran.exit != 1 ||
+		len(ran.failures) != 1 || !strings.Contains(ran.failures[0], "a Land judges the whole tree") {
+		t.Errorf("a Land's step judging part answered %v, exiting %d, with the Failures %q and the scope %q, want it "+
+			"failed, naming the Land, with no scope", answered, ran.exit, ran.failures, scopeOf(ran, "Tests"))
+	}
+}
+
+// TestAScopePastItsBoundIsCut writes a scope past the report's bound cut to it, saying so, and the run reads whole and
+// passes: the scope is a line, held as a reason is, and never refused at the step's end.
+func TestAScopePastItsBoundIsCut(t *testing.T) {
+	t.Parallel()
+	root, base, candidate := changeCheckout(t)
+	ran := runStepsWithFirstParent(t, root, map[string]string{"STEWARD_EVENT": "Ask", "STEWARD_BASE": base, "STEWARD_CANDIDATE": candidate},
+		[]Step{{Name: "Tests", Phase: report.PhaseTest, Run: func(stepContext *Context) error {
+			return stepContext.JudgesPart(strings.Repeat("s", 500))
+		}}})
+	got := scopeOf(ran, "Tests")
+	if ran.exit != 0 || utf8.RuneCountInString(got) != report.TextBound || !strings.HasSuffix(got, "[cut from 500 characters]") {
+		t.Errorf("a scope of 500 characters exited %d and ended as %q, want it cut to %d characters, saying so", ran.exit, got, report.TextBound)
 	}
 }

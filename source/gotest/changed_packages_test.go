@@ -191,6 +191,16 @@ func fixturePackages(names ...string) []ModulePackages {
 	return []ModulePackages{{Module: RootModule, Packages: packages}}
 }
 
+// endScope is the scope the step's end carries in ran, empty for none.
+func endScope(ran checksRan) string {
+	for _, read := range ran.report.Objects {
+		if ended, isEnd := read.Object.(report.StepEnded); isEnd && ended.Scope != nil {
+			return *ended.Scope
+		}
+	}
+	return ""
+}
+
 // expectSelection holds a selection to one scoped over the packages named, each by its last name.
 func expectSelection(t *testing.T, what string, selection Selection, answered error, names ...string) {
 	t.Helper()
@@ -217,6 +227,9 @@ func TestImportersAndReadersFollowTheGraph(t *testing.T) {
 		"  example.com/fixture/service\n  example.com/fixture/tool\n") {
 		t.Errorf("Importers said %q, want it to name the packages it judges", said)
 	}
+	if got := endScope(ran); got != "6 of 7 packages: the 1 changed and their importers" {
+		t.Errorf("Importers' step ended with the scope %q, want how many of how many packages it judged, and why", got)
+	}
 	readers, answered, ran, said := selected(t, Readers, known("core/core.go"), Scope{}, nil)
 	expectSelection(t, "Readers", readers, answered, "api", "core", "service")
 	if got := ran.anyFindings(); len(got) > 0 {
@@ -225,6 +238,9 @@ func TestImportersAndReadersFollowTheGraph(t *testing.T) {
 	if !strings.Contains(said, "judging 3 of 7 packages, the packages it changes and every package whose tests read one:\n") {
 		t.Errorf("Readers said %q, want it to name the packages it judges", said)
 	}
+	if got := endScope(ran); got != "3 of 7 packages: the 1 changed and their readers" {
+		t.Errorf("Readers' step ended with the scope %q, want how many of how many packages it judged, and why", got)
+	}
 	if got := readers.ImportPaths(); strings.Join(got, " ") != "example.com/fixture/api example.com/fixture/core example.com/fixture/service" {
 		t.Errorf("ImportPaths answered %v", got)
 	}
@@ -232,6 +248,12 @@ func TestImportersAndReadersFollowTheGraph(t *testing.T) {
 	expectSelection(t, "Readers of mock", readers, answered, "core", "mock")
 	importers, answered, _, _ = selected(t, Importers, known("mock/mock.go"), Scope{}, nil)
 	expectSelection(t, "Importers of mock", importers, answered, "core", "mock")
+	// A change to core and service reaches every package, so the step judged the whole and its end says no scope.
+	importers, answered, ran, _ = selected(t, Importers, known("core/core.go", "service/service.go"), Scope{}, nil)
+	expectSelection(t, "Importers of core and service", importers, answered, "api", "client", "core", "helper", "mock", "service", "tool")
+	if got := endScope(ran); got != "" {
+		t.Errorf("a selection of every package ended with the scope %q, want none, since it judged the whole", got)
+	}
 }
 
 // TestAChangedFileReachesItsPackage reaches core from each of its files beyond what it compiles: a Go file and an
@@ -280,6 +302,9 @@ func TestASelectionIsWholeWhenItCantBeSure(t *testing.T) {
 			}
 			if got := ran.anyFindings(); len(got) > 0 {
 				t.Errorf("%s wrote the Findings %q, want none for the whole tree", test.name, got)
+			}
+			if got := endScope(ran); got != "" {
+				t.Errorf("%s ended with the scope %q, want none for the whole tree", test.name, got)
 			}
 		}
 	}
@@ -376,6 +401,33 @@ func changeHistory(t *testing.T, root string, changed ...string) (base string, c
 		changedFiles[name] += "// changed\n"
 	}
 	return base, commit(changedFiles, "candidate", base)
+}
+
+// TestASelectionOfAReadChangeSaysItsScope ends a Proof's step that read the change through Changed and selected part of
+// the tree with that part as its scope, and one whose selection went whole, for a path no package names, with none:
+// the selection said it judged the whole, so the steward doesn't write that it may have judged less.
+func TestASelectionOfAReadChangeSaysItsScope(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		changed string
+		scope   string
+	}{
+		{"core/core.go", "3 of 7 packages: the 1 changed and their readers"},
+		{"README.md", ""},
+	} {
+		root := t.TempDir()
+		base, candidate := changeHistory(t, root, test.changed)
+		asked := [][]string{}
+		ran, said := runScopedStep(t, root, map[string]string{"STEWARD_EVENT": "Proof", "STEWARD_BASE": base, "STEWARD_CANDIDATE": candidate},
+			scopeGo(t, scopeFixture, &asked), func(stepContext *steward.Context) error {
+				_, failure := Readers(stepContext, Changed(stepContext), Scope{})
+				return failure
+			})
+		if ran.exit != 0 || endScope(ran) != test.scope {
+			t.Errorf("a change to %s exited %d and ended with the scope %q, want %q:\n%s", test.changed, ran.exit,
+				endScope(ran), test.scope, said)
+		}
+	}
 }
 
 // TestChangedIsWholeWhereItCantBeSure reads a Proof's change to a Go file as its path, and answers whole, saying why,

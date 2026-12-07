@@ -553,6 +553,9 @@ func (run *commandRun) runStep(commandContext context.Context, step Step) report
 	// A step cut off by the deadline may still be running; from here it writes nothing more.
 	stepReportedFailure, measurementFailure := stepContext.end()
 	seconds := run.secondsSince(began)
+	// What part of the tree the step judged, nil for the whole, is read from what the step read and said, never handed
+	// by the step, so every end of a step that judged carries it: one that passed, failed, timed out or replayed.
+	scope := stepContext.scope()
 
 	var refused *refusal
 	var held *notNow
@@ -565,7 +568,7 @@ func (run *commandRun) runStep(commandContext context.Context, step Step) report
 	switch {
 	case timedOut:
 		run.writeFailure(step, fmt.Sprintf("the command's deadline of %s passed while this step ran", run.held.Deadline))
-		run.endStep(step, report.StepFailed, seconds, "")
+		run.endJudged(step, report.StepFailed, seconds, scope)
 		fmt.Fprintf(run.environment.StandardError, "steward %s: the deadline of %s passed during %s\n", run.invocation.word, run.held.Deadline, plain(step.Name))
 		run.because(fmt.Sprintf("the deadline of %s passed during %s", run.held.Deadline, step.Name))
 		return report.OutcomeTimedOut
@@ -584,7 +587,7 @@ func (run *commandRun) runStep(commandContext context.Context, step Step) report
 		// The step's Failures were written as MeasurementFailed Findings as they came, so its first says why.
 		return run.endMeasurementFailed(step, seconds, *measurementFailure)
 	case stepReportedFailure:
-		run.endStep(step, report.StepFailed, seconds, "")
+		run.endJudged(step, report.StepFailed, seconds, scope)
 		return report.OutcomeFailed
 	case errors.As(failure, &skip):
 		// The step said it doesn't belong to this run: it ends Skipped with its reason, as one line, and the command goes
@@ -596,14 +599,14 @@ func (run *commandRun) runStep(commandContext context.Context, step Step) report
 		run.endStepWith(report.StepEnded{Name: step.Name, Phase: step.Phase, Outcome: report.StepSkipped, Seconds: seconds, Reason: &reason}, run.relative(reason))
 		return report.OutcomePassed
 	case failure == nil:
-		run.endStep(step, report.StepPassed, seconds, "")
+		run.endJudged(step, report.StepPassed, seconds, scope)
 		return report.OutcomePassed
 	case errors.Is(failure, errorReplayed) && run.inputs.Replay == ReplayNone:
 		// A run that reads nothing kept has no verdict to replay, so a step that says it replayed one judged
 		// nothing this run can trust, and fails closed.
-		return run.failStep(step, seconds, fmt.Sprintf("the step says its verdict was replayed, and %s is None, so nothing kept may be replayed", VariableReplay))
+		return run.failStep(step, seconds, fmt.Sprintf("the step says its verdict was replayed, and %s is None, so nothing kept may be replayed", VariableReplay), scope)
 	case errors.Is(failure, errorReplayed):
-		run.endStep(step, report.StepReplayed, seconds, "")
+		run.endJudged(step, report.StepReplayed, seconds, scope)
 		return report.OutcomePassed
 	}
 	// The writer takes the project's root out of the message, as it does of every text.
@@ -611,13 +614,14 @@ func (run *commandRun) runStep(commandContext context.Context, step Step) report
 	if strings.TrimSpace(message) == "" {
 		message = "the step failed and gave no reason"
 	}
-	return run.failStep(step, seconds, message)
+	return run.failStep(step, seconds, message, scope)
 }
 
-// failStep ends a step that failed for message, answering what it leaves the command's outcome as. On a verify a
-// measurement that failed is a MeasurementFailed Finding and a Skipped step, and fails nothing, since performance
-// is awareness and never a gate; any other step's failure is its Failure, and fails the run.
-func (run *commandRun) failStep(step Step, seconds float64, message string) report.Outcome {
+// failStep ends a step that failed for message, answering what it leaves the command's outcome as, its end carrying
+// scope, the part of the tree it judged, nil for the whole. On a verify a measurement that failed is a
+// MeasurementFailed Finding and a Skipped step, and fails nothing, since performance is awareness and never a gate;
+// any other step's failure is its Failure, and fails the run.
+func (run *commandRun) failStep(step Step, seconds float64, message string, scope *string) report.Outcome {
 	if run.measuresOnVerify(step.Phase) {
 		finding := report.Finding{Step: step.Name, Rule: ruleMeasurementFailed, Message: message}
 		run.write(finding)
@@ -625,7 +629,7 @@ func (run *commandRun) failStep(step Step, seconds float64, message string) repo
 		return run.endMeasurementFailed(step, seconds, message)
 	}
 	run.writeFailure(step, message)
-	run.endStep(step, report.StepFailed, seconds, "")
+	run.endJudged(step, report.StepFailed, seconds, scope)
 	return report.OutcomeFailed
 }
 
@@ -673,10 +677,20 @@ func (run *commandRun) endStep(step Step, outcome report.StepOutcome, seconds fl
 	run.endStepWith(report.StepEnded{Name: step.Name, Phase: step.Phase, Outcome: outcome, Seconds: seconds}, reason)
 }
 
+// endJudged writes the end of a step that judged, one that passed, failed or replayed, with scope, the part of the tree
+// it judged, nil for the whole. It is the one end that carries a scope: a Skipped step judged nothing, and a reader
+// refuses a scope there.
+func (run *commandRun) endJudged(step Step, outcome report.StepOutcome, seconds float64, scope *string) {
+	run.endStepWith(report.StepEnded{Name: step.Name, Phase: step.Phase, Outcome: outcome, Seconds: seconds, Scope: scope}, "")
+}
+
 // endStepWith writes a step's end as given and its line on standard output, and keeps what the run's outcome reads
 // from it: whether a step of the project's own judged, the first step failed, the first step skipped, and each
-// measurement on a verify that skipped.
+// measurement on a verify that skipped. Its line says the step's scope when its end carries one.
 func (run *commandRun) endStepWith(ended report.StepEnded, reason string) {
+	if ended.Scope != nil && reason == "" {
+		reason = "judged " + run.relative(report.OneLine(*ended.Scope))
+	}
 	run.write(ended)
 	measures := run.measuresOnVerify(ended.Phase)
 	if ended.Outcome == report.StepFailed && run.failedAt == "" {

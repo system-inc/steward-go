@@ -13,11 +13,12 @@ import (
 )
 
 // firstParentRun is what one run of the FirstParent tests left: its exit, its report in a word or two an object,
-// and its Failures' messages.
+// its Failures' messages, and the scope each step's end carries, by the step's name.
 type firstParentRun struct {
 	exit     int
 	objects  []string
 	failures []string
+	scopes   map[string]*string
 	stdout   string
 	stderr   string
 }
@@ -53,13 +54,14 @@ func runStepsWithFirstParent(t *testing.T, root string, variables map[string]str
 	if failure != nil || read.Answer != report.AnswerRead {
 		t.Fatalf("the report doesn't read: %v %v\n%s", failure, read.Refusal, standardOutput.String())
 	}
-	ran := firstParentRun{exit: exit, stderr: standardError.String()}
+	ran := firstParentRun{exit: exit, scopes: map[string]*string{}, stdout: standardOutput.String(), stderr: standardError.String()}
 	for _, object := range read.Objects {
 		switch typed := object.Object.(type) {
 		case report.StepStarted:
 			ran.objects = append(ran.objects, "Started "+typed.Name)
 		case report.StepEnded:
 			ran.objects = append(ran.objects, "Ended "+typed.Name+" "+string(typed.Outcome))
+			ran.scopes[typed.Name] = typed.Scope
 		case report.Failure:
 			ran.objects = append(ran.objects, "Failure "+typed.Step)
 			ran.failures = append(ran.failures, typed.Message)
