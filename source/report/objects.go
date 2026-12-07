@@ -209,6 +209,11 @@ type StepEnded struct {
 	// Reason is why a Skipped step didn't run, in words for a person, one line. Nil on any other outcome, and on a
 	// skip that gives none.
 	Reason *string
+	// Scope is what part of the tree the step judged, and why, in words for a person, one line, such as `12 of 140
+	// packages: the 3 changed and their readers`. Nil when the step judged the whole tree, so nil never means less. A
+	// reader refuses it on a Skipped step, which judged nothing, and in a report whose Begin names an event other than
+	// Proof or Ask, since every other run judges the whole tree. A Begin naming no event is an Ask's.
+	Scope *string
 }
 
 // Part is one piece of a step's work.
