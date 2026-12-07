@@ -63,8 +63,9 @@ type commandRun struct {
 	started     time.Time
 	// roots are the project's root as the machine spells it, taken out of every text the run writes or says.
 	roots []string
-	// copiedRoots are the candidate's copied tree as the machine spells it, once a step has copied it, taken out of
-	// every text as roots are. rootsMutex guards them, since a step copies the tree from its own goroutine.
+	// copiedRoots are the candidate's copied trees as the machine spells them, the read-only copy and the work tree,
+	// each once a step has copied it, taken out of every text as roots are. rootsMutex guards them, since a step
+	// copies a tree from its own goroutine.
 	rootsMutex  sync.Mutex
 	copiedRoots []string
 
@@ -105,8 +106,10 @@ type commandRun struct {
 	// unreadBeneath are the submodules the declared install holds at their pin whose own submodules weren't read, for
 	// explain to name.
 	unreadBeneath []report.InstallModule
-	// candidateTree is the candidate's tree, copied on the first step that asks for it and removed as the run ends.
+	// candidateTree is the candidate's tree, copied read-only on the first step that asks for it, and workTree its
+	// writable copy that a Tool marked UnderTest runs in, made on the first such tool. Each is removed as the run ends.
 	candidateTree candidateTreeCopy
+	workTree      candidateTreeCopy
 }
 
 // because keeps the first reason a run ended without judging, and later ones only on standard error.
@@ -170,10 +173,14 @@ func Run(project Project, arguments []string, environment Environment) int {
 		held:        parsed.held,
 		started:     environment.Now(),
 		roots:       roots,
+		workTree:    candidateTreeCopy{work: true},
 	}
 	outcome := run.execute()
 	if failure := run.candidateTree.remove(); failure != nil {
 		fmt.Fprintf(environment.StandardError, "steward %s: the candidate's copied tree couldn't be removed: %v\n", parsed.word, unwrapPath(failure))
+	}
+	if failure := run.workTree.remove(); failure != nil {
+		fmt.Fprintf(environment.StandardError, "steward %s: the run's work tree couldn't be removed: %v\n", parsed.word, unwrapPath(failure))
 	}
 	if outcome == report.OutcomePassed && run.reportFailure != nil {
 		outcome = report.OutcomeFailed
@@ -217,17 +224,17 @@ func (run *commandRun) relative(text string) string {
 	return plain(report.RelativeToRoots(text, run.textRoots()...))
 }
 
-// textRoots are every root taken out of a text the run writes or says: the candidate's copied tree's once it is copied,
-// then the project's.
+// textRoots are every root taken out of a text the run writes or says: each of the candidate's copied trees once it is
+// copied, then the project's.
 func (run *commandRun) textRoots() []string {
 	run.rootsMutex.Lock()
 	defer run.rootsMutex.Unlock()
 	return append(slices.Clone(run.copiedRoots), run.roots...)
 }
 
-// addCopiedRoots takes the candidate's copied tree out of every text the run writes or says from now on, in the report
-// and on standard error alike, as the project's root is: a tool run in the tree names its files by the tree's path, as
-// a panic's trace does, and neither names a path of the machine's.
+// addCopiedRoots takes one of the candidate's copied trees out of every text the run writes or says from now on, in
+// the report and on standard error alike, as the project's root is: a tool run in the tree names its files by the
+// tree's path, as a panic's trace does, and neither names a path of the machine's.
 func (run *commandRun) addCopiedRoots(roots []string) {
 	run.rootsMutex.Lock()
 	run.copiedRoots = append(run.copiedRoots, roots...)
