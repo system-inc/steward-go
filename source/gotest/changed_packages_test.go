@@ -82,12 +82,16 @@ var scopeFixture = []map[string]any{
 }
 
 // scopeGo is a ToolRunner that starts nothing: go is found under /fake/bin, and each go list answers listing, each
-// object's Dir joined to the directory go ran in, noting the arguments it was handed.
+// object's Dir joined to the directory go ran in, noting the arguments the step asked for (askedOfGo).
 func scopeGo(t *testing.T, listing []map[string]any, asked *[][]string) steward.ToolRunner {
 	return steward.ToolRunner{
 		Find: func(name string) (string, error) { return "/fake/bin/" + name, nil },
 		Run: func(cancel context.Context, command steward.ToolCommand) (steward.ToolExit, error) {
-			*asked = append(*asked, command.Arguments)
+			arguments, untrimmed := askedOfGo(command.Arguments)
+			if untrimmed != nil {
+				return steward.ToolExit{Code: -1}, untrimmed
+			}
+			*asked = append(*asked, arguments)
 			for _, listed := range listing {
 				placed := map[string]any{}
 				for field, value := range listed {
