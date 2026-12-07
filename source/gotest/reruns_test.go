@@ -200,7 +200,10 @@ func TestAChangedVariableIsNamed(t *testing.T) {
 // the race run after it, against a last record: alpha's plain rerun names the file its own log read, which moved;
 // beta's binary is new since; alpha's race run, whose log wasn't kept, reads against the last race binaries, and its
 // race binary is the last run's though alpha's own package was rebuilt, since its test main is built from alpha's
-// test variant, so it is unexplained. The next record holds this run's binaries, tree, stamp and inputs.
+// test variant, so it is unexplained. Each rerun holds the changed reads its cause names, each named from the tree's
+// root and never by the machine's path to it. The next record holds this run's binaries, tree, stamp and inputs, and
+// the directories each package's test opened: alpha's log opened none, and beta, whose log wasn't kept, carries the
+// last record's, while a package the listing no longer names is dropped.
 func TestExplainRerunsSaysWhyEachRunsPackagesRan(t *testing.T) {
 	t.Parallel()
 	treeRoot := resolvedTemporaryDirectory(t)
@@ -214,7 +217,7 @@ func TestExplainRerunsSaysWhyEachRunsPackagesRan(t *testing.T) {
 	}
 	race[0].Race = true
 	reads := map[string]map[string][]string{
-		"go-build1": {"example.com/fixture/alpha": {logHeaderLine, "open data.txt", "getenv FIXTURE_MODE"}},
+		"go-build1": {"example.com/fixture/alpha": {LogHeaderLine, "open data.txt", "getenv FIXTURE_MODE"}},
 	}
 	last := &RerunRecord{
 		Binaries:     map[string]string{"example.com/fixture/alpha": alphaFingerprint},
@@ -222,6 +225,9 @@ func TestExplainRerunsSaysWhyEachRunsPackagesRan(t *testing.T) {
 		Tree:         map[string]string{"alpha": "040000 tree a", "alpha/data.txt": "100644 blob one"},
 		Stamp:        tree.StampScheme,
 		RaceBinaries: map[string]string{"example.com/fixture/alpha": alphaFingerprint},
+		OpenedDirectories: map[string][]string{
+			"example.com/fixture/beta": {"beta"}, "example.com/fixture/gone": {"gone"},
+		},
 	}
 	objects := map[string]string{"alpha": "040000 tree b", "alpha/data.txt": "100644 blob two"}
 	fake := &listingGo{module: treeRoot, listing: recordedBinaries, raceListing: alphaRebuilt}
@@ -244,15 +250,23 @@ func TestExplainRerunsSaysWhyEachRunsPackagesRan(t *testing.T) {
 		t.Errorf("the report says %v was unread", report.Unread)
 	}
 	want := []Rerun{
-		{Run: 0, Work: "go-build1", Package: "example.com/fixture/alpha", Cause: "its test binary is the last run's, so an input it " +
-			"reads changed: it reads alpha/data.txt, which changed since the last run"},
+		{
+			Run: 0, Work: "go-build1", Package: "example.com/fixture/alpha", Cause: "its test binary is the last run's, so " +
+				"an input it reads changed: it reads alpha/data.txt, which changed since the last run",
+			Changed: []string{"alpha/data.txt"},
+		},
 		{Run: 0, Work: "go-build1", Package: "example.com/fixture/beta", Cause: "its test binary is new since the last run",
 			LogMissing: "its work directory go-build1 holds none of it"},
 		{Run: 1, Work: "go-build2", Package: "example.com/fixture/alpha", Cause: "unexplained: its test binary is the last run's, and no " +
 			"path or variable the record names moved", LogMissing: "its work directory go-build2 isn't in the work folder"},
 	}
-	if !slices.Equal(report.Reruns, want) {
+	if !slices.EqualFunc(report.Reruns, want, sameRerun) {
 		t.Errorf("the reruns are\n%+v\nwant\n%+v", report.Reruns, want)
+	}
+	for _, rerun := range report.Reruns {
+		if said := rerun.Why() + " " + strings.Join(rerun.Changed, " "); strings.Contains(said, treeRoot) {
+			t.Errorf("%s's rerun names the tree by the machine's path to it: %q", rerun.Package, said)
+		}
 	}
 	next, encodeError := json.Marshal(report.Next)
 	if encodeError != nil {
@@ -262,7 +276,8 @@ func TestExplainRerunsSaysWhyEachRunsPackagesRan(t *testing.T) {
 		betaFingerprint + `"},"moved":["untracked alpha/out.txt"],"environment":["FIXTURE_MODE fast"],"tree":{"alpha":` +
 		`"040000 tree b","alpha/data.txt":"100644 blob two"},"stamp":"` + tree.StampScheme + `","raceBinaries":{` +
 		`"example.com/fixture/alpha":"` + alphaFingerprint + `","example.com/fixture/beta":"` +
-		betaAlphaMovedFingerprint + `"}}`
+		betaAlphaMovedFingerprint + `"},"openedDirectories":{"example.com/fixture/alpha":[],` +
+		`"example.com/fixture/beta":["beta"]}}`
 	if string(next) != wantNext {
 		t.Errorf("the next record is\n%s\nwant\n%s", next, wantNext)
 	}
@@ -314,7 +329,7 @@ func TestExplainRerunsSaysWhatItCouldNotRead(t *testing.T) {
 	}
 	want := []Rerun{{Run: 0, Work: "go-build2", Package: "example.com/fixture/alpha", Cause: "unexplained: its test binary is the last " +
 		"run's, and no path or variable the record names moved", LogMissing: "its work directory go-build2 holds none of it"}}
-	if !slices.Equal(report.Reruns, want) {
+	if !slices.EqualFunc(report.Reruns, want, sameRerun) {
 		t.Errorf("the reruns are %+v, want %+v", report.Reruns, want)
 	}
 	if report.Next.RaceBinaries != nil || report.Next.Stamp != tree.StampScheme {
@@ -329,5 +344,100 @@ func TestExplainRerunsSaysWhatItCouldNotRead(t *testing.T) {
 	}
 	if len(raced.Reruns) != 1 || !strings.HasPrefix(raced.Reruns[0].Cause, "no record of the last run's") {
 		t.Errorf("a race run against a record with no race binaries reads %+v", raced.Reruns)
+	}
+}
+
+// sameRerun reports whether two reruns say the same, their changed reads compared path by path.
+func sameRerun(got Rerun, want Rerun) bool {
+	return got.Run == want.Run && got.Work == want.Work && got.Package == want.Package && got.Cause == want.Cause &&
+		got.LogMissing == want.LogMissing && slices.Equal(got.Changed, want.Changed)
+}
+
+// TestChangedReadsSaidNamesFiveAndCountsTheRest names each changed read up to five, counts the rest after them, and
+// says them changed since the last run, naming no project's own word for a run.
+func TestChangedReadsSaidNamesFiveAndCountsTheRest(test *testing.T) {
+	test.Parallel()
+	for _, row := range []struct {
+		changed []string
+		want    string
+	}{
+		{[]string{"a"}, "it reads a, which changed since the last run"},
+		{[]string{".", "b", "c", "d", "e"}, "it reads ., b, c, d, e, which changed since the last run"},
+		{
+			[]string{"a", "b", "c", "d", "e", "f", "g"},
+			"it reads a, b, c, d, e and 2 more, which changed since the last run",
+		},
+	} {
+		said := ChangedReadsSaid(row.changed)
+		if said != row.want {
+			test.Errorf("ChangedReadsSaid(%q) is %q, want %q", row.changed, said, row.want)
+		}
+		if strings.Contains(said, "job") {
+			test.Errorf("ChangedReadsSaid(%q) names a job, %q", row.changed, said)
+		}
+	}
+}
+
+// TestTheRecordKeepsTheDirectoriesEachTestOpened keeps the directories each tested package's test opened: every run's
+// log of a package read together, each path from the package's directory and each chdir, a file opened, a directory
+// only statted and a path outside the tree left out; a package whose log opened none recorded as none; a listed
+// package with no log, since go replayed it, carried from the last record unchanged, and one the last record never
+// held, or that this run's listing left out, left out. With no tree read nothing says which path is a directory, so
+// nothing is kept, and the field reads back as written, an empty list held, and as nil from a record without it.
+func TestTheRecordKeepsTheDirectoriesEachTestOpened(test *testing.T) {
+	test.Parallel()
+	root := test.TempDir()
+	objects := map[string]string{
+		"alpha": "040000 tree 1", "alpha/data.txt": "100644 blob 2", "beta": "040000 tree 3",
+		"beta/data.txt": "100644 blob 4", "docs": "040000 tree 5", "internal": "040000 tree 6",
+		"internal/b": "040000 tree 7",
+	}
+	reads := map[string]map[string][]string{
+		"go-build1": {
+			"example.com/m/alpha": {
+				LogHeaderLine, "open .", "open ../internal/b", "open data.txt", "stat ../docs", "open /etc",
+			},
+			"example.com/m/beta":    {LogHeaderLine, "open data.txt"},
+			"example.com/m/nowhere": {LogHeaderLine, "open ."},
+		},
+		"go-build2": {"example.com/m/alpha": {LogHeaderLine, "chdir ..", "open .", "open internal", "open internal"}},
+		"go-build3": {},
+	}
+	directories := map[string]string{
+		"example.com/m/alpha": filepath.Join(root, "alpha"), "example.com/m/beta": filepath.Join(root, "beta"),
+	}
+	last := &RerunRecord{OpenedDirectories: map[string][]string{
+		"example.com/m/beta": {"stale"}, "example.com/m/gamma": {"docs"}, "example.com/m/unlisted": {"docs"},
+	}}
+	listed := map[string]string{
+		"example.com/m/alpha": "1", "example.com/m/beta": "2", "example.com/m/gamma": "3", "example.com/m/delta": "4",
+	}
+	recorded := openedDirectories(reads, directories, root, objects, last, listed)
+	want := map[string][]string{
+		"example.com/m/alpha": {".", "alpha", "internal", "internal/b"}, "example.com/m/beta": {},
+		"example.com/m/gamma": {"docs"},
+	}
+	if !maps.EqualFunc(recorded, want, slices.Equal) {
+		test.Errorf("the record keeps %q, want %q", recorded, want)
+	}
+	if fresh := openedDirectories(reads, directories, root, objects, nil, listed); len(fresh) != 2 {
+		test.Errorf("with no last record the record keeps %q, want alpha's and beta's alone", fresh)
+	}
+	if none := openedDirectories(reads, directories, root, nil, last, listed); none != nil {
+		test.Errorf("with no tree read the record keeps %q, want nothing", none)
+	}
+	encoded, encodeError := json.Marshal(RerunRecord{OpenedDirectories: recorded})
+	if encodeError != nil {
+		test.Fatal(encodeError)
+	}
+	reread := RerunRecord{}
+	if decodeError := json.Unmarshal(encoded, &reread); decodeError != nil ||
+		!maps.EqualFunc(reread.OpenedDirectories, want, slices.Equal) {
+		test.Errorf("the record reads back %q (%v) from %s, want %q", reread.OpenedDirectories, decodeError, encoded,
+			want)
+	}
+	if older := (RerunRecord{}); json.Unmarshal([]byte(`{"binaries": {}}`), &older) != nil ||
+		older.OpenedDirectories != nil {
+		test.Errorf("a record without the field reads %q, want nil", older.OpenedDirectories)
 	}
 }

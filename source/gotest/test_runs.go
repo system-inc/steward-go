@@ -158,7 +158,7 @@ func TestReads(folder string, logNames ...string) (map[string]map[string][]strin
 		if reads[directory] == nil {
 			reads[directory] = map[string][]string{}
 		}
-		reads[directory][tested] = append(reads[directory][tested], logHeaderLine)
+		reads[directory][tested] = append(reads[directory][tested], LogHeaderLine)
 		for line := range strings.SplitSeq(string(contents), "\n") {
 			if line != "" && !strings.HasPrefix(line, "#") {
 				reads[directory][tested] = append(reads[directory][tested], line)
