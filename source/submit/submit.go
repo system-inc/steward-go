@@ -90,7 +90,7 @@ type Declaration struct {
 type Opener struct {
 	// Program is the tool's name, found on the path as every program submit runs is.
 	Program string
-	// Arguments come before submit's own, such as the verb that opens a landing.
+	// Arguments come before submit's own, such as the command that opens a landing.
 	Arguments []string
 }
 
