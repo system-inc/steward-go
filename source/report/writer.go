@@ -181,7 +181,7 @@ func (writer *Writer) Close() error {
 }
 
 func (writer *Writer) refusal(failed *finding, number int) *Refusal {
-	refusal := &Refusal{Reason: failed.reason, Object: number, Early: writer.state.objectCount, Words: failed.words}
+	refusal := &Refusal{Reason: failed.reason, Object: number, Early: writer.state.objectCount}
 	if failed.named {
 		refusal.Field = new(failed.path)
 	}

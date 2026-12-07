@@ -1,6 +1,9 @@
 package gotest
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path"
@@ -10,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/system-inc/steward-go/source/release"
 	"github.com/system-inc/steward-go/source/report"
 	"github.com/system-inc/steward-go/source/steward"
 )
@@ -19,7 +23,15 @@ type ModulesPlan struct {
 	// Modules are the module directories to run in, as Modules names them. Empty is every module judged, as VetModules
 	// reads them.
 	Modules []string
-	// Flags are handed to go after its subcommand and before `./...`, such as `-tags integration`.
+	// Packages are the import paths VetModules and BuildModules run over, as go list names them: never a pattern,
+	// since each runs in the module that holds it, read from its import path, and a pattern names no module. Empty is
+	// `./...` in each module. Named, each module runs over the packages it holds in place of `./...`, and a module that
+	// holds none of them doesn't run. A package is held by the judged module whose path, its go.mod's `module` line,
+	// is the longest that is the import path or a prefix of it ending at a slash, as the go command resolves it. A
+	// pattern, a package no judged module holds, and a package held by a module Modules leaves out are refused before
+	// any go runs. ListPackages lists every package of its modules and reads none of these.
+	Packages []string
+	// Flags are handed to go after its subcommand and before `./...` or the packages, such as `-tags integration`.
 	Flags []string
 	// Variables are set for each go over the run's own, and Unset are the run's that each go runs without, as a
 	// steward.Tool's are.
@@ -32,30 +44,34 @@ type ModulesPlan struct {
 // under a type error, are no position.
 var positionPattern = regexp.MustCompile(`^(?:\./)?([^\s:]+\.go):(\d+):(\d+): (.+)$`)
 
-// VetModules runs `go vet ./...` in each module of the plan, each from its own directory, as one step's work: a Unit
-// for each module, a Finding with the rule Vet for each place go vet names in the project's own files, and a Failure
+// VetModules runs `go vet ./...` in each module of the plan, each from its own directory, as one step's work, or with
+// the plan's Packages named, go vet over the packages each module holds, in the modules that hold any: a Unit for
+// each module that ran, a Finding with the rule Vet for each place go vet names in the project's own files, and a Failure
 // for each module go vet failed in, with its last lines and the command that reruns it. Every module is vetted even
 // after one fails, so one run says all there is to fix. It answers steward.ErrStepFailed when any module failed, so a
 // step that calls it before more work stops there, and the error that stopped it when go couldn't be run at all.
 //
-// It judges the candidate's code, so every go runs as a steward.Tool marked UnderTest, in the tree
-// steward.Context.TreeUnderTest opens: built from the base, the candidate's copied tree, never the checkout, which
-// holds the base's. Empty Modules are the modules judged there, as steward.Context.JudgedSet reads them: built from the
-// base, the base's that the candidate still holds, then the candidate's own additions, so a go.work that drops a
-// module doesn't excuse it.
+// It judges the candidate's code, so every go runs as a steward.Tool marked UnderTest: built from the base, in the
+// run's work tree, never the checkout, which holds the base's, while the places go names are read against the tree
+// steward.Context.TreeUnderTest opens, the candidate's read-only copy, so a file a build added is never the
+// project's. Empty Modules are the modules judged there, as steward.Context.JudgedSet reads them: built from the base,
+// the base's that the candidate still holds, then the candidate's own additions, so a go.work that drops a module
+// doesn't excuse it.
 func VetModules(stepContext *steward.Context, plan ModulesPlan) error {
 	return runInModules(stepContext, plan, moduleCommand{subcommand: "vet", rule: "Vet", failed: "go vet found problems in "})
 }
 
-// BuildModules runs `go build ./...` in each module of the plan, each from its own directory, as one step's work, so a
-// compile error stops a run before its tests, named by its file and line: a Unit for each module, a Finding with the
+// BuildModules runs `go build ./...` in each module of the plan, each from its own directory, as one step's work, or
+// with the plan's Packages named, go build over the packages each module holds, in the modules that hold any, so a
+// compile error stops a run before its tests, named by its file and line: a Unit for each module that ran, a Finding with the
 // rule Build for each place a compile error names in the project's own files, and a Failure for each module that
 // didn't build, with its last lines and the command that reruns it. Every module is built even after one fails, and
 // it answers and chooses its tree as VetModules does.
 //
-// It writes nothing into the project's tree. A module whose `./...` is a single main package would have its
-// executable written into the module's directory, so every go build is handed `-o` naming the null device, which go
-// reads as building every package named and writing no result at all, however many packages there are.
+// It writes nothing into the project's tree. A module whose `./...`, or whose one package named, is a single main
+// package would have its executable written into the module's directory, so every go build is handed `-o` naming the
+// null device, which go reads as building every package named and writing no result at all, however many packages
+// there are.
 func BuildModules(stepContext *steward.Context, plan ModulesPlan) error {
 	return runInModules(stepContext, plan, moduleCommand{
 		subcommand: "build",
@@ -77,14 +93,21 @@ type moduleCommand struct {
 // runInModules runs command in each of the plan's modules, recording what VetModules and BuildModules say they do.
 func runInModules(stepContext *steward.Context, plan ModulesPlan, command moduleCommand) error {
 	modules := plan.Modules
-	if len(modules) == 0 {
+	// The modules judged are read when the plan names none, and when it names packages, since which module holds a
+	// package is decided among every module judged, not only those the plan runs in.
+	judged := []string{}
+	if len(modules) == 0 || len(plan.Packages) > 0 {
 		listed, failure := modulesUnderTest(stepContext)
 		if failure != nil {
 			return failure
 		}
-		modules = listed
+		judged = listed
 	}
-	// The tree the modules are judged in names which file a position means, as positionsIn says.
+	if len(modules) == 0 {
+		modules = judged
+	}
+	// The tree the modules are judged in names which file a position means, as positionsIn says, and holds the go.mod
+	// that says which packages each module holds.
 	tree, failure := stepContext.TreeUnderTest()
 	if failure != nil {
 		return failure
@@ -94,9 +117,22 @@ func runInModules(stepContext *steward.Context, plan ModulesPlan, command module
 		_, statFailure := tree.Lstat(filepath.FromSlash(file))
 		return statFailure == nil
 	}
-	arguments := append(append(append([]string{command.subcommand}, command.arguments...), plan.Flags...), "./...")
+	held := map[string][]string{}
+	if len(plan.Packages) > 0 {
+		if held, failure = packagesByModule(tree, judged, modules, plan.Packages); failure != nil {
+			return failure
+		}
+	}
 	anyFailed := false
 	for _, module := range modules {
+		named := []string{"./..."}
+		if len(plan.Packages) > 0 {
+			named = held[module]
+			if len(named) == 0 {
+				continue
+			}
+		}
+		arguments := slices.Concat([]string{command.subcommand}, command.arguments, plan.Flags, named)
 		// A tool's directory is relative to the root with no `.` segment, so the root's own module runs in the root.
 		directory := module
 		if module == RootModule {
@@ -145,6 +181,77 @@ func runInModules(stepContext *steward.Context, plan ModulesPlan, command module
 	return nil
 }
 
+// packagesByModule are the plan's packages by the module directory that holds each, as the go command resolves an
+// import path: the module whose path is the longest that is the import path or a prefix of it ending at a slash. Each
+// module's path is its go.mod's `module` line, read in tree, the tree the modules are judged in. The modules read are
+// those judged and those the plan runs in, so a package a nested module holds is never taken for its parent's when the
+// plan runs in the parent alone. Each module's packages keep the plan's order, each named once.
+//
+// A package that is a pattern rather than an import path, that no module read holds, or that a module the plan doesn't
+// run in holds is refused, as is a module whose go.mod can't be read or names no path, and two modules naming one
+// path, which the go command refuses too, since then which module holds a package can't be said.
+func packagesByModule(tree *os.Root, judged []string, running []string, packages []string) (map[string][]string, error) {
+	// modulesByPath is each module's directory by its path.
+	modulesByPath := map[string]string{}
+	pathsByModule := map[string]string{}
+	for _, module := range slices.Concat(judged, running) {
+		if _, read := pathsByModule[module]; read {
+			continue
+		}
+		goMod := "go.mod"
+		if module != RootModule {
+			goMod = path.Join(module, goMod)
+		}
+		contents, failure := tree.ReadFile(filepath.FromSlash(goMod))
+		if failure != nil {
+			// The handle's failure names the go.mod relative to the tree, and its cause alone is said beside the name.
+			var pathFailure *fs.PathError
+			if errors.As(failure, &pathFailure) {
+				failure = pathFailure.Err
+			}
+			return nil, steward.Refuse(fmt.Sprintf("%s can't be read, so which of the plan's packages the module %s "+
+				"holds can't be said: %v", goMod, module, failure))
+		}
+		modulePath := release.ModulePath(string(contents))
+		if modulePath == "" {
+			return nil, steward.Refuse(fmt.Sprintf("%s names no module path, so which of the plan's packages the "+
+				"module %s holds can't be said", goMod, module))
+		}
+		if other, named := modulesByPath[modulePath]; named {
+			return nil, steward.Refuse(fmt.Sprintf("the modules %s and %s both name the path %s, so which holds a "+
+				"package under it can't be said, and the go command refuses them too", other, module, modulePath))
+		}
+		modulesByPath[modulePath] = module
+		pathsByModule[module] = modulePath
+	}
+	held := map[string][]string{}
+	for _, importPath := range packages {
+		// A pattern starts with a dot, as `./...` and a relative path do, holds `...`, or is a directory's whole path.
+		if importPath == "" || isPackagePattern(importPath) || path.IsAbs(importPath) {
+			return nil, steward.Refuse(fmt.Sprintf("the plan's package %q is a pattern rather than an import path, "+
+				"so no module can be said to hold it", importPath))
+		}
+		holder, longest := "", ""
+		for modulePath, module := range modulesByPath {
+			if (importPath == modulePath || strings.HasPrefix(importPath, modulePath+"/")) && len(modulePath) > len(longest) {
+				holder, longest = module, modulePath
+			}
+		}
+		if holder == "" {
+			return nil, steward.Refuse(fmt.Sprintf("the plan's package %s is held by no module judged, so it can't be "+
+				"run in any", importPath))
+		}
+		if !slices.Contains(running, holder) {
+			return nil, steward.Refuse(fmt.Sprintf("the plan's package %s is held by the module %s, which the plan's "+
+				"modules leave out, so it can't be run", importPath, holder))
+		}
+		if !slices.Contains(held[holder], importPath) {
+			held[holder] = append(held[holder], importPath)
+		}
+	}
+	return held, nil
+}
+
 // positionsIn are the Findings, their rule unset, of every line of output that names a place in the project's own
 // files, each file made relative to the root from module, the directory go ran in. go names a file relative to the
 // directory it ran in, unless the relative path would be longer than the whole one, as for a file outside a deep
@@ -179,7 +286,8 @@ func positionsIn(module string, output string, exists func(file string) bool) []
 }
 
 // rerunCommand is the go a person runs from the project's root to see one module's failure alone, with the
-// variables the plan sets and unsets, so it runs as the step's did.
+// arguments that module's go ran with, `./...` or the packages it holds, and the variables the plan sets and unsets,
+// so it runs as the step's did.
 func rerunCommand(module string, arguments []string, plan ModulesPlan) string {
 	words := []string{}
 	if len(plan.Unset) > 0 {

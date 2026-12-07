@@ -1,5 +1,0 @@
-{
-    "description": "A Begin naming its command under verb is FieldUnknown at verb, checked right before command, so it hears verb rather than command missing.",
-    "form": "Log",
-    "exit": 0
-}

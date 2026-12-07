@@ -62,8 +62,8 @@ type ToolCommand struct {
 	// Path is the program, as Find answered it.
 	Path      string
 	Arguments []string
-	// Directory is where it runs, an absolute path under the project's root, or under the scratch tree a generator
-	// with no Check is judged in.
+	// Directory is where it runs, an absolute path under the project's root, under the run's work tree for a Tool
+	// marked UnderTest on a run built from the base, or under the scratch tree a generator with no Check is judged in.
 	Directory string
 	// Variables are every variable the program runs with, as name=value, sorted by name and each name once:
 	// the run's own Environment.Variables with the Tool's set over them and its unset taken out. A runner
@@ -87,12 +87,20 @@ type Tool struct {
 	// UnderTest is set. Empty is the root.
 	Directory string
 	// UnderTest says the tool runs the candidate's own code as the thing under test, such as a build or a test run of
-	// it, so it runs in the tree Context.TreeUnderTest opens: built from the base, with STEWARD_CANDIDATE naming the
-	// candidate, the candidate's tree, copied read-only, since the checkout holds the base's; on any other run the
-	// project's root, as without it. A tree that can't be copied answers its refusal or hold, as CandidateTree's does,
-	// and the tool isn't run. A tool that only reads the steward's own settings leaves it unset, so on a run built from
-	// the base it reads the checkout's, which are landed code. A go marked UnderTest is handed -trimpath on every run,
-	// in the checkout as in a copied tree, as trimmedGoArguments says why.
+	// it (libraries/nexus/source/steward/contract/Commands.md, Where a candidate is copied, walls 1 and 4). Built from
+	// the base, with STEWARD_CANDIDATE naming the candidate, it runs in the run's work tree, since the checkout holds
+	// the base's: a second copy of the candidate's tree, made on the first ask and shared by every ask after it, whose
+	// files are read-only and whose directories are writable, so a tool adds what it makes, a build's output or a
+	// cache, but can't change by writing a file a later step judges. The work tree is a git checkout of the candidate,
+	// so a tool that asks git about its own repository is answered about the candidate: a .git of its own whose `HEAD`
+	// names the candidate, whose objects are borrowed from the history the tree was copied from with nothing written
+	// there, and whose index git itself writes, which makes git a tool the box must hold. On any other run the tool
+	// runs in the project's root, as without it. A work tree that can't be made answers its refusal or hold, as
+	// CandidateTree's does, and the tool isn't run. Every judging read stays on the read-only copy Context.TreeUnderTest
+	// opens, so what a tool adds to the work tree is never judged as the candidate's. A tool that only reads the
+	// steward's own settings leaves it unset, so on a run built from the base it reads the checkout's, which are landed
+	// code. A go marked UnderTest is handed -trimpath on every run, in the checkout as in the work tree, as
+	// trimmedGoArguments says why.
 	UnderTest bool
 	// StandardOutput, when set, takes what the tool writes on standard output, whole and as written, for a step
 	// that reads it, such as one that parses a tool's report. The result's Output then keeps standard error
@@ -196,9 +204,10 @@ func (result ToolResult) Lines() []string {
 // While a generator with no Check is judged in a scratch tree copied from the candidate, the tool runs under that
 // tree in place of the project's root, whoever asks, the generator's own RunTool among them, and the tree's path is
 // taken out of what it says as the root's is, so its words name paths relative to the tree it ran in. A Tool marked
-// UnderTest runs in the tree under test the same way, which on a run built from the base is the candidate's copied
-// tree. Every go marked UnderTest builds with -trimpath, wherever it runs, so the code under test reads its own paths
-// the same way on every run and a second run of the same code reads go's caches (trimmedGoArguments).
+// UnderTest runs the same way in the run's work tree on a run built from the base with a candidate (Tool.UnderTest),
+// and in the project's root on any other. Every go marked UnderTest builds with -trimpath, wherever it runs, so the
+// code under test reads its own paths the same way on every run and a second run of the same code reads go's caches
+// (trimmedGoArguments).
 func (stepContext *Context) RunTool(tool Tool) (ToolResult, error) {
 	run := stepContext.run
 	if run.environment.Tools.Find == nil || run.environment.Tools.Run == nil {
@@ -217,35 +226,41 @@ func (stepContext *Context) RunTool(tool Tool) (ToolResult, error) {
 	}
 	directory := stepContext.WorkingDirectory
 	roots := run.roots
-	arguments := slices.Clone(tool.Arguments)
+	if tool.UnderTest {
+		tool.Arguments = trimmedGoArguments(tool.Name, tool.Arguments)
+	}
 	switch root := stepContext.toolsRootNow(); {
 	case root != "":
 		// A generator judged in a scratch tree runs every tool there, its tree copied from the candidate already.
 		directory = root
 		roots = append(rootsOf(root), run.roots...)
-	case tool.UnderTest:
-		tree, failure := stepContext.underTestDirectory()
+	case tool.UnderTest && stepContext.runsInWorkTree():
+		// The work tree is made only once the tool is known to run here, so a tool refused makes none.
+		if problem := workFileOutsideTree(variables); problem != "" {
+			return ToolResult{}, Refuse(fmt.Sprintf("%s can't run in the candidate's tree: %s", tool.Name, problem))
+		}
+		tree, failure := stepContext.workTreeDirectory()
 		if failure != nil {
 			return ToolResult{}, failure
 		}
-		arguments = trimmedGoArguments(tool.Name, arguments)
-		if tree != stepContext.WorkingDirectory {
-			if problem := workFileOutsideTree(variables); problem != "" {
-				return ToolResult{}, Refuse(fmt.Sprintf("%s can't run in the candidate's tree: %s", tool.Name, problem))
-			}
-			directory = tree
-			roots = append(rootsOf(tree), run.roots...)
-		}
+		directory = tree
+		roots = append(rootsOf(tree), run.roots...)
 	}
 	if tool.Directory != "" {
 		directory = filepath.Join(directory, filepath.FromSlash(tool.Directory))
 	}
+	return stepContext.runProgram(tool, program, variables, directory, roots)
+}
 
+// runProgram is RunTool's run of program, found already, with variables, in directory, every one of roots taken out of
+// what it says. The run's work tree is made through it too, its git run in the tree before any step's tool is.
+func (stepContext *Context) runProgram(tool Tool, program string, variables []string, directory string, roots []string) (ToolResult, error) {
+	run := stepContext.run
 	kept := &tailBuffer{limit: ToolOutputKept}
 	said := &rootLines{roots: roots, kept: kept, person: stepContext.StandardError}
 	command := ToolCommand{
 		Path:           program,
-		Arguments:      arguments,
+		Arguments:      slices.Clone(tool.Arguments),
 		Directory:      directory,
 		Variables:      variables,
 		StandardInput:  tool.StandardInput,
@@ -552,7 +567,7 @@ var trimmedSubcommands = []string{"build", "install", "list", "run", "test", "ve
 // trimmedGoArguments are the arguments of a go marked UnderTest, on any run, with -trimpath handed to its subcommand.
 // Without -trimpath go keys each package it compiles on the package's directory (buildActionID in
 // cmd/go/internal/work/exec.go writes it into the key), so every compile in a tree laid at a fresh path misses, the
-// candidate's copied tree on each run built from the base, and so does every test result, which go keys on the test
+// run's work tree on each run built from the base, and so does every test result, which go keys on the test
 // binary those compiles make; two worktrees of one checkout share none either. With it the key holds the module's path
 // where the directory was, and so does what the build records: a position the binary holds, such as runtime.Caller's
 // file or a frame of a panic's stack, reads `<module path>/<file>` rather than a path on the disk. It is handed on

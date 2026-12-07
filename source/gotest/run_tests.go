@@ -153,9 +153,10 @@ func (red stoppedAtRed) Error() string {
 // it, a sharded package's listing among them, runs -count=1 with an empty `GOCACHEPROG`, whatever the plan says, as
 // Plan.replaysNothing says why. A run whose replay is Kept hands go the plan's environment over the run's as given.
 //
-// Every go test runs as a steward.Tool marked UnderTest, in the tree steward.Context.TreeUnderTest opens, with the
-// plan's Directory relative to it: built from the base, the candidate's copied tree, never the checkout, which holds
-// the base's. That tree is read-only, so a test that writes into its own package's directory fails there.
+// Every go test runs as a steward.Tool marked UnderTest, with the plan's Directory relative to the tree it runs in:
+// built from the base, the run's work tree, a git checkout of the candidate, never the checkout, which holds the
+// base's. Its files are read-only and its directories writable, so a test may add a file beside its package's own but
+// fails writing over one.
 //
 // As it ends, however it ends, RunTests writes the step's tests under the three standard counts
 // (steward.Context.CountTests), so a runner reads how many ran knowing nothing of the project: every test whose pass,

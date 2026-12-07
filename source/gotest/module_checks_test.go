@@ -458,3 +458,118 @@ func TestAPositionGoNamesByItsWholePathIsTheRootsFile(t *testing.T) {
 		t.Errorf("the findings are %q, want the root's pkg/broken.go", findings)
 	}
 }
+
+// packagesWorkspace writes a root whose go.work uses its own module, example.com/fixture, and tools nested in it,
+// example.com/fixture/tools, whose path extends the root's, and answers it.
+func packagesWorkspace(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.com/fixture\n\ngo 1.27\n")
+	writeFixture(t, root, "go.work", "go 1.27\n\nuse (\n\t.\n\t./tools\n)\n")
+	writeFixture(t, root, "tools/go.mod", "module example.com/fixture/tools // the tools\n\ngo 1.27\n")
+	return root
+}
+
+// TestNamedPackagesRunOnlyInTheModuleThatHoldsThem vets two packages the root's module holds: go vet runs in the root
+// alone, handed those import paths in place of `./...`, tools holding none of them doesn't run and has no Unit, and the
+// Failure's rerun names the packages the root ran.
+func TestNamedPackagesRunOnlyInTheModuleThatHoldsThem(t *testing.T) {
+	t.Parallel()
+	root := packagesWorkspace(t)
+	fake := &fakeModulesGo{root: root, answers: map[string]checkAnswer{"vet .": {recording: "vet_root.txt", exit: 1}}}
+	result := runChecksStep(t, root, fake, func(stepContext *steward.Context) error {
+		return VetModules(stepContext, ModulesPlan{
+			Flags:    []string{"-tags", "integration"},
+			Packages: []string{"example.com/fixture/lib", "example.com/fixture", "example.com/fixture/lib"},
+		})
+	})
+	expectEqual(t, "the go commands", fake.commands(), []string{
+		".: go vet -tags integration example.com/fixture/lib example.com/fixture",
+	})
+	expectEqual(t, "the units", result.units(), []string{". Failed"})
+	saidFailures := []string{}
+	for _, failure := range result.failures() {
+		saidFailures = append(saidFailures, said(failure))
+	}
+	expectEqual(t, "the Failures", saidFailures, []string{
+		". | - | go vet found problems in . | go vet -tags integration example.com/fixture/lib example.com/fixture",
+	})
+	if result.exit != 1 || !errors.Is(result.answered, steward.ErrStepFailed) {
+		t.Errorf("the run exited %d and VetModules answered %v, want 1 and ErrStepFailed", result.exit, result.answered)
+	}
+}
+
+// TestANamedPackageIsHeldByTheLongestModulePath builds packages of a workspace whose tools module nests in the root's
+// and extends its path: a package under tools' path runs in tools, never the root, and one whose path only starts with
+// tools' path's letters, example.com/fixture/toolsmith, is the root's, since a module's path holds a package only up to
+// a slash. Each module's rerun names its own packages.
+func TestANamedPackageIsHeldByTheLongestModulePath(t *testing.T) {
+	t.Parallel()
+	root := packagesWorkspace(t)
+	fake := &fakeModulesGo{root: root, answers: map[string]checkAnswer{"build tools": {recording: "build_tools.txt", exit: 1}}}
+	result := runChecksStep(t, root, fake, func(stepContext *steward.Context) error {
+		return BuildModules(stepContext, ModulesPlan{Packages: []string{
+			"example.com/fixture/tools/linter", "example.com/fixture/toolsmith", "example.com/fixture/tools",
+		}})
+	})
+	built := "go build -o " + os.DevNull + " "
+	expectEqual(t, "the go commands", fake.commands(), []string{
+		".: " + built + "example.com/fixture/toolsmith",
+		"tools: " + built + "example.com/fixture/tools/linter example.com/fixture/tools",
+	})
+	expectEqual(t, "the units", result.units(), []string{". Passed", "tools Failed"})
+	saidFailures := []string{}
+	for _, failure := range result.failures() {
+		saidFailures = append(saidFailures, said(failure))
+	}
+	expectEqual(t, "the Failures", saidFailures, []string{"tools | - | go build failed in tools | go -C tools build -o " +
+		os.DevNull + " example.com/fixture/tools/linter example.com/fixture/tools"})
+}
+
+// TestNamedPackagesThatCantBeRunAreRefused refuses, before any go runs, a package that is a pattern rather than an
+// import path, one no judged module holds, and one held by a module the plan's Modules leave out, though the root's
+// shorter path is a prefix of it, so the package is never run in a module that doesn't hold it.
+func TestNamedPackagesThatCantBeRunAreRefused(t *testing.T) {
+	t.Parallel()
+	root := packagesWorkspace(t)
+	for _, row := range []struct {
+		plan ModulesPlan
+		says string
+	}{
+		{ModulesPlan{Packages: []string{"./lib"}}, `the plan's package "./lib" is a pattern rather than an import path`},
+		{ModulesPlan{Packages: []string{"../elsewhere"}}, `the plan's package "../elsewhere" is a pattern`},
+		{ModulesPlan{Packages: []string{"example.com/fixture/..."}}, `the plan's package "example.com/fixture/..." is a pattern`},
+		{ModulesPlan{Packages: []string{"/lib"}}, `the plan's package "/lib" is a pattern`},
+		{ModulesPlan{Packages: []string{""}}, `the plan's package "" is a pattern`},
+		{ModulesPlan{Packages: []string{"example.com/fixture", "example.org/elsewhere"}},
+			"the plan's package example.org/elsewhere is held by no module judged, so it can't be run in any"},
+		{ModulesPlan{Modules: []string{RootModule}, Packages: []string{"example.com/fixture/tools/linter"}},
+			"the plan's package example.com/fixture/tools/linter is held by the module tools, which the plan's modules leave out"},
+	} {
+		fake := &fakeModulesGo{root: root, answers: map[string]checkAnswer{}}
+		result := runChecksStep(t, root, fake, func(stepContext *steward.Context) error {
+			return VetModules(stepContext, row.plan)
+		})
+		if result.exit != 2 || result.answered == nil || !strings.Contains(result.answered.Error(), row.says) {
+			t.Errorf("the packages %q exited %d answering %v, want 2 and a refusal saying %q",
+				row.plan.Packages, result.exit, result.answered, row.says)
+		}
+		expectEqual(t, "the go commands of a refused plan", fake.commands(), []string{})
+	}
+}
+
+// TestEmptyPackagesRunEveryPackageOfEachModule vets with Packages empty but not nil, in a workspace whose tools and
+// clean hold no go.mod: each module runs `./...` as a plan without Packages does, and no go.mod is read to run it.
+func TestEmptyPackagesRunEveryPackageOfEachModule(t *testing.T) {
+	t.Parallel()
+	root := fixtureWorkspace(t)
+	fake := &fakeModulesGo{root: root, answers: map[string]checkAnswer{}}
+	result := runChecksStep(t, root, fake, func(stepContext *steward.Context) error {
+		return VetModules(stepContext, ModulesPlan{Packages: []string{}})
+	})
+	expectEqual(t, "the go commands", fake.commands(), []string{".: go vet ./...", "clean: go vet ./...", "tools: go vet ./..."})
+	expectEqual(t, "the units", result.units(), []string{". Passed", "clean Passed", "tools Passed"})
+	if result.exit != 0 || result.answered != nil {
+		t.Errorf("the run exited %d and VetModules answered %v, want 0 and nil", result.exit, result.answered)
+	}
+}
