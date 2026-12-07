@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/system-inc/steward-go/source/gomodule"
 )
 
 // The directory the go command builds a vendored project from, and the file in it that names what it holds, at the
@@ -28,8 +30,8 @@ type GoWorkspace struct {
 	// Modules are the modules the go command builds at the root: with a go.work, each its use directives name, in the
 	// order they name them; with none, the root's own alone, when it holds a go.mod.
 	Modules []GoWorkspaceModule
-	// directives are the go.work's, for what else it says, such as the replaces that hold for the whole workspace.
-	directives []goModDirective
+	// workFile is the go.work as read, for what else it says, such as the replaces that hold for the whole workspace.
+	workFile gomodule.File
 	// vendorsByDefault says the go command at the root builds from vendor/ when no -mod flag says otherwise: the root
 	// holds a vendor directory, the go version of the go.work, or of the go.mod with none, is 1.14 or later, and the
 	// vendor directory's modules.txt was written for the mode the go command runs in, a workspace's or a module's.
@@ -76,31 +78,28 @@ func ReadGoWorkspace(root string) (GoWorkspace, error) {
 		}
 		return workspace, nil
 	}
-	directives, failure := parseGoModFile(goWorkPath, content, goWorkFileGrammar)
+	workFile, failure := gomodule.ParseWork(goWorkPath, content)
 	if failure != nil {
 		return GoWorkspace{}, failure
 	}
-	workspace := GoWorkspace{HasWorkFile: true, Modules: []GoWorkspaceModule{}, directives: directives}
+	uses, failure := workFile.Uses()
+	if failure != nil {
+		return GoWorkspace{}, failure
+	}
+	workspace := GoWorkspace{HasWorkFile: true, Modules: []GoWorkspaceModule{}, workFile: workFile}
 	// usedAt is the line of the use naming each module root, by its full path, as the go command tells them apart.
 	usedAt := map[string]int{}
-	for _, directive := range directives {
-		if directive.keyword != "use" {
-			continue
-		}
-		if len(directive.arguments) != 1 || directive.arguments[0].punctuation || directive.arguments[0].text == "" {
-			return GoWorkspace{}, fmt.Errorf("%s line %d is a use directive that doesn't name one directory", goWorkPath, directive.line)
-		}
-		used := directive.arguments[0].text
-		moduleRoot := filepath.FromSlash(used)
+	for _, use := range uses {
+		moduleRoot := filepath.FromSlash(use.Directory)
 		if !filepath.IsAbs(moduleRoot) {
 			moduleRoot = filepath.Join(root, moduleRoot)
 		}
 		moduleRoot = filepath.Clean(moduleRoot)
 		if earlier, seen := usedAt[moduleRoot]; seen {
-			return GoWorkspace{}, fmt.Errorf("%s line %d uses %q, a directory line %d already uses, and the go command refuses a directory used twice", goWorkPath, directive.line, used, earlier)
+			return GoWorkspace{}, fmt.Errorf("%s line %d uses %q, a directory line %d already uses, and the go command refuses a directory used twice", goWorkPath, use.Line, use.Directory, earlier)
 		}
-		usedAt[moduleRoot] = directive.line
-		workspace.Modules = append(workspace.Modules, GoWorkspaceModule{Directory: directoryWithin(root, moduleRoot), Use: used, Line: directive.line})
+		usedAt[moduleRoot] = use.Line
+		workspace.Modules = append(workspace.Modules, GoWorkspaceModule{Directory: directoryWithin(root, moduleRoot), Use: use.Directory, Line: use.Line})
 	}
 	if len(workspace.Modules) > 0 {
 		if workspace.vendorsByDefault, failure = vendorsByDefault(root, goWorkPath, true); failure != nil {
@@ -169,20 +168,15 @@ func vendorsByDefault(root string, versionFile string, inWorkspace bool) (bool, 
 	if failure != nil {
 		return false, failure
 	}
-	grammar := goModFileGrammar
+	parse := gomodule.ParseMod
 	if inWorkspace {
-		grammar = goWorkFileGrammar
+		parse = gomodule.ParseWork
 	}
-	directives, failure := parseGoModFile(versionFile, content, grammar)
+	versioned, failure := parse(versionFile, content)
 	if failure != nil {
 		return false, failure
 	}
-	version := ""
-	for _, directive := range directives {
-		if directive.keyword == "go" && len(directive.arguments) == 1 {
-			version = directive.arguments[0].text
-		}
-	}
+	version := versioned.GoVersion()
 	// An unspecified version, or one before 1.14, leaves vendor/ unused, as the go command says it does.
 	if version == "" || !goVersionAtLeast(version, 1, 14) {
 		return false, nil

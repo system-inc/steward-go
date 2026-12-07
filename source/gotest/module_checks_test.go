@@ -553,6 +553,34 @@ func TestNamedPackagesThatCantBeRunAreRefused(t *testing.T) {
 	}
 }
 
+// TestNamedPackagesOfAModuleWhoseGoModDoesntReadAreRefused refuses, before any go runs, a plan naming packages when a
+// module's go.mod is one the go command refuses or names no path, so which module holds a package is never guessed
+// from a go.mod read in part.
+func TestNamedPackagesOfAModuleWhoseGoModDoesntReadAreRefused(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		goMod string
+		says  string
+	}{
+		{"module example.com/fixture/tools\n\nreplce example.com/a => ./a\n", `tools/go.mod line 3 holds the directive "replce", ` +
+			"which the go command doesn't know, so which of the plan's packages the module tools holds can't be said"},
+		{"module\n", "tools/go.mod line 1 is a module directive that doesn't name one module, so which of the plan's " +
+			"packages the module tools holds can't be said"},
+		{"go 1.27\n", "tools/go.mod names no module path, so which of the plan's packages the module tools holds can't be said"},
+	} {
+		root := packagesWorkspace(t)
+		writeFixture(t, root, "tools/go.mod", row.goMod)
+		fake := &fakeModulesGo{root: root, answers: map[string]checkAnswer{}}
+		result := runChecksStep(t, root, fake, func(stepContext *steward.Context) error {
+			return VetModules(stepContext, ModulesPlan{Packages: []string{"example.com/fixture"}})
+		})
+		if result.exit != 2 || result.answered == nil || !strings.Contains(result.answered.Error(), row.says) {
+			t.Errorf("the go.mod %q exited %d answering %v, want 2 and a refusal saying %q", row.goMod, result.exit, result.answered, row.says)
+		}
+		expectEqual(t, "the go commands of a refused plan", fake.commands(), []string{})
+	}
+}
+
 // TestEmptyPackagesRunEveryPackageOfEachModule vets with Packages empty but not nil, in a workspace whose tools and
 // clean hold no go.mod: each module runs `./...` as a plan without Packages does, and no go.mod is read to run it.
 func TestEmptyPackagesRunEveryPackageOfEachModule(t *testing.T) {
