@@ -315,6 +315,30 @@ func (result planRan) failures() []report.Failure {
 	return failures
 }
 
+// counts are the report's Counts, in the order written, each its step, its name and its value.
+func (result planRan) counts() []string {
+	counts := []string{}
+	for _, read := range result.report.Objects {
+		if count, isCount := read.Object.(report.Count); isCount {
+			step := "-"
+			if count.Step != nil {
+				step = *count.Step
+			}
+			counts = append(counts, fmt.Sprintf("%s %s %d", step, count.Name, count.Value))
+		}
+	}
+	return counts
+}
+
+// testCounts are the three standard counts the Tests step writes, as counts says them.
+func testCounts(passed uint64, failed uint64, skipped uint64) []string {
+	return []string{
+		fmt.Sprintf("Tests TestsPassed %d", passed),
+		fmt.Sprintf("Tests TestsFailed %d", failed),
+		fmt.Sprintf("Tests TestsSkipped %d", skipped),
+	}
+}
+
 // said is one Failure in a line: where, its test, its message and its rerun.
 func said(failure report.Failure) string {
 	text := func(value *string) string {
@@ -402,6 +426,8 @@ func TestARedStopsASlowSiblingAndAloneFailsTheStep(t *testing.T) {
 	if want := betaPackage + " failed: TestHalf, TestHalfOfNothing/two"; result.ran.Red != want {
 		t.Errorf("the red reads %q, want %q", result.ran.Red, want)
 	}
+	// Only beta's tests are counted: alpha's ended in the stream after the red, and the race run never reported.
+	expectEqual(t, "the counts", result.counts(), testCounts(2, 3, 0))
 	var red stoppedAtRed
 	if !errors.As(result.err, &red) {
 		t.Errorf("RunTests answered %v, not the red", result.err)
@@ -703,6 +729,60 @@ func TestEachWayAPackageEndsIsSaid(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestTheStepCountsItsTests reads the three standard counts each run writes, once, as RunTests ends: every test that
+// passed, failed or was skipped, a subtest and the test holding it each one; none of a package replayed from Go's test
+// cache, which ran none; a race run's beside the plain run's, since the step ran them again; every shard's of a
+// sharded package, examples among them; and three zeros for a run of no test and for a plan that doesn't read.
+func TestTheStepCountsItsTests(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		name   string
+		plan   Plan
+		file   string
+		counts []string
+	}{
+		{"a pass, a subtest and a skip", Plan{Packages: []string{alphaPackage, emptyPackage}}, "plain.jsonl",
+			testCounts(2, 0, 1)},
+		{"failures in a test and a subtest", Plan{Packages: []string{betaPackage}}, "plain.jsonl", testCounts(2, 3, 0)},
+		{"a replay", Plan{Packages: []string{alphaPackage}}, "cached.jsonl", testCounts(0, 0, 0)},
+		{"a race run beside the plain run", Plan{Packages: []string{alphaPackage},
+			Races: []RaceToken{{Package: alphaPackage}}}, "plain.jsonl", testCounts(4, 0, 2)},
+		{"no test files", Plan{Packages: []string{emptyPackage}}, "plain.jsonl", testCounts(0, 0, 0)},
+		{"a plan that doesn't read", Plan{Races: []RaceToken{ParseRaceToken("@run")}}, "plain.jsonl",
+			testCounts(0, 0, 0)},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeTestGo{answer: func(arguments []string) fakeAnswer {
+				packages := []string{}
+				for _, argument := range arguments {
+					if strings.HasPrefix(argument, fixtureModule) {
+						packages = append(packages, argument)
+					}
+				}
+				exit := 0
+				if slices.Contains(packages, betaPackage) {
+					exit = 1
+				}
+				return fakeAnswer{stream: streamOf(t, row.file, packages...), exit: exit}
+			}}
+			result := runPlan(t, row.plan, fake)
+			expectEqual(t, "the counts", result.counts(), row.counts)
+			if got := testCounts(result.ran.Passed, result.ran.Failed, result.ran.Skipped); !slices.Equal(got, row.counts) {
+				t.Errorf("RunTests answered the counts %q, want %q", got, row.counts)
+			}
+		})
+	}
+	t.Run("a sharded package", func(t *testing.T) {
+		t.Parallel()
+		fake := shardFake(t, map[string]string{pinnedRun: "pinned.jsonl", secondRun: "second.jsonl",
+			thirdRun: "third.jsonl"}, nil)
+		result := runPlan(t, Plan{Module: fixtureModule, Packages: []string{manyPackage}, Shards: []ShardRow{manyRow}},
+			fake)
+		expectEqual(t, "the counts", result.counts(), testCounts(7, 0, 0))
+	})
 }
 
 // TestAGoTestThatFailsUnsaidIsARed fails a go test that ended without a result for a package it was handed, or exited
