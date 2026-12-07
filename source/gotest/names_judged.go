@@ -159,6 +159,9 @@ func (judged NamesJudged) AbsenceKeyed(entryPath string) bool {
 // which it can't fold as a case-insensitive volume does, or one a pattern of Patterns or StatedByName matches with the
 // letters of both folded.
 func (judged NamesJudged) keeps(entryPath string) bool {
+	// Only ASCII folds here, on purpose. Keeping every other path in the key means the worst a name this can't fold
+	// costs is a rerun, never a replay that stands for a tree whose names moved, and that is worth more than taking
+	// golang.org/x/text as the library's first dependency to fold the rest.
 	if !isASCII(entryPath) {
 		return true
 	}
