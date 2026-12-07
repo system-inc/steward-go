@@ -84,7 +84,7 @@ func ReadGoWorkspace(root string) (GoWorkspace, error) {
 	// usedAt is the line of the use naming each module root, by its full path, as the go command tells them apart.
 	usedAt := map[string]int{}
 	for _, directive := range directives {
-		if directive.verb != "use" {
+		if directive.keyword != "use" {
 			continue
 		}
 		if len(directive.arguments) != 1 || directive.arguments[0].punctuation || directive.arguments[0].text == "" {
@@ -179,7 +179,7 @@ func vendorsByDefault(root string, versionFile string, inWorkspace bool) (bool, 
 	}
 	version := ""
 	for _, directive := range directives {
-		if directive.verb == "go" && len(directive.arguments) == 1 {
+		if directive.keyword == "go" && len(directive.arguments) == 1 {
 			version = directive.arguments[0].text
 		}
 	}

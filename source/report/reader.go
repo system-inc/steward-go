@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
-	"slices"
 )
 
 // Reason is why a reader refused a report, one of Report.md's closed set, so every implementation names
@@ -82,20 +81,6 @@ const (
 	endLinePrefix = "steward-report-end:"
 )
 
-// refusedLinePrefix is a prefix a steward outside this contract writes, and this contract's own in its place.
-type refusedLinePrefix struct {
-	refused  string
-	contract string
-}
-
-// refusedLinePrefixes are the frame and end line prefixes of a steward outside this contract, each to this
-// contract's own. A line starting with one is FrameMalformed at its line, its words naming the prefix, so such a log
-// is refused by name rather than read as a log with no frames.
-var refusedLinePrefixes = []refusedLinePrefix{
-	{refused: "steward-record:", contract: framePrefix},
-	{refused: "steward-record-end:", contract: endLinePrefix},
-}
-
 // exitOutcomes are the exit codes libraries/nexus/source/steward/contract/Commands.md names. Every other code reads as
 // not good.
 var exitOutcomes = map[int]Outcome{
@@ -119,9 +104,6 @@ type Refusal struct {
 	Field *string
 	// Early is how many objects were read before the refusal.
 	Early int
-	// Words name what was refused by name, a prefix, a format or a field this contract spells another way, empty
-	// for any other refusal. They are for people, and no part of the answer an implementation is held to.
-	Words string
 }
 
 // Error says the refusal in words, so a refusal can travel as an error.
@@ -135,9 +117,6 @@ func (refusal *Refusal) Error() string {
 	}
 	if refusal.Field != nil {
 		text += fmt.Sprintf(" in field %q", *refusal.Field)
-	}
-	if refusal.Words != "" {
-		text += ": " + refusal.Words
 	}
 	return text
 }
@@ -312,27 +291,16 @@ func lineFinding(reason Reason, line int) *finding {
 func (reading *reading) logLine(lineNumber int, line []byte, tooLong bool) *finding {
 	isFrame := bytes.HasPrefix(line, []byte(framePrefix))
 	isEndLine := bytes.HasPrefix(line, []byte(endLinePrefix))
-	refusedIndex := slices.IndexFunc(refusedLinePrefixes, func(prefix refusedLinePrefix) bool {
-		return bytes.HasPrefix(line, []byte(prefix.refused))
-	})
-	if !isFrame && !isEndLine && refusedIndex < 0 {
+	if !isFrame && !isEndLine {
 		return nil
 	}
 	if tooLong || len(line) > frameLineBound {
 		return lineFinding(ReasonLineTooLong, lineNumber)
 	}
-	if isFrame || isEndLine {
-		// Counted with its newline, as a last line without one is read as if it had one.
-		reading.framedBytes += len(line) + 1
-		if reading.framedBytes > reportFramesBound {
-			return lineFinding(ReasonReportTooLarge, lineNumber)
-		}
-	}
-	if refusedIndex >= 0 {
-		refused := lineFinding(ReasonFrameMalformed, lineNumber)
-		prefix := refusedLinePrefixes[refusedIndex]
-		refused.words = refusedByName("prefix", prefix.refused, prefix.contract)
-		return refused
+	// Counted with its newline, as a last line without one is read as if it had one.
+	reading.framedBytes += len(line) + 1
+	if reading.framedBytes > reportFramesBound {
+		return lineFinding(ReasonReportTooLarge, lineNumber)
 	}
 	if isEndLine {
 		return reading.endLine(lineNumber, line)
@@ -423,7 +391,7 @@ func (reading *reading) object(text []byte) *finding {
 }
 
 func (reading *reading) refused(failed *finding) Result {
-	refusal := &Refusal{Reason: failed.reason, Early: len(reading.objects), Words: failed.words}
+	refusal := &Refusal{Reason: failed.reason, Early: len(reading.objects)}
 	refusal.Line = failed.line
 	refusal.Object = failed.objectNumber
 	if failed.named {
