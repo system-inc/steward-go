@@ -64,6 +64,11 @@ func (fake *fakeGoldenGo) runner(t *testing.T) steward.ToolRunner {
 	return steward.ToolRunner{
 		Find: func(name string) (string, error) { return "/fake/bin/" + name, nil },
 		Run: func(_ context.Context, command steward.ToolCommand) (steward.ToolExit, error) {
+			// The generator's Check runs marked UnderTest, handed -trimpath, and its InPlace write runs unmarked, so the
+			// fake reads the arguments the step asked for either way.
+			if asked, untrimmed := askedOfGo(command.Arguments); untrimmed == nil {
+				command.Arguments = asked
+			}
 			fake.mutex.Lock()
 			fake.asked = append(fake.asked, slices.Clone(command.Arguments))
 			fake.mutex.Unlock()

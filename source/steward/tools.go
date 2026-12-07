@@ -91,7 +91,8 @@ type Tool struct {
 	// candidate, the candidate's tree, copied read-only, since the checkout holds the base's; on any other run the
 	// project's root, as without it. A tree that can't be copied answers its refusal or hold, as CandidateTree's does,
 	// and the tool isn't run. A tool that only reads the steward's own settings leaves it unset, so on a run built from
-	// the base it reads the checkout's, which are landed code.
+	// the base it reads the checkout's, which are landed code. A go marked UnderTest is handed -trimpath on every run,
+	// in the checkout as in a copied tree, as trimmedGoArguments says why.
 	UnderTest bool
 	// StandardOutput, when set, takes what the tool writes on standard output, whole and as written, for a step
 	// that reads it, such as one that parses a tool's report. The result's Output then keeps standard error
@@ -196,7 +197,8 @@ func (result ToolResult) Lines() []string {
 // tree in place of the project's root, whoever asks, the generator's own RunTool among them, and the tree's path is
 // taken out of what it says as the root's is, so its words name paths relative to the tree it ran in. A Tool marked
 // UnderTest runs in the tree under test the same way, which on a run built from the base is the candidate's copied
-// tree.
+// tree. Every go marked UnderTest builds with -trimpath, wherever it runs, so the code under test reads its own paths
+// the same way on every run and a second run of the same code reads go's caches (trimmedGoArguments).
 func (stepContext *Context) RunTool(tool Tool) (ToolResult, error) {
 	run := stepContext.run
 	if run.environment.Tools.Find == nil || run.environment.Tools.Run == nil {
@@ -215,6 +217,7 @@ func (stepContext *Context) RunTool(tool Tool) (ToolResult, error) {
 	}
 	directory := stepContext.WorkingDirectory
 	roots := run.roots
+	arguments := slices.Clone(tool.Arguments)
 	switch root := stepContext.toolsRootNow(); {
 	case root != "":
 		// A generator judged in a scratch tree runs every tool there, its tree copied from the candidate already.
@@ -225,6 +228,7 @@ func (stepContext *Context) RunTool(tool Tool) (ToolResult, error) {
 		if failure != nil {
 			return ToolResult{}, failure
 		}
+		arguments = trimmedGoArguments(tool.Name, arguments)
 		if tree != stepContext.WorkingDirectory {
 			if problem := workFileOutsideTree(variables); problem != "" {
 				return ToolResult{}, Refuse(fmt.Sprintf("%s can't run in the candidate's tree: %s", tool.Name, problem))
@@ -241,7 +245,7 @@ func (stepContext *Context) RunTool(tool Tool) (ToolResult, error) {
 	said := &rootLines{roots: roots, kept: kept, person: stepContext.StandardError}
 	command := ToolCommand{
 		Path:           program,
-		Arguments:      slices.Clone(tool.Arguments),
+		Arguments:      arguments,
 		Directory:      directory,
 		Variables:      variables,
 		StandardInput:  tool.StandardInput,
@@ -539,4 +543,54 @@ func workFileOutsideTree(variables []string) string {
 		}
 	}
 	return ""
+}
+
+// trimmedSubcommands are the go subcommands that take build flags and build what they're handed, so -trimpath reaches
+// what they compile.
+var trimmedSubcommands = []string{"build", "install", "list", "run", "test", "vet"}
+
+// trimmedGoArguments are the arguments of a go marked UnderTest, on any run, with -trimpath handed to its subcommand.
+// Without -trimpath go keys each package it compiles on the package's directory (buildActionID in
+// cmd/go/internal/work/exec.go writes it into the key), so every compile in a tree laid at a fresh path misses, the
+// candidate's copied tree on each run built from the base, and so does every test result, which go keys on the test
+// binary those compiles make; two worktrees of one checkout share none either. With it the key holds the module's path
+// where the directory was, and so does what the build records: a position the binary holds, such as runtime.Caller's
+// file or a frame of a panic's stack, reads `<module path>/<file>` rather than a path on the disk. It is handed on
+// every run, the checkout's included, so a test that finds its files through those positions fails the same way
+// wherever it runs, never only on a run built from the base. The compiler's and go vet's words name files as they do
+// without it.
+//
+// A replayed test result still never stands for other inputs. go keys it on the test binary and on every file in the
+// test's module that the test opened or statted, by its whole path (computeTestInputsID in
+// cmd/go/internal/test/test.go), so the key a result was saved under names the last tree's paths, and a run in another
+// tree, which reads those paths as outside its module and its own paths under their new names, never computes it: a
+// test that read its module's files runs again, and one that read none of them replays from its binary alone.
+//
+// -trimpath goes right after the subcommand, and after a `-C`, which go takes only as the first flag, so the step's own
+// flags follow it and a -trimpath=false among them has the last word. Any other arguments, go env's and go mod's among
+// them, and any other program's, are handed on as they are.
+func trimmedGoArguments(name string, arguments []string) []string {
+	if name != "go" {
+		return arguments
+	}
+	index := 0
+	skipDirectory := func() {
+		switch {
+		case index < len(arguments) && (arguments[index] == "-C" || arguments[index] == "--C"):
+			index += 2
+		case index < len(arguments) && (strings.HasPrefix(arguments[index], "-C=") || strings.HasPrefix(arguments[index], "--C=")):
+			index++
+		}
+	}
+	skipDirectory()
+	if index >= len(arguments) || !slices.Contains(trimmedSubcommands, arguments[index]) {
+		return arguments
+	}
+	index++
+	skipDirectory()
+	if index > len(arguments) {
+		// A `-C` with no directory after it is go's own refusal to make, so the arguments go to it as they are.
+		return arguments
+	}
+	return slices.Insert(slices.Clone(arguments), index, "-trimpath")
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,10 +17,12 @@ import (
 const baseCommit = "1111111111111111111111111111111111111111"
 
 // treeReadingTools is a ToolRunner whose one program reads which.txt in the directory it runs in and says what it
-// read and where, noting each directory, so a test sees which tree a tool ran in.
+// read and where, noting each directory and the arguments it was handed, so a test sees which tree a tool ran in and
+// how.
 type treeReadingTools struct {
 	mutex       sync.Mutex
 	directories []string
+	arguments   [][]string
 }
 
 func (tools *treeReadingTools) runner() ToolRunner {
@@ -28,6 +31,7 @@ func (tools *treeReadingTools) runner() ToolRunner {
 		Run: func(cancel context.Context, command ToolCommand) (ToolExit, error) {
 			tools.mutex.Lock()
 			tools.directories = append(tools.directories, command.Directory)
+			tools.arguments = append(tools.arguments, command.Arguments)
 			tools.mutex.Unlock()
 			content, failure := os.ReadFile(filepath.Join(command.Directory, "which.txt"))
 			if failure != nil {
@@ -103,6 +107,67 @@ func TestAToolUnderTestRunsInTheCandidatesTreeWhenBuiltFromTheBase(t *testing.T)
 	}
 	if len(tools.directories) != 2 || !strings.HasPrefix(tools.directories[0], temporary) || tools.directories[1] != root {
 		t.Errorf("the tools ran in %q, want the copied tree under %s, then the checkout %s", tools.directories, temporary, root)
+	}
+}
+
+// TestAGoUnderTestBuildsWithTrimpath hands -trimpath to each go subcommand that builds when the go is marked UnderTest,
+// after a `-C` and before the step's own flags, on a run in the candidate's copied tree and on one in the checkout
+// alike, so a test that reads its own source's path reads it the same way on every run. Every other go subcommand, a
+// go not marked UnderTest and any other program are handed their arguments as the step gave them.
+func TestAGoUnderTestBuildsWithTrimpath(t *testing.T) {
+	t.Parallel()
+	root, candidate := underTestCheckout(t)
+	type toolAsked struct {
+		tool    Tool
+		trimmed []string
+	}
+	asked := []toolAsked{
+		{Tool{Name: "go", UnderTest: true, Arguments: []string{"test", "-json", "./..."}}, []string{"test", "-trimpath", "-json", "./..."}},
+		{Tool{Name: "go", UnderTest: true, Arguments: []string{"build", "-o", os.DevNull, "./..."}}, []string{"build", "-trimpath", "-o", os.DevNull, "./..."}},
+		{Tool{Name: "go", UnderTest: true, Arguments: []string{"vet"}}, []string{"vet", "-trimpath"}},
+		{Tool{Name: "go", UnderTest: true, Arguments: []string{"list", "-json", "./..."}}, []string{"list", "-trimpath", "-json", "./..."}},
+		{Tool{Name: "go", UnderTest: true, Arguments: []string{"-C", "sub", "test", "./..."}}, []string{"-C", "sub", "test", "-trimpath", "./..."}},
+		{Tool{Name: "go", UnderTest: true, Arguments: []string{"test", "-C", "sub", "./..."}}, []string{"test", "-C", "sub", "-trimpath", "./..."}},
+		{Tool{Name: "go", UnderTest: true, Arguments: []string{"test", "-C=sub", "-trimpath=false"}}, []string{"test", "-C=sub", "-trimpath", "-trimpath=false"}},
+		{Tool{Name: "go", UnderTest: true, Arguments: []string{"env", "GOVERSION"}}, []string{"env", "GOVERSION"}},
+		{Tool{Name: "go", UnderTest: true, Arguments: []string{"test", "-C"}}, []string{"test", "-C"}},
+		{Tool{Name: "go", UnderTest: true}, nil},
+		{Tool{Name: "gofmt", UnderTest: true, Arguments: []string{"test"}}, []string{"test"}},
+		{Tool{Name: "go", Arguments: []string{"test", "./..."}}, []string{"test", "./..."}},
+	}
+	for name, want := range map[string]struct {
+		variables map[string]string
+		copied    bool
+	}{
+		"built from the base, in the copied tree":   {variables: map[string]string{VariableCandidate: candidate, VariableBuiltFrom: string(BuiltFromBase), VariableBase: baseCommit}, copied: true},
+		"built from the candidate, in the checkout": {variables: map[string]string{VariableCandidate: candidate}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tools := &treeReadingTools{}
+			temporary := t.TempDir()
+			ran := runUnderTest(t, root, want.variables, tools, temporary, func(stepContext *Context) error {
+				for _, each := range asked {
+					if _, failure := stepContext.RunTool(each.tool); failure != nil {
+						return failure
+					}
+				}
+				return nil
+			})
+			expectScratchRun(t, ran, 0, "Started Tests", "Ended Tests Passed", "End Passed")
+			if len(tools.arguments) != len(asked) {
+				t.Fatalf("%d tools ran, want %d\n%s", len(tools.arguments), len(asked), ran.stderr)
+			}
+			// The first go is marked UnderTest, so it says which tree the run judged in.
+			if inCopy := strings.HasPrefix(tools.directories[0], temporary); inCopy != want.copied || (!inCopy && tools.directories[0] != root) {
+				t.Errorf("the go under test ran in %s, want the copied tree under %s %v, else the checkout %s", tools.directories[0], temporary, want.copied, root)
+			}
+			for index, each := range asked {
+				if !slices.Equal(tools.arguments[index], each.trimmed) {
+					t.Errorf("%s %q ran with %q, want %q", each.tool.Name, each.tool.Arguments, tools.arguments[index], each.trimmed)
+				}
+			}
+		})
 	}
 }
 
