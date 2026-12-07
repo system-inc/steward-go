@@ -252,13 +252,15 @@ func TestFirstParentRefusesWhatItCantRead(t *testing.T) {
 }
 
 // TestFirstParentRunsOnlyOnLandWithABase runs no FirstParent step on a Land with no base, or on any other event
-// with one, though the candidate couldn't be read: there is no merge to hold it to.
+// with one, though the candidate couldn't be read: there is no merge to hold it to. A Cut judges the base itself and
+// names no candidate, so there is no merge, and no HEAD to read.
 func TestFirstParentRunsOnlyOnLandWithABase(t *testing.T) {
 	t.Parallel()
 	for _, variables := range []map[string]string{
 		{"STEWARD_EVENT": "Land", "STEWARD_CANDIDATE": exampleBaseB},
 		{"STEWARD_EVENT": "Push", "STEWARD_BASE": exampleBaseA, "STEWARD_CANDIDATE": exampleBaseB},
 		{"STEWARD_EVENT": "Fill", "STEWARD_BASE": exampleBaseA, "STEWARD_CANDIDATE": exampleBaseB},
+		{"STEWARD_EVENT": "Cut", "STEWARD_BASE": exampleBaseA},
 		{"STEWARD_BASE": exampleBaseA, "STEWARD_CANDIDATE": exampleBaseB},
 	} {
 		ran := runWithFirstParent(t, t.TempDir(), variables)

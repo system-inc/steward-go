@@ -876,7 +876,7 @@ func TestFillSkipsMeasure(t *testing.T) {
 }
 
 // TestLanding writes a landing only on a Land event, after the last step, once every step passed. On any other event,
-// a Proof among them, the step that asks for one is answered an error.
+// a Proof and a Cut among them, the step that asks for one is answered an error.
 func TestLanding(t *testing.T) {
 	t.Parallel()
 	tree := strings.Repeat("ab", 20)
@@ -918,7 +918,7 @@ func TestLanding(t *testing.T) {
 			}
 		}
 	})
-	for _, event := range []string{"Ask", "Push", "Fill", "Proof"} {
+	for _, event := range []string{"Ask", "Push", "Fill", "Cut", "Proof"} {
 		t.Run("On"+event, func(t *testing.T) {
 			t.Parallel()
 			answers := make(chan error, 1)

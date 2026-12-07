@@ -128,6 +128,9 @@ const (
 	RunEventProof RunEvent = "Proof"
 	// RunEventFill judges the base itself, to warm what's kept. It measures nothing and lands nothing.
 	RunEventFill RunEvent = "Fill"
+	// RunEventCut judges the base itself as the commit a release will be cut from, named as the base with no
+	// candidate. It lands nothing, and a project's steward may run only some of verify's steps on it.
+	RunEventCut RunEvent = "Cut"
 	// RunEventPush runs after a change landed.
 	RunEventPush RunEvent = "Push"
 	// RunEventAsk is a run asked for by hand, and the event when none is given.
@@ -135,7 +138,7 @@ const (
 )
 
 // RunEvents are every event, in the order Commands.md lists them, the order a refusal names them in.
-var RunEvents = []RunEvent{RunEventLand, RunEventProof, RunEventFill, RunEventPush, RunEventAsk}
+var RunEvents = []RunEvent{RunEventLand, RunEventProof, RunEventFill, RunEventCut, RunEventPush, RunEventAsk}
 
 // FieldType is the type a declaration says one of an event's fields holds.
 type FieldType string
@@ -167,7 +170,7 @@ type Begin struct {
 	// writer hold them to their shape; a steward's run doesn't name steps yet.
 	Steps []string
 	// Event is STEWARD_EVENT, why the steward ran. Nil when the runner set none, or when the run was refused for an
-	// input it couldn't read. A Proof names itself here, so no reader mistakes it for a land's green.
+	// input it couldn't read. A Proof and a Cut name themselves here, so no reader mistakes either for a land's green.
 	Event *RunEvent
 }
 
@@ -441,7 +444,8 @@ type DeclaredField struct {
 }
 
 // Landing is, on a Verify run of a Land event whose every step that judges the change passed, the tree to land in
-// place of the candidate and its message.
+// place of the candidate and its message. A report whose Begin names another event, a Proof or a Cut among them, holds
+// none.
 type Landing struct {
 	// Tree is 40 lowercase hex digits.
 	Tree    string

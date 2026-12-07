@@ -72,9 +72,9 @@ var libraryVariables = []string{
 // except Event, whose absence means Ask, Replay, whose absence means Kept, and BuiltFrom, whose absence means
 // Candidate.
 type Inputs struct {
-	// Event is why the steward runs, one of report.RunEvents. An Ask of one commit, rather than of a change, names it
-	// as Base with no Candidate, so the tree judged is the base itself, the checkout, as on Fill, and a steward built
-	// from it is built from the base.
+	// Event is why the steward runs, one of report.RunEvents. An Ask of one commit, rather than of a change, and every
+	// Cut name it as Base with no Candidate, so the tree judged is the base itself, the checkout, as on Fill, and a
+	// steward built from it is built from the base. A Cut with a Candidate is refused.
 	Event report.RunEvent
 	// Candidate is the full commit to judge when it isn't the checkout's own HEAD, 40 lowercase hex digits.
 	Candidate *string
@@ -91,8 +91,8 @@ type Inputs struct {
 	// comparing with nothing.
 	Baseline json.RawMessage
 	// Cache is a directory the steward may keep across runs on this machine, keyed by every input each entry read, so
-	// what a run writes is kept, red or green: on Land, Fill and Proof the kind's shared content-keyed cache, or a
-	// layer over it for an author outside the project's; on Ask a copy that dies with the run; on Push the kept cache
+	// what a run writes is kept, red or green: on Land, Fill, Cut and Proof the kind's shared content-keyed cache, or
+	// a layer over it for an author outside the project's; on Ask a copy that dies with the run; on Push the kept cache
 	// itself. A step expects nothing it writes to be there next time. Verdicts are apart from it: a verdict a step
 	// replays comes from the runner's recorder, never from what a candidate wrote here. Under ReplayNone a step reads
 	// nothing from it, and still writes it as the event's rule says.
@@ -116,7 +116,8 @@ func readInputs(environment Environment) (Inputs, error) {
 	inputs := Inputs{Event: report.RunEventAsk, Replay: ReplayKept, BuiltFrom: BuiltFromCandidate}
 	if value, set := environment.variable(VariableEvent); set {
 		if !slices.Contains(report.RunEvents, report.RunEvent(value)) {
-			return Inputs{}, fmt.Errorf("%s is %q, and an event is Land, Proof, Fill, Push or Ask", VariableEvent, value)
+			return Inputs{}, fmt.Errorf("%s is %q, and an event is Land, Proof, Fill, Cut, Push or Ask",
+				VariableEvent, value)
 		}
 		inputs.Event = report.RunEvent(value)
 	}
@@ -125,6 +126,12 @@ func readInputs(environment Environment) (Inputs, error) {
 			return Inputs{}, fmt.Errorf("%s is %q, and a commit is 40 lowercase hex digits", VariableCandidate, value)
 		}
 		inputs.Candidate = new(value)
+	}
+	// A Cut judges one commit a release will be cut from, the base itself, so a candidate beside it would name a second
+	// commit to judge.
+	if inputs.Event == report.RunEventCut && inputs.Candidate != nil {
+		return Inputs{}, fmt.Errorf("%s is Cut and %s is set, and a cut judges only the commit %s names, "+
+			"never a candidate", VariableEvent, VariableCandidate, VariableBase)
 	}
 	if value, set := environment.variable(VariableBase); set {
 		if !isLowercaseHex(value, 40) {
