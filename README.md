@@ -47,7 +47,9 @@ This repository is judged by a steward of its own, in command/steward/, built on
 
 - **Names no project.** Nothing here names a project that uses it or a machine it runs on.
 - **Fails closed.** A step that didn't run never reads as passed, a missing fact never reads as unchanged, and an unreadable report is no report, said why.
-- **Hermetic tests.** A test reads only this repository and its own temporary directory, and starts no outside tool.
+- **Hermetic tests.** A test reads only this repository and its own temporary directory, and opens no network. The
+  few that must show what a real git or go does start the machine's own, with every setting and directory they read
+  made in the test's temporary directory, and skip, saying why, on a machine without it.
 - **Through a pull request.** Changes reach main only through a pull request judged by this repository's own steward, and every version is tagged only with a person's yes, since a published version is permanent.
 
 ## License
