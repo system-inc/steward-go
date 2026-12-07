@@ -72,9 +72,10 @@ var listedFields = []string{
 
 // buildPackage is what RecordBuildInputs and ListAcrossPlatforms read of one object of go list's -json output: the
 // package's directory, whether it is the standard library's, the lists of files a build of it reads, and its module's
-// go.mod, then, for ListAcrossPlatforms alone (platformListedFields), its import path and name, the package it is a
-// test variant of, its test files and what they embed, and the errors go list -e reports in it. A field whose name
-// this library spells apart from go list's is tagged with go list's.
+// go.mod, then, for ListAcrossPlatforms and Importers and Readers (platformListedFields), its import path and name, the
+// package it is a test variant of, its test files and what they embed, and the errors go list -e reports in it, and
+// for Importers and Readers alone (scopeListedFields), what it and its tests import and every package it depends on. A
+// field whose name this library spells apart from go list's is tagged with go list's.
 type buildPackage struct {
 	Directory         string `json:"Dir"`
 	Standard          bool
@@ -102,6 +103,10 @@ type buildPackage struct {
 	XTestEmbedFiles   []string
 	Error             *listedError
 	DepsErrors        []*listedError
+	Imports           []string
+	TestImports       []string
+	XTestImports      []string
+	Deps              []string
 }
 
 // listedError is one error go list -e reports in a package, its own or one of an import's: where it is, empty when go

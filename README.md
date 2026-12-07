@@ -18,7 +18,8 @@ This repository is steward's Go implementation. The contract is the steward, and
 
 ```
 ./                the Go module at the root, github.com/system-inc/steward-go
-source/           the library's packages: report/, steward/, gotest/, release/, performance/, submit/, tree/ and entry/
+source/           the library's packages: report/, steward/, gotest/, release/, performance/, submit/, tree/, gomodule/
+                  and entry/
 steward           this repository's own steward as every runner runs it
 command/steward/  this repository's own steward, a module of its own built on the root module
 libraries/nexus/  nexus, pinned: the contract, and the golden reports every reader of the format reads

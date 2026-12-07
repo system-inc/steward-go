@@ -301,79 +301,35 @@ func TestShippedChangedCountsAReplaceOutsideTheTreeAsChanged(t *testing.T) {
 	}
 }
 
-func TestLocalReplacesReadsBothForms(t *testing.T) {
-	goMod := strings.Join([]string{
-		"module example.com/tool",
-		"",
-		"// replace example.com/commented => ./commented",
-		"replace example.com/single => ./single // one line",
-		"replace example.com/versioned v1.2.0 => ../versioned",
-		"replace example.com/remote => example.com/fork v1.0.0",
-		"replace (",
-		"\texample.com/inside => ./inside/",
-		"\t\"example.com/quoted\" => \"./quoted\"",
-		"\texample.com/elsewhere v0.1.0 => example.com/elsewhere v0.2.0",
-		"\texample.com/rooted => /opt/rooted",
-		"\texample.com/here => .",
-		")",
-		"require example.com/single v1.0.0",
-	}, "\n")
-	want := []localReplace{
-		{modulePath: "example.com/single", target: "./single"},
-		{modulePath: "example.com/versioned", target: "../versioned"},
-		{modulePath: "example.com/inside", target: "./inside/"},
-		{modulePath: "example.com/quoted", target: "./quoted"},
-		{modulePath: "example.com/rooted", target: "/opt/rooted"},
-		{modulePath: "example.com/here", target: "."},
+func TestShippedChangedCountsAModuleFileTheGoCommandRefusesAsChanged(t *testing.T) {
+	// The go command refuses a go.mod or go.work holding a keyword it doesn't know, so no release could be shown built
+	// from the same one, and the reason names the file and the line.
+	cases := []struct {
+		name   string
+		change map[string]string
+		says   string
+	}{
+		{"an unknown keyword in go.mod", map[string]string{"go.mod": "module example.com/tool\n\ngo 1.27\n\nreplce example.com/forked => ./forked\n"},
+			`go.mod line 5 holds the directive "replce", which the go command doesn't know`},
+		{"an unknown keyword in go.work", map[string]string{"go.work": "go 1.27\n\nuse .\n\nrequire example.com/outside v1.0.0\n"},
+			`go.work line 5 holds the directive "require", which the go command doesn't know`},
+		{"a use of two directories", map[string]string{"go.work": "go 1.27\n\nuse ./one ./two\n"},
+			"go.work line 3 is a use directive that doesn't name one directory"},
+		{"a module named twice", map[string]string{"go.mod": "module example.com/tool\n\nmodule example.com/other\n"},
+			"go.mod line 3 is a module directive, and line 1 already names the module"},
+		{"a replace with no arrow in a member's go.mod", map[string]string{"libraries/shared/go.mod": sharedGoMod + "\nreplace example.com/broken\n"},
+			"libraries/shared/go.mod line 9 is a replace directive that isn't a module, maybe a version, =>, and its replacement"},
 	}
-	if got := localReplaces(goMod); !slices.Equal(got, want) {
-		t.Errorf("localReplaces is %+v, want %+v", got, want)
-	}
-}
-
-func TestModulePathReadsTheModuleLine(t *testing.T) {
-	cases := map[string]string{
-		"module example.com/tool\n\ngo 1.27\n":               "example.com/tool",
-		"// a module\nmodule example.com/tool // the tool\n": "example.com/tool",
-		"module \"example.com/quoted\"\n":                    "example.com/quoted",
-		"  module   example.com/spaced  \r\n":                "example.com/spaced",
-		"go 1.27\n\nrequire example.com/outside v1.0.0\n":    "",
-		"module\n": "",
-		"// module example.com/commented\ngo 1.27\n": "",
-		"module example.com/one example.com/two\n":   "",
-		"": "",
-		"require example.com/module v1.0.0 // module example\n": "",
-	}
-	for goMod, want := range cases {
-		if got := ModulePath(goMod); got != want {
-			t.Errorf("ModulePath(%q) is %q, want %q", goMod, got, want)
-		}
-	}
-}
-
-func TestWorkspaceUsesReadsBothForms(t *testing.T) {
-	goWork := strings.Join([]string{
-		"go 1.27",
-		"",
-		"// use ./commented",
-		"use ./single // one line",
-		"use \"./quoted\"",
-		"use (",
-		"\t.",
-		"\t./libraries/shared/ // trailing slash",
-		"\t// ./inside a comment",
-		"\t\"./libraries/quoted\"",
-		"",
-		"\tlibraries/bare",
-		")",
-		"toolchain go1.27.4",
-		"replace example.com/outside => ./outside",
-	}, "\n")
-	want := []string{"single", "quoted", ".", "libraries/shared", "libraries/quoted", "libraries/bare"}
-	if got := WorkspaceUses(goWork); !slices.Equal(got, want) {
-		t.Errorf("WorkspaceUses is %q, want %q", got, want)
-	}
-	if got := WorkspaceUses("go 1.27\n"); len(got) != 0 {
-		t.Errorf("a workspace with no use lines uses %q, want nothing", got)
+	for _, tested := range cases {
+		t.Run(tested.name, func(t *testing.T) {
+			repository := shippedChange(tested.change)
+			changes, failure := ShippedChanged(repository.git, seriesVersioning, []Shipped{toolShipped})
+			if failure != nil {
+				t.Fatal(failure)
+			}
+			if want := []string{"tool by what it is built from, which could not be read: " + tested.says}; !slices.Equal(changes.Because, want) {
+				t.Errorf("a module file the go command refuses answers %q, want %q", changes.Because, want)
+			}
+		})
 	}
 }
