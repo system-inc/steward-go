@@ -969,8 +969,8 @@ func TestSubmitsSquashMovesNothingLocal(t *testing.T) {
 	}
 	objectsOnly := []string{"check-ref-format", "rev-parse", "status", "diff-index", "fetch", "ls-remote", "merge-base", "diff", "for-each-ref", "merge-tree", "rev-list", "commit-tree", "push"}
 	for _, asked := range world.asked {
-		if verb, isGit := strings.CutPrefix(asked, "git "); isGit && !slices.Contains(objectsOnly, strings.Fields(verb)[0]) {
-			t.Errorf("a squash asked git to %s", verb)
+		if command, isGit := strings.CutPrefix(asked, "git "); isGit && !slices.Contains(objectsOnly, strings.Fields(command)[0]) {
+			t.Errorf("a squash asked git to %s", command)
 		}
 	}
 }

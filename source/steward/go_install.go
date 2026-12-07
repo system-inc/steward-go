@@ -176,7 +176,7 @@ func readGoMod(file string, content []byte) (goModule, error) {
 	}
 	module := goModule{replaces: []goReplace{}}
 	for _, directive := range directives {
-		switch directive.verb {
+		switch directive.keyword {
 		case "module":
 			if len(directive.arguments) != 1 || directive.arguments[0].punctuation {
 				return goModule{}, fmt.Errorf("%s line %d is a module directive that doesn't name one module", file, directive.line)
@@ -200,7 +200,7 @@ func readGoMod(file string, content []byte) (goModule, error) {
 func goWorkReplaces(directives []goModDirective) ([]goReplace, error) {
 	replaces := []goReplace{}
 	for _, directive := range directives {
-		if directive.verb != "replace" {
+		if directive.keyword != "replace" {
 			continue
 		}
 		replace, failure := readGoReplace(goWorkPath, directive)
@@ -304,10 +304,10 @@ type goModToken struct {
 	punctuation bool
 }
 
-// goModDirective is one directive of a go.mod or go.work, its verb, its arguments and its line. A directive in a
-// block, `verb (` to `)`, is its block's verb's.
+// goModDirective is one directive of a go.mod or go.work, its keyword, its arguments and its line. A directive in a
+// block, `keyword (` to `)`, is its block's keyword's.
 type goModDirective struct {
-	verb      string
+	keyword   string
 	arguments []goModToken
 	line      int
 }
@@ -315,29 +315,29 @@ type goModDirective struct {
 // goModPunctuation are the characters the go command reads as a token of their own.
 const goModPunctuation = "()[]{},"
 
-// goModGrammar is the verbs a go.mod or go.work holds, as the go command's modfile reads them: the verb of each
-// directive it knows, and the verbs that may open a block.
+// goModGrammar is the keywords a go.mod or go.work holds, as the go command's modfile reads them: the keyword of each
+// directive it knows, and the keywords that may open a block.
 type goModGrammar struct {
-	verbs      []string
-	blockVerbs []string
+	keywords      []string
+	blockKeywords []string
 }
 
-// The verbs of a go.mod and of a go.work. A verb outside them is refused, as the go command refuses it, rather than
+// The keywords of a go.mod and of a go.work. A keyword outside them is refused, as the go command refuses it, rather than
 // passed over, since a misspelled replace passed over would install a module the go command never fetches.
 var (
 	goModFileGrammar = goModGrammar{
-		verbs:      []string{"module", "go", "toolchain", "godebug", "require", "exclude", "replace", "retract", "tool", "ignore"},
-		blockVerbs: []string{"module", "godebug", "require", "exclude", "replace", "retract", "tool", "ignore"},
+		keywords:      []string{"module", "go", "toolchain", "godebug", "require", "exclude", "replace", "retract", "tool", "ignore"},
+		blockKeywords: []string{"module", "godebug", "require", "exclude", "replace", "retract", "tool", "ignore"},
 	}
 	goWorkFileGrammar = goModGrammar{
-		verbs:      []string{"go", "toolchain", "godebug", "use", "replace"},
-		blockVerbs: []string{"godebug", "use", "replace"},
+		keywords:      []string{"go", "toolchain", "godebug", "use", "replace"},
+		blockKeywords: []string{"godebug", "use", "replace"},
 	}
 )
 
 // parseGoModFile reads a go.mod or go.work into its directives by the go command's grammar: words split by space,
 // `//` comments to the end of a line, words in double quotes with Go's escapes or in backquotes, and blocks that open
-// with `verb (` and close with `)` on a line of its own. It refuses a line that doesn't read, a verb or a block the
+// with `keyword (` and close with `)` on a line of its own. It refuses a line that doesn't read, a keyword or a block the
 // grammar doesn't hold, and a block left open, naming the file and the line.
 func parseGoModFile(file string, content []byte, grammar goModGrammar) ([]goModDirective, error) {
 	directives := []goModDirective{}
@@ -352,18 +352,18 @@ func parseGoModFile(file string, content []byte, grammar goModGrammar) ([]goModD
 		case block != "" && len(tokens) == 1 && tokens[0].punctuation && tokens[0].text == ")":
 			block = ""
 		case block != "":
-			directives = append(directives, goModDirective{verb: block, arguments: tokens, line: index + 1})
+			directives = append(directives, goModDirective{keyword: block, arguments: tokens, line: index + 1})
 		case tokens[0].punctuation:
 			return nil, fmt.Errorf("%s line %d starts with %q, not a directive", file, index+1, tokens[0].text)
-		case !slices.Contains(grammar.verbs, tokens[0].text):
+		case !slices.Contains(grammar.keywords, tokens[0].text):
 			return nil, fmt.Errorf("%s line %d holds the directive %q, which the go command doesn't know", file, index+1, tokens[0].text)
 		case len(tokens) == 2 && tokens[1].punctuation && tokens[1].text == "(":
-			if !slices.Contains(grammar.blockVerbs, tokens[0].text) {
+			if !slices.Contains(grammar.blockKeywords, tokens[0].text) {
 				return nil, fmt.Errorf("%s line %d opens a %s block, and the go command reads none", file, index+1, tokens[0].text)
 			}
 			block, blockLine = tokens[0].text, index+1
 		default:
-			directives = append(directives, goModDirective{verb: tokens[0].text, arguments: tokens[1:], line: index + 1})
+			directives = append(directives, goModDirective{keyword: tokens[0].text, arguments: tokens[1:], line: index + 1})
 		}
 	}
 	if block != "" {

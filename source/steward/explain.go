@@ -216,9 +216,6 @@ func describeRefusal(words *strings.Builder, path string, refusal *report.Refusa
 		fmt.Fprintf(words, ", field %s", plain(*refusal.Field))
 	}
 	fmt.Fprintf(words, "). %d objects read before it.\n", refusal.Early)
-	if refusal.Words != "" {
-		fmt.Fprintf(words, "It holds what this contract refuses by name: %s.\n", refusal.Words)
-	}
 }
 
 // noteWords say each note a reader adds, in words.
