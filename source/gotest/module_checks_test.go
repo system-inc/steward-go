@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -618,5 +619,130 @@ func TestEmptyPackagesRunEveryPackageOfEachModule(t *testing.T) {
 	expectEqual(t, "the units", result.units(), []string{". Passed", "clean Passed", "tools Passed"})
 	if result.exit != 0 || result.answered != nil {
 		t.Errorf("the run exited %d and VetModules answered %v, want 0 and nil", result.exit, result.answered)
+	}
+}
+
+// TestAPlaceGoReplayedMapsOnlyToTheOneFileItCanMean reads places as go vet prints them in the module tools of a tree
+// holding the files listed: a `vet: ` line, go vet's when a package's own files don't compile, is a place, and a place
+// in another checkout's files, by a relative or a whole path, names the one file of the tree it can mean, among the
+// packages named when there are some. A place stays unmapped when no file of the tree fits, when two do, or when the
+// one that fits is in a nested module's package or a directory go ignores, and every place outside the tree stays
+// unmapped when go's subcommand never replays, as go build's doesn't.
+func TestAPlaceGoReplayedMapsOnlyToTheOneFileItCanMean(t *testing.T) {
+	t.Parallel()
+	tree := []string{
+		"tools/thing/say.go", "tools/say.go", "tools/other/only.go", "tools/nested/go.mod", "tools/nested/inner.go",
+		"tools/testdata/data.go", "tools/_hidden/hidden.go",
+	}
+	exists := func(file string) bool { return slices.Contains(tree, file) }
+	for _, row := range []struct {
+		line        string
+		replays     bool
+		directories []string
+		want        []string
+	}{
+		{"vet: thing/say.go:6:19: cannot use \"x\" as int value", true, nil, []string{"tools/thing/say.go:6:19 cannot use \"x\" as int value"}},
+		{"../../001/tools/other/only.go:5:2: self-assignment of value", true, nil, []string{"tools/other/only.go:5:2 self-assignment of value"}},
+		{"/elsewhere/checkout/tools/other/only.go:5:2: self-assignment of value", true, nil, []string{"tools/other/only.go:5:2 self-assignment of value"}},
+		{"../../001/tools/thing/say.go:5:2: self-assignment of value", true, nil, []string{}},
+		{"../../001/tools/thing/say.go:5:2: self-assignment of value", true, []string{"tools/thing"}, []string{"tools/thing/say.go:5:2 self-assignment of value"}},
+		{"../../001/tools/other/only.go:5:2: self-assignment of value", true, []string{"tools/thing"}, []string{}},
+		{"../../001/tools/other/missing.go:5:2: self-assignment of value", true, nil, []string{}},
+		{"../../001/tools/thing/missing.go:5:2: self-assignment of value", true, []string{"tools/thing"}, []string{}},
+		{"../../001/tools/nested/inner.go:5:2: self-assignment of value", true, nil, []string{}},
+		{"../../001/tools/testdata/data.go:5:2: self-assignment of value", true, nil, []string{}},
+		{"../../001/tools/_hidden/hidden.go:5:2: self-assignment of value", true, nil, []string{}},
+		{"../../001/tools/other/only.go:5:2: undefined: missing", false, nil, []string{}},
+	} {
+		replayed := func(named string) (string, bool) { return "", false }
+		if row.replays {
+			replayed = func(named string) (string, bool) { return replayedFile("tools", row.directories, named, exists) }
+		}
+		got := []string{}
+		for _, finding := range positionsIn("tools", row.line, exists, replayed) {
+			got = append(got, fmt.Sprintf("%s:%d:%d %s", *finding.File, *finding.Line, *finding.Column, finding.Message))
+		}
+		expectEqual(t, fmt.Sprintf("the findings of %q, packages %q", row.line, row.directories), got, row.want)
+	}
+}
+
+// TestAPlaceGoReplayedIsReadAmongThePackagesNamed vets a package of tools, a module nested in the root's, whose place
+// go replays from another checkout's file. tools holds a say.go of its own beside its package's, so among every package
+// of tools the place could mean either, and the plan's package is what says which: the place names that package's
+// file, from the root.
+func TestAPlaceGoReplayedIsReadAmongThePackagesNamed(t *testing.T) {
+	t.Parallel()
+	root := packagesWorkspace(t)
+	writeFixture(t, root, "tools/say.go", "package tools\n")
+	writeFixture(t, root, "tools/thing/say.go", "package thing\n")
+	tools := steward.ToolRunner{
+		Find: func(name string) (string, error) { return "/fake/bin/" + name, nil },
+		Run: func(cancel context.Context, command steward.ToolCommand) (steward.ToolExit, error) {
+			_, _ = fmt.Fprint(command.StandardError, "../../001/tools/thing/say.go:5:2: self-assignment of value\n")
+			return steward.ToolExit{Code: 1}, nil
+		},
+	}
+	ran := runChecksStepWith(t, root, tools, func(stepContext *steward.Context) error {
+		return VetModules(stepContext, ModulesPlan{Packages: []string{"example.com/fixture/tools/thing"}})
+	})
+	expectEqual(t, "the findings", ran.findings(), []string{"tools/thing/say.go:5:2 Vet self-assignment of value"})
+}
+
+// TestAVetFindingGoReplaysFromAnotherCheckoutNamesThisCheckoutsFile vets one module, with the machine's own go, from
+// two checkouts sharing one `GOCACHE`, as a runner's checkouts do. go keys a vet result on the package's contents under
+// -trimpath, which RunTool hands it, so the second checkout's go vet replays the first's, its place naming the first
+// checkout's file, and the Finding still names the second checkout's own file at the same line and column. The second
+// run's Failure is held to carry the first checkout's path, so the test fails rather than passing unproven if go stops
+// replaying. Every go runs with only the variables given here, its caches, home and temporary files in the test's own
+// directory, and the module imports nothing, so nothing is fetched.
+func TestAVetFindingGoReplaysFromAnotherCheckoutNamesThisCheckoutsFile(t *testing.T) {
+	t.Parallel()
+	goProgram, failure := exec.LookPath("go")
+	if failure != nil {
+		t.Skipf("this test vets with the machine's own go, and it has none: %v", failure)
+	}
+	home := t.TempDir()
+	variables := map[string]string{
+		"CGO_ENABLED":     "0",
+		"GOCACHE":         filepath.Join(home, "cache"),
+		"GOENV":           "off",
+		"GOFLAGS":         "",
+		"GOMODCACHE":      filepath.Join(home, "modules"),
+		"GOPATH":          filepath.Join(home, "path"),
+		"GOPROXY":         "off",
+		"GOTOOLCHAIN":     "local",
+		"GOWORK":          "off",
+		"HOME":            home,
+		"TMPDIR":          home,
+		"XDG_CONFIG_HOME": filepath.Join(home, "configuration"),
+	}
+	tools := steward.ToolRunner{
+		Find: func(name string) (string, error) {
+			if name != "go" {
+				return "", fmt.Errorf("this test runs go alone, and was asked for %s", name)
+			}
+			return goProgram, nil
+		},
+		Run: steward.FromProcess().Tools.Run,
+	}
+	for checkout := range 2 {
+		root := t.TempDir()
+		writeFixture(t, root, "go.mod", "module example.com/fixture\n\ngo 1.22\n")
+		writeFixture(t, root, "thing/same.go", "package thing\n\n// Same answers its argument.\nfunc Same(value int) int {\n"+
+			"\tvalue = value\n\treturn value\n}\n")
+		result := runChecksStepWith(t, root, tools, func(stepContext *steward.Context) error {
+			return VetModules(stepContext, ModulesPlan{Variables: variables})
+		})
+		expectEqual(t, fmt.Sprintf("checkout %d's findings", checkout+1), result.findings(),
+			[]string{"thing/same.go:5:2 Vet self-assignment of value"})
+		failures := result.failures()
+		if len(failures) != 1 {
+			t.Fatalf("checkout %d has %d Failures, want 1", checkout+1, len(failures))
+		}
+		replayed := slices.ContainsFunc(failures[0].Lines, func(line string) bool { return strings.HasPrefix(line, "../") })
+		if checkout == 1 && !replayed {
+			t.Errorf("checkout 2's go vet named no other checkout's file, so it replayed nothing and proves nothing: %q",
+				failures[0].Lines)
+		}
 	}
 }

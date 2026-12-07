@@ -42,9 +42,10 @@ type ModulesPlan struct {
 }
 
 // positionPattern is one line go vet or go build prints about a place in a file: the file, relative to the directory
-// go ran in, its line and column, and what it says there. Other lines, a `# package` header or the indented detail
-// under a type error, are no position.
-var positionPattern = regexp.MustCompile(`^(?:\./)?([^\s:]+\.go):(\d+):(\d+): (.+)$`)
+// go ran in, its line and column, and what it says there. go vet starts the line with `vet: ` when the package's own
+// files, its tests among them, don't compile, and that is the same place. Other lines, a `# package` header or the
+// indented detail under a type error, are no position.
+var positionPattern = regexp.MustCompile(`^(?:vet: )?(?:\./)?([^\s:]+\.go):(\d+):(\d+): (.+)$`)
 
 // VetModules runs `go vet ./...` in each module of the plan, each from its own directory, as one step's work, or with
 // the plan's Packages named, go vet over the packages each module holds, in the modules that hold any: a Unit for
@@ -59,8 +60,16 @@ var positionPattern = regexp.MustCompile(`^(?:\./)?([^\s:]+\.go):(\d+):(\d+): (.
 // project's. Empty Modules are the modules judged there, as steward.Context.JudgedSet reads them: built from the base,
 // the base's that the candidate still holds, then the candidate's own additions, so a go.work that drops a module
 // doesn't excuse it.
+//
+// A place go vet replays from its cache, naming the same file in another checkout, names this tree's file when exactly
+// one can be said, as replayedFile says.
 func VetModules(stepContext *steward.Context, plan ModulesPlan) error {
-	return runInModules(stepContext, plan, moduleCommand{subcommand: "vet", rule: "Vet", failed: "go vet found problems in "})
+	return runInModules(stepContext, plan, moduleCommand{
+		subcommand: "vet",
+		rule:       "Vet",
+		failed:     "go vet found problems in ",
+		replays:    true,
+	})
 }
 
 // BuildModules runs `go build ./...` in each module of the plan, each from its own directory, as one step's work, or
@@ -85,12 +94,15 @@ func BuildModules(stepContext *steward.Context, plan ModulesPlan) error {
 }
 
 // moduleCommand is one go subcommand run in each module: its own arguments before the plan's flags, the rule its
-// Findings carry, and the start of the message a module it failed in is said with.
+// Findings carry, the start of the message a module it failed in is said with, and whether go replays what it said
+// about the same files in another checkout. go vet saves what its analyzers found beside the package's result, so it
+// replays, while go caches no compile that failed, so go build's errors always name the tree it ran in.
 type moduleCommand struct {
 	subcommand string
 	arguments  []string
 	rule       string
 	failed     string
+	replays    bool
 }
 
 // runInModules runs command in each of the plan's modules, recording what VetModules and BuildModules say they do. A
@@ -124,7 +136,7 @@ func runInModules(stepContext *steward.Context, plan ModulesPlan, command module
 		_, statFailure := tree.Lstat(filepath.FromSlash(file))
 		return statFailure == nil
 	}
-	held := map[string][]string{}
+	held := map[string]modulePackages{}
 	if len(plan.Packages) > 0 {
 		if held, failure = packagesByModule(tree, judged, modules, plan.Packages); failure != nil {
 			return failure
@@ -134,7 +146,7 @@ func runInModules(stepContext *steward.Context, plan ModulesPlan, command module
 	for _, module := range modules {
 		named := []string{"./..."}
 		if len(plan.Packages) > 0 {
-			named = held[module]
+			named = held[module].importPaths
 			if len(named) == 0 {
 				continue
 			}
@@ -175,7 +187,15 @@ func runInModules(stepContext *steward.Context, plan ModulesPlan, command module
 			continue
 		}
 		anyFailed = true
-		for _, finding := range positionsIn(module, string(result.Output), exists) {
+		// A place go replays from another checkout is read against the packages this go ran over: the ones named,
+		// or with none named, every package of the module.
+		replayed := func(named string) (string, bool) { return "", false }
+		if command.replays {
+			replayed = func(named string) (string, bool) {
+				return replayedFile(module, held[module].directories, named, exists)
+			}
+		}
+		for _, finding := range positionsIn(module, string(result.Output), exists, replayed) {
 			finding.Rule = command.rule
 			if failure := stepContext.Finding(finding); failure != nil {
 				return failure
@@ -196,17 +216,25 @@ func runInModules(stepContext *steward.Context, plan ModulesPlan, command module
 	return nil
 }
 
+// modulePackages are the plan's packages one module holds: their import paths, in the plan's order, and beside each
+// its directory relative to the root, at the same index.
+type modulePackages struct {
+	importPaths []string
+	directories []string
+}
+
 // packagesByModule are the plan's packages by the module directory that holds each, as the go command resolves an
 // import path: the module whose path is the longest that is the import path or a prefix of it ending at a slash. Each
 // module's path is its go.mod's `module` line, read in tree, the tree the modules are judged in. The modules read are
 // those judged and those the plan runs in, so a package a nested module holds is never taken for its parent's when the
-// plan runs in the parent alone. Each module's packages keep the plan's order, each named once.
+// plan runs in the parent alone. Each module's packages keep the plan's order, each named once, each beside its
+// directory.
 //
 // A package that is a pattern rather than an import path, that no module read holds, or that a module the plan doesn't
 // run in holds is refused, as is a module whose go.mod can't be read, doesn't read by the go command's grammar or names
 // no path, and two modules naming one path, which the go command refuses too, since then which module holds a package
 // can't be said.
-func packagesByModule(tree *os.Root, judged []string, running []string, packages []string) (map[string][]string, error) {
+func packagesByModule(tree *os.Root, judged []string, running []string, packages []string) (map[string]modulePackages, error) {
 	// modulesByPath is each module's directory by its path.
 	modulesByPath := gomodule.Modules{}
 	pathsByModule := map[string]string{}
@@ -249,7 +277,7 @@ func packagesByModule(tree *os.Root, judged []string, running []string, packages
 		modulesByPath[modulePath] = module
 		pathsByModule[module] = modulePath
 	}
-	held := map[string][]string{}
+	held := map[string]modulePackages{}
 	for _, importPath := range packages {
 		// A pattern starts with a dot, as `./...` and a relative path do, holds `...`, or is a directory's whole path.
 		if importPath == "" || isPackagePattern(importPath) || path.IsAbs(importPath) {
@@ -266,9 +294,14 @@ func packagesByModule(tree *os.Root, judged []string, running []string, packages
 			return nil, steward.Refuse(fmt.Sprintf("the plan's package %s is held by the module %s, which the plan's "+
 				"modules leave out, so it can't be run", importPath, holder))
 		}
-		if !slices.Contains(held[holder], importPath) {
-			held[holder] = append(held[holder], importPath)
+		if slices.Contains(held[holder].importPaths, importPath) {
+			continue
 		}
+		// The package's directory is its import path past its module's path, under the module's own directory.
+		holding := held[holder]
+		holding.importPaths = append(holding.importPaths, importPath)
+		holding.directories = append(holding.directories, path.Join(holder, strings.TrimPrefix(importPath, modulePath)))
+		held[holder] = holding
 	}
 	return held, nil
 }
@@ -278,32 +311,93 @@ func packagesByModule(tree *os.Root, judged []string, running []string, packages
 // directory it ran in, unless the relative path would be longer than the whole one, as for a file outside a deep
 // module on a short root, and then by its whole path, which RunTool has already made relative to the root. The two
 // read alike, so a file read relative to the module that exists names that file, and otherwise one read relative to
-// the root that exists does; exists says whether a path relative to the root names anything in the tree judged.
-func positionsIn(module string, output string, exists func(file string) bool) []report.Finding {
+// the root that exists does; exists says whether a path relative to the root names anything in the tree judged. A
+// whole path or one that leaves the root names a file outside the project, unless replayed reads it as a place go
+// replayed from another checkout and answers the project's own file it means.
+func positionsIn(module string, output string, exists func(file string) bool, replayed func(named string) (string, bool)) []report.Finding {
 	findings := []report.Finding{}
 	for line := range strings.SplitSeq(output, "\n") {
 		parts := positionPattern.FindStringSubmatch(strings.TrimSuffix(line, "\r"))
 		if parts == nil {
 			continue
 		}
-		// An absolute path is outside the project, such as a dependency in the module cache: RunTool has already
-		// taken the root out of every path under it.
-		if path.IsAbs(parts[1]) {
-			continue
+		named := parts[1]
+		file := named
+		if !path.IsAbs(named) {
+			file = path.Join(module, named)
+			if !exists(file) && exists(named) && !strings.HasPrefix(named, "../") {
+				file = path.Clean(named)
+			}
 		}
-		file := path.Join(module, parts[1])
-		if !exists(file) && exists(parts[1]) && !strings.HasPrefix(parts[1], "../") {
-			file = path.Clean(parts[1])
-		}
-		// A path that leaves the root is in a file outside the project, and a Finding names only the project's own.
-		if file == ".." || strings.HasPrefix(file, "../") {
-			continue
+		// A whole path is outside the project, such as a dependency in the module cache, since RunTool has already
+		// taken the root out of every path under it, and so is one that leaves the root, while a Finding names only
+		// the project's own files.
+		if path.IsAbs(file) || file == ".." || strings.HasPrefix(file, "../") {
+			mapped, isMapped := replayed(named)
+			if !isMapped {
+				continue
+			}
+			file = mapped
 		}
 		lineNumber, _ := strconv.ParseUint(parts[2], 10, 64)
 		columnNumber, _ := strconv.ParseUint(parts[3], 10, 64)
 		findings = append(findings, report.Finding{File: new(file), Line: new(lineNumber), Column: new(columnNumber), Message: parts[4]})
 	}
 	return findings
+}
+
+// replayedFile is the file in the tree judged that a place go vet replayed from its cache names, and whether exactly
+// one can be said. -trimpath, which RunTool hands every go marked UnderTest, keys a package's vet result on its import
+// path and its files' contents rather than its directory, so go vet over the same files in another checkout that
+// shares the cache, as a runner's checkouts do, replays what it said there, and its places name that checkout's files:
+// relative to the directory go runs in, such as `../../001/thing/say.go`, or by the whole path when that is shorter.
+// The import path is the same, so the file lies at the same place under its module in both trees, and named ends with
+// that place.
+//
+// go vet prints no package above its places, so each tail of named, from its file outward, is read under module as a
+// file of one of directories, the packages go ran over, relative to the root, or with none given, of any package of
+// module that `./...` reads (inEveryPackage). A tail naming such a file that exists is a candidate, and only a sole
+// candidate is the file, so a place maps to no file the tree doesn't hold, and never to one chosen between two.
+func replayedFile(module string, directories []string, named string, exists func(file string) bool) (string, bool) {
+	segments := strings.Split(path.Clean(named), "/")
+	candidates := []string{}
+	for start := len(segments) - 1; start >= 0; start-- {
+		// A segment `..`, or the empty one before a whole path's first slash, is no directory under the module, and
+		// every longer tail holds it too.
+		if segments[start] == ".." || segments[start] == "" {
+			break
+		}
+		tail := segments[start:]
+		file := path.Join(module, path.Join(tail...))
+		if len(directories) > 0 && !slices.Contains(directories, path.Dir(file)) {
+			continue
+		}
+		if len(directories) == 0 && !inEveryPackage(module, tail, exists) {
+			continue
+		}
+		if exists(file) {
+			candidates = append(candidates, file)
+		}
+	}
+	if len(candidates) != 1 {
+		return "", false
+	}
+	return candidates[0], true
+}
+
+// inEveryPackage says whether `./...`, run in module, reads the file at tail under it: no directory between them holds
+// a go.mod, which makes the file another module's, and no segment of tail is one the go command ignores, a name that
+// starts with `.` or `_` or a directory named testdata.
+func inEveryPackage(module string, tail []string, exists func(file string) bool) bool {
+	for index, segment := range tail {
+		if strings.HasPrefix(segment, ".") || strings.HasPrefix(segment, "_") || segment == "testdata" {
+			return false
+		}
+		if index < len(tail)-1 && exists(path.Join(module, path.Join(tail[:index+1]...), "go.mod")) {
+			return false
+		}
+	}
+	return true
 }
 
 // rerunCommand is the go a person runs from the project's root to see one module's failure alone, with the
