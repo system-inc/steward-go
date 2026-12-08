@@ -32,6 +32,10 @@ exit "$(cat "$ANSWERS/$key.exit" 2>/dev/null || echo 0)"
 // made while another runs, as a runner running one go test at a time does, and refuses every call in the word REFUSES
 // names, when it names one, saying it as the program says a runner's refusal. Otherwise it writes its arguments to the
 // end at the descriptor RUNNER_END names, which it reaches only when it is handed the end there, and answers.
+//
+// Each stand-in asks /dev/fd whether it holds the end before writing to it: bash keeps a builtin's redirected streams
+// on the lowest free descriptor from 10, so a write to an end it doesn't hold, numbered 10 or more, may reach the copy
+// it kept and read as held.
 const commandRunnerScript = `echo "runner $*" >> "$CALLS"
 if ! mkdir "$LOCK" 2>/dev/null; then
   echo "runner overlapped $*" >> "$CALLS"
@@ -40,7 +44,8 @@ if ! mkdir "$LOCK" 2>/dev/null; then
 fi
 trap 'rmdir "$LOCK"' EXIT
 if [ -n "${REFUSES:-}" ]; then echo "runner: go-test: $REFUSES the runner refuses it" >&2; exit 1; fi
-printf '%s\n' "$*" 2>/dev/null >&"$RUNNER_END" || { echo "the runner was handed no end at $RUNNER_END" >&2; exit 1; }
+{ [ -e "/dev/fd/$RUNNER_END" ] && printf '%s\n' "$*" 2>/dev/null >&"$RUNNER_END"; } ||
+  { echo "the runner was handed no end at $RUNNER_END" >&2; exit 1; }
 sleep 0.05
 ` + answerScript
 
@@ -48,7 +53,9 @@ sleep 0.05
 // descriptor RUNNER_END names, which no program but the command's should, writes to it and notes that too. Then it
 // answers.
 const accountGoScript = `echo "go $*" >> "$CALLS"
-if printf 'go held the end: %s\n' "$*" 2>/dev/null >&"$RUNNER_END"; then echo "go held the end: $*" >> "$CALLS"; fi
+if [ -e "/dev/fd/$RUNNER_END" ] && printf 'go held the end: %s\n' "$*" 2>/dev/null >&"$RUNNER_END"; then
+  echo "go held the end: $*" >> "$CALLS"
+fi
 ` + answerScript
 
 // commandStand is a runner's go-test command's program and the account's own go, stand-ins of the test's own that run
@@ -269,7 +276,7 @@ func TestTheCommandRunsEachGoTestThroughItOneAtATime(t *testing.T) {
 	}
 	commandPlan := plan
 	commandPlan.TestCommand = &TestCommand{Program: stand.runner, Descriptor: strconv.Itoa(end.number),
-		Uncarried: []string{emptyPackage}}
+		Uncarried: []UncarriedTests{{Package: emptyPackage}}}
 	through := runPlanWith(t, commandPlan, nil, planOptions{tools: stand.tools(),
 		variables: stand.variables(end.number, nil)})
 	if through.exit != 0 || through.stepOutcome() != report.StepPassed {
@@ -419,9 +426,11 @@ func TestACommandThatCantBeUsedRefusesTheStepBeforeAnyTest(t *testing.T) {
 }
 
 // A plan that asks what the command can't carry answers an error before any go test runs, naming it: a directory to
-// run in, flags of its own, a pass's -skip, a bound on test logs the command keeps no work directory for, or an
-// uncarried package that names none. And a steward built from the base, which judges a candidate it lays apart from
-// the work the runner copies, refuses the step.
+// run in, flags of its own, a pass's -skip, a bound on test logs the command keeps no work directory for, an
+// uncarried package that names none, a package told twice, or an empty test. So does a plan naming tests the command
+// can't carry that can't be told apart from the rest: of a package with no shard row, whose listing names nothing,
+// or of one a race token's own run or a pass selects tests of. And a steward built from the base, which judges a
+// candidate it lays apart from the work the runner copies, refuses the step.
 func TestAPlanTheCommandCantCarryRunsNothing(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
@@ -430,6 +439,10 @@ func TestAPlanTheCommandCantCarryRunsNothing(t *testing.T) {
 	end := openCommandEnd(t, false)
 	command := TestCommand{Program: program, Descriptor: strconv.Itoa(end.number)}
 	plain := Plan{Module: fixtureModule, Packages: []string{alphaPackage}, TestCommand: &command}
+	// uncarrying is the command told it can't carry uncarried.
+	uncarrying := func(uncarried ...UncarriedTests) *TestCommand {
+		return &TestCommand{Program: command.Program, Descriptor: command.Descriptor, Uncarried: uncarried}
+	}
 	builtFromBase := map[string]string{steward.VariableCandidate: strings.Repeat("c", 40),
 		steward.VariableBuiltFrom: string(steward.BuiltFromBase), steward.VariableBase: strings.Repeat("b", 40)}
 	for _, row := range []struct {
@@ -446,9 +459,34 @@ func TestAPlanTheCommandCantCarryRunsNothing(t *testing.T) {
 		}, nil, 1, `"wave 1" skips TestHalf`},
 		{"a bound on test logs", func(plan *Plan) { plan.TestLogBound = 1 << 20 }, nil, 1, "bounds its test logs"},
 		{"an empty uncarried package", func(plan *Plan) {
-			plan.TestCommand = &TestCommand{Program: command.Program, Descriptor: command.Descriptor,
-				Uncarried: []string{""}}
+			plan.TestCommand = uncarrying(UncarriedTests{})
 		}, nil, 1, "one is empty"},
+		{"a package told twice", func(plan *Plan) {
+			plan.TestCommand = uncarrying(UncarriedTests{Package: alphaPackage},
+				UncarriedTests{Package: alphaPackage, Platform: "darwin", Tests: []string{"TestAdd"}})
+		}, nil, 1, "told twice what of " + alphaPackage},
+		{"an empty uncarried test", func(plan *Plan) {
+			plan.Shards = []ShardRow{{Package: alphaPackage}}
+			plan.TestCommand = uncarrying(UncarriedTests{Package: alphaPackage, Tests: []string{"TestAdd", ""}})
+		}, nil, 1, "an empty test of " + alphaPackage},
+		{"tests of an unsharded package", func(plan *Plan) {
+			plan.TestCommand = uncarrying(UncarriedTests{Package: alphaPackage, Tests: []string{"TestAdd"}})
+		}, nil, 1, "TestAdd of " + alphaPackage + ", which has no shard row"},
+		{"a race token's own run over them", func(plan *Plan) {
+			plan.Packages, plan.Shards = []string{manyPackage}, []ShardRow{manyRow}
+			plan.Races = []RaceToken{{Package: manyPackage, Run: "^TestAlpha$"}}
+			plan.TestCommand = uncarrying(UncarriedTests{Package: manyPackage, Tests: []string{"TestDelta"}})
+		}, nil, 1, "the race token " + manyPackage + "@^TestAlpha$ selects tests of"},
+		{"a pass's named test of them", func(plan *Plan) {
+			plan.Shards = []ShardRow{manyRow}
+			plan.Passes = []Pass{{Name: "wave 1", Tests: []NamedTest{{Package: manyPackage, Test: "TestDelta"}}}}
+			plan.TestCommand = uncarrying(UncarriedTests{Package: manyPackage, Tests: []string{"TestDelta"}})
+		}, nil, 1, `the pass "wave 1" runs tests of ` + manyPackage},
+		{"a pass's packages over them", func(plan *Plan) {
+			plan.Shards = []ShardRow{manyRow}
+			plan.Passes = []Pass{{Name: "wave 1", Packages: []string{manyPackage}, Run: "^TestA"}}
+			plan.TestCommand = uncarrying(UncarriedTests{Package: manyPackage, Tests: []string{"TestDelta"}})
+		}, nil, 1, `the pass "wave 1" runs tests of ` + manyPackage},
 		{"a candidate laid apart", func(*Plan) {}, builtFromBase, 2, "the command's verdicts would be another tree's"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
@@ -464,6 +502,121 @@ func TestAPlanTheCommandCantCarryRunsNothing(t *testing.T) {
 			if notes := fake.notes(); len(notes) > 0 {
 				t.Errorf("a plan the command can't carry ran %q", notes)
 			}
+		})
+	}
+}
+
+// Tests of a sharded package the command can't carry run on the account's own go, as the shard they were pinned, its
+// -run naming them exactly, and every other shard through the command, so the command never runs them: the units and
+// counts read as the same plan's on the account's own go. On a platform their entry doesn't hold, the command carries
+// the package whole, though its listing lacks them, as tests compiled elsewhere alone.
+func TestTestsTheCommandCantCarryRunAsAShardOnTheAccountsOwnGo(t *testing.T) {
+	t.Parallel()
+	listing, listingError := recordedStreams.ReadFile("testdata/test_streams/shards/listing.txt")
+	if listingError != nil {
+		t.Fatal(listingError)
+	}
+	listingCall := []string{"test", "-trimpath", "-list", ".*", manyPackage}
+	for _, row := range []struct {
+		name      string
+		uncarried UncarriedTests
+		calls     []string
+	}{
+		{"held", UncarriedTests{Package: manyPackage, Platform: "linux", Tests: []string{"TestEcho", "TestDelta"}},
+			[]string{
+				"go " + strings.Join(listingCall, " "),
+				"go test -trimpath -json -run " + pinnedRun + " " + manyPackage,
+				"runner go-test -run=" + secondRun + " " + manyPackage,
+				"runner go-test -run=" + thirdRun + " " + manyPackage,
+			}},
+		{"set aside", UncarriedTests{Package: manyPackage, Platform: "darwin", Tests: []string{"TestOnDarwin"}},
+			[]string{
+				"go " + strings.Join(listingCall, " "),
+				"runner go-test -run=" + pinnedRun + " " + manyPackage,
+				"runner go-test -run=" + secondRun + " " + manyPackage,
+				"runner go-test -run=" + thirdRun + " " + manyPackage,
+			}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			stand := standCommand(t)
+			end := openCommandEnd(t, false)
+			stand.answer(t, listingCall, string(listing), 0)
+			stand.answer(t, []string{"test", "-trimpath", "-json", "-run", pinnedRun, manyPackage},
+				streamOf(t, "shards/pinned.jsonl", manyPackage), 0)
+			for run, file := range map[string]string{pinnedRun: "pinned.jsonl", secondRun: "second.jsonl",
+				thirdRun: "third.jsonl"} {
+				stand.answer(t, []string{"go-test", "-run=" + run, manyPackage}, streamOf(t, "shards/"+file,
+					manyPackage), 0)
+			}
+			plan := Plan{Module: fixtureModule, Packages: []string{manyPackage}, Shards: []ShardRow{manyRow},
+				Platform: "linux"}
+			commandPlan := plan
+			commandPlan.TestCommand = &TestCommand{Program: stand.runner, Descriptor: strconv.Itoa(end.number),
+				Uncarried: []UncarriedTests{row.uncarried}}
+			through := runPlanWith(t, commandPlan, nil, planOptions{tools: stand.tools(),
+				variables: stand.variables(end.number, nil)})
+			if through.exit != 0 || through.stepOutcome() != report.StepPassed {
+				t.Errorf("the run exited %d with its step %s, want 0 and Passed (%v):\n%s", through.exit,
+					through.stepOutcome(), through.err, through.stderr)
+			}
+			expectEqual(t, "the calls", stand.callsMade(t), row.calls)
+			own := runPlan(t, plan, shardFake(t, map[string]string{pinnedRun: "pinned.jsonl",
+				secondRun: "second.jsonl", thirdRun: "third.jsonl"}, nil))
+			if own.exit != 0 {
+				t.Fatalf("on the account's own go the run exited %d (%v)", own.exit, own.err)
+			}
+			expectEqual(t, "the units, against the account's own go's", through.units(), own.units())
+			expectEqual(t, "the counts, against the account's own go's", through.counts(), own.counts())
+		})
+	}
+}
+
+// Tests the command can't carry that can't be told apart from the rest of their package fail it before any of its
+// tests runs, naming why, so none runs through the command: a named test its listing lacks, as a renamed one is, a
+// shard dealt tests of both sides, and a listing that failed.
+func TestTestsTheCommandCantCarryThatCantBeToldApartFailThePackage(t *testing.T) {
+	t.Parallel()
+	listing, listingError := recordedStreams.ReadFile("testdata/test_streams/shards/listing.txt")
+	if listingError != nil {
+		t.Fatal(listingError)
+	}
+	listingCall := []string{"test", "-trimpath", "-list", ".*", manyPackage}
+	for _, row := range []struct {
+		name    string
+		tests   []string
+		listing string
+		exit    int
+		says    string
+	}{
+		{"a test the listing lacks", []string{"TestDelta", "TestEcho", "TestRenamed"}, string(listing), 0,
+			"can't carry TestRenamed of " + manyPackage + ", whose listing holds no such test"},
+		{"a shard dealt both sides", []string{"TestAlpha"}, string(listing), 0,
+			"shard 2 of 3 of " + manyPackage + " is dealt TestAlpha, which the go-test command can't carry, beside " +
+				"TestCharlie, which it can"},
+		{"a listing that failed", []string{"TestDelta"}, "# " + manyPackage + "\nmany_test.go:3:1: syntax error\n", 1,
+			"the listing of " + manyPackage + " failed, so its tests the go-test command can't carry, TestDelta, " +
+				"can't be told apart"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			stand := standCommand(t)
+			end := openCommandEnd(t, false)
+			stand.answer(t, listingCall, row.listing, row.exit)
+			plan := Plan{Module: fixtureModule, Packages: []string{manyPackage}, Shards: []ShardRow{manyRow},
+				TestCommand: &TestCommand{Program: stand.runner, Descriptor: strconv.Itoa(end.number),
+					Uncarried: []UncarriedTests{{Package: manyPackage, Tests: row.tests}}}}
+			result := runPlanWith(t, plan, nil, planOptions{tools: stand.tools(),
+				variables: stand.variables(end.number, nil)})
+			if result.exit != 1 {
+				t.Errorf("the run exited %d, want 1 (%v)", result.exit, result.err)
+			}
+			failures := result.failures()
+			if len(failures) != 1 || !strings.Contains(failures[0].Message, row.says) {
+				t.Errorf("the Failures are %q, want one saying %q", result.saidFailures(), row.says)
+			}
+			expectEqual(t, "the calls, the listing alone", stand.callsMade(t), []string{
+				"go " + strings.Join(listingCall, " ")})
 		})
 	}
 }

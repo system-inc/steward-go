@@ -434,8 +434,9 @@ func shardVariables(plan Plan) (map[string]string, []string) {
 }
 
 // runShardedJob lists a sharded package's top-level tests, deals them, and runs every shard side by side under the
-// run's one stop, or one after another through the plan's go-test command, the listing on the account's own go
-// either way, then reads the package's one unit from them all and proves they ran its listing exactly once.
+// run's one stop, or one after another through the plan's go-test command, the listing and a shard of tests the
+// command can't carry (uncarriedShards) on the account's own go, then reads the package's one unit from them all and
+// proves they ran its listing exactly once.
 func (runner *testsRunner) runShardedJob(job testJob) {
 	sharded := job.sharded
 	if runner.isStopped() {
@@ -472,9 +473,14 @@ func (runner *testsRunner) runShardedJob(job testJob) {
 	}
 	jsonFlags := slices.Concat([]string{"test", "-json"}, flags)
 	command := plan.TestCommand
-	through := command != nil && !slices.Contains(command.Uncarried, sharded.row.Package)
+	through := command != nil && !slices.Contains(command.uncarriedPackages(plan.platform()), sharded.row.Package)
+	uncarried := []string{}
+	if through {
+		uncarried = command.uncarriedTestsOf(sharded.row.Package, plan.platform())
+	}
 	// A listing that failed is a package that didn't build, and one that lists no test has nothing to deal: either
-	// runs as one go test, which reports it as any package's.
+	// runs as one go test, which reports it as any package's, unless the command can't carry tests of it, which
+	// uncarriedShards then says can't be told apart.
 	if !result.Failed() {
 		sharded.listed = listedTests(listing.String())
 	}
@@ -484,16 +490,16 @@ func (runner *testsRunner) runShardedJob(job testJob) {
 			"gotest: %s's pin %s holds on %s alone, so it is set aside on %s\n", sharded.row.Package, pin.String(),
 			pin.Platform, plan.platform())
 	}
-	if len(deal.unlisted) > 0 || len(deal.pinnedTwice) > 0 {
-		message := ""
-		switch {
-		case len(deal.unlisted) > 0:
-			message = fmt.Sprintf("the plan pins %s to %s, whose listing holds no such test",
-				strings.Join(deal.unlisted, ", "), sharded.row.Package)
-		default:
-			message = fmt.Sprintf("the plan pins %s to %s twice", strings.Join(deal.pinnedTwice, ", "),
-				sharded.row.Package)
-		}
+	own, message := uncarriedShards(sharded.row.Package, result.Failed(), sharded.listed, deal.shards, uncarried)
+	switch {
+	case len(deal.unlisted) > 0:
+		message = fmt.Sprintf("the plan pins %s to %s, whose listing holds no such test",
+			strings.Join(deal.unlisted, ", "), sharded.row.Package)
+	case len(deal.pinnedTwice) > 0:
+		message = fmt.Sprintf("the plan pins %s to %s twice", strings.Join(deal.pinnedTwice, ", "),
+			sharded.row.Package)
+	}
+	if message != "" {
 		runner.writeFailure(report.Failure{
 			Where:   new(sharded.unitName()),
 			Message: message,
@@ -528,7 +534,7 @@ func (runner *testsRunner) runShardedJob(job testJob) {
 			run:            run,
 			sharded:        sharded,
 			shard:          index + 1,
-			throughCommand: through,
+			throughCommand: through && !own[index],
 		})
 	}
 	runner.mutex.Unlock()

@@ -158,11 +158,11 @@ func (red stoppedAtRed) Error() string {
 // Plan.replaysNothing says why. A run whose replay is Kept hands go the plan's environment over the run's as given.
 //
 // A plan handed a runner's go-test command (Plan.TestCommand) runs every go test through it, one after another, but
-// those of its uncarried packages and a sharded package's listing, which run on the account's own go, and reads what
-// the command copies of go's `go test -json` exactly as go's own. Before any go test it refuses the step for a program
-// that isn't an executable file, an end that isn't an open descriptor's number of 3 or more, or a run whose tree
-// under test is a candidate laid apart from the work the runner copies, and answers an error for a plan that asks
-// what the command can't carry, running nothing (checkTestCommand). A go test the runner refused, or that the
+// those of its uncarried packages and tests and a sharded package's listing, which run on the account's own go, and
+// reads what the command copies of go's `go test -json` exactly as go's own. Before any go test it refuses the step
+// for a program that isn't an executable file, an end that isn't an open descriptor's number of 3 or more, or a run
+// whose tree under test is a candidate laid apart from the work the runner copies, and answers an error for a plan
+// that asks what the command can't carry, running nothing (checkTestCommand). A go test the runner refused, or that the
 // command's program couldn't ask, as its own line on standard error says, refuses the step with it, and is never a
 // red: no test ran.
 //
@@ -202,7 +202,7 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 	if plan.TestCommand != nil {
 		// The runner runs one go test at a time, so each job waits for the one before it.
 		plan.Beside = false
-		passes = throughCommand(passes, plan.TestCommand.Uncarried)
+		passes = throughCommand(passes, plan.TestCommand.uncarriedPackages(plan.platform()))
 	}
 	stop, stopAll := context.WithCancelCause(stepContext)
 	defer stopAll(nil)

@@ -108,12 +108,13 @@ type Plan struct {
 	Variables map[string]string
 	Unset     []string
 	// TestCommand, when set, is a runner's go-test command every go test runs through in place of go, but those of its
-	// Uncarried packages and a sharded package's listing, which run on the account's own go. Its runs are read as go
-	// test's own, so units, counts, Failures and budgets read as without it, and every go test runs one after another,
-	// shards among them, since the runner runs one at a time. The runner's own flags and environment rule its go, so
-	// Timeout, CountOnce, Variables, Unset and a shard's thread count reach only the account's own go; a plan that
-	// asks what the command can't carry, a Directory, Flags, a pass's Skip or a TestLogBound, is refused, and so is a
-	// program or an end that can't be used (checkTestCommand). Nil runs every go test on the account's own go.
+	// Uncarried packages and tests and a sharded package's listing, which run on the account's own go. Its runs are
+	// read as go test's own, so units, counts, Failures and budgets read as without it, and every go test runs one
+	// after another, shards among them, since the runner runs one at a time. The runner's own flags and environment
+	// rule its go, so Timeout, CountOnce, Variables, Unset and a shard's thread count reach only the account's own go;
+	// a plan that asks what the command can't carry, a Directory, Flags, a pass's Skip, a TestLogBound, or tests it
+	// can't carry that can't be told apart from the rest, is refused, and so is a program or an end that can't be used
+	// (checkTestCommand). Nil runs every go test on the account's own go.
 	TestCommand *TestCommand
 }
 
