@@ -107,6 +107,15 @@ type Plan struct {
 	// whatever they say, as replaysNothing says why.
 	Variables map[string]string
 	Unset     []string
+	// TestCommand, when set, is a runner's go-test command every go test runs through in place of go, but those of its
+	// Uncarried packages and tests and a sharded package's listing, which run on the account's own go. Its runs are
+	// read as go test's own, so units, counts, Failures and budgets read as without it, and every go test runs one
+	// after another, shards among them, since the runner runs one at a time. The runner's own flags and environment
+	// rule its go, so Timeout, CountOnce, Variables, Unset and a shard's thread count reach only the account's own go;
+	// a plan that asks what the command can't carry, a Directory, Flags, a pass's Skip, a TestLogBound, or tests it
+	// can't carry that can't be told apart from the rest, is refused, and so is a program or an end that can't be used
+	// (checkTestCommand). Nil runs every go test on the account's own go.
+	TestCommand *TestCommand
 }
 
 // replaysNothing is the plan as a run whose STEWARD_REPLAY is None runs it, reading nothing kept: every go test given
@@ -128,7 +137,8 @@ func (plan Plan) replaysNothing() Plan {
 
 // testInvocation is one go test a job starts: its arguments after the program's name, the import paths it is handed,
 // each of which reports or is judged unreported, and the race token it runs, when it runs under -race. A shard's
-// names its package's sharded job and its index, from 1, and its run is the shard's tests.
+// names its package's sharded job and its index, from 1, and its run is the shard's tests. Its arguments end with its
+// packages.
 type testInvocation struct {
 	arguments []string
 	packages  []string
@@ -139,6 +149,8 @@ type testInvocation struct {
 	named   string
 	sharded *shardedPackage
 	shard   int
+	// throughCommand runs it through the plan's go-test command (runThroughCommand) in place of the account's own go.
+	throughCommand bool
 }
 
 // unitName is a package's unit as one invocation tested it: the import path for the plain run, and after it `-race`

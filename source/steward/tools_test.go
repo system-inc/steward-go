@@ -447,11 +447,47 @@ func TestRunToolWaitsForOutputWithinTheBound(t *testing.T) {
 // output for two seconds, which then marks that it ended and exits on its own.
 const heldOutputScript = `echo "$GREETING"; /bin/cat; ( /bin/sleep 2; : > holder-ended ) &`
 
+// TestRunToolHandsFilesAtTheirPlaces runs a real shell through FromProcess's runner, handed a pipe's end as its second
+// file and nothing as its first, and finds the end reached the shell at descriptor 4 and nothing at 3. The pipe's end
+// is close-on-exec, as every file Go opens is, so Files is the one way it reaches the program.
+func TestRunToolHandsFilesAtTheirPlaces(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("runs /bin/sh, which Windows lacks")
+	}
+	t.Parallel()
+	reader, writer, pipeError := os.Pipe()
+	if pipeError != nil {
+		t.Fatal(pipeError)
+	}
+	defer reader.Close() // Ignored: the test has read what it reads, and the pipe goes with it
+	defer writer.Close() // Ignored: closed already once the tool ran, or the test failed before
+	seen := make(chan steward.ToolResult, 1)
+	tool := steward.Tool{
+		Name:      "/bin/sh",
+		Arguments: []string{"-c", `printf four >&4; if printf three 2>/dev/null >&3; then echo "3 was open"; fi`},
+		Files:     []*os.File{nil, writer},
+	}
+	result := runWithin(t, deadlineGuard, toolProject(tool, seen), setup{arguments: []string{"verify"},
+		tools: steward.FromProcess().Tools})
+	ran := <-seen
+	expectExit(t, result, 0)
+	if closeError := writer.Close(); closeError != nil {
+		t.Fatal(closeError)
+	}
+	reached, readError := io.ReadAll(reader)
+	if readError != nil || string(reached) != "four" {
+		t.Errorf("the pipe read %q (%v), want what the shell wrote at 4", reached, readError)
+	}
+	if ran.ExitCode != 0 || len(ran.Output) > 0 {
+		t.Errorf("the shell exited %d saying %q, want 0 and nothing, 3 closed", ran.ExitCode, ran.Output)
+	}
+}
+
 // TestRunToolProcessHeldOutput runs a real shell through FromProcess's runner, whose subshell holds its output
 // after the shell exits, and finds the run ends at the bound, naming it, rather than waiting on the subshell. It
-// is the one test that starts a program, since the real runner's pipes are what the fakes stand in for, and it
-// shows the variables and input reach the program too. It signals nothing: the subshell ends on its own, and the
-// test waits for its mark, so nothing it started outlives it.
+// and TestRunToolHandsFilesAtTheirPlaces are the tests that start a program, since the real runner's pipes and
+// descriptors are what the fakes stand in for, and it shows the variables and input reach the program too. It
+// signals nothing: the subshell ends on its own, and the test waits for its mark, so nothing it started outlives it.
 func TestRunToolProcessHeldOutput(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("runs /bin/sh, which Windows lacks")

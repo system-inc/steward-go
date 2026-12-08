@@ -157,10 +157,19 @@ func (red stoppedAtRed) Error() string {
 // it, a sharded package's listing among them, runs -count=1 with an empty `GOCACHEPROG`, whatever the plan says, as
 // Plan.replaysNothing says why. A run whose replay is Kept hands go the plan's environment over the run's as given.
 //
-// Every go test runs as a steward.Tool marked UnderTest, with the plan's Directory relative to the tree it runs in:
-// built from the base, the run's work tree, a git checkout of the candidate, never the checkout, which holds the
-// base's. Its files are read-only and its directories writable, so a test may add a file beside its package's own but
-// fails writing over one.
+// A plan handed a runner's go-test command (Plan.TestCommand) runs every go test through it, one after another, but
+// those of its uncarried packages and tests and a sharded package's listing, which run on the account's own go, and
+// reads what the command copies of go's `go test -json` exactly as go's own. Before any go test it refuses the step
+// for a program that isn't an executable file, an end that isn't an open descriptor's number of 3 or more, or a run
+// whose tree under test is a candidate laid apart from the work the runner copies, and answers an error for a plan
+// that asks what the command can't carry, running nothing (checkTestCommand). A go test the runner refused, or that the
+// command's program couldn't ask, as its own line on standard error says, refuses the step with it, and is never a
+// red: no test ran.
+//
+// Every go test on the account's own go runs as a steward.Tool marked UnderTest, with the plan's Directory relative to
+// the tree it runs in: built from the base, the run's work tree, a git checkout of the candidate, never the checkout,
+// which holds the base's. Its files are read-only and its directories writable, so a test may add a file beside its
+// package's own but fails writing over one.
 //
 // As it ends, however it ends, RunTests writes the step's tests under the three standard counts
 // (steward.Context.CountTests), so a runner reads how many ran knowing nothing of the project: every test whose pass,
@@ -181,11 +190,19 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 	if planError == nil {
 		planError = checkBudgets(plan.Budgets, passes)
 	}
+	if planError == nil && plan.TestCommand != nil {
+		planError = checkTestCommand(stepContext, plan)
+	}
 	if planError != nil {
 		// The plan's error is the answer; a count the report refused beside it would only hide it.
 		_ = stepContext.CountTests(0, 0, 0)
 		return TestsRan{Runs: []TestRun{}, Units: []TestUnit{}, written: &atomic.Bool{}, logBound: plan.TestLogBound,
 			logsJudged: &atomic.Bool{}}, planError
+	}
+	if plan.TestCommand != nil {
+		// The runner runs one go test at a time, so each job waits for the one before it.
+		plan.Beside = false
+		passes = throughCommand(passes, plan.TestCommand.uncarriedPackages(plan.platform()))
 	}
 	stop, stopAll := context.WithCancelCause(stepContext)
 	defer stopAll(nil)
@@ -336,20 +353,26 @@ func (runner *testsRunner) runInvocation(job testJob, invocation *testInvocation
 	runner.streams[invocation] = stream
 	runner.mutex.Unlock()
 
-	variables, unset := runner.plan.Variables, runner.plan.Unset
-	if invocation.shard > 0 {
-		variables, unset = shardVariables(runner.plan)
+	var result steward.ToolResult
+	var runError error
+	if invocation.throughCommand {
+		result, runError = runner.runThroughCommand(invocation, stream)
+	} else {
+		variables, unset := runner.plan.Variables, runner.plan.Unset
+		if invocation.shard > 0 {
+			variables, unset = shardVariables(runner.plan)
+		}
+		result, runError = runner.stepContext.RunTool(steward.Tool{
+			Name:           "go",
+			UnderTest:      true,
+			Arguments:      invocation.arguments,
+			Directory:      runner.plan.Directory,
+			StandardOutput: stream,
+			Variables:      variables,
+			Unset:          unset,
+			Stop:           runner.stop,
+		})
 	}
-	result, runError := runner.stepContext.RunTool(steward.Tool{
-		Name:           "go",
-		UnderTest:      true,
-		Arguments:      invocation.arguments,
-		Directory:      runner.plan.Directory,
-		StandardOutput: stream,
-		Variables:      variables,
-		Unset:          unset,
-		Stop:           runner.stop,
-	})
 	stream.flush()
 
 	runner.mutex.Lock()
@@ -362,6 +385,14 @@ func (runner *testsRunner) runInvocation(job testJob, invocation *testInvocation
 	if runError != nil {
 		runner.halted = runError
 		runner.stopAll(runError)
+		return
+	}
+	// The runner refusing a go test, or its program failing to ask it, ran no test, so it is the road's refusal and
+	// never a red of the change's, whatever packages it left unreported.
+	if refusal := commandRefusal(result.Output); invocation.throughCommand && result.Failed() && refusal != "" {
+		runner.halted = steward.Refuse(fmt.Sprintf("the runner's go-test command didn't run the %s run's go test: %s",
+			job.name, refusal))
+		runner.stopAll(runner.halted)
 		return
 	}
 	unreported := []string{}
