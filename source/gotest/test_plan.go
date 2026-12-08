@@ -96,6 +96,12 @@ type Plan struct {
 	CountOnce bool
 	// Flags are any other flags every go test gets, after the plan's own and before the packages, such as -work.
 	Flags []string
+	// TestLogBound is how many bytes a tested package's test log may hold as go wrote it, before any trim, which
+	// TestsRan.JudgeLogSizes holds each package that ran to: past it, the package fails, naming its log's largest path
+	// prefixes. Zero holds none, and no bound is set for a project, since what a package's tests should read is its
+	// own: a type checker's read far more than a parser's. Its logs are read through TestLogs, from work directories
+	// kept with -work, so a plan that sets it keeps them.
+	TestLogBound uint64
 	// Variables and Unset are the go tests' environment over the run's own, as steward.Tool takes them: the project's
 	// choice of Go cache, its GOFLAGS. A run whose STEWARD_REPLAY is None hands every go test an empty `GOCACHEPROG`
 	// whatever they say, as replaysNothing says why.

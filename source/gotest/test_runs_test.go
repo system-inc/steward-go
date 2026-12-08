@@ -184,6 +184,61 @@ func TestTheTestLogsAreReadByTheirWorkDirectory(t *testing.T) {
 	}
 }
 
+// TestEachTestLogIsMeasuredAsItIsRead measures each log TestLogs reads, by its work directory and its package: by the
+// measure beside it when TrimLog wrote one for the log as it stands, by the log itself when none is there or the one
+// there names another log by its size and sha256, and, when the one beside it isn't a measure, by saying so rather than
+// reading size zero. Its reads are TestReads' own.
+func TestEachTestLogIsMeasuredAsItIsRead(t *testing.T) {
+	t.Parallel()
+	folder := t.TempDir()
+	for _, work := range []string{"go-build1", "go-build2", "go-build3", "go-build4"} {
+		makeDirectories(t, filepath.Join(folder, work, "b001"))
+		writeFile(t, filepath.Join(folder, work, "b001", "importcfg.link"), recordedLinkConfiguration)
+		writeFile(t, filepath.Join(folder, work, "b001", "testlog.txt"), recordedTestLog)
+	}
+	written := LogMeasure{Bytes: 9000, Lines: 300, Prefixes: []LogPrefix{{Prefix: "GOROOT/src/runtime", Lines: 250}},
+		Log: logDigest([]byte(recordedTestLog)), LogBytes: uint64(len(recordedTestLog))}
+	if writeError := writeMeasure(filepath.Join(folder, "go-build1", "b001", "testlog.txt"), written); writeError != nil {
+		t.Fatal(writeError)
+	}
+	writeFile(t, filepath.Join(folder, "go-build3", "b001", "testlog.txt"+measureSuffix), "{")
+	// A measure written for the log before a change, here the log grown by one line after it.
+	writeFile(t, filepath.Join(folder, "go-build4", "b001", "testlog.txt"), recordedTestLog+"open more.txt\n")
+	if writeError := writeMeasure(filepath.Join(folder, "go-build4", "b001", "testlog.txt"), written); writeError != nil {
+		t.Fatal(writeError)
+	}
+	logs, logsError := TestLogs(folder)
+	if logsError != nil {
+		t.Fatal(logsError)
+	}
+	measured := func(work string) LogMeasure {
+		measures := logs.Measures[work]["example.com/fixture/alpha"]
+		if len(measures) != 1 {
+			t.Fatalf("%s holds %d measures of alpha's log, want 1", work, len(measures))
+		}
+		return measures[0]
+	}
+	if got := measured("go-build1"); got.Bytes != 9000 || got.Lines != 300 || got.Unread != "" {
+		t.Errorf("a log with a measure beside it measured %+v, want %+v", got, written)
+	}
+	if got := measured("go-build2"); got.Bytes != uint64(len(recordedTestLog)) || got.Lines != 3 || got.Unread != "" {
+		t.Errorf("a log with none beside it measured %+v, want its own %d bytes in 3 lines", got, len(recordedTestLog))
+	}
+	if got := measured("go-build3"); got.Unread == "" || got.Bytes != 0 {
+		t.Errorf("a log whose measure isn't one measured %+v, want it said", got)
+	}
+	if grown := len(recordedTestLog + "open more.txt\n"); measured("go-build4").Bytes != uint64(grown) {
+		t.Errorf("a log beside a measure of another log measured %+v, want its own %d bytes", measured("go-build4"),
+			grown)
+	}
+	reads, readsError := TestReads(folder)
+	if readsError != nil || !maps.EqualFunc(reads, logs.Reads, func(got map[string][]string, wanted map[string][]string) bool {
+		return maps.EqualFunc(got, wanted, slices.Equal)
+	}) {
+		t.Errorf("TestReads read %q (%v), and TestLogs %q", reads, readsError, logs.Reads)
+	}
+}
+
 // TestJoinedLogsJoinsAPackagesLogsInRunOrder joins each package's logs from the runs it is handed, in their order,
 // and reads nothing of a run it isn't handed.
 func TestJoinedLogsJoinsAPackagesLogsInRunOrder(t *testing.T) {

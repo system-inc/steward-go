@@ -34,6 +34,13 @@
 // the save for every path whose links didn't move. TrimLog keeps a line whenever it can't show go would skip it: every
 // line but an open or a stat, every relative path, and every path that is in the module by go's own reading,
 // lexically or through a symbolic link of the path or of the root.
+//
+// Before it trims, TrimLog measures the log as go wrote it (LogMeasure), passed or failed, and writes the measure
+// beside it, naming the log it leaves by its size and sha256, and keeps the log whole when it can't, so a log with no measure
+// beside it that names it is always as go wrote it. Only
+// the test binary sees its log before the trim, and a trimmed log says nothing of the reads that filled it: a test
+// that loads the standard library can write hundreds of MB that trim to one. TestLogs reads each log with its measure,
+// and TestsRan.JudgeLogSizes writes each tested package's size and holds it to a Plan's TestLogBound.
 package gotest
 
 import (
@@ -83,6 +90,12 @@ func workingDirectory() string {
 // A run that failed keeps its log, since go caches no failed result, and so does a binary go handed no log, one in no
 // module, and one run with `GO111MODULE=off`, whose root is a `GOPATH` directory. A log TrimLog can't rewrite is kept
 // whole, which costs a replay time and never its truth, and is said to said, the writer TestMain hands in.
+//
+// Every log go handed it is measured first, passed or failed, and its measure written beside it (LogMeasure): the
+// size, the lines and the largest path prefixes of the log as go wrote it, before any trim, named against the module
+// root, the binary's directory and its environment. The measure names the log TrimLog leaves by its size and its sha256, so it is
+// read only beside that log. A log whose measure can't be written is kept whole, and said, so a log with no measure
+// beside it that names it is as go wrote it.
 func TrimLog(code int, said io.Writer) int {
 	logPath := ""
 	if logFile := flag.Lookup(logFlag); logFile != nil {
@@ -94,14 +107,14 @@ func TrimLog(code int, said io.Writer) int {
 // trimLogAt is TrimLog for the log at logPath of a binary started in directory, with modulesOff saying whether the
 // run was in `GOPATH` mode, so a test can hand all three without touching its own binary's log.
 func trimLogAt(code int, said io.Writer, logPath string, directory string, modulesOff bool) int {
-	if code != 0 || logPath == "" || directory == "" || modulesOff {
+	if logPath == "" || directory == "" {
 		return code
 	}
-	root, inModule := moduleRoot(directory)
-	if !inModule {
-		return code
+	root, inModule := "", false
+	if !modulesOff {
+		root, inModule = moduleRoot(directory)
 	}
-	if trimError := trimFile(logPath, root); trimError != nil {
+	if trimError := trimFile(logPath, directory, root, code == 0 && inModule); trimError != nil {
 		// Ignored: the caller's writer is the last place to say it, and the log kept whole is still true.
 		_, _ = fmt.Fprintf(said, "gotest: kept the whole test log: %v\n", trimError)
 	}
@@ -124,9 +137,11 @@ func moduleRoot(directory string) (string, bool) {
 	}
 }
 
-// trimFile rewrites the log at logPath to the lines kept against root, through a file beside it renamed over it, so
-// the log is either whole or trimmed and never cut. A file that isn't a test log is left as it was.
-func trimFile(logPath string, root string) error {
+// trimFile measures the log at logPath of a binary started in directory and writes the measure beside it, then, when
+// trims says so, rewrites the log to the lines kept against root, the module root, empty when there is none, through
+// a file beside it renamed over it, so the log is either whole or trimmed and never cut. A log whose measure can't be
+// written is never trimmed, and a file that isn't a test log is left as it was.
+func trimFile(logPath string, directory string, root string, trims bool) error {
 	contents, readError := os.ReadFile(logPath)
 	if readError != nil {
 		return readError
@@ -134,7 +149,17 @@ func trimFile(logPath string, root string) error {
 	if !bytes.HasPrefix(contents, []byte(logHeader)) {
 		return nil
 	}
-	trimmed := keptLines(contents, root)
+	trimmed := contents
+	if trims {
+		trimmed = keptLines(contents, root)
+	}
+	// The measure is of the log as go wrote it, and names the log as this leaves it, so a trim that fails below leaves
+	// a measure that names another log, which a reader passes over and measures the whole log in its place.
+	measure := measureLog(contents, directory, knownRoots(root, os.LookupEnv))
+	measure.Log, measure.LogBytes = logDigest(trimmed), uint64(len(trimmed))
+	if measureError := writeMeasure(logPath, measure); measureError != nil {
+		return fmt.Errorf("its measure couldn't be written beside it: %w", measureError)
+	}
 	if len(trimmed) == len(contents) {
 		return nil
 	}
