@@ -220,9 +220,11 @@ type trimCase struct {
 }
 
 // TestTrimLogRewritesOnlyAPassingRunsLog rewrites the log of a passing run in a module to the lines go reads back,
-// leaving no file beside it, and leaves the log whole for a failed run, a run in `GOPATH` mode, a binary in no module
-// and a file that isn't a test log. A log it can't read is said to the writer handed in, and the code is always the
-// one handed in. Each case hands trimLogAt its log's path, since TrimLog itself would trim this test binary's own log.
+// leaving no file beside it but the measure of the log as go wrote it, and leaves the log whole for a failed run, a run
+// in `GOPATH` mode, a binary in no module and a file that isn't a test log. Every test log is measured, and a file that
+// isn't one isn't. A log it can't read is said to the writer handed in, and so is one whose measure can't be written,
+// which is kept whole, and the code is always the one handed in. Each case hands trimLogAt its log's path, since
+// TrimLog itself would trim this test binary's own log.
 func TestTrimLogRewritesOnlyAPassingRunsLog(t *testing.T) {
 	t.Parallel()
 	temporary := resolvedTemporaryDirectory(t)
@@ -263,13 +265,41 @@ func TestTrimLogRewritesOnlyAPassingRunsLog(t *testing.T) {
 		if said.Len() != 0 {
 			t.Errorf("%s: trimLogAt said %q", each.name, said.String())
 		}
+		measure := measureOf(logPath, got, nil)
+		_, measureError := os.Stat(logPath + measureSuffix)
+		switch {
+		case !strings.HasPrefix(each.contents, logHeader):
+			if measureError == nil {
+				t.Errorf("%s: a file that isn't a test log was measured", each.name)
+			}
+		case measureError != nil:
+			t.Errorf("%s: no measure beside the log: %v", each.name, measureError)
+		case measure.Bytes != uint64(len(whole)) || measure.Lines != 4:
+			t.Errorf("%s: the log measured %d bytes in %d lines, want the whole log's %d in 4", each.name,
+				measure.Bytes, measure.Lines, len(whole))
+		}
 	}
 	listed, listError := os.ReadDir(logs)
 	if listError != nil {
 		t.Fatal(listError)
 	}
-	if len(listed) != len(cases) {
-		t.Errorf("the logs' directory holds %d files, want %d, one for each log and none beside them", len(listed), len(cases))
+	if len(listed) != 2*len(cases)-1 {
+		t.Errorf("the logs' directory holds %d files, want %d, each log and each test log's measure and none beside "+
+			"them", len(listed), 2*len(cases)-1)
+	}
+
+	// A log whose measure can't be written, here since a directory stands where it goes, is kept whole, and said.
+	unmeasured := filepath.Join(temporary, "unmeasured.txt")
+	writeFile(t, unmeasured, whole)
+	makeDirectories(t, unmeasured+measureSuffix)
+	var unmeasuredSaid bytes.Buffer
+	trimLogAt(0, &unmeasuredSaid, unmeasured, packageDirectory, false)
+	if got, readError := os.ReadFile(unmeasured); readError != nil || string(got) != whole {
+		t.Errorf("a log whose measure couldn't be written reads\n%s\nwant it whole (%v)", got, readError)
+	}
+	if !strings.Contains(unmeasuredSaid.String(), "kept the whole test log: its measure couldn't be written") {
+		t.Errorf("a log whose measure couldn't be written was said as %q, want why it was kept whole",
+			unmeasuredSaid.String())
 	}
 
 	var said bytes.Buffer

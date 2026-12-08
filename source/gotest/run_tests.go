@@ -39,6 +39,10 @@ type TestsRan struct {
 
 	// written is set by the first WriteUnits, shared by every copy of the TestsRan, so a unit is never written twice.
 	written *atomic.Bool
+	// logBound is the plan's TestLogBound, and logsJudged is set by the first JudgeLogSizes, shared as written is, so
+	// a package's size is never written twice.
+	logBound   uint64
+	logsJudged *atomic.Bool
 }
 
 // TestUnit is one unit RunTests read, held unwritten, with what a Rerun is matched to it by.
@@ -180,7 +184,8 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 	if planError != nil {
 		// The plan's error is the answer; a count the report refused beside it would only hide it.
 		_ = stepContext.CountTests(0, 0, 0)
-		return TestsRan{Runs: []TestRun{}, Units: []TestUnit{}, written: &atomic.Bool{}}, planError
+		return TestsRan{Runs: []TestRun{}, Units: []TestUnit{}, written: &atomic.Bool{}, logBound: plan.TestLogBound,
+			logsJudged: &atomic.Bool{}}, planError
 	}
 	stop, stopAll := context.WithCancelCause(stepContext)
 	defer stopAll(nil)
@@ -235,7 +240,8 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 	}
 	runs, runIndexes := runner.runs(passes)
 	ran := TestsRan{Runs: runs, Units: []TestUnit{}, Red: runner.red, Passed: runner.tests.passed,
-		Failed: runner.tests.failed, Skipped: runner.tests.skipped, written: &atomic.Bool{}}
+		Failed: runner.tests.failed, Skipped: runner.tests.skipped, written: &atomic.Bool{}, logBound: plan.TestLogBound,
+		logsJudged: &atomic.Bool{}}
 	runner.keepUnwritten(stepContext.CountTests(ran.Passed, ran.Failed, ran.Skipped))
 	for _, held := range runner.units {
 		run, started := runIndexes[held.invocation]

@@ -110,30 +110,53 @@ func RanPackages(stream []byte) ([]string, error) {
 // lines as the test wrote them, `open <path>`, `stat <path>`, `chdir <path>` and `getenv <name>`, after a `# test log`
 // line of its own, so a reader starts each log from the package's directory again. Every directory in folder is
 // there, one whose tests all replayed holding no log, since a package whose test replayed was never linked or run. A
-// folder that isn't there reads as none.
+// folder that isn't there reads as none. It is TestLogs' Reads.
 func TestReads(folder string, logNames ...string) (map[string]map[string][]string, error) {
+	logs, logsError := TestLogs(folder, logNames...)
+	return logs.Reads, logsError
+}
+
+// TestLogsRead is what TestLogs reads of a folder of the go tests' work directories.
+type TestLogsRead struct {
+	// Reads are the logs' lines, by work directory and then by import path, as TestReads says them; nil when the
+	// folder wasn't read.
+	Reads map[string]map[string][]string
+	// Measures are each log's size as go wrote it (LogMeasure), by work directory and then by import path, one for
+	// each log in the order its lines were read.
+	Measures map[string]map[string][]LogMeasure
+}
+
+// TestLogs reads every test log the go tests left in folder as TestReads does, and measures each as it reads it:
+// by the measure TrimLog wrote beside it, which is of the log before its trim, or, with none there, by the log itself,
+// which is then as go wrote it, its paths named against this process's environment, since only the test binary knew
+// its own. A measure beside a log that doesn't read is said in its Unread, and never read as size zero; a log that
+// doesn't read fails the whole read, as TestReads does.
+func TestLogs(folder string, logNames ...string) (TestLogsRead, error) {
 	entries, readError := os.ReadDir(folder)
 	if readError != nil && !errors.Is(readError, fs.ErrNotExist) {
-		return nil, readError
+		return TestLogsRead{}, readError
 	}
-	reads := map[string]map[string][]string{}
+	reads, measures := map[string]map[string][]string{}, map[string]map[string][]LogMeasure{}
 	for _, entry := range entries {
 		if entry.IsDir() {
 			reads[entry.Name()] = map[string][]string{}
+			measures[entry.Name()] = map[string][]LogMeasure{}
 		}
 	}
+	// Named once for every log without a measure beside it.
+	roots := knownRoots("", os.LookupEnv)
 	logs := []string{}
 	for _, name := range slices.Concat([]string{testLogName}, logNames) {
 		named, globError := filepath.Glob(filepath.Join(folder, "*", "b*", name))
 		if globError != nil {
-			return nil, globError
+			return TestLogsRead{}, globError
 		}
 		logs = append(logs, named...)
 	}
 	for _, log := range logs {
 		configuration, configurationError := os.ReadFile(filepath.Join(filepath.Dir(log), "importcfg.link"))
 		if configurationError != nil {
-			return nil, configurationError
+			return TestLogsRead{}, configurationError
 		}
 		tested := ""
 		for line := range strings.SplitSeq(string(configuration), "\n") {
@@ -151,12 +174,13 @@ func TestReads(folder string, logNames ...string) (map[string]map[string][]strin
 		}
 		contents, logError := os.ReadFile(log)
 		if logError != nil {
-			return nil, logError
+			return TestLogsRead{}, logError
 		}
 		directory := filepath.Base(filepath.Dir(filepath.Dir(log)))
 		// A link to a directory is no directory to ReadDir, and the glob follows it all the same.
 		if reads[directory] == nil {
 			reads[directory] = map[string][]string{}
+			measures[directory] = map[string][]LogMeasure{}
 		}
 		reads[directory][tested] = append(reads[directory][tested], LogHeaderLine)
 		for line := range strings.SplitSeq(string(contents), "\n") {
@@ -164,8 +188,9 @@ func TestReads(folder string, logNames ...string) (map[string]map[string][]strin
 				reads[directory][tested] = append(reads[directory][tested], line)
 			}
 		}
+		measures[directory][tested] = append(measures[directory][tested], measureOf(log, contents, roots))
 	}
-	return reads, nil
+	return TestLogsRead{Reads: reads, Measures: measures}, nil
 }
 
 // JoinedLogs is every package's test log from runs, read from reads (TestReads) by each run's work directory, each
