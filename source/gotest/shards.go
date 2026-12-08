@@ -434,7 +434,8 @@ func shardVariables(plan Plan) (map[string]string, []string) {
 }
 
 // runShardedJob lists a sharded package's top-level tests, deals them, and runs every shard side by side under the
-// run's one stop, then reads the package's one unit from them all and proves they ran its listing exactly once.
+// run's one stop, or one after another through the plan's go-test command, the listing on the account's own go
+// either way, then reads the package's one unit from them all and proves they ran its listing exactly once.
 func (runner *testsRunner) runShardedJob(job testJob) {
 	sharded := job.sharded
 	if runner.isStopped() {
@@ -470,6 +471,8 @@ func (runner *testsRunner) runShardedJob(job testJob) {
 		return
 	}
 	jsonFlags := slices.Concat([]string{"test", "-json"}, flags)
+	command := plan.TestCommand
+	through := command != nil && !slices.Contains(command.Uncarried, sharded.row.Package)
 	// A listing that failed is a package that didn't build, and one that lists no test has nothing to deal: either
 	// runs as one go test, which reports it as any package's.
 	if !result.Failed() {
@@ -504,9 +507,10 @@ func (runner *testsRunner) runShardedJob(job testJob) {
 	}
 	if len(deal.shards) == 0 {
 		sharded.invocations = []testInvocation{{
-			arguments: slices.Concat(jsonFlags, []string{sharded.row.Package}),
-			packages:  []string{sharded.row.Package},
-			race:      sharded.race,
+			arguments:      slices.Concat(jsonFlags, []string{sharded.row.Package}),
+			packages:       []string{sharded.row.Package},
+			race:           sharded.race,
+			throughCommand: through,
 		}}
 		runner.mutex.Unlock()
 		runner.runInvocation(job, &sharded.invocations[0])
@@ -518,12 +522,13 @@ func (runner *testsRunner) runShardedJob(job testJob) {
 	for index, tests := range deal.shards {
 		run := shardRunPattern(tests)
 		sharded.invocations = append(sharded.invocations, testInvocation{
-			arguments: slices.Concat(jsonFlags, []string{"-run", run, sharded.row.Package}),
-			packages:  []string{sharded.row.Package},
-			race:      sharded.race,
-			run:       run,
-			sharded:   sharded,
-			shard:     index + 1,
+			arguments:      slices.Concat(jsonFlags, []string{"-run", run, sharded.row.Package}),
+			packages:       []string{sharded.row.Package},
+			race:           sharded.race,
+			run:            run,
+			sharded:        sharded,
+			shard:          index + 1,
+			throughCommand: through,
 		})
 	}
 	runner.mutex.Unlock()
@@ -531,6 +536,11 @@ func (runner *testsRunner) runShardedJob(job testJob) {
 	var shards sync.WaitGroup
 	for index := range sharded.invocations {
 		shardJob := testJob{name: sharded.shardName(index+1) + " of " + sharded.unitName()}
+		// The runner runs one go test at a time, so under its command each shard waits for the one before it.
+		if command != nil {
+			runner.runInvocation(shardJob, &sharded.invocations[index])
+			continue
+		}
 		shards.Go(func() { runner.runInvocation(shardJob, &sharded.invocations[index]) })
 	}
 	shards.Wait()

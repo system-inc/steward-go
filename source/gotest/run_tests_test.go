@@ -216,6 +216,9 @@ type planOptions struct {
 	machine   steward.MachineReader
 	// metrics are the Metrics the project declares.
 	metrics []report.DeclaredMetric
+	// tools, when its Run is set, runs the step's programs in place of the fake's runner, so a test can start real
+	// programs of its own.
+	tools steward.ToolRunner
 }
 
 // runPlan runs plan as the one Test step of a verify, its go tests through fake, writes its units with no RerunReport,
@@ -256,13 +259,17 @@ func runPlanWith(t *testing.T, plan Plan, fake *fakeTestGo, options planOptions)
 	if variables == nil {
 		variables = map[string]string{}
 	}
+	tools := options.tools
+	if tools.Run == nil {
+		tools = fake.runner()
+	}
 	result.exit = steward.Run(project, []string{"verify"}, steward.Environment{
 		StandardOutput:   standardOutput,
 		StandardError:    &standardError,
 		Variables:        variables,
 		WorkingDirectory: t.TempDir(),
 		Now:              func() time.Time { return start.Add(time.Duration(ticks.Add(1)) * time.Millisecond) },
-		Tools:            fake.runner(),
+		Tools:            tools,
 		Machine:          options.machine,
 	})
 	result.output = standardOutput.String()

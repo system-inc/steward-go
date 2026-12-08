@@ -76,6 +76,9 @@ type ToolCommand struct {
 	// then it is written to from one goroutine at a time.
 	StandardOutput io.Writer
 	StandardError  io.Writer
+	// Files are the Tool's Files, handed to the program beyond its standard streams, each at descriptor 3 and on by
+	// its place, a nil one closed there.
+	Files []*os.File
 }
 
 // Tool is an outside program a step asks RunTool to run.
@@ -124,6 +127,13 @@ type Tool struct {
 	// when one goes red, so every stop is still the runner's signal to the process its own start returned, and
 	// nothing else. A tool Stop ended answers Stop's cause as its error.
 	Stop context.Context
+	// Files are handed to the program beyond its standard streams, each at descriptor 3 and on by its place in the
+	// list, and a nil one leaves its place closed, so a file reaches the descriptor a program is told to read it at:
+	// the end of a runner's pair, say, which only the program it was meant for should hold. Go marks every file it
+	// opens close-on-exec, so a descriptor of the steward's reaches a program only through Files, but one the steward
+	// inherited with close-on-exec clear, which reaches every program until it is marked. The files stay the step's:
+	// RunTool closes none of them, and the program holds its own copies.
+	Files []*os.File
 }
 
 // ToolResult is how a tool's run ended, and what it said.
@@ -266,6 +276,7 @@ func (stepContext *Context) runProgram(tool Tool, program string, variables []st
 		StandardInput:  tool.StandardInput,
 		StandardOutput: said,
 		StandardError:  said,
+		Files:          slices.Clone(tool.Files),
 	}
 	if command.StandardInput == nil {
 		command.StandardInput = strings.NewReader("")
@@ -449,6 +460,8 @@ func runToolCommand(cancel context.Context, tool ToolCommand) (ToolExit, error) 
 	if command.Env == nil {
 		command.Env = []string{}
 	}
+	// os/exec hands each at 3 and on by its place, and a nil one as a closed descriptor.
+	command.ExtraFiles = slices.Clone(tool.Files)
 
 	// One writer for both streams is one pipe, so the program's words reach it in the order it wrote them.
 	writers := []io.Writer{tool.StandardOutput}
