@@ -486,6 +486,32 @@ func TestSubmitOpensThePullRequestWhenEveryCheckPasses(t *testing.T) {
 	}
 }
 
+// A project that declares Draft opens its pull request as a draft, and one that doesn't opens it ready, as before.
+func TestSubmitOpensADraftWhenTheProjectDeclaresOne(t *testing.T) {
+	t.Parallel()
+	for _, opens := range []struct {
+		name  string
+		draft bool
+	}{{"draft", true}, {"ready", false}} {
+		t.Run(opens.name, func(t *testing.T) {
+			t.Parallel()
+			world := newWorld(t, "Measure the module")
+			declaration := declared()
+			declaration.Draft = opens.draft
+			ran := world.submit(declaration, standardArguments...)
+			if ran.exit != 0 {
+				t.Fatalf("submit exited %d\n%s\n%s", ran.exit, ran.output, ran.errors)
+			}
+			askedDraft := slices.ContainsFunc(world.asked, func(asked string) bool {
+				return strings.HasPrefix(asked, "gh pr create ") && strings.HasSuffix(asked, " --draft")
+			})
+			if askedDraft != opens.draft {
+				t.Errorf("gh pr create asked as a draft: %t, want %t:\n%s", askedDraft, opens.draft, strings.Join(world.asked, "\n"))
+			}
+		})
+	}
+}
+
 // A worktree with a change, staged or not, an untracked file, or a staged submodule pin is refused naming each path,
 // before anything is fetched, checked or pushed.
 func TestSubmitRefusesADirtyWorktree(t *testing.T) {
@@ -687,6 +713,7 @@ func TestSubmitRefusesWhatItCantRun(t *testing.T) {
 		{"a squash asked with no kept branch declared", declared(), append(slices.Clone(standardArguments), "--squash"), "declares no KeptBranchPrefix"},
 		{"a squash declared with no kept branch", withSquash(declared()), standardArguments, "declares no KeptBranchPrefix"},
 		{"an opener with no program", withOpener(declared(), &Opener{Arguments: []string{"open"}}), standardArguments, "opener names no program"},
+		{"a draft beside an opener", withDraft(withOpener(declared(), &Opener{Program: "land", Arguments: []string{"open"}})), standardArguments, "Draft is gh's alone"},
 		{"a fetch with no refspecs", withFetch(declared(), &Fetch{BaseRef: "refs/remotes/origin/main"}), standardArguments, "fetch names no refspec"},
 		{"a fetch with no base ref", withFetch(declared(), &Fetch{Refspecs: []string{"+refs/heads/main:refs/remotes/origin/main"}}), standardArguments, "BaseRef"},
 		{"a base ref no refspec fetches into", withFetch(declared(), &Fetch{Refspecs: []string{"+refs/heads/main:refs/remotes/origin/trunk", "+refs/heads/queue/*:refs/remotes/origin/queue/*", "refs/heads/main"}, BaseRef: "refs/remotes/origin/main"}), standardArguments, "none of its refspecs fetches into it"},
@@ -789,6 +816,12 @@ func withSquash(declaration Declaration) Declaration {
 // withOpener is declaration opening its landings with opener.
 func withOpener(declaration Declaration, opener *Opener) Declaration {
 	declaration.Opener = opener
+	return declaration
+}
+
+// withDraft is declaration opening its pull requests as drafts.
+func withDraft(declaration Declaration) Declaration {
+	declaration.Draft = true
 	return declaration
 }
 
