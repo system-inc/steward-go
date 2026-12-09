@@ -77,6 +77,11 @@ type Declaration struct {
 	// Opener is the project's own tool that opens the landing, in place of GitHub's `gh pr create`. Nil opens a pull
 	// request with gh, onto Base, on Repository.
 	Opener *Opener
+	// Draft opens the pull request as a draft, for a project whose rule is that a ready pull request is the ask to
+	// land it, so a submission waits for a person to mark it ready. False opens it ready, as it always has. It is gh's
+	// alone: a project whose Opener opens its landings decides there how a landing opens, so Draft beside an Opener is
+	// refused rather than quietly dropped.
+	Draft bool
 	// Fetch is what submit fetches from origin and merges onto, in place of GitHub's base and merge queue groups. Nil
 	// fetches origin's Base and the queue's groups on it.
 	Fetch *Fetch
@@ -249,6 +254,9 @@ func checkDeclaration(declaration Declaration) error {
 	}
 	if declaration.Opener != nil && declaration.Opener.Program == "" {
 		return errors.New("the project's opener names no program to run")
+	}
+	if declaration.Opener != nil && declaration.Draft {
+		return errors.New("the project declares Draft beside its own opener, and Draft is gh's alone: the opener decides how its landing opens")
 	}
 	if declaration.Base == "" {
 		return errors.New("the project declares no base for its pull requests to open onto")
@@ -530,6 +538,10 @@ func Command(arguments []string, declaration Declaration, environment steward.En
 	}
 	body := bodyOf(candidate, verdicts)
 	opening, openerSaid, landing := runAsked{name: "gh", arguments: []string{"pr", "create", "--repo", declaration.Repository, "--base", declaration.Base, "--head", branch, "--title", title, "--body", body}}, "gh pr create", "pull request"
+	if declaration.Draft {
+		opening.arguments = append(opening.arguments, "--draft")
+		landing = "draft pull request"
+	}
 	if declaration.Opener != nil {
 		opening = runAsked{name: declaration.Opener.Program, arguments: append(slices.Clone(declaration.Opener.Arguments), "--commit="+candidate, "--branch="+branch, "--title="+title, "--body="+body)}
 		openerSaid, landing = declaration.Opener.Program, "landing"
