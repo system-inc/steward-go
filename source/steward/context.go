@@ -118,14 +118,15 @@ func copyOf[Value any](value *Value) *Value {
 	return new(*value)
 }
 
-// write writes one object while the step is open.
+// write writes one object while the step is open, a Finding or a Failure past the report's bound left out and counted
+// as the run's writeObject says.
 func (stepContext *Context) write(object report.Object) error {
 	stepContext.mutex.Lock()
 	defer stepContext.mutex.Unlock()
 	if stepContext.ended {
 		return ErrStepEnded
 	}
-	return stepContext.run.writer.Write(object)
+	return stepContext.run.writeObject(object)
 }
 
 // isEnded says whether the step is over, so a step cut off by the deadline changes nothing more.
@@ -282,7 +283,9 @@ func (stepContext *Context) CountTests(passed uint64, failed uint64, skipped uin
 	return unwritten
 }
 
-// Finding records something a check reported about the project's own files. Its Step is filled in.
+// Finding records something a check reported about the project's own files. Its Step is filled in. One past the
+// report's bound on Findings is left out, and named in the one Finding the run writes for those left out once its last
+// step has ended.
 func (stepContext *Context) Finding(finding report.Finding) error {
 	finding.Step = stepContext.step.Name
 	return stepContext.write(finding)
@@ -309,7 +312,9 @@ func (stepContext *Context) Fail(failure report.Failure) error {
 // a pass. A step that fails once, or a helper that fails for its caller, uses Fail instead, whose answer
 // stops the caller. On a verify a Measure step's failure is a measurement that failed, which is reported and
 // fails nothing, so it is written as a MeasurementFailed Finding in place of the Failure, and the step ends
-// Skipped. Within RunChecks a Failure with no Where is written with the running check's name as its Where.
+// Skipped. Within RunChecks a Failure with no Where is written with the running check's name as its Where. One past the
+// report's bound on Failures is left out of the report, and named in the one Failure the run writes for those left out
+// once its last step has ended, and it still fails the step and is still said on standard error.
 func (stepContext *Context) Failure(failure report.Failure) error {
 	failure.Step = stepContext.step.Name
 	stepContext.mutex.Lock()

@@ -44,6 +44,13 @@ var objectCountBounds = map[ObjectType]int{
 	TypeUnitEnded: 10000,
 }
 
+// ObjectCountBound is how many objects of objectType a report may hold, bounded false for a type it holds any number
+// of, so a steward keeping what it writes within the bound holds the one a reader does.
+func ObjectCountBound(objectType ObjectType) (bound int, bounded bool) {
+	bound, bounded = objectCountBounds[objectType]
+	return bound, bounded
+}
+
 type kindForm int
 
 const (
