@@ -46,6 +46,9 @@ var exitCodes = map[report.Outcome]int{
 // ruleMeasurementFailed is the rule of the Finding a measurement that failed on a verify is written as.
 const ruleMeasurementFailed = "MeasurementFailed"
 
+// ruleFindingsLeftOut is the rule of the Finding that names the Findings left out past the report's bound.
+const ruleFindingsLeftOut = "FindingsLeftOut"
+
 // notAsked is why a step a verify of named steps wasn't asked is Skipped, as Report.md's StepEnded spells it.
 const notAsked = "not asked"
 
@@ -110,6 +113,44 @@ type commandRun struct {
 	// writable copy that a Tool marked UnderTest runs in, made on the first such tool. Each is removed as the run ends.
 	candidateTree candidateTreeCopy
 	workTree      candidateTreeCopy
+	// countedMutex guards findings and failures, and is held across the write of a Finding or a Failure, so what is
+	// counted is what the report holds, whichever goroutine writes.
+	countedMutex sync.Mutex
+	findings     countedObjects
+	failures     countedObjects
+}
+
+// countedObjects counts the objects of one type a report holds a bounded number of: those written, and those left out
+// past the bound, by the step that wrote each, the steps in the order each first left one out.
+type countedObjects struct {
+	written       int
+	leftOut       int
+	leftOutSteps  []string
+	leftOutByStep map[string]int
+}
+
+// leaveOut counts one object of step left out.
+func (counted *countedObjects) leaveOut(step string) {
+	if counted.leftOutByStep == nil {
+		counted.leftOutByStep = map[string]int{}
+	}
+	if counted.leftOutByStep[step] == 0 {
+		counted.leftOutSteps = append(counted.leftOutSteps, step)
+	}
+	counted.leftOutByStep[step]++
+	counted.leftOut++
+}
+
+// leftOutSaid says how many were left out past bound and of which steps, singular and plural naming one and many.
+func (counted *countedObjects) leftOutSaid(singular string, plural string, bound int) string {
+	steps := make([]string, 0, len(counted.leftOutSteps))
+	for _, step := range counted.leftOutSteps {
+		steps = append(steps, fmt.Sprintf("%s %d", step, counted.leftOutByStep[step]))
+	}
+	if counted.leftOut == 1 {
+		return fmt.Sprintf("1 %s past the report's bound of %d wasn't written: %s", singular, bound, strings.Join(steps, ", "))
+	}
+	return fmt.Sprintf("%d %s past the report's bound of %d weren't written: %s", counted.leftOut, plural, bound, strings.Join(steps, ", "))
 }
 
 // because keeps the first reason a run ended without judging, and later ones only on standard error.
@@ -436,6 +477,8 @@ func (run *commandRun) runSteps(steps []Step) report.Outcome {
 			outcome = run.runStep(commandContext, step)
 		}
 	}
+	// Every step has ended, so nothing more is counted, and a Landing, which nothing but End may follow, is still to come.
+	run.writeLeftOut()
 
 	// A skip judged nothing, so a run whose every step of the project's own was skipped never reads green.
 	if outcome == report.OutcomePassed && !run.judged {
@@ -763,8 +806,63 @@ func (run *commandRun) say(format string, arguments ...any) {
 
 // write writes an object the skeleton itself builds, keeping the first that fails.
 func (run *commandRun) write(object report.Object) {
-	if failure := run.writer.Write(object); failure != nil {
+	if failure := run.writeObject(object); failure != nil {
 		run.noteReportFailure(failure)
+	}
+}
+
+// writeObject writes one object to the report, a step's or the skeleton's. A Finding or a Failure is written while the
+// report holds one fewer than its bound on that type, the last place kept for writeLeftOut, and past that it is
+// counted by its step and left out, answering nil, so a step that hands more than the bound leaves a report its runner
+// still reads (libraries/nexus/source/steward/contract/Report.md, Bounds). A Failure left out still fails its step,
+// and its writer still says it on standard error.
+func (run *commandRun) writeObject(object report.Object) error {
+	var counted *countedObjects
+	var step string
+	switch written := object.(type) {
+	case report.Finding:
+		counted, step = &run.findings, written.Step
+	case report.Failure:
+		counted, step = &run.failures, written.Step
+	default:
+		return run.writer.Write(object)
+	}
+	bound, _ := report.ObjectCountBound(object.Type())
+	run.countedMutex.Lock()
+	defer run.countedMutex.Unlock()
+	if counted.written >= bound-1 {
+		counted.leaveOut(step)
+		return nil
+	}
+	if failure := run.writer.Write(object); failure != nil {
+		return failure
+	}
+	counted.written++
+	return nil
+}
+
+// writeLeftOut writes, once every step has ended, one Finding and one Failure more in the place kept for each, naming
+// how many of that type were left out past the report's bound and of which steps, under the first step that left one
+// out, since the report holds that step already. A type with none left out writes nothing.
+func (run *commandRun) writeLeftOut() {
+	run.countedMutex.Lock()
+	var said []report.Object
+	if run.findings.leftOut > 0 {
+		bound, _ := report.ObjectCountBound(report.TypeFinding)
+		said = append(said, report.Finding{Step: run.findings.leftOutSteps[0], Rule: ruleFindingsLeftOut,
+			Message: run.findings.leftOutSaid("finding", "findings", bound)})
+	}
+	if run.failures.leftOut > 0 {
+		bound, _ := report.ObjectCountBound(report.TypeFailure)
+		said = append(said, report.Failure{Step: run.failures.leftOutSteps[0],
+			Message: run.failures.leftOutSaid("failure", "failures", bound)})
+	}
+	run.countedMutex.Unlock()
+	for _, object := range said {
+		// Written past writeObject, which would leave it out too: it takes the place kept for it.
+		if failure := run.writer.Write(object); failure != nil {
+			run.noteReportFailure(failure)
+		}
 	}
 }
 
