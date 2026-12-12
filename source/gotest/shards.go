@@ -519,7 +519,8 @@ func (runner *testsRunner) runShardedJob(job testJob) {
 	}
 	jsonFlags := slices.Concat([]string{"test", "-json"}, flags)
 	command := plan.TestCommand
-	through := command != nil && !slices.Contains(command.uncarriedPackages(plan.platform()), sharded.row.Package)
+	through := command != nil && !slices.Contains(command.uncarriedPackages(plan.platform()), sharded.row.Package) &&
+		(sharded.job == nil || !sharded.job.Uncarried)
 	uncarried := []string{}
 	if through {
 		uncarried = command.uncarriedTestsOf(sharded.row.Package, plan.platform())

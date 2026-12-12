@@ -24,6 +24,11 @@ type TestJob struct {
 	// plan's Shards runs in its shards, listed, dealt and proved as any sharded package, every go test of it with the
 	// job's flags and variables, and the rest in one go test, unless the job is Unsharded.
 	Packages []string
+	// Uncarried runs the job's go tests on the account's own go under a plan's TestCommand, its flags and variables
+	// kept, recorded nowhere, as the command's Uncarried tests run: for a job whose flags or variables the command
+	// can't carry, such as one that hands its test binaries to a wrapper with -exec, and which would otherwise be
+	// refused there. With no TestCommand it changes nothing.
+	Uncarried bool
 	// Unsharded runs every package of the job in its one go test, a package with a row in the plan's Shards among
 	// them, for a job whose go test can't be split: one that hands its test binaries to a wrapper with -exec, which
 	// chooses the tests they run, or one whose -run selects a few tests of a sharded package.

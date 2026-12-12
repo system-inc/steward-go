@@ -584,6 +584,62 @@ func TestTestsTheCommandCantCarryRunAsAShardOnTheAccountsOwnGo(t *testing.T) {
 	}
 }
 
+// An Uncarried test job runs on the account's own go under the command, its flags and variables kept, its sharded
+// package's listing and shards among them, while the plan's own packages go through the command; without Uncarried the
+// same job is refused before any test, since the command carries neither its flags nor its variables.
+func TestAnUncarriedJobRunsOnTheAccountsOwnGoBesideTheCommand(t *testing.T) {
+	t.Parallel()
+	listing, listingError := recordedStreams.ReadFile("testdata/test_streams/shards/listing.txt")
+	if listingError != nil {
+		t.Fatal(listingError)
+	}
+	stand := standCommand(t)
+	end := openCommandEnd(t, false)
+	stand.answer(t, []string{"go-test", alphaPackage}, streamOf(t, "plain.jsonl", alphaPackage), 0)
+	stand.answer(t, []string{"test", "-trimpath", "-json", "-exec", "/wrapper", emptyPackage},
+		streamOf(t, "plain.jsonl", emptyPackage), 0)
+	stand.answer(t, []string{"test", "-trimpath", "-list", ".*", manyPackage}, string(listing), 0)
+	for run, file := range map[string]string{pinnedRun: "pinned.jsonl", secondRun: "second.jsonl",
+		thirdRun: "third.jsonl"} {
+		stand.answer(t, []string{"test", "-trimpath", "-json", "-run", run, manyPackage},
+			streamOf(t, "shards/"+file, manyPackage), 0)
+	}
+	jobs := []TestJob{
+		{Name: "wrapped", Packages: []string{emptyPackage}, Flags: []string{"-exec", "/wrapper"}, Uncarried: true},
+		{Name: "gated", Packages: []string{manyPackage}, Variables: map[string]string{"FIXTURE_GATE": "1"},
+			Uncarried: true},
+	}
+	plan := Plan{Module: fixtureModule, Packages: []string{alphaPackage}, Shards: []ShardRow{manyRow}, Jobs: jobs,
+		TestCommand: &TestCommand{Program: stand.runner, Descriptor: strconv.Itoa(end.number)}}
+	through := runPlanWith(t, plan, nil, planOptions{tools: stand.tools(), variables: stand.variables(end.number, nil)})
+	if through.exit != 0 || through.stepOutcome() != report.StepPassed {
+		t.Fatalf("the run exited %d with its step %s, want 0 and Passed (%v):\n%s", through.exit,
+			through.stepOutcome(), through.err, through.stderr)
+	}
+	calls := stand.callsMade(t)
+	slices.Sort(calls)
+	want := []string{
+		"go test -trimpath -json -exec /wrapper " + emptyPackage,
+		"go test -trimpath -json -run " + pinnedRun + " " + manyPackage,
+		"go test -trimpath -json -run " + secondRun + " " + manyPackage,
+		"go test -trimpath -json -run " + thirdRun + " " + manyPackage,
+		"go test -trimpath -list .* " + manyPackage,
+		"runner go-test " + alphaPackage,
+	}
+	slices.Sort(want)
+	expectEqual(t, "the calls", calls, want)
+	expectEqual(t, "what reached the end, the plan's own packages alone", end.reached(t),
+		[]string{"go-test " + alphaPackage})
+
+	for index := range jobs {
+		jobs[index].Uncarried = false
+	}
+	refused := runPlanWith(t, plan, nil, planOptions{tools: stand.tools(), variables: stand.variables(end.number, nil)})
+	if refused.exit == 0 || !strings.Contains(refused.stderr, `the test job "wrapped" hands go test the flags`) {
+		t.Errorf("without Uncarried the jobs ran, exit %d:\n%s", refused.exit, refused.stderr)
+	}
+}
+
 // Tests the command can't carry that can't be told apart from the rest of their package fail it before any of its
 // tests runs, naming why, so none runs through the command: a named test its listing lacks, as a renamed one is, a
 // shard dealt tests of both sides, and a listing that failed.
