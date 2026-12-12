@@ -132,6 +132,8 @@ func checkTestCommand(stepContext *steward.Context, plan Plan) error {
 	// rather than run as another test, as the plan's own Flags are.
 	for _, job := range plan.Jobs {
 		switch {
+		case job.Uncarried:
+			// Its go tests run on the account's own go, which carries every flag and variable.
 		case len(job.Flags) > 0:
 			return fmt.Errorf("gotest: the test job %q hands go test the flags %s, and a runner's go-test command "+
 				"carries -race and -run alone", job.Name, strings.Join(job.Flags, " "))
@@ -204,7 +206,7 @@ func checkUncarried(plan Plan) error {
 			}
 		}
 		for _, job := range plan.Jobs {
-			if slices.Contains(job.Packages, importPath) {
+			if !job.Uncarried && slices.Contains(job.Packages, importPath) {
 				return fmt.Errorf("gotest: the test job %q runs tests of %s, which can't be told apart from %s, which "+
 					"the go-test command can't carry", job.Name, importPath, tests)
 			}
@@ -252,6 +254,11 @@ func throughCommand(passes [][]testJob, uncarried []string) [][]testJob {
 			job := &pass[jobIndex]
 			parted := []testInvocation{}
 			for _, invocation := range job.invocations {
+				// An Uncarried test job's go tests run wholly on the account's own go.
+				if invocation.job != nil && invocation.job.Uncarried {
+					parted = append(parted, invocation)
+					continue
+				}
 				before := invocation.arguments[:len(invocation.arguments)-len(invocation.packages)]
 				carried, own := []string{}, []string{}
 				for _, importPath := range invocation.packages {
