@@ -417,6 +417,42 @@ func TestARaceTokenOfAShardedPackageRunsInShards(t *testing.T) {
 	})
 }
 
+// TestShardsRunOnThePlansGoMaxProcs runs manyPackage's shards on the plan's ShardGoMaxProcs, and on the plan's own
+// GOMAXPROCS when its Variables set one for every go test, the listing among them, whatever ShardGoMaxProcs says.
+func TestShardsRunOnThePlansGoMaxProcs(t *testing.T) {
+	t.Parallel()
+	for _, given := range []struct {
+		name      string
+		variables map[string]string
+		shards    string
+		listing   string
+	}{
+		{"the plan's shard threads", nil, "4", ""},
+		{"the plan's variables over them", map[string]string{"GOMAXPROCS": "3"}, "3", "3"},
+	} {
+		t.Run(given.name, func(t *testing.T) {
+			t.Parallel()
+			fake := shardFake(t, map[string]string{pinnedRun: "pinned.jsonl", secondRun: "second.jsonl",
+				thirdRun: "third.jsonl"}, nil)
+			result := runPlan(t, Plan{Module: fixtureModule, Packages: []string{manyPackage}, Shards: []ShardRow{manyRow},
+				ShardGoMaxProcs: 4, Variables: given.variables}, fake)
+			if result.exit != 0 || len(fake.commands) != 4 {
+				t.Fatalf("the run exited %d after %d go tests, want 0 after the listing and 3 shards:\n%s", result.exit,
+					len(fake.commands), result.stderr)
+			}
+			for _, command := range fake.commands {
+				want := given.shards
+				if isListing(command.Arguments) {
+					want = given.listing
+				}
+				if threads := commandVariables(command.Variables)["GOMAXPROCS"]; threads != want {
+					t.Errorf("%q ran with GOMAXPROCS %q, want %q", command.Arguments, threads, want)
+				}
+			}
+		})
+	}
+}
+
 // TestAListingWithNoTestsRunsAsOneGoTest runs a sharded package whose listing failed, a package that didn't build, as
 // one go test, which reports it as any package's.
 func TestAListingWithNoTestsRunsAsOneGoTest(t *testing.T) {

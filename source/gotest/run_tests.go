@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -16,9 +17,15 @@ import (
 	"github.com/system-inc/steward-go/source/steward"
 )
 
-// failedTestsShown is how many failed tests of the red package get a Failure of their own; the rest are named in one
+// failedTestsShown is how many failed tests of a red package get a Failure of their own; the rest are named in one
 // more, so a package whose every test failed can't fill the report's bound on Failures.
 const failedTestsShown = 20
+
+// redFailuresBound is how many Failures the run's red packages write together, their failed tests, their failures
+// outside any test and their shards' gaps, in the order the streams said them, so a run where many packages went red
+// keeps well inside the report's bound of 100 Failures, which every step of the run shares. What passes it is named in
+// one Failure more.
+const redFailuresBound = 50
 
 // TestsRan is what RunTests ran, beside how it ended, with its units held for WriteUnits to write.
 type TestsRan struct {
@@ -120,12 +127,20 @@ func (red stoppedAtRed) Error() string {
 // It fails fast. Every go test of the run shares one stop, handed to each as its Tool.Stop, and the first package that
 // fails ends it with its reason, so every go test still running is stopped by the runner's signal to the process its
 // own start returned, and every go test not yet started never starts: in series the jobs after the red, and the pass
-// after the first. Only the red writes Failures: one for each failed test none of whose subtests failed, with its own
-// last lines and the command that reruns it alone, or one for the package when it failed outside any test, in its
-// build, its timeout or its process. What any stream says after the stop is not read, so a package that hadn't
-// reported by then, in the red's go test or in one it stopped, is recorded Skipped, never Passed. A go test that
-// fails without a package saying so, or ends without reporting a package it was handed, is a red of its own, with a
-// Failure in go's words.
+// after the first, and every test job after it. Each red package writes Failures: one for each failed test none of
+// whose subtests failed, with its own last lines, opening with its race reports under the race detector
+// (packageAccount.failureLines), and the command that reruns it alone, or one for the package when it failed outside
+// any test, in its build, its timeout or its process. A stream reads on after the stop only for more reds, what the
+// go tests had said before the stop killed them: a package that fails then is Failed, its tests counted and its
+// Failures written after the first's, in the order the streams said them, while one that passes then, or hadn't
+// reported by then, in the red's go test or in one it stopped, is recorded Skipped, never Passed. The reds together
+// write at most redFailuresBound Failures, and one more naming what passed it. A go test that fails without a package
+// saying so, or ends without reporting a package it was handed, is a red of its own, with a Failure in go's words.
+//
+// A plan's test jobs (Plan.Jobs) run after the rest, each a go test of its own with its own flags and variables over
+// the plan's, one after another, side by side or not, so a red anywhere before stops every job before it starts. Each
+// of a job's packages is a unit of its own, `<package> <Name>`, and its Failures' reruns carry its flags and set its
+// variables.
 //
 // A sharded package (Plan.Shards) is listed with `go test -list`, its top-level tests dealt into shards, and every
 // shard run side by side as a go test of its own under the same stop, so a red in one stops its siblings and every
@@ -250,6 +265,7 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 			}
 		}
 	}
+	runner.writeRedFailuresPast()
 	// Budgets are judged only of a run nothing else ended, so a red is red whatever any unit's time.
 	var budgetsJudged error
 	if !runner.isStoppedHeld() {
@@ -301,6 +317,11 @@ type testsRunner struct {
 	streams map[*testInvocation]*invocationStream
 	// unwritten is the first object the report didn't take, answered when nothing else went wrong.
 	unwritten error
+	// redFailures are the Failures the run's reds wrote, and redFailuresPast those past redFailuresBound, of the units
+	// redUnitsPast names, in the order they came.
+	redFailures     int
+	redFailuresPast int
+	redUnitsPast    []string
 	// tests are the tests of every package that reported having run, counted as each reported.
 	tests testsEnded
 	// budgets are the plan's budgets by what each holds, nil when none is judged, and timed every budgeted unit or
@@ -359,8 +380,11 @@ func (runner *testsRunner) runInvocation(job testJob, invocation *testInvocation
 		result, runError = runner.runThroughCommand(invocation, stream)
 	} else {
 		variables, unset := runner.plan.Variables, runner.plan.Unset
-		if invocation.shard > 0 {
+		switch {
+		case invocation.shard > 0:
 			variables, unset = shardVariables(runner.plan)
+		case invocation.job != nil:
+			variables, unset = jobVariables(runner.plan, invocation.job)
 		}
 		result, runError = runner.stepContext.RunTool(steward.Tool{
 			Name:           "go",
@@ -418,7 +442,7 @@ func (runner *testsRunner) runInvocation(job testJob, invocation *testInvocation
 	runner.writeFailure(report.Failure{
 		Message: message,
 		Lines:   result.Lines(),
-		Rerun:   new(runner.command(slices.Clone(invocation.arguments))),
+		Rerun:   new(jobAssignments(invocation) + runner.command(slices.Clone(invocation.arguments))),
 	})
 	runner.stopAtRed(message)
 }
@@ -576,11 +600,16 @@ func (stream *invocationStream) flush() {
 }
 
 // readLine reads one line of the stream. The runner's mutex is held, so a red read here stops every other stream
-// before it reads another line, and nothing any stream says after the stop is judged.
+// before it reads another line. After a red's stop a stream reads on only for more reds, what it holds of the go test
+// its stop hadn't yet ended: a package or shard that fails then is judged Failed and writes its Failures, and one that
+// passes or skips is judged no further, so it stays Skipped, never Passed. The stop kills the go test's process, which
+// leaves it no word to say, so a fail read then is one it said before, the package's own. A run stopped any other way
+// reads nothing more.
 func (stream *invocationStream) readLine(line []byte) {
 	stream.kept.Write(line)
 	runner := stream.runner
-	if runner.isStoppedHeld() {
+	afterRed := runner.isStoppedHeld()
+	if afterRed && (runner.red == "" || runner.halted != nil || runner.stepContext.Err() != nil) {
 		return
 	}
 	var event testEvent
@@ -600,6 +629,10 @@ func (stream *invocationStream) readLine(line []byte) {
 	if account == nil {
 		account = &packageAccount{}
 		stream.accounts[event.Package] = account
+	}
+	// After a red only a package's fail is judged.
+	if afterRed && event.Test == "" && slices.Contains([]string{"pass", "skip"}, event.Action) {
+		return
 	}
 	// A shard's top-level tests are kept for its package's coverage, and its package's end is one shard's, which the
 	// package's one unit is read from in its place.
@@ -662,7 +695,7 @@ func (stream *invocationStream) countTests(account *packageAccount) {
 	stream.runner.tests.add(account.ended)
 }
 
-// writeRed writes the Failures of the run's first red package and stops the run. The runner's mutex is held.
+// writeRed writes the Failures of a red package, and stops the run at the first. The runner's mutex is held.
 func (stream *invocationStream) writeRed(unitName string, event testEvent, account *packageAccount) {
 	runner := stream.runner
 	leaves := account.failedLeaves()
@@ -674,23 +707,16 @@ func (stream *invocationStream) writeRed(unitName string, event testEvent, accou
 		}
 	}
 	for _, leaf := range leaves[:min(len(leaves), failedTestsShown)] {
-		lines := account.testOutput[leaf]
-		// A race report said under another test is the one this test failed on.
-		if account.races > 0 && !slices.ContainsFunc(lines, func(line string) bool {
-			return strings.TrimSpace(line) == raceReportStart
-		}) {
-			lines = slices.Concat(account.firstRace, lines)
-		}
-		runner.writeFailure(report.Failure{
+		runner.writeRedFailure(report.Failure{
 			Where:   new(unitName),
 			Test:    new(leaf),
 			Message: leaf + " failed in " + unitName + stream.racesSaid(account),
-			Lines:   report.FailureLines(lines),
+			Lines:   report.FailureLines(account.failureLines(leaf)),
 			Rerun:   new(runner.rerun(stream.invocation, event.Package, testRunPattern(leaf))),
 		})
 	}
 	if rest := len(leaves) - failedTestsShown; rest > 0 {
-		runner.writeFailure(report.Failure{
+		runner.writeRedFailure(report.Failure{
 			Where: new(unitName),
 			Message: fmt.Sprintf("and %d more tests failed in %s: %s", rest, unitName,
 				strings.Join(leaves[failedTestsShown:], ", ")),
@@ -707,14 +733,41 @@ func (stream *invocationStream) writeRed(unitName string, event testEvent, accou
 		case len(account.timeout) > 0:
 			message, lines = unitName+" timed out: "+timeoutSaid(account.timeout), account.timeout
 		}
-		runner.writeFailure(report.Failure{
+		runner.writeRedFailure(report.Failure{
 			Where:   new(unitName),
 			Message: message + stream.racesSaid(account),
 			Lines:   report.FailureLines(lines),
 			Rerun:   new(runner.rerun(stream.invocation, event.Package, stream.invocation.run)),
 		})
 	}
-	runner.stopAtRed(reason)
+	// A red read after the first's stop keeps the first's reason: the run stopped there.
+	if runner.red == "" {
+		runner.stopAtRed(reason)
+	}
+}
+
+// writeRedFailure writes one Failure of a red to the report while the run's reds have written fewer than
+// redFailuresBound, and past it counts it, by its unit, for writeRedFailuresPast. The mutex is held.
+func (runner *testsRunner) writeRedFailure(failure report.Failure) {
+	if runner.redFailures < redFailuresBound {
+		runner.redFailures++
+		runner.writeFailure(failure)
+		return
+	}
+	runner.redFailuresPast++
+	if failure.Where != nil && !slices.Contains(runner.redUnitsPast, *failure.Where) {
+		runner.redUnitsPast = append(runner.redUnitsPast, *failure.Where)
+	}
+}
+
+// writeRedFailuresPast writes one Failure more naming the units whose Failures passed redFailuresBound, and how many
+// there were, when any did. The mutex is held.
+func (runner *testsRunner) writeRedFailuresPast() {
+	if runner.redFailuresPast == 0 {
+		return
+	}
+	runner.writeFailure(report.Failure{Message: fmt.Sprintf("and %d more Failures of %s, past the %d the run's reds "+
+		"write", runner.redFailuresPast, strings.Join(runner.redUnitsPast, ", "), redFailuresBound)})
 }
 
 // timeoutSaid is a timeout's panic in a line, with the tests it names still running, since a Failure keeps the end of
@@ -749,9 +802,13 @@ func (stream *invocationStream) racesSaid(account *packageAccount) string {
 }
 
 // rerun is the command that runs one package's tests as invocation ran them, those run selects, or every one when
-// run is empty: with -race for a race run, and the pass's -skip for a pass that skips some.
+// run is empty: with -race for a race run, the pass's -skip for a pass that skips some, and a test job's flags and
+// variables for a job's.
 func (runner *testsRunner) rerun(invocation *testInvocation, importPath string, run string) string {
 	arguments := []string{"test"}
+	if invocation.job != nil {
+		arguments = append(arguments, invocation.job.Flags...)
+	}
 	if invocation.race {
 		arguments = append(arguments, "-race")
 	}
@@ -761,7 +818,20 @@ func (runner *testsRunner) rerun(invocation *testInvocation, importPath string, 
 	if invocation.skip != "" {
 		arguments = append(arguments, "-skip", invocation.skip)
 	}
-	return runner.command(append(arguments, runner.packageArgument(importPath)))
+	return jobAssignments(invocation) + runner.command(append(arguments, runner.packageArgument(importPath)))
+}
+
+// jobAssignments are a test job's variables as a shell sets them before a command, `NAME=value `, sorted by name,
+// each value quoted as it needs, and empty for any other go test.
+func jobAssignments(invocation *testInvocation) string {
+	if invocation.job == nil {
+		return ""
+	}
+	assignments := ""
+	for _, name := range slices.Sorted(maps.Keys(invocation.job.Variables)) {
+		assignments += name + "=" + shellWord(invocation.job.Variables[name]) + " "
+	}
+	return assignments
 }
 
 // testRunPattern is the -run pattern that matches exactly one test, each level of a subtest matched whole.
@@ -780,10 +850,15 @@ var shellSafePattern = regexp.MustCompile(`^[A-Za-z0-9_./=:,+@-]+$`)
 func shellCommand(words ...string) string {
 	quoted := make([]string, len(words))
 	for index, word := range words {
-		quoted[index] = word
-		if !shellSafePattern.MatchString(word) {
-			quoted[index] = "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
-		}
+		quoted[index] = shellWord(word)
 	}
 	return strings.Join(quoted, " ")
+}
+
+// shellWord is one word a shell reads as it is given, quoted when it needs to be.
+func shellWord(word string) string {
+	if shellSafePattern.MatchString(word) {
+		return word
+	}
+	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
 }

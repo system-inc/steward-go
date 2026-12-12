@@ -487,6 +487,18 @@ func TestAPlanTheCommandCantCarryRunsNothing(t *testing.T) {
 			plan.Passes = []Pass{{Name: "wave 1", Packages: []string{manyPackage}, Run: "^TestA"}}
 			plan.TestCommand = uncarrying(UncarriedTests{Package: manyPackage, Tests: []string{"TestDelta"}})
 		}, nil, 1, `the pass "wave 1" runs tests of ` + manyPackage},
+		{"a test job's flags", func(plan *Plan) {
+			plan.Jobs = []TestJob{{Name: "under exec", Packages: []string{betaPackage}, Flags: []string{"-exec", "/wrap/run"}}}
+		}, nil, 1, `the test job "under exec" hands go test the flags -exec /wrap/run`},
+		{"a test job's variables", func(plan *Plan) {
+			plan.Jobs = []TestJob{{Name: "seen", Packages: []string{betaPackage},
+				Variables: map[string]string{"EXTRA_ONLY": "1"}}}
+		}, nil, 1, `the test job "seen" sets EXTRA_ONLY for its go test`},
+		{"a test job over them", func(plan *Plan) {
+			plan.Shards = []ShardRow{manyRow}
+			plan.Jobs = []TestJob{{Name: "again", Packages: []string{manyPackage}, Race: true}}
+			plan.TestCommand = uncarrying(UncarriedTests{Package: manyPackage, Tests: []string{"TestDelta"}})
+		}, nil, 1, `the test job "again" runs tests of ` + manyPackage},
 		{"a candidate laid apart", func(*Plan) {}, builtFromBase, 2, "the command's verdicts would be another tree's"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
