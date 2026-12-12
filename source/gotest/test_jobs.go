@@ -22,10 +22,14 @@ type TestJob struct {
 	// Packages are the import paths whose tests the job runs, as go list names them: never a pattern, since a package
 	// the job was handed and never reported is judged by its name, and a pattern names none. One with a row in the
 	// plan's Shards runs in its shards, listed, dealt and proved as any sharded package, every go test of it with the
-	// job's flags and variables, and the rest in one go test.
+	// job's flags and variables, and the rest in one go test, unless the job is Unsharded.
 	Packages []string
+	// Unsharded runs every package of the job in its one go test, a package with a row in the plan's Shards among
+	// them, for a job whose go test can't be split: one that hands its test binaries to a wrapper with -exec, which
+	// chooses the tests they run, or one whose -run selects a few tests of a sharded package.
+	Unsharded bool
 	// Run is go test's -run for the job, empty for every test. A job whose packages include a sharded one runs every
-	// test, since each shard's -run names exactly the tests it was dealt (checkJobs).
+	// test, since each shard's -run names exactly the tests it was dealt (checkJobs), unless it is Unsharded.
 	Run string
 	// Race runs the job's go tests under -race, its sharded packages' listings and shards among them.
 	Race bool
@@ -71,7 +75,7 @@ func checkJobs(plan Plan) error {
 			// A shard's -run is the one go test reads, naming exactly the tests dealt it from the package's whole
 			// listing, which its shards are proved to run once each. A job's pattern would narrow that listing beneath
 			// the row's pins and the proof, and joining two patterns into one -run reads them as a test and a subtest.
-			case job.Run != "" && plan.shardRowOf(importPath) != nil:
+			case job.Run != "" && !job.Unsharded && plan.shardRowOf(importPath) != nil:
 				return fmt.Errorf("gotest: the test job %q runs %s, which is sharded, with the -run %q, and a shard's "+
 					"-run names exactly the tests it was dealt from its package's whole listing, which a job's own "+
 					"pattern would narrow beneath the row's pins and its proof that each listed test ran once",
@@ -129,7 +133,7 @@ func jobPasses(plan Plan) [][]testJob {
 		}
 		plain, sharded := []string{}, []testJob{}
 		for _, importPath := range job.Packages {
-			if shardRow := plan.shardRowOf(importPath); shardRow != nil {
+			if shardRow := plan.shardRowOf(importPath); shardRow != nil && !job.Unsharded {
 				sharded = append(sharded, testJob{name: job.Name + " sharded " + importPath,
 					sharded: &shardedPackage{row: *shardRow, race: job.Race, job: job}})
 				continue
