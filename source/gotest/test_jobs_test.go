@@ -261,6 +261,25 @@ func TestAJobsShardedPackageRunsUnderItsRace(t *testing.T) {
 	expectEqual(t, "the units", result.units(), manyShards(manyPackage+" raced", "Passed", "Passed", "Passed"))
 }
 
+// TestAnUnshardedJobRunsAShardedPackageWhole runs manyPackage, which has a shard row, in an Unsharded job: one go test
+// with no listing, carrying the job's -exec wrapper, -race and its -run of a few tests, and one unit of the job's name,
+// since a wrapper that chooses the tests its binaries run can't be split into shards.
+func TestAnUnshardedJobRunsAShardedPackageWhole(t *testing.T) {
+	t.Parallel()
+	fake := shardFake(t, map[string]string{secondRun: "second.jsonl"}, nil)
+	result := runPlan(t, Plan{Module: fixtureModule, Shards: []ShardRow{manyRow}, Jobs: []TestJob{{
+		Name: "wrapped", Packages: []string{manyPackage}, Unsharded: true, Race: true, Run: secondRun,
+		Flags: []string{"-exec", "/wrapper"},
+	}}}, fake)
+	if result.exit != 0 || len(fake.commands) != 1 {
+		t.Fatalf("the run exited %d after %d go tests, want 0 after one:\n%s", result.exit, len(fake.commands),
+			result.stderr)
+	}
+	expectEqual(t, "the go test", fake.commands[0].Arguments,
+		[]string{"test", "-json", "-exec", "/wrapper", "-race", "-run", secondRun, manyPackage})
+	expectEqual(t, "the units", result.units(), []string{manyPackage + " wrapped Passed"})
+}
+
 // TestJobsThatCantRunAsDeclaredAreRefused refuses a plan's jobs before any go test: a job with no name, one opening
 // with a dash, two of one name, one with no package, an empty one or a pattern, a -run that doesn't compile, a -run
 // beside a sharded package, or a unit a pass already names; and shards on fewer than no threads.
