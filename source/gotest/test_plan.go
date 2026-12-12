@@ -62,10 +62,11 @@ type Plan struct {
 	// Cores is how many cores the step's go tests may take, which a shard row asking for 0 shards is dealt one shard
 	// per two of. Zero is every core Go's runtime knows of.
 	Cores int
-	// ShardGoMaxProcs is the GOMAXPROCS each shard's go test runs with, such as the box's cores over a row's shards for
-	// shards that run one after another. Zero keeps 2. The plan's Variables setting GOMAXPROCS still wins, since they
-	// set it for every go test, shards among them. A row asking for 0 shards is dealt one per two Cores whatever this
-	// says.
+	// ShardGoMaxProcs is the GOMAXPROCS each shard's go test runs with. Zero chooses: with Beside unset, a sharded
+	// package's shards are all that runs, so they share Cores, each Cores over the package's dealt shards and at least
+	// 2; with Beside set, 2, since other jobs run beside them. The plan's Variables setting GOMAXPROCS still wins, since
+	// they set it for every go test, shards among them. A row asking for 0 shards is dealt one per two Cores whatever
+	// this says.
 	ShardGoMaxProcs int
 	// Platform is the operating system the tests are built for, as GOOS names it, which a shard pin naming one holds
 	// on alone. Empty is the GOOS of Variables when it sets one, else the steward's own.
