@@ -417,25 +417,32 @@ func TestARaceTokenOfAShardedPackageRunsInShards(t *testing.T) {
 	})
 }
 
-// TestShardsRunOnThePlansGoMaxProcs runs manyPackage's shards on the plan's ShardGoMaxProcs, and on the plan's own
-// GOMAXPROCS when its Variables set one for every go test, the listing among them, whatever ShardGoMaxProcs says.
+// TestShardsRunOnThePlansGoMaxProcs runs manyPackage's three shards on the plan's ShardGoMaxProcs when it says one; with
+// none, in series, on the plan's cores shared among them, never fewer than 2 each, and beside other jobs on 2; and on
+// the plan's own GOMAXPROCS when its Variables set one for every go test, the listing among them, whatever the rest
+// say.
 func TestShardsRunOnThePlansGoMaxProcs(t *testing.T) {
 	t.Parallel()
 	for _, given := range []struct {
-		name      string
-		variables map[string]string
-		shards    string
-		listing   string
+		name    string
+		plan    Plan
+		shards  string
+		listing string
 	}{
-		{"the plan's shard threads", nil, "4", ""},
-		{"the plan's variables over them", map[string]string{"GOMAXPROCS": "3"}, "3", "3"},
+		{"the plan's shard threads", Plan{ShardGoMaxProcs: 4, Cores: 12}, "4", ""},
+		{"in series, the cores shared", Plan{Cores: 12}, "4", ""},
+		{"in series, never fewer than two", Plan{Cores: 4}, "2", ""},
+		{"beside other jobs, two", Plan{Cores: 12, Beside: true}, "2", ""},
+		{"the plan's variables over them", Plan{ShardGoMaxProcs: 4, Variables: map[string]string{"GOMAXPROCS": "3"}},
+			"3", "3"},
 	} {
 		t.Run(given.name, func(t *testing.T) {
 			t.Parallel()
 			fake := shardFake(t, map[string]string{pinnedRun: "pinned.jsonl", secondRun: "second.jsonl",
 				thirdRun: "third.jsonl"}, nil)
-			result := runPlan(t, Plan{Module: fixtureModule, Packages: []string{manyPackage}, Shards: []ShardRow{manyRow},
-				ShardGoMaxProcs: 4, Variables: given.variables}, fake)
+			plan := given.plan
+			plan.Module, plan.Packages, plan.Shards = fixtureModule, []string{manyPackage}, []ShardRow{manyRow}
+			result := runPlan(t, plan, fake)
 			if result.exit != 0 || len(fake.commands) != 4 {
 				t.Fatalf("the run exited %d after %d go tests, want 0 after the listing and 3 shards:\n%s", result.exit,
 					len(fake.commands), result.stderr)
@@ -450,6 +457,30 @@ func TestShardsRunOnThePlansGoMaxProcs(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestEachRowsShardsShareTheCoresByItsOwnCount holds one plan in series, on 12 cores, to each row's dealt shards: a row
+// dealt 3 runs each on 4 threads and a row dealt 2 on 6, so two rows of one plan run on different counts, which no one
+// number for the plan could say; a row dealt 8 keeps 2 each, and beside other jobs every row keeps 2.
+func TestEachRowsShardsShareTheCoresByItsOwnCount(t *testing.T) {
+	t.Parallel()
+	inSeries, beside := Plan{Cores: 12}, Plan{Cores: 12, Beside: true}
+	for _, row := range []struct {
+		plan   Plan
+		shards int
+		want   int
+	}{
+		{inSeries, 3, 4},
+		{inSeries, 2, 6},
+		{inSeries, 8, 2},
+		{beside, 3, 2},
+		{beside, 2, 2},
+	} {
+		if threads := shardGoMaxProcs(row.plan, row.shards); threads != row.want {
+			t.Errorf("%d shards beside %t run on %d threads each, want %d", row.shards, row.plan.Beside, threads,
+				row.want)
+		}
 	}
 }
 

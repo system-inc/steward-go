@@ -30,9 +30,9 @@ const (
 	ShardPinTestSeparator     = "+"
 )
 
-// shardThreads is how many threads each shard's test binary runs on, as its GOMAXPROCS, when the plan's
-// ShardGoMaxProcs says none, and how many cores a shard is counted to take when a row asks for one shard per core
-// pair.
+// shardThreads is the fewest threads a shard's test binary runs on, as its GOMAXPROCS, when the plan's
+// ShardGoMaxProcs says none (shardGoMaxProcs), and how many cores a shard is counted to take when a row asks for one
+// shard per core pair.
 const shardThreads = 2
 
 // ShardRow is one package whose tests run in shards: how many, and which tests are dealt a shard of their own.
@@ -420,10 +420,10 @@ func (plan Plan) cores() int {
 	return runtime.NumCPU()
 }
 
-// shardVariables are the plan's variables with each shard's test binary held to the plan's ShardGoMaxProcs threads,
-// shardThreads when it says none, unless the plan sets GOMAXPROCS itself, and the unset names without it, since a
-// name both set and unset is refused.
-func shardVariables(plan Plan) (map[string]string, []string) {
+// shardVariables are the plan's variables with each of a package's shards, shards of them dealt, held to
+// shardGoMaxProcs threads, unless the plan sets GOMAXPROCS itself, and the unset names without it, since a name both
+// set and unset is refused.
+func shardVariables(plan Plan, shards int) (map[string]string, []string) {
 	if _, given := plan.Variables["GOMAXPROCS"]; given {
 		return plan.Variables, plan.Unset
 	}
@@ -431,12 +431,21 @@ func shardVariables(plan Plan) (map[string]string, []string) {
 	if variables == nil {
 		variables = map[string]string{}
 	}
-	threads := plan.ShardGoMaxProcs
-	if threads == 0 {
-		threads = shardThreads
-	}
-	variables["GOMAXPROCS"] = strconv.Itoa(threads)
+	variables["GOMAXPROCS"] = strconv.Itoa(shardGoMaxProcs(plan, shards))
 	return variables, slices.DeleteFunc(slices.Clone(plan.Unset), func(name string) bool { return name == "GOMAXPROCS" })
+}
+
+// shardGoMaxProcs is how many threads each of a package's shards, shards of them dealt, runs on: the plan's
+// ShardGoMaxProcs when it says one; else, with the plan's jobs one after another, the plan's cores shared among the
+// shards, at least shardThreads each, since nothing else runs beside them; and beside other jobs, shardThreads.
+func shardGoMaxProcs(plan Plan, shards int) int {
+	switch {
+	case plan.ShardGoMaxProcs > 0:
+		return plan.ShardGoMaxProcs
+	case plan.Beside || shards < 1:
+		return shardThreads
+	}
+	return max(plan.cores()/shards, shardThreads)
 }
 
 // runShardedJob lists a sharded package's top-level tests, deals them, and runs every shard side by side under the

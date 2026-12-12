@@ -382,7 +382,7 @@ func (runner *testsRunner) runInvocation(job testJob, invocation *testInvocation
 		variables, unset := runner.plan.Variables, runner.plan.Unset
 		switch {
 		case invocation.shard > 0:
-			variables, unset = shardVariables(runner.plan)
+			variables, unset = shardVariables(runner.plan, len(invocation.sharded.dealt))
 		case invocation.job != nil:
 			variables, unset = jobVariables(runner.plan, invocation.job)
 		}
