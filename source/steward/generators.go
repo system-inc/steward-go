@@ -307,19 +307,22 @@ func generatorFailed(stepContext *Context, generator Generator, output string, w
 // them against the tree under test, TreeUnderTest's. Built from the base, that is the candidate's read-only copy, since
 // the checkout holds the base's, so a candidate whose files drifted from what its generator makes never reads as the
 // base's that didn't; every tool the Context runs meanwhile runs the candidate's code, so it runs in the run's work
-// tree, the same files with room to write beside them, and what it adds there is never compared.
+// tree, the same files with room to write beside them, and what it adds there is never compared. Within InTree the
+// tools run in the tree InTree names instead, as a Tool marked UnderTest does, and no work tree is made for them.
 func judgeWrite(stepContext *Context, generator Generator) (bool, error) {
 	tree, failure := stepContext.underTestDirectory()
 	if failure != nil {
 		return false, failure
 	}
-	if stepContext.runsInWorkTree() {
+	if stepContext.runsInWorkTree() && stepContext.toolsRootNow() == "" {
 		workTree, failure := stepContext.workTreeDirectory()
 		if failure != nil {
 			return false, failure
 		}
-		giveBack := stepContext.runToolsIn(workTree)
-		defer giveBack()
+		// A tree InTree claimed between the look above and this claim keeps the tools, as one claimed before it does.
+		if giveBack, claimed := stepContext.claimToolsRoot(workTree); claimed {
+			defer giveBack()
+		}
 	}
 	return withGenerated(stepContext, generator, func(output string, made []string) (bool, error) {
 		return compareGenerated(stepContext, generator, output, made, tree, "")
