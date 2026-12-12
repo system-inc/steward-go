@@ -44,8 +44,9 @@ type Context struct {
 	measurementFailure *string
 	// check names the check RunChecks is running, empty outside one, and is the Where of a Failure written with none.
 	check string
-	// toolsRoot is the scratch tree RunTool runs tools under while a generator is judged in one, empty for the
-	// project's root.
+	// toolsRoot is the tree RunTool runs tools under in place of the project's root: the one InTree names while its work
+	// runs, the run's work tree while a Write generator is judged on a run built from the base, or the scratch tree a
+	// generator with no Check is judged in. Empty is the project's root.
 	toolsRoot string
 	// heldBack is the first refusal or hold CandidateTree answered, which ends the step that way whatever it returns.
 	heldBack error
@@ -174,7 +175,74 @@ func (stepContext *Context) runToolsIn(root string) (giveBack func()) {
 	}
 }
 
-// toolsRootNow is the scratch tree RunTool runs tools under, empty when it runs them in the project's root.
+// claimToolsRoot has RunTool run every tool under root, as runToolsIn does, only while no tree holds the step's tools
+// already, and answers false, changing nothing, when one does. The look and the claim are one hold of the mutex, so of
+// two claims at the same moment one is answered false, and a tool run side by side meanwhile reads one root or the
+// other, never a root half given.
+func (stepContext *Context) claimToolsRoot(root string) (giveBack func(), claimed bool) {
+	stepContext.mutex.Lock()
+	defer stepContext.mutex.Unlock()
+	if stepContext.toolsRoot != "" {
+		return nil, false
+	}
+	stepContext.toolsRoot = root
+	return func() {
+		stepContext.mutex.Lock()
+		defer stepContext.mutex.Unlock()
+		stepContext.toolsRoot = ""
+	}, true
+}
+
+// InTree runs work with every tool the step runs meanwhile running in the tree at path in place of the project's
+// root, and answers what work answers. The tree is a copy of the project's tree that lies outside its root, such as one
+// a project copies its candidate into and runs its tests in. Every tool the step runs runs there, RunTool's and through
+// it a go test's or a generator's, from any goroutine, a Tool's Directory then relative to the tree's root, and the
+// tree's path is taken out of what each tool says, as the project's root is, so its words name paths relative to the
+// tree.
+//
+// path is the tree's absolute path, and names a directory that exists. role names the tree in words for a person, a
+// short phrase such as "the job's copy of the candidate", and is how the step names it, never by its path: the steward
+// says on standard error that the step runs its tools in role, since the report holds no field that names where a
+// step's tools ran. An empty role, a path that isn't absolute and one that names no directory are refused, and work
+// doesn't run.
+//
+// The tree holds the step's tools alone until work returns: InTree within InTree is refused, and so is InTree while a
+// generator's scratch tree holds them. When work returns, by an error or a panic among the ways, the tools run where
+// they ran before, and a panic goes on as it was.
+//
+// The caller named the tree, so it wins over the one a Tool marked UnderTest runs in: on a run built from the base,
+// with STEWARD_CANDIDATE naming the candidate, such a tool runs in this tree and not in the run's work tree, which isn't
+// made for it, and a Write generator judged meanwhile runs its tools here too. Which code the tree holds is the
+// caller's to answer for. A generator with no Check judged meanwhile still runs its tool in a scratch tree of its own,
+// since that tool writes, and the tools run in this tree again once it is judged. What TreeUnderTest opens and what
+// JudgedSet reads are the same as without it.
+func (stepContext *Context) InTree(role string, path string, work func() error) error {
+	named := strings.TrimSpace(report.OneLine(role))
+	if named == "" {
+		return Refuse("a tree a step runs its tools in is named by its role, and the step gave none")
+	}
+	if !filepath.IsAbs(path) {
+		return Refuse(fmt.Sprintf("the step can't run its tools in %s: its path isn't absolute", named))
+	}
+	tree := filepath.Clean(path)
+	information, failure := os.Stat(tree)
+	switch {
+	case failure != nil:
+		return Refuse(fmt.Sprintf("the step can't run its tools in %s: it can't be read: %v", named, unwrapPath(failure)))
+	case !information.IsDir():
+		return Refuse(fmt.Sprintf("the step can't run its tools in %s: it isn't a directory", named))
+	}
+	giveBack, claimed := stepContext.claimToolsRoot(tree)
+	if !claimed {
+		return Refuse(fmt.Sprintf("the step can't run its tools in %s: they run in another tree already, which holds them until its work ends", named))
+	}
+	defer giveBack()
+	run := stepContext.run
+	fmt.Fprintf(stepContext.StandardError, "steward %s: %s runs its tools in %s\n", run.invocation.word, plain(stepContext.step.Name), run.relative(named))
+	return work()
+}
+
+// toolsRootNow is the tree RunTool runs tools under, empty when it runs them in the project's root.
 func (stepContext *Context) toolsRootNow() string {
 	stepContext.mutex.Lock()
 	defer stepContext.mutex.Unlock()
