@@ -170,9 +170,53 @@ func TestTheCauseIsChosenInOrder(t *testing.T) {
 			"since the last run; the last run's tests left 2 path(s) off the stamp, moved a.go 1980, untracked out/; " +
 			"the tests' environment changed since the last run, A, B, C"},
 	} {
-		if said := CauseOfRerun("x", row.binaries, row.last, row.environment, row.changed); said != row.want {
+		if said := CauseOfRerun("x", row.binaries, row.last, row.environment, row.changed, nil); said != row.want {
 			t.Errorf("%s: the cause reads %q, want %q", row.name, said, row.want)
 		}
+	}
+}
+
+// TestAChangedVariableIsACauseOnlyWhenTheTestReadIt names a changed variable as the cause only when the test's own log
+// says it read it, or when it is go's own that keys the cache whatever the test reads (#ctpbagh: a project's why-lines
+// blamed the steward's variables, which no test read, while GOCACHEPROG alone moved the key). A changed variable the
+// test didn't read is said beside an unexplained rerun only, and with no log read every changed one is named.
+func TestAChangedVariableIsACauseOnlyWhenTheTestReadIt(t *testing.T) {
+	t.Parallel()
+	binaries := map[string]string{"x": "same"}
+	last := &RerunRecord{Binaries: binaries, Environment: []string{"A 1", "B 1", "GOCACHEPROG old"}}
+	inputs := "its test binary is the last run's, so an input it reads changed: "
+	for _, row := range []struct {
+		name        string
+		environment []string
+		read        []string
+		want        string
+	}{
+		{"both changed, A read", []string{"A 2", "B 2", "GOCACHEPROG old"}, []string{"HOME", "A"},
+			inputs + "the tests' environment changed since the last run, A"},
+		{"both changed, neither read", []string{"A 2", "B 2", "GOCACHEPROG old"}, []string{},
+			"unexplained: its test binary is the last run's, and no path or variable it reads moved; the environment " +
+				"changed in A, B, which its test log doesn't show it reading"},
+		{"go's cache changed, unread", []string{"A 1", "B 2", "GOCACHEPROG new"}, []string{"A"},
+			inputs + "the tests' environment changed since the last run, GOCACHEPROG"},
+		{"no log read", []string{"A 2", "B 2", "GOCACHEPROG old"}, nil,
+			inputs + "the tests' environment changed since the last run, A, B"},
+	} {
+		if said := CauseOfRerun("x", binaries, last, row.environment, nil, row.read); said != row.want {
+			t.Errorf("%s: the cause reads %q, want %q", row.name, said, row.want)
+		}
+	}
+}
+
+// TestVariablesReadAreTheLogsGetenvLines names each variable a test log's getenv lines read, first read first and each
+// once, and an empty list, never nil, for a log that read none.
+func TestVariablesReadAreTheLogsGetenvLines(t *testing.T) {
+	t.Parallel()
+	read := VariablesRead([]string{LogHeaderLine, "getenv B", "open data.txt", "getenv A", "getenv B", "stat ."})
+	if !slices.Equal(read, []string{"B", "A"}) {
+		t.Errorf("the log read %q, want B then A", read)
+	}
+	if none := VariablesRead([]string{LogHeaderLine, "open data.txt"}); none == nil || len(none) != 0 {
+		t.Errorf("a log that read no variable reads as %#v, want an empty list", none)
 	}
 }
 
@@ -197,10 +241,12 @@ func TestAChangedVariableIsNamed(t *testing.T) {
 }
 
 // TestExplainRerunsSaysWhyEachRunsPackagesRan reads the recorded runs, both packages in the first and alpha alone in
-// the race run after it, against a last record: alpha's plain rerun names the file its own log read, which moved;
-// beta's binary is new since; alpha's race run, whose log wasn't kept, reads against the last race binaries, and its
-// race binary is the last run's though alpha's own package was rebuilt, since its test main is built from alpha's
-// test variant, so it is unexplained. Each rerun holds the changed reads its cause names, each named from the tree's
+// the race run after it, against a last record, with UNREAD_SETTING new since, which alpha's log doesn't read: alpha's
+// plain rerun names the file its own log read, which moved, and not the variable; beta's binary is new since; alpha's
+// race run, whose log wasn't kept, reads against the last race binaries, and its race binary is the last run's though
+// alpha's own package was rebuilt, since its test main is built from alpha's test variant, so with no log to say what
+// it read it names the changed variable as a candidate. Each rerun holds the changed reads its cause names, each named
+// from the tree's
 // root and never by the machine's path to it. The next record holds this run's binaries, tree, stamp and inputs, and
 // the directories each package's test opened: alpha's log opened none, and beta, whose log wasn't kept, carries the
 // last record's, while a package the listing no longer names is dropped.
@@ -240,7 +286,7 @@ func TestExplainRerunsSaysWhyEachRunsPackagesRan(t *testing.T) {
 		Reads:        reads,
 		Objects:      objects,
 		Last:         last,
-		Environment:  []string{"FIXTURE_MODE fast"},
+		Environment:  []string{"FIXTURE_MODE fast", "UNREAD_SETTING on"},
 		Moved:        []string{"untracked alpha/out.txt"},
 	})
 	if explainError != nil {
@@ -257,8 +303,9 @@ func TestExplainRerunsSaysWhyEachRunsPackagesRan(t *testing.T) {
 		},
 		{Run: 0, Work: "go-build1", Package: "example.com/fixture/beta", Cause: "its test binary is new since the last run",
 			LogMissing: "its work directory go-build1 holds none of it"},
-		{Run: 1, Work: "go-build2", Package: "example.com/fixture/alpha", Cause: "unexplained: its test binary is the last run's, and no " +
-			"path or variable the record names moved", LogMissing: "its work directory go-build2 isn't in the work folder"},
+		{Run: 1, Work: "go-build2", Package: "example.com/fixture/alpha", Cause: "its test binary is the last run's, so " +
+			"an input it reads changed: the tests' environment changed since the last run, UNREAD_SETTING",
+			LogMissing: "its work directory go-build2 isn't in the work folder"},
 	}
 	if !slices.EqualFunc(report.Reruns, want, sameRerun) {
 		t.Errorf("the reruns are\n%+v\nwant\n%+v", report.Reruns, want)
@@ -273,7 +320,7 @@ func TestExplainRerunsSaysWhyEachRunsPackagesRan(t *testing.T) {
 		t.Fatal(encodeError)
 	}
 	wantNext := `{"binaries":{"example.com/fixture/alpha":"` + alphaFingerprint + `","example.com/fixture/beta":"` +
-		betaFingerprint + `"},"moved":["untracked alpha/out.txt"],"environment":["FIXTURE_MODE fast"],"tree":{"alpha":` +
+		betaFingerprint + `"},"moved":["untracked alpha/out.txt"],"environment":["FIXTURE_MODE fast","UNREAD_SETTING on"],"tree":{"alpha":` +
 		`"040000 tree b","alpha/data.txt":"100644 blob two"},"stamp":"` + tree.StampScheme + `","raceBinaries":{` +
 		`"example.com/fixture/alpha":"` + alphaFingerprint + `","example.com/fixture/beta":"` +
 		betaAlphaMovedFingerprint + `"},"openedDirectories":{"example.com/fixture/alpha":[],` +

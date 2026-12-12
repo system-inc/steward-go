@@ -178,11 +178,17 @@ func ExplainReruns(inputs RerunInputs) (RerunReport, error) {
 			if unfound == "" && !logged {
 				unfound = "its work directory " + run.Work + " holds none of it"
 			}
+			// Nil when its log wasn't read, so every variable that changed is named as a candidate.
+			var variablesRead []string
+			if logged {
+				variablesRead = VariablesRead(log)
+			}
 			report.Reruns = append(report.Reruns, Rerun{
-				Run:        runIndex,
-				Work:       run.Work,
-				Package:    ranPackage,
-				Cause:      CauseOfRerun(ranPackage, runBinaries, runLast, inputs.Environment, changed),
+				Run:     runIndex,
+				Work:    run.Work,
+				Package: ranPackage,
+				Cause: CauseOfRerun(ranPackage, runBinaries, runLast, inputs.Environment, changed,
+					variablesRead),
 				Changed:    changed,
 				LogMissing: unfound,
 			})
@@ -251,15 +257,26 @@ func TestBinaries(directory string, run Go, packages []string, flags ...string) 
 	return binaries, directories, nil
 }
 
+// goCacheVariables are the variables of go's own that move a test's cache lookup whatever the test reads: GOCACHE and
+// GOCACHEPROG choose the cache it is looked up in, and GOFLAGS carries go test's flags, which key the run. A test's log
+// never names them, since the go command reads them, not the test.
+var goCacheVariables = []string{"GOCACHE", "GOCACHEPROG", "GOFLAGS"}
+
 // CauseOfRerun is why ran, a tested package that ran rather than replayed, ran this run, whose test binaries are
 // binaries (TestBinaries), against last, the record the last run left, nil when none was read; environment is the
-// tests' environment as RerunRecord.Environment says it, and changed the paths its own test log says it read
-// whose object moved since (ReadsChanged). One line, never a guess, chosen in this order: no record; a package this
-// run's listing left out, which has no binary to read a cause from; a binary new since; a binary changed; then each input that moved, the stamp's scheme, the paths it read, the paths the last
-// run's tests left off the stamp and the variables, joined; and unexplained when none did. Past readsChangedShown
-// changed paths, the rest are counted.
+// tests' environment as RerunRecord.Environment says it, changed the paths its own test log says it read whose object
+// moved since (ReadsChanged), and read the variables its own test log says it read (VariablesRead), nil when its log
+// wasn't read. One line, never a guess, chosen in this order: no record; a package this run's listing left out, which
+// has no binary to read a cause from; a binary new since; a binary changed; then each input that moved, the stamp's
+// scheme, the paths it read, the paths the last run's tests left off the stamp and the variables, joined; and
+// unexplained when none did. Past readsChangedShown changed paths, the rest are counted.
+//
+// A changed variable is a cause only when go test keys this test's run by it: one its log says it read, or one of go's
+// own (goCacheVariables). With read nil, every changed variable is named, as a candidate, since nothing says which the
+// test read. A variable that changed and that the test didn't read is never named as the cause, since it didn't move
+// the key, and is said beside an unexplained rerun only, so a reader looks elsewhere rather than at it.
 func CauseOfRerun(ran string, binaries map[string]string, last *RerunRecord, environment []string,
-	changed []string,
+	changed []string, read []string,
 ) string {
 	if last == nil {
 		return "no record of the last run's test binaries, so no cause is read"
@@ -288,8 +305,16 @@ func CauseOfRerun(ran string, binaries map[string]string, last *RerunRecord, env
 		causes = append(causes, fmt.Sprintf("the last run's tests left %d path(s) off the stamp, %s", len(last.Moved),
 			strings.Join(last.Moved, ", ")))
 	}
-	if variables := changedVariables(last.Environment, environment); len(variables) > 0 {
-		causes = append(causes, "the tests' environment changed since the last run, "+strings.Join(variables, ", "))
+	keyed, unread := changedVariables(last.Environment, environment), []string{}
+	if read != nil {
+		keyed, unread = splitByRead(keyed, read)
+	}
+	if len(keyed) > 0 {
+		causes = append(causes, "the tests' environment changed since the last run, "+strings.Join(keyed, ", "))
+	}
+	if len(causes) == 0 && len(unread) > 0 {
+		return "unexplained: its test binary is the last run's, and no path or variable it reads moved; the " +
+			"environment changed in " + strings.Join(unread, ", ") + ", which its test log doesn't show it reading"
 	}
 	if len(causes) == 0 {
 		return "unexplained: its test binary is the last run's, and no path or variable the record names moved"
@@ -357,6 +382,34 @@ func openedDirectories(reads map[string]map[string][]string, directories map[str
 		}
 	}
 	return recorded
+}
+
+// VariablesRead is each variable log, a package's test log (TestReads), says its test read by a `getenv` line, in the
+// order first read, each once: the variables go test keys the test's run by. Never nil, so a log that read none says
+// so, apart from a log that wasn't read.
+func VariablesRead(log []string) []string {
+	read := []string{}
+	for _, line := range log {
+		name, isVariable := strings.CutPrefix(line, "getenv ")
+		if isVariable && name != "" && !slices.Contains(read, name) {
+			read = append(read, name)
+		}
+	}
+	return read
+}
+
+// splitByRead is changed, variables in name order, split into those go test keys the run by, each read names or one
+// of goCacheVariables, and the rest, each keeping its order.
+func splitByRead(changed []string, read []string) ([]string, []string) {
+	keyed, unread := []string{}, []string{}
+	for _, name := range changed {
+		if slices.Contains(read, name) || slices.Contains(goCacheVariables, name) {
+			keyed = append(keyed, name)
+			continue
+		}
+		unread = append(unread, name)
+	}
+	return keyed, unread
 }
 
 // changedVariables names each variable whose line, as RerunRecord.Environment says the tests' environment, differs
