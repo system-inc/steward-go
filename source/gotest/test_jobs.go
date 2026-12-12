@@ -20,11 +20,14 @@ type TestJob struct {
 	// unique among the plan's jobs and opens with no dash, so its units never read as a race run's or a pass's.
 	Name string
 	// Packages are the import paths whose tests the job runs, as go list names them: never a pattern, since a package
-	// the job was handed and never reported is judged by its name, and a pattern names none.
+	// the job was handed and never reported is judged by its name, and a pattern names none. One with a row in the
+	// plan's Shards runs in its shards, listed, dealt and proved as any sharded package, every go test of it with the
+	// job's flags and variables, and the rest in one go test.
 	Packages []string
-	// Run is go test's -run for the job, empty for every test.
+	// Run is go test's -run for the job, empty for every test. A job whose packages include a sharded one runs every
+	// test, since each shard's -run names exactly the tests it was dealt (checkJobs).
 	Run string
-	// Race runs the job's go test under -race.
+	// Race runs the job's go tests under -race, its sharded packages' listings and shards among them.
 	Race bool
 	// Flags are flags the job's go test gets after the plan's own and before its -race and -run, such as
 	// `-exec <wrapper>`, and its Failures' reruns carry them.
@@ -37,7 +40,8 @@ type TestJob struct {
 
 // checkJobs refuses jobs that can't run as declared: a job with no name, one whose name opens with a dash, two of one
 // name, one with no packages, an empty package or a pattern in place of an import path, a -run that doesn't compile,
-// or a unit the plain run or a pass already names, which the report would hold only once.
+// a -run beside a sharded package, or a unit the plain run or a pass already names, which the report would hold only
+// once.
 func checkJobs(plan Plan) error {
 	units := plainUnits(plan)
 	names := map[string]bool{}
@@ -64,6 +68,14 @@ func checkJobs(plan Plan) error {
 			case isPackagePattern(importPath) || slices.Contains(goPatternWords, importPath):
 				return fmt.Errorf("gotest: the test job %q names the pattern %s, and a job's package is an import path, "+
 					"since a package a job never reported is judged by its name", job.Name, importPath)
+			// A shard's -run is the one go test reads, naming exactly the tests dealt it from the package's whole
+			// listing, which its shards are proved to run once each. A job's pattern would narrow that listing beneath
+			// the row's pins and the proof, and joining two patterns into one -run reads them as a test and a subtest.
+			case job.Run != "" && plan.shardRowOf(importPath) != nil:
+				return fmt.Errorf("gotest: the test job %q runs %s, which is sharded, with the -run %q, and a shard's "+
+					"-run names exactly the tests it was dealt from its package's whole listing, which a job's own "+
+					"pattern would narrow beneath the row's pins and its proof that each listed test ran once",
+					job.Name, importPath, job.Run)
 			}
 			unit := testInvocation{job: &job}.unitName(importPath)
 			if earlier, taken := units[unit]; taken {
@@ -102,7 +114,8 @@ func plainUnits(plan Plan) map[string]string {
 }
 
 // jobPasses are the plan's jobs as passes, one job a pass, so each starts only once everything before it has ended
-// and nothing is red, side by side or not. A job's go test gets the plan's flags, then its own, then -race and -run.
+// and nothing is red, side by side or not. A job's packages run in one go test, which gets the plan's flags, then its
+// own, then -race and -run, and each of its sharded packages in a sharded job of its own beside it (runShardedJob).
 func jobPasses(plan Plan) [][]testJob {
 	passes := [][]testJob{}
 	for index := range plan.Jobs {
@@ -114,21 +127,34 @@ func jobPasses(plan Plan) [][]testJob {
 		if job.Run != "" {
 			arguments = append(arguments, "-run", job.Run)
 		}
-		passes = append(passes, []testJob{{name: job.Name, invocations: []testInvocation{{
-			arguments: slices.Concat(arguments, job.Packages),
-			packages:  slices.Clone(job.Packages),
-			race:      job.Race,
-			run:       job.Run,
-			job:       job,
-		}}}})
+		plain, sharded := []string{}, []testJob{}
+		for _, importPath := range job.Packages {
+			if shardRow := plan.shardRowOf(importPath); shardRow != nil {
+				sharded = append(sharded, testJob{name: job.Name + " sharded " + importPath,
+					sharded: &shardedPackage{row: *shardRow, race: job.Race, job: job}})
+				continue
+			}
+			plain = append(plain, importPath)
+		}
+		pass := []testJob{}
+		if len(plain) > 0 {
+			pass = append(pass, testJob{name: job.Name, invocations: []testInvocation{{
+				arguments: slices.Concat(arguments, plain),
+				packages:  plain,
+				race:      job.Race,
+				run:       job.Run,
+				job:       job,
+			}}})
+		}
+		passes = append(passes, append(pass, sharded...))
 	}
 	return passes
 }
 
 // jobVariables are the plan's variables with the job's set over them, and the plan's unset names without those the
-// job sets, since a name both set and unset is refused.
+// job sets, since a name both set and unset is refused; the plan's own for no job.
 func jobVariables(plan Plan, job *TestJob) (map[string]string, []string) {
-	if len(job.Variables) == 0 {
+	if job == nil || len(job.Variables) == 0 {
 		return plan.Variables, plan.Unset
 	}
 	variables := maps.Clone(plan.Variables)

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/system-inc/steward-go/source/report"
 	"github.com/system-inc/steward-go/source/steward"
@@ -38,7 +39,7 @@ const shardThreads = 2
 // ShardRow is one package whose tests run in shards: how many, and which tests are dealt a shard of their own.
 type ShardRow struct {
 	// Package is the package's import path, as Plan.Packages names it. A row runs only when its package is among the
-	// plan's Packages, or is a race token's package with no run.
+	// plan's Packages, is a race token's package with no run, or is a test job's.
 	Package string
 	// Shards is how many shards its tests are dealt into, the pins' among them; 0 is one shard per two of the plan's
 	// Cores. Either way the rest of the listing is dealt over at least one shard and never more than it holds tests.
@@ -141,6 +142,15 @@ func checkShardRows(rows []ShardRow) error {
 	return nil
 }
 
+// shardRowOf is the plan's shard row of importPath, nil when it has none.
+func (plan Plan) shardRowOf(importPath string) *ShardRow {
+	index := slices.IndexFunc(plan.Shards, func(row ShardRow) bool { return row.Package == importPath })
+	if index < 0 {
+		return nil
+	}
+	return &plan.Shards[index]
+}
+
 // listedTestPattern is a line of `go test -list` naming a top-level test go test runs: a test, an example or a fuzz
 // target's seeds. A benchmark runs only under -bench, so none is dealt.
 var listedTestPattern = regexp.MustCompile(`^(Test|Example|Fuzz)\S*$`)
@@ -237,11 +247,13 @@ type shardEnd struct {
 	slowest *report.Slowest
 }
 
-// shardedPackage is one sharded job's package, under -race or not, and what its shards have said. Its fields past row
-// and race are set as the job runs, behind the runner's mutex.
+// shardedPackage is one sharded job's package, under -race or not, and what its shards have said. A test job's names
+// the job, whose flags and variables its listing and every shard carry. Its fields past job are set as the job runs,
+// behind the runner's mutex.
 type shardedPackage struct {
 	row  ShardRow
 	race bool
+	job  *TestJob
 
 	// invocations are the go tests the job started: one per shard, or the one go test of a package whose listing held
 	// no test. dealt is each shard's tests, by its index from 0.
@@ -256,10 +268,10 @@ type shardedPackage struct {
 	red bool
 }
 
-// unitName is the name of each of the package's units, one a shard, as testInvocation.unitName names a plain or a
-// whole-package race run's, so a reader folds a package's shards by its name.
+// unitName is the name of each of the package's units, one a shard, as testInvocation.unitName names a plain, a
+// whole-package race or a test job's run, so a reader folds a package's shards by its name.
 func (sharded *shardedPackage) unitName() string {
-	return testInvocation{race: sharded.race}.unitName(sharded.row.Package)
+	return testInvocation{race: sharded.race, job: sharded.job}.unitName(sharded.row.Package)
 }
 
 // shardName is one shard as a person says it, `shard 2 of 3`.
@@ -392,12 +404,25 @@ func shardIndexes(indexes []int) string {
 func planFlags(plan Plan) []string {
 	flags := []string{}
 	if plan.Timeout > 0 {
-		flags = append(flags, "-timeout", plan.Timeout.String())
+		flags = append(flags, "-timeout", durationWritten(plan.Timeout))
 	}
 	if plan.CountOnce {
 		flags = append(flags, "-count=1")
 	}
 	return append(flags, plan.Flags...)
+}
+
+// durationWritten is a duration as a person writes it, which time.ParseDuration reads back as the same duration:
+// Duration.String's form without its zero minutes after hours or its zero seconds after minutes, `30m` for `30m0s`
+// and `1h` for `1h0m0s`. go test keys a cached result by its flags as written, so a project that wrote `-timeout 30m`
+// keeps its cache when its tests move onto RunTests.
+func durationWritten(duration time.Duration) string {
+	written := duration.String()
+	if minutes, found := strings.CutSuffix(written, "m0s"); found {
+		written = minutes + "m"
+	}
+	// String writes minutes unpadded, so `h0m` is only ever zero minutes.
+	return strings.Replace(written, "h0m", "h", 1)
 }
 
 // platform is the operating system the plan's tests are built for: the plan's own word, else the GOOS its go tests
@@ -420,19 +445,20 @@ func (plan Plan) cores() int {
 	return runtime.NumCPU()
 }
 
-// shardVariables are the plan's variables with each of a package's shards, shards of them dealt, held to
-// shardGoMaxProcs threads, unless the plan sets GOMAXPROCS itself, and the unset names without it, since a name both
-// set and unset is refused.
-func shardVariables(plan Plan, shards int) (map[string]string, []string) {
-	if _, given := plan.Variables["GOMAXPROCS"]; given {
-		return plan.Variables, plan.Unset
+// shardVariables are the plan's variables, with a test job's set over them for a job's shard (jobVariables), with
+// each of a package's shards, shards of them dealt, held to shardGoMaxProcs threads, unless those variables set
+// GOMAXPROCS themselves, and the unset names without it, since a name both set and unset is refused.
+func shardVariables(plan Plan, job *TestJob, shards int) (map[string]string, []string) {
+	given, unset := jobVariables(plan, job)
+	if _, set := given["GOMAXPROCS"]; set {
+		return given, unset
 	}
-	variables := maps.Clone(plan.Variables)
+	variables := maps.Clone(given)
 	if variables == nil {
 		variables = map[string]string{}
 	}
 	variables["GOMAXPROCS"] = strconv.Itoa(shardGoMaxProcs(plan, shards))
-	return variables, slices.DeleteFunc(slices.Clone(plan.Unset), func(name string) bool { return name == "GOMAXPROCS" })
+	return variables, slices.DeleteFunc(slices.Clone(unset), func(name string) bool { return name == "GOMAXPROCS" })
 }
 
 // shardGoMaxProcs is how many threads each of a package's shards, shards of them dealt, runs on: the plan's
@@ -451,7 +477,8 @@ func shardGoMaxProcs(plan Plan, shards int) int {
 // runShardedJob lists a sharded package's top-level tests, deals them, and runs every shard side by side under the
 // run's one stop, or one after another through the plan's go-test command, the listing and a shard of tests the
 // command can't carry (uncarriedShards) on the account's own go, then reads the package's one unit from them all and
-// proves they ran its listing exactly once.
+// proves they ran its listing exactly once. A test job's listing and shards get the plan's flags, then the job's, then
+// -race, and the job's variables over the plan's, as its plain go test does.
 func (runner *testsRunner) runShardedJob(job testJob) {
 	sharded := job.sharded
 	if runner.isStopped() {
@@ -459,10 +486,14 @@ func (runner *testsRunner) runShardedJob(job testJob) {
 	}
 	plan := runner.plan
 	flags := planFlags(plan)
+	if sharded.job != nil {
+		flags = append(flags, sharded.job.Flags...)
+	}
 	if sharded.race {
 		flags = append(flags, "-race")
 	}
 	listArguments := slices.Concat([]string{"test"}, flags, []string{"-list", ".*", sharded.row.Package})
+	listVariables, listUnset := jobVariables(plan, sharded.job)
 	var listing bytes.Buffer
 	result, runError := runner.stepContext.RunTool(steward.Tool{
 		Name:           "go",
@@ -470,8 +501,8 @@ func (runner *testsRunner) runShardedJob(job testJob) {
 		Arguments:      listArguments,
 		Directory:      plan.Directory,
 		StandardOutput: &listing,
-		Variables:      plan.Variables,
-		Unset:          plan.Unset,
+		Variables:      listVariables,
+		Unset:          listUnset,
 		Stop:           runner.stop,
 	})
 
@@ -519,8 +550,8 @@ func (runner *testsRunner) runShardedJob(job testJob) {
 			Where:   new(sharded.unitName()),
 			Message: message,
 			Lines:   result.Lines(),
-			Rerun: new(runner.command(slices.Concat([]string{"test"}, flags, []string{"-list", ".*",
-				runner.packageArgument(sharded.row.Package)}))),
+			Rerun: new(jobAssignments(&testInvocation{job: sharded.job}) + runner.command(slices.Concat(
+				[]string{"test"}, flags, []string{"-list", ".*", runner.packageArgument(sharded.row.Package)}))),
 		})
 		runner.stopAtRed(message)
 		runner.mutex.Unlock()
@@ -532,6 +563,7 @@ func (runner *testsRunner) runShardedJob(job testJob) {
 			packages:       []string{sharded.row.Package},
 			race:           sharded.race,
 			throughCommand: through,
+			job:            sharded.job,
 		}}
 		runner.mutex.Unlock()
 		runner.runInvocation(job, &sharded.invocations[0])
@@ -550,6 +582,7 @@ func (runner *testsRunner) runShardedJob(job testJob) {
 			sharded:        sharded,
 			shard:          index + 1,
 			throughCommand: through && !own[index],
+			job:            sharded.job,
 		})
 	}
 	runner.mutex.Unlock()
@@ -611,15 +644,12 @@ func (runner *testsRunner) finishSharded(sharded *shardedPackage) {
 	}
 }
 
-// shardRerun is the command that runs what a gap names alone: its test, or its shard's tests.
+// shardRerun is the command that runs what a gap names alone: its test, or its shard's tests, with a test job's flags
+// and variables for a job's shards.
 func (runner *testsRunner) shardRerun(sharded *shardedPackage, gap coverageGap) string {
-	arguments := []string{"test"}
-	if sharded.race {
-		arguments = append(arguments, "-race")
-	}
 	run := testRunPattern(gap.test)
 	if gap.test == "" {
 		run = sharded.invocations[gap.shard-1].run
 	}
-	return runner.command(append(arguments, "-run", run, runner.packageArgument(sharded.row.Package)))
+	return runner.rerun(&testInvocation{race: sharded.race, job: sharded.job}, sharded.row.Package, run)
 }

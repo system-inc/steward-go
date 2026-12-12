@@ -56,8 +56,9 @@ type Plan struct {
 	// Races are the packages whose tests run again under -race. Each token's package is an import path, as in Packages.
 	Races []RaceToken
 	// Shards are the packages whose tests run as several go tests side by side, each a shard of their top-level tests,
-	// for a package whose test binary is slow alone. A row runs for a package of Packages, and for a race token with no
-	// run whose package it names, under -race; a row whose package neither names is not run.
+	// for a package whose test binary is slow alone. A row runs for a package of Packages, for a race token with no run
+	// whose package it names, under -race, and for a test job naming its package, with the job's flags and variables;
+	// a row whose package none of them names is not run.
 	Shards []ShardRow
 	// Cores is how many cores the step's go tests may take, which a shard row asking for 0 shards is dealt one shard
 	// per two of. Zero is every core Go's runtime knows of.
@@ -280,17 +281,10 @@ func testPasses(plan Plan) ([][]testJob, error) {
 // names the pass it was in.
 func passJobs(plan Plan, prefix string, packages []string, races []RaceToken) []testJob {
 	flags := slices.Concat([]string{"test", "-json"}, planFlags(plan))
-	row := func(importPath string) *ShardRow {
-		index := slices.IndexFunc(plan.Shards, func(row ShardRow) bool { return row.Package == importPath })
-		if index < 0 {
-			return nil
-		}
-		return &plan.Shards[index]
-	}
 	jobs := []testJob{}
 	plain, sharded := []string{}, []testJob{}
 	for _, importPath := range packages {
-		if shardRow := row(importPath); shardRow != nil {
+		if shardRow := plan.shardRowOf(importPath); shardRow != nil {
 			sharded = append(sharded, testJob{name: prefix + "sharded " + importPath,
 				sharded: &shardedPackage{row: *shardRow}})
 			continue
@@ -306,7 +300,7 @@ func passJobs(plan Plan, prefix string, packages []string, races []RaceToken) []
 	jobs = append(jobs, sharded...)
 	whole, selected, raceSharded := []string{}, []testInvocation{}, []testJob{}
 	for _, token := range races {
-		if shardRow := row(token.Package); shardRow != nil && token.Run == "" {
+		if shardRow := plan.shardRowOf(token.Package); shardRow != nil && token.Run == "" {
 			raceSharded = append(raceSharded, testJob{name: prefix + "race sharded " + token.Package,
 				sharded: &shardedPackage{row: *shardRow, race: true}})
 			continue

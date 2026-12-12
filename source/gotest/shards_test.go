@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/system-inc/steward-go/source/report"
 )
@@ -480,6 +481,36 @@ func TestEachRowsShardsShareTheCoresByItsOwnCount(t *testing.T) {
 		if threads := shardGoMaxProcs(row.plan, row.shards); threads != row.want {
 			t.Errorf("%d shards beside %t run on %d threads each, want %d", row.shards, row.plan.Beside, threads,
 				row.want)
+		}
+	}
+}
+
+// TestADurationIsWrittenAsAPersonWritesIt writes each duration without Duration.String's zero minutes after hours or
+// zero seconds after minutes, and time.ParseDuration reads each back as the same duration.
+func TestADurationIsWrittenAsAPersonWritesIt(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		duration time.Duration
+		written  string
+	}{
+		{30 * time.Minute, "30m"},
+		{2 * time.Minute, "2m"},
+		{time.Hour, "1h"},
+		{100 * time.Hour, "100h"},
+		{90 * time.Minute, "1h30m"},
+		{time.Hour + 30*time.Second, "1h30s"},
+		{time.Hour + 10*time.Minute + 5*time.Second, "1h10m5s"},
+		{90 * time.Second, "1m30s"},
+		{45 * time.Second, "45s"},
+		{1500 * time.Millisecond, "1.5s"},
+		{10*time.Minute + 500*time.Millisecond, "10m0.5s"},
+		{250 * time.Millisecond, "250ms"},
+	} {
+		written := durationWritten(row.duration)
+		read, readError := time.ParseDuration(written)
+		if written != row.written || readError != nil || read != row.duration {
+			t.Errorf("%s is written %q, which reads back as %s (%v), want %q", row.duration, written, read, readError,
+				row.written)
 		}
 	}
 }

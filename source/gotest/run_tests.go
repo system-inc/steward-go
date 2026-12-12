@@ -140,7 +140,8 @@ func (red stoppedAtRed) Error() string {
 // A plan's test jobs (Plan.Jobs) run after the rest, each a go test of its own with its own flags and variables over
 // the plan's, one after another, side by side or not, so a red anywhere before stops every job before it starts. Each
 // of a job's packages is a unit of its own, `<package> <Name>`, and its Failures' reruns carry its flags and set its
-// variables.
+// variables. A job's package with a shard row runs in shards, as below, each shard a unit of that name, its listing
+// and every shard with the job's flags, variables and -race.
 //
 // A sharded package (Plan.Shards) is listed with `go test -list`, its top-level tests dealt into shards, and every
 // shard run side by side as a go test of its own under the same stop, so a red in one stops its siblings and every
@@ -382,7 +383,7 @@ func (runner *testsRunner) runInvocation(job testJob, invocation *testInvocation
 		variables, unset := runner.plan.Variables, runner.plan.Unset
 		switch {
 		case invocation.shard > 0:
-			variables, unset = shardVariables(runner.plan, len(invocation.sharded.dealt))
+			variables, unset = shardVariables(runner.plan, invocation.job, len(invocation.sharded.dealt))
 		case invocation.job != nil:
 			variables, unset = jobVariables(runner.plan, invocation.job)
 		}
