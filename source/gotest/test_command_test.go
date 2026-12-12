@@ -258,7 +258,7 @@ func TestTheCommandRunsEachGoTestThroughItOneAtATime(t *testing.T) {
 		CountOnce: true,
 	}
 	alpha := streamOf(t, "plain.jsonl", alphaPackage)
-	flags := []string{"-timeout", "2m0s", "-count=1"}
+	flags := []string{"-timeout", "2m", "-count=1"}
 	for _, answer := range []struct {
 		arguments []string
 		stream    string
@@ -285,8 +285,8 @@ func TestTheCommandRunsEachGoTestThroughItOneAtATime(t *testing.T) {
 	}
 	expectEqual(t, "the calls, one after another", stand.callsMade(t), []string{
 		"runner go-test " + alphaPackage,
-		"go test -trimpath -json -timeout 2m0s -count=1 " + emptyPackage,
-		"go test -trimpath -timeout 2m0s -count=1 -list .* " + manyPackage,
+		"go test -trimpath -json -timeout 2m -count=1 " + emptyPackage,
+		"go test -trimpath -timeout 2m -count=1 -list .* " + manyPackage,
 		"runner go-test -run=" + pinnedRun + " " + manyPackage,
 		"runner go-test -run=" + secondRun + " " + manyPackage,
 		"runner go-test -run=" + thirdRun + " " + manyPackage,

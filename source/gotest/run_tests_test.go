@@ -684,8 +684,8 @@ func TestARaceRunsUnitsAndRerunCarryRace(t *testing.T) {
 		Timeout:   30 * time.Minute,
 	}, fake)
 	expectEqual(t, "the go tests", fake.notes(), []string{
-		"start test -json -timeout 30m0s -race -run ^TestCounterAtOnce$ " + racyPackage,
-		"ended test -json -timeout 30m0s -race -run ^TestCounterAtOnce$ " + racyPackage,
+		"start test -json -timeout 30m -race -run ^TestCounterAtOnce$ " + racyPackage,
+		"ended test -json -timeout 30m -race -run ^TestCounterAtOnce$ " + racyPackage,
 	})
 	expectEqual(t, "the units", result.units(), []string{racyPackage + " -race -run ^TestCounterAtOnce$ Failed"})
 	failures := result.failures()

@@ -153,9 +153,117 @@ func TestAJobUnderReplayNoneReadsNothingKept(t *testing.T) {
 	}
 }
 
+// TestAJobsShardedPackageRunsInItsShardsWithItsVariables runs manyPackage in its shards in the plain run, then again
+// in a job beside alpha, with a variable only the job's tests see: the job's listing, every one of its shards and its
+// alpha go test carry it, and no go test of the plain run does. Each of the job's shards is a unit of the job's name
+// with the shard it ran as, and they run on the plan's threads unless the job's variables set GOMAXPROCS, which wins
+// as the plan's would.
+func TestAJobsShardedPackageRunsInItsShardsWithItsVariables(t *testing.T) {
+	t.Parallel()
+	for _, given := range []struct {
+		name      string
+		variables map[string]string
+		threads   string
+	}{
+		{"on the plan's threads", map[string]string{"WHOLE_TREE": "on"}, "2"},
+		{"on the job's threads", map[string]string{"WHOLE_TREE": "on", "GOMAXPROCS": "3"}, "3"},
+	} {
+		t.Run(given.name, func(t *testing.T) {
+			t.Parallel()
+			fake := shardFake(t, map[string]string{pinnedRun: "pinned.jsonl", secondRun: "second.jsonl",
+				thirdRun: "third.jsonl"}, map[string]fakeAnswer{"": {stream: streamOf(t, "plain.jsonl", alphaPackage)}})
+			result := runPlan(t, Plan{
+				Module:    fixtureModule,
+				Packages:  []string{alphaPackage, manyPackage},
+				Shards:    []ShardRow{manyRow},
+				Cores:     4,
+				CountOnce: true,
+				Jobs: []TestJob{{Name: "whole tree", Packages: []string{alphaPackage, manyPackage},
+					Variables: given.variables}},
+			}, fake)
+			if result.exit != 0 || len(result.failures()) != 0 {
+				t.Fatalf("the run exited %d with Failures %q, want 0 and none", result.exit, result.saidFailures())
+			}
+			expectEqual(t, "the units", result.units(), slices.Concat(
+				[]string{alphaPackage + " Passed", alphaPackage + " whole tree Passed"},
+				manyShards(manyPackage, "Passed", "Passed", "Passed"),
+				manyShards(manyPackage+" whole tree", "Passed", "Passed", "Passed")))
+			// The plain run is alpha's go test, the listing and three shards, all before the job's pass starts.
+			if len(fake.commands) != 10 {
+				t.Fatalf("the run started %d go tests, want the plain run's 5 and the job's 5", len(fake.commands))
+			}
+			for index, command := range fake.commands {
+				variables, inJob := commandVariables(command.Variables), index >= 5
+				for name, value := range given.variables {
+					if got, set := variables[name]; inJob && (!set || got != value) {
+						t.Errorf("the job's %q was handed %s %q (set %t), want %q", command.Arguments, name, got, set,
+							value)
+					}
+				}
+				if _, set := variables["WHOLE_TREE"]; !inJob && set {
+					t.Errorf("the plain run's %q was handed WHOLE_TREE, which only the job's tests see",
+						command.Arguments)
+				}
+				if threads := variables["GOMAXPROCS"]; inJob && runOf(command.Arguments) != "" &&
+					threads != given.threads {
+					t.Errorf("the job's shard %q ran with GOMAXPROCS %q, want %q", command.Arguments, threads,
+						given.threads)
+				}
+			}
+		})
+	}
+}
+
+// TestAJobsShardsAreProvedToRunItsListingOnce runs manyPackage in a job alone, under a wrapper and with a variable,
+// its third shard never running ExampleTwice: the gap is a Failure in the job's unit, whose rerun carries the job's
+// flags and sets its variables, and the step fails, though each shard passed.
+func TestAJobsShardsAreProvedToRunItsListingOnce(t *testing.T) {
+	t.Parallel()
+	fake := shardFake(t, map[string]string{pinnedRun: "pinned.jsonl", secondRun: "second.jsonl",
+		thirdRun: "third-short.jsonl"}, nil)
+	result := runPlan(t, Plan{Module: fixtureModule, Shards: []ShardRow{manyRow}, Jobs: []TestJob{{
+		Name: "whole tree", Packages: []string{manyPackage}, Flags: []string{"-exec", "/wrap/run"},
+		Variables: map[string]string{"WHOLE_TREE": "on"},
+	}}}, fake)
+	expectEqual(t, "the Failures", result.saidFailures(), []string{
+		manyPackage + " whole tree | ExampleTwice | ExampleTwice in " + manyPackage + " ran in no shard, so its " +
+			"shards didn't run each listed test exactly once | WHOLE_TREE=on go test -exec /wrap/run " +
+			"-run '^ExampleTwice$' ./many",
+	})
+	expectEqual(t, "the units", result.units(), manyShards(manyPackage+" whole tree", "Passed", "Passed", "Passed"))
+	for _, command := range fake.commands {
+		if !slices.Contains(command.Arguments, "-exec") {
+			t.Errorf("%q runs without the job's flags", command.Arguments)
+		}
+	}
+	if result.exit != 1 || result.stepOutcome() != report.StepFailed {
+		t.Errorf("the run exited %d with its step %s, want 1 and Failed", result.exit, result.stepOutcome())
+	}
+}
+
+// TestAJobsShardedPackageRunsUnderItsRace runs manyPackage in a job under -race: its listing and every shard carry
+// -race, and its shards are units of the job's name.
+func TestAJobsShardedPackageRunsUnderItsRace(t *testing.T) {
+	t.Parallel()
+	fake := shardFake(t, map[string]string{pinnedRun: "pinned.jsonl", secondRun: "second.jsonl",
+		thirdRun: "third.jsonl"}, nil)
+	result := runPlan(t, Plan{Module: fixtureModule, Shards: []ShardRow{manyRow},
+		Jobs: []TestJob{{Name: "raced", Packages: []string{manyPackage}, Race: true}}}, fake)
+	if result.exit != 0 || len(fake.commands) != 4 {
+		t.Fatalf("the run exited %d after %d go tests, want 0 after the listing and 3 shards:\n%s", result.exit,
+			len(fake.commands), result.stderr)
+	}
+	for _, command := range fake.commands {
+		if !isRace(command.Arguments) {
+			t.Errorf("%q runs without -race", command.Arguments)
+		}
+	}
+	expectEqual(t, "the units", result.units(), manyShards(manyPackage+" raced", "Passed", "Passed", "Passed"))
+}
+
 // TestJobsThatCantRunAsDeclaredAreRefused refuses a plan's jobs before any go test: a job with no name, one opening
-// with a dash, two of one name, one with no package, an empty one or a pattern, a -run that doesn't compile, or a unit
-// a pass already names; and shards on fewer than no threads.
+// with a dash, two of one name, one with no package, an empty one or a pattern, a -run that doesn't compile, a -run
+// beside a sharded package, or a unit a pass already names; and shards on fewer than no threads.
 func TestJobsThatCantRunAsDeclaredAreRefused(t *testing.T) {
 	t.Parallel()
 	job := func(name string, packages ...string) TestJob { return TestJob{Name: name, Packages: packages} }
@@ -180,6 +288,9 @@ func TestJobsThatCantRunAsDeclaredAreRefused(t *testing.T) {
 			Passes: []Pass{{Name: "wave 1", Tests: []NamedTest{{Package: alphaPackage, Test: "TestAdd"}}}},
 			Jobs:   []TestJob{job("TestAdd", alphaPackage)},
 		}, `runs ` + alphaPackage + ` TestAdd, which the pass "wave 1" runs already`},
+		{"a run beside a sharded package", Plan{Shards: []ShardRow{manyRow}, Jobs: []TestJob{{Name: "some",
+			Packages: []string{alphaPackage, manyPackage}, Run: "^TestAlpha$"}}},
+			`runs ` + manyPackage + `, which is sharded, with the -run "^TestAlpha$"`},
 		{"shards on fewer than no threads", Plan{ShardGoMaxProcs: -1}, "GOMAXPROCS -1"},
 	} {
 		t.Run(given.name, func(t *testing.T) {
