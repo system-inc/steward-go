@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -127,9 +128,24 @@ func checkTestCommand(stepContext *steward.Context, plan Plan) error {
 				"alone", pass.Name, pass.Skip)
 		}
 	}
+	// A job's flags and variables are what make it the job, so one the command would run without them is refused
+	// rather than run as another test, as the plan's own Flags are.
+	for _, job := range plan.Jobs {
+		switch {
+		case len(job.Flags) > 0:
+			return fmt.Errorf("gotest: the test job %q hands go test the flags %s, and a runner's go-test command "+
+				"carries -race and -run alone", job.Name, strings.Join(job.Flags, " "))
+		case len(job.Variables) > 0:
+			return fmt.Errorf("gotest: the test job %q sets %s for its go test, and a runner's go-test command runs "+
+				"go in an environment of its own", job.Name, strings.Join(slices.Sorted(maps.Keys(job.Variables)), ", "))
+		}
+	}
 	if uncarriedError := checkUncarried(plan); uncarriedError != nil {
 		return uncarriedError
 	}
+	// Failing closed on purpose: the command tests a tree the runner lays from the job's work, and a steward built from
+	// the base judges a candidate it lays in a tree of its own, so on such a run the command's tree is not the tree the
+	// step judges, and refusing is the right failure.
 	if stepContext.Inputs.BuiltFrom == steward.BuiltFromBase && stepContext.Inputs.Candidate != nil {
 		return steward.Refuse("the tests are handed a runner's go-test command, which tests the runner's copy of " +
 			"the job's work, and this steward, built from the base, judges a candidate it lays in a tree of its own, " +
@@ -151,8 +167,8 @@ func checkTestCommand(stepContext *steward.Context, plan Plan) error {
 
 // checkUncarried holds what the plan's go-test command is told it can't carry to what can be told apart: each entry
 // names a package, once, and no empty test. A package whose tests are named one by one is sharded, since only its
-// listing names its other tests for the command, and no race token's own run or pass selects its tests, since a
-// pattern of the plan's can't be told apart from the tests the command can't carry.
+// listing names its other tests for the command, and no race token's own run, pass or test job selects its tests,
+// since a pattern of the plan's can't be told apart from the tests the command can't carry.
 func checkUncarried(plan Plan) error {
 	seen := map[string]bool{}
 	for _, uncarried := range plan.TestCommand.Uncarried {
@@ -185,6 +201,12 @@ func checkUncarried(plan Plan) error {
 				slices.ContainsFunc(pass.Tests, func(test NamedTest) bool { return test.Package == importPath }) {
 				return fmt.Errorf("gotest: the pass %q runs tests of %s, which can't be told apart from %s, which the "+
 					"go-test command can't carry", pass.Name, importPath, tests)
+			}
+		}
+		for _, job := range plan.Jobs {
+			if slices.Contains(job.Packages, importPath) {
+				return fmt.Errorf("gotest: the test job %q runs tests of %s, which can't be told apart from %s, which "+
+					"the go-test command can't carry", job.Name, importPath, tests)
 			}
 		}
 	}

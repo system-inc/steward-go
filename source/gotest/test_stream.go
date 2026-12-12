@@ -1,6 +1,7 @@
 package gotest
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -124,6 +125,69 @@ func (account *packageAccount) read(event testEvent) {
 		account.testOutput = map[string][]string{}
 	}
 	account.testOutput[event.Test] = append(account.testOutput[event.Test], line)
+}
+
+// failureLinesBound is how many lines a Failure holds, as report.FailureLines keeps them, and ownLinesShown how many
+// of a failed test's own last lines its Failure keeps after the race reports it opens with under the race detector.
+const (
+	failureLinesBound = 30
+	ownLinesShown     = 8
+)
+
+// failureLines are a failed test's lines for its Failure: its own, as test2json framed them. In a package where the
+// race detector reported a race, they open with the race reports said under the test, or the package's first when
+// none was, since test2json gives a report to whichever test it was framing, often one that passed, and the one a test
+// failed on reads as its own. The reports fill what of a Failure's lines the test's last ownLinesShown leave, cut at
+// their end, so a test that printed a flood of reports shows its first ones whole, not the tail of its last.
+func (account *packageAccount) failureLines(test string) []string {
+	own := account.testOutput[test]
+	if account.races == 0 {
+		return own
+	}
+	reports, rest := splitRaceReports(own)
+	if len(reports) == 0 {
+		reports = account.firstRace
+	}
+	kept := lastLines(rest, ownLinesShown)
+	room := failureLinesBound - len(kept)
+	if len(reports) > room {
+		reports = append(slices.Clone(reports[:room-1]), fmt.Sprintf("[the last %d lines of race reports cut, from %d]",
+			len(reports)-(room-1), len(reports)))
+	}
+	return slices.Concat(reports, kept)
+}
+
+// splitRaceReports parts a test's lines into the race reports among them, each from its opening rule to its closing
+// one, and the rest, each in its order.
+func splitRaceReports(lines []string) ([]string, []string) {
+	reports, rest := []string{}, []string{}
+	inside := false
+	for index, line := range lines {
+		text := strings.TrimSpace(line)
+		opens := text == raceReportStart ||
+			(text == raceReportRule && index+1 < len(lines) && strings.TrimSpace(lines[index+1]) == raceReportStart)
+		switch {
+		case !inside && opens:
+			inside = true
+			reports = append(reports, line)
+		case inside:
+			reports = append(reports, line)
+			inside = text != raceReportRule
+		default:
+			rest = append(rest, line)
+		}
+	}
+	return reports, rest
+}
+
+// lastLines are the last count of lines, the first kept saying how many came before when there were more, as
+// report.FailureLines says it.
+func lastLines(lines []string, count int) []string {
+	if len(lines) <= count {
+		return lines
+	}
+	kept := lines[len(lines)-(count-1):]
+	return append([]string{fmt.Sprintf("[the first %d lines cut, from %d]", len(lines)-len(kept), len(lines))}, kept...)
 }
 
 // failedLeaves are the failed tests none of whose subtests failed, the ones to rerun: a test fails when a subtest of

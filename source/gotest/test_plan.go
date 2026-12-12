@@ -62,6 +62,11 @@ type Plan struct {
 	// Cores is how many cores the step's go tests may take, which a shard row asking for 0 shards is dealt one shard
 	// per two of. Zero is every core Go's runtime knows of.
 	Cores int
+	// ShardGoMaxProcs is the GOMAXPROCS each shard's go test runs with, such as the box's cores over a row's shards for
+	// shards that run one after another. Zero keeps 2. The plan's Variables setting GOMAXPROCS still wins, since they
+	// set it for every go test, shards among them. A row asking for 0 shards is dealt one per two Cores whatever this
+	// says.
+	ShardGoMaxProcs int
 	// Platform is the operating system the tests are built for, as GOOS names it, which a shard pin naming one holds
 	// on alone. Empty is the GOOS of Variables when it sets one, else the steward's own.
 	Platform string
@@ -74,6 +79,10 @@ type Plan struct {
 	// or packages, with their own -run and -skip, and the named tests of earlier passes it waits on. A plan with no
 	// passes runs as it did before they were added.
 	Passes []Pass
+	// Jobs are extra go tests run after the first pass and the rest, one after another in the order given, each only
+	// once everything before it has ended and nothing is red, so a red anywhere before stops every job before it
+	// starts, and a red in one stops the jobs after it. Each is a go test of its own, with its own flags and variables.
+	Jobs []TestJob
 	// Beside runs a pass's jobs side by side, each its own go test, so the pass takes about as long as its longest job.
 	// Unset, they run one after another, and a red stops every job after it before it starts.
 	Beside bool
@@ -112,17 +121,17 @@ type Plan struct {
 	// read as go test's own, so units, counts, Failures and budgets read as without it, and every go test runs one
 	// after another, shards among them, since the runner runs one at a time. The runner's own flags and environment
 	// rule its go, so Timeout, CountOnce, Variables, Unset and a shard's thread count reach only the account's own go;
-	// a plan that asks what the command can't carry, a Directory, Flags, a pass's Skip, a TestLogBound, or tests it
-	// can't carry that can't be told apart from the rest, is refused, and so is a program or an end that can't be used
-	// (checkTestCommand). Nil runs every go test on the account's own go.
+	// a plan that asks what the command can't carry, a Directory, Flags, a pass's Skip, a test job's Flags or
+	// Variables, a TestLogBound, or tests it can't carry that can't be told apart from the rest, is refused, and so is
+	// a program or an end that can't be used (checkTestCommand). Nil runs every go test on the account's own go.
 	TestCommand *TestCommand
 }
 
 // replaysNothing is the plan as a run whose STEWARD_REPLAY is None runs it, reading nothing kept: every go test given
 // -count=1, so Go's test cache replays no verdict, and an empty `GOCACHEPROG`, which cmd/go reads as no program, so no
 // cache program the runner hands the job answers go from what another run kept. It is set empty as
-// OwnCacheEnvironment sets it, over the run's own and the plan's, and taken out of Unset, since steward.Tool refuses a
-// name both set and unset. The plan it was handed is left as it was.
+// OwnCacheEnvironment sets it, over the run's own and the plan's and every job's, and taken out of Unset, since
+// steward.Tool refuses a name both set and unset. The plan it was handed is left as it was.
 func (plan Plan) replaysNothing() Plan {
 	plan.CountOnce = true
 	variables := maps.Clone(plan.Variables)
@@ -132,6 +141,15 @@ func (plan Plan) replaysNothing() Plan {
 	variables["GOCACHEPROG"] = ""
 	plan.Variables = variables
 	plan.Unset = slices.DeleteFunc(slices.Clone(plan.Unset), func(name string) bool { return name == "GOCACHEPROG" })
+	// A job's own variables are set over the plan's, so one naming the cache program would hand it back.
+	jobs := slices.Clone(plan.Jobs)
+	for index := range jobs {
+		if _, names := jobs[index].Variables["GOCACHEPROG"]; names {
+			jobs[index].Variables = maps.Clone(jobs[index].Variables)
+			delete(jobs[index].Variables, "GOCACHEPROG")
+		}
+	}
+	plan.Jobs = jobs
 	return plan
 }
 
@@ -151,15 +169,19 @@ type testInvocation struct {
 	shard   int
 	// throughCommand runs it through the plan's go-test command (runThroughCommand) in place of the account's own go.
 	throughCommand bool
+	// job is the plan's test job it runs, nil for every other go test.
+	job *TestJob
 }
 
 // unitName is a package's unit as one invocation tested it: the import path for the plain run, and after it `-race`
 // and the run's pattern for a race run, so a package's race unit never takes its plain unit's name. A shard's is its
 // package's one unit, whichever tests it ran. A pass's named test is its package and its name, `<package> <Test>`,
 // and a pass's package run with -run or -skip carries them after its import path, so a package two passes run names
-// two units.
+// two units. A test job's is its package and the job's name, `<package> <Name>`.
 func (invocation testInvocation) unitName(importPath string) string {
 	switch {
+	case invocation.job != nil:
+		return importPath + " " + invocation.job.Name
 	case invocation.named != "":
 		return importPath + " " + invocation.named
 	case invocation.race && (invocation.run == "" || invocation.shard > 0):
@@ -189,8 +211,8 @@ type testJob struct {
 }
 
 // testPasses sets the plan out as its passes, each a list of jobs: the plan's ordered passes, in order, then the first
-// pass, of the packages and race tokens First names, when it names any the plan runs, then the rest. An empty job is
-// left out, and so is an empty pass.
+// pass, of the packages and race tokens First names, when it names any the plan runs, then the rest, then each of the
+// plan's test jobs, a pass of its own. An empty job is left out, and so is an empty pass.
 func testPasses(plan Plan) ([][]testJob, error) {
 	if slices.ContainsFunc(plan.Packages, func(importPath string) bool { return importPath == "" }) {
 		return nil, errors.New("gotest: a plan's package is an import path, and one is empty")
@@ -205,6 +227,13 @@ func testPasses(plan Plan) ([][]testJob, error) {
 	}
 	if passesError := checkPasses(plan); passesError != nil {
 		return nil, passesError
+	}
+	if jobsError := checkJobs(plan); jobsError != nil {
+		return nil, jobsError
+	}
+	if plan.ShardGoMaxProcs < 0 {
+		return nil, fmt.Errorf("gotest: the plan's shards run with GOMAXPROCS %d, and a shard runs on one thread or "+
+			"more", plan.ShardGoMaxProcs)
 	}
 	first := func(importPath string) bool { return slices.Contains(plan.First, importPath) }
 	firstPackages, restPackages := []string{}, []string{}
@@ -241,7 +270,7 @@ func testPasses(plan Plan) ([][]testJob, error) {
 			passes = append(passes, jobs)
 		}
 	}
-	return passes, nil
+	return append(passes, jobPasses(plan)...), nil
 }
 
 // passJobs are one pass's jobs: its packages in one go test, each of its sharded packages in a job of its own, its

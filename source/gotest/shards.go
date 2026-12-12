@@ -30,8 +30,9 @@ const (
 	ShardPinTestSeparator     = "+"
 )
 
-// shardThreads is how many threads each shard's test binary runs on, as its GOMAXPROCS, and how many cores a shard is
-// counted to take when a row asks for one shard per core pair.
+// shardThreads is how many threads each shard's test binary runs on, as its GOMAXPROCS, when the plan's
+// ShardGoMaxProcs says none, and how many cores a shard is counted to take when a row asks for one shard per core
+// pair.
 const shardThreads = 2
 
 // ShardRow is one package whose tests run in shards: how many, and which tests are dealt a shard of their own.
@@ -251,7 +252,7 @@ type shardedPackage struct {
 	// their index from 1, once for each time it ended in one.
 	ends     []shardEnd
 	testEnds map[string][]int
-	// red is whether one of its shards was the run's first red package.
+	// red is whether one of its shards went red, the run's first or one read after its stop.
 	red bool
 }
 
@@ -419,8 +420,9 @@ func (plan Plan) cores() int {
 	return runtime.NumCPU()
 }
 
-// shardVariables are the plan's variables with each shard's test binary held to shardThreads threads, unless the
-// plan sets GOMAXPROCS itself, and the unset names without it, since a name both set and unset is refused.
+// shardVariables are the plan's variables with each shard's test binary held to the plan's ShardGoMaxProcs threads,
+// shardThreads when it says none, unless the plan sets GOMAXPROCS itself, and the unset names without it, since a
+// name both set and unset is refused.
 func shardVariables(plan Plan) (map[string]string, []string) {
 	if _, given := plan.Variables["GOMAXPROCS"]; given {
 		return plan.Variables, plan.Unset
@@ -429,7 +431,11 @@ func shardVariables(plan Plan) (map[string]string, []string) {
 	if variables == nil {
 		variables = map[string]string{}
 	}
-	variables["GOMAXPROCS"] = strconv.Itoa(shardThreads)
+	threads := plan.ShardGoMaxProcs
+	if threads == 0 {
+		threads = shardThreads
+	}
+	variables["GOMAXPROCS"] = strconv.Itoa(threads)
 	return variables, slices.DeleteFunc(slices.Clone(plan.Unset), func(name string) bool { return name == "GOMAXPROCS" })
 }
 
@@ -583,10 +589,10 @@ func (runner *testsRunner) finishSharded(sharded *shardedPackage) {
 		if gap.test != "" {
 			failure.Test = new(gap.test)
 		}
-		runner.writeFailure(failure)
+		runner.writeRedFailure(failure)
 	}
 	if rest := len(gaps) - failedTestsShown; rest > 0 {
-		runner.writeFailure(report.Failure{
+		runner.writeRedFailure(report.Failure{
 			Where:   new(unit.Name),
 			Message: fmt.Sprintf("and %d more ways %s's shards didn't run each listed test exactly once", rest, unit.Name),
 		})
