@@ -8,6 +8,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/system-inc/steward-go/source/steward"
 	"github.com/system-inc/steward-go/source/tree"
 )
 
@@ -53,6 +55,12 @@ type NamesJudged struct {
 	StatedByName []string
 	// Reason is why the reader's walks act on no name but these, which a reader declaring them must say.
 	Reason string
+	// Uncontrolled names each pattern of Patterns that no JudgedControlsName control matches, to why its reader's test
+	// can't show a name it keeps moving the answer, such as a checksum file the fixture can't plant without breaking
+	// what it reads. Unproven refuses a pattern no control matches unless it is named here with a reason, and refuses a
+	// name here that isn't one of Patterns, says no reason, or names a pattern a control matches after all, so the list
+	// holds only gaps that are still gaps.
+	Uncontrolled map[string]string
 }
 
 // UnjudgedNamesGuard is the test a reader declaring NamesJudged holds in its own package, which plants a folder of
@@ -208,8 +216,12 @@ func isASCII(text string) bool {
 // Unproven is why judged stands unproven by testFiles, the reader's package's test files, one line each, empty when it
 // stands, since its key trusts each pattern only as far as those tests show it: a declaration of Patterns says its
 // Reason, holds UnjudgedNamesGuard, and declares JudgedControlsName, each control a name written in ASCII that it
-// keeps (keeps), so a pattern dropped from it while its walk still acts on that name is refused here; and every
-// pattern of it reads (patternsUnread). A declaration of no Patterns keeps every name, and stands with no test.
+// keeps (keeps), so a pattern dropped from it while its walk still acts on that name is refused here; every pattern of
+// Patterns that reads is matched by a control, its letters folded, so a pattern whose control was dropped is a key no
+// test has shown can move, and is refused by name unless Uncontrolled names it and says why; and every pattern of it
+// reads (patternsUnread). A pattern of
+// StatedByName is asked by a stat, never walked, and needs no control. A declaration of no Patterns keeps every name,
+// and stands with no test.
 func (judged NamesJudged) Unproven(testFiles []string) []string {
 	if len(judged.Patterns) == 0 {
 		return nil
@@ -244,7 +256,47 @@ func (judged NamesJudged) Unproven(testFiles []string) []string {
 				"its walks act on a name its key doesn't hold")
 		}
 	}
+	// A declaration whose controls are empty or can't be read is refused for that already, and every pattern would
+	// only say it again.
+	for _, pattern := range judged.Patterns {
+		if len(controls) == 0 || !patternReads(pattern) {
+			continue
+		}
+		controlled := slices.ContainsFunc(controls, func(control string) bool {
+			return isASCII(control) && TreePatternMatches(strings.ToLower(pattern), strings.ToLower(control))
+		})
+		reason, named := judged.Uncontrolled[pattern]
+		switch {
+		case controlled && named:
+			unproven = append(unproven, "names its pattern "+strconv.Quote(pattern)+" uncontrolled, and a control of "+
+				"its "+JudgedControlsName+" matches it, so the name is no longer true")
+		case !controlled && !named:
+			unproven = append(unproven, "its pattern "+strconv.Quote(pattern)+" matches none of its "+JudgedControlsName+
+				", so no test shows a name it keeps moves the answer, and it isn't named uncontrolled with why")
+		case !controlled && strings.TrimSpace(reason) == "":
+			unproven = append(unproven, "names its pattern "+strconv.Quote(pattern)+" uncontrolled and says no reason")
+		}
+	}
+	for _, pattern := range slices.Sorted(maps.Keys(judged.Uncontrolled)) {
+		if !slices.Contains(judged.Patterns, pattern) {
+			unproven = append(unproven, "names "+strconv.Quote(pattern)+" uncontrolled, which isn't one of its patterns")
+		}
+	}
 	return unproven
+}
+
+// patternReads says whether pattern can narrow a names part, as patternsUnread holds every pattern to: written in
+// ASCII, each segment one path.Match reads.
+func patternReads(pattern string) bool {
+	if !isASCII(pattern) {
+		return false
+	}
+	for segment := range strings.SplitSeq(pattern, "/") {
+		if _, matchError := path.Match(segment, ""); matchError != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // judgedControlsOf is the JudgedControlsName testFiles declare at their top level, each element's value, whether any
@@ -520,4 +572,23 @@ func writeFiles(root string, files map[string]string) error {
 		}
 	}
 	return nil
+}
+
+// UncontrolledCount opens the name of the Count CountUncontrolled writes for a reader, before a space and the reader's
+// own name: `UncontrolledPatterns example.com/module/census`.
+const UncontrolledCount = "UncontrolledPatterns"
+
+// CountUncontrolled writes how many of judged's Patterns its reader takes on trust, each that Uncontrolled names, as a
+// Count of the step named UncontrolledCount, a space and reader, zero included, so a report says how much of a
+// whole-tree reader's reach no test has shown can move. A step that keys a reader declaring judged calls it once for
+// each reader, since a Count's name repeated on one step makes a runner's framed reader drop every count of it. A name
+// Uncontrolled holds that isn't one of Patterns isn't counted, since Unproven refuses it.
+func (judged NamesJudged) CountUncontrolled(stepContext *steward.Context, reader string) error {
+	uncontrolled := 0
+	for _, pattern := range judged.Patterns {
+		if _, named := judged.Uncontrolled[pattern]; named {
+			uncontrolled++
+		}
+	}
+	return stepContext.Count(UncontrolledCount+" "+reader, uint64(uncontrolled))
 }
