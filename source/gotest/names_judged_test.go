@@ -255,8 +255,10 @@ func TestADeclarationThatDoesNotReadGetsNoKey(test *testing.T) {
 // A declaration is unproven until the reader's package holds the test that proves it: one whose tests lack
 // UnjudgedNamesGuard, or that says no reason, is refused, and so is one whose tests declare no JudgedControlsName, an
 // empty one, one an element of which is no string literal, or one holding a control written outside ASCII or one no
-// pattern of its Patterns or StatedByName matches, its case folded, and one holding a pattern that doesn't read; while
-// one holding the test and its controls, or declaring nothing, stands.
+// pattern of its Patterns or StatedByName matches, its case folded, one a pattern of whose Patterns no control matches
+// and Uncontrolled doesn't name with a reason, one whose Uncontrolled names a pattern with no reason, a controlled one or
+// one it doesn't declare, and one holding a pattern that doesn't read; while one holding the test and its controls, or declaring nothing,
+// stands.
 func TestADeclarationWithoutItsProofIsUnproven(test *testing.T) {
 	test.Parallel()
 	directory := test.TempDir()
@@ -274,7 +276,8 @@ func TestADeclarationWithoutItsProofIsUnproven(test *testing.T) {
 	missed := written("missed_test.go", "var "+JudgedControlsName+
 		" = []string{\"notes/control.go\", \"notes/README.md\"}\n")
 	computed := written("computed_test.go", "var "+JudgedControlsName+" = []string{\"notes/\" + \"control.go\"}\n")
-	stated := written("stated_test.go", "var "+JudgedControlsName+" = []string{\"notes/marker\"}\n")
+	stated := written("stated_test.go", "var "+JudgedControlsName+" = []string{\"notes/marker\", \"notes/control.go\"}\n")
+	uncontrolled := written("uncontrolled_test.go", "var "+JudgedControlsName+" = []string{\"notes/control.go\"}\n")
 	outside := written("outside_test.go", "var "+JudgedControlsName+" = []string{\"notes/café.go\"}\n")
 	broken := written("broken_test.go", "var "+JudgedControlsName+" = \n")
 	naming := NamesJudged{Patterns: []string{"**/*.go"}, Reason: "a fixture"}
@@ -284,6 +287,16 @@ func TestADeclarationWithoutItsProofIsUnproven(test *testing.T) {
 	stating.StatedByName = []string{"notes/marker"}
 	unreadable := naming
 	unreadable.Patterns = []string{"**/*.go", "["}
+	twoPatterns := naming
+	twoPatterns.Patterns = []string{"**/*.go", "**/vendor"}
+	named := twoPatterns
+	named.Uncontrolled = map[string]string{"**/vendor": "the fixture can't plant a vendor directory and still load"}
+	namedWithoutReason := twoPatterns
+	namedWithoutReason.Uncontrolled = map[string]string{"**/vendor": " "}
+	namedButControlled := twoPatterns
+	namedButControlled.Uncontrolled = map[string]string{"**/vendor": "a reason", "**/*.go": "no longer true"}
+	namedButUndeclared := named
+	namedButUndeclared.Uncontrolled = map[string]string{"**/vendor": "a reason", "**/go.sum": "a reason"}
 	for _, row := range []struct {
 		name       string
 		judged     NamesJudged
@@ -299,11 +312,21 @@ func TestADeclarationWithoutItsProofIsUnproven(test *testing.T) {
 		{name: "a control unkeyed", judged: naming, tests: []string{with, missed}, unproven: 1,
 			unprovenOf: "notes/README.md"},
 		{name: "a control computed", judged: naming, tests: []string{with, computed}, unproven: 1},
-		{name: "a control outside ASCII", judged: naming, tests: []string{with, outside}, unproven: 1},
+		// Its one control refused, its pattern is held by no control either.
+		{name: "a control outside ASCII", judged: naming, tests: []string{with, outside}, unproven: 2},
 		{name: "a control stated by name", judged: stating, tests: []string{with, stated}},
 		{name: "a test file that doesn't parse", judged: naming, tests: []string{with, controlled, broken},
 			unproven: 1},
 		{name: "a pattern that doesn't read", judged: unreadable, tests: []string{with, controlled}, unproven: 1},
+		{name: "a pattern no control matches", judged: twoPatterns, tests: []string{with, uncontrolled}, unproven: 1,
+			unprovenOf: `"**/vendor"`},
+		{name: "a pattern named uncontrolled", judged: named, tests: []string{with, uncontrolled}},
+		{name: "a pattern named uncontrolled with no reason", judged: namedWithoutReason, tests: []string{with, uncontrolled},
+			unproven: 1, unprovenOf: "says no reason"},
+		{name: "a controlled pattern named uncontrolled", judged: namedButControlled, tests: []string{with, uncontrolled},
+			unproven: 1, unprovenOf: `"**/*.go"`},
+		{name: "an undeclared pattern named uncontrolled", judged: namedButUndeclared, tests: []string{with, uncontrolled},
+			unproven: 1, unprovenOf: `"**/go.sum"`},
 		{name: "nothing declared", judged: NamesJudged{}, tests: []string{without}},
 	} {
 		test.Run(row.name, func(test *testing.T) {
