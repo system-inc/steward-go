@@ -452,30 +452,16 @@ func (run *commandRun) runSteps(steps []Step) report.Outcome {
 	run.writeMachine(commandContext)
 
 	outcome := report.OutcomePassed
-	for _, step := range steps {
-		switch {
-		case len(run.invocation.steps) > 0 && !slices.Contains(run.invocation.steps, step.Name):
-			run.skip(step, notAsked, notAsked)
-		case outcome != report.OutcomePassed:
-			// A step skipped after one that failed says which, so a person sees why it didn't run. After a refusal, a
-			// hold, or a deadline that passed between steps, nothing failed, and it says nothing.
-			recorded := ""
-			if (outcome == report.OutcomeFailed || outcome == report.OutcomeTimedOut) && run.failedAt != "" {
-				recorded = "after the run failed at " + run.failedAt
-			}
-			run.skip(step, "an earlier step ended the run", recorded)
-		case run.inputs.Event == report.RunEventFill && step.Phase == report.PhaseMeasure:
-			run.skip(step, "a fill measures nothing", "")
-		case run.publishesNothing(step):
-			run.skip(step, "a dry run publishes nothing", "")
-		case commandContext.Err() != nil:
-			fmt.Fprintf(run.environment.StandardError, "steward %s: the deadline of %s passed before %s began\n", run.invocation.word, run.held.Deadline, plain(step.Name))
-			run.skip(step, "the deadline passed", "")
-			run.because(fmt.Sprintf("the deadline of %s passed before %s began", run.held.Deadline, step.Name))
-			outcome = report.OutcomeTimedOut
-		default:
-			outcome = run.runStep(commandContext, step)
+	for index := 0; index < len(steps); {
+		// Steps declared alongside each other run at once only while nothing has ended the run, since otherwise
+		// every one of them is skipped as a step run alone would be.
+		if group := alongsideGroup(steps, index); len(group) > 1 && outcome == report.OutcomePassed && commandContext.Err() == nil {
+			outcome = run.runAlongside(commandContext, group)
+			index += len(group)
+			continue
 		}
+		outcome = run.stepOrSkip(commandContext, steps[index], outcome)
+		index++
 	}
 	// Every step has ended, so nothing more is counted, and a Landing, which nothing but End may follow, is still to come.
 	run.writeLeftOut()
@@ -521,6 +507,86 @@ func (run *commandRun) runSteps(steps []Step) report.Outcome {
 	return outcome
 }
 
+// stepOrSkip runs one step, or records it Skipped when the run won't run it, answering what it leaves the command's
+// outcome as, given the outcome before it.
+func (run *commandRun) stepOrSkip(commandContext context.Context, step Step, outcome report.Outcome) report.Outcome {
+	switch {
+	case run.notAsked(step):
+		run.skip(step, notAsked, notAsked)
+	case outcome != report.OutcomePassed:
+		// A step skipped after one that failed says which, so a person sees why it didn't run. After a refusal, a
+		// hold, or a deadline that passed between steps, nothing failed, and it says nothing.
+		recorded := ""
+		if (outcome == report.OutcomeFailed || outcome == report.OutcomeTimedOut) && run.failedAt != "" {
+			recorded = "after the run failed at " + run.failedAt
+		}
+		run.skip(step, "an earlier step ended the run", recorded)
+	case run.fillMeasures(step):
+		run.skip(step, "a fill measures nothing", "")
+	case run.publishesNothing(step):
+		run.skip(step, "a dry run publishes nothing", "")
+	case commandContext.Err() != nil:
+		fmt.Fprintf(run.environment.StandardError, "steward %s: the deadline of %s passed before %s began\n", run.invocation.word, run.held.Deadline, plain(step.Name))
+		run.skip(step, "the deadline passed", "")
+		run.because(fmt.Sprintf("the deadline of %s passed before %s began", run.held.Deadline, step.Name))
+		return report.OutcomeTimedOut
+	default:
+		return run.finishStep(commandContext, run.startStep(commandContext, step, nil))
+	}
+	return outcome
+}
+
+// notAsked says whether a verify of named steps left step out.
+func (run *commandRun) notAsked(step Step) bool {
+	return len(run.invocation.steps) > 0 && !slices.Contains(run.invocation.steps, step.Name)
+}
+
+// fillMeasures says whether step is a measurement on a fill, which measures nothing.
+func (run *commandRun) fillMeasures(step Step) bool {
+	return run.inputs.Event == report.RunEventFill && step.Phase == report.PhaseMeasure
+}
+
+// alongsideGroup is the steps from index that run at once: the step there and every step after it of the same phase,
+// as long as each says Alongside, or the step there alone when it doesn't.
+func alongsideGroup(steps []Step, index int) []Step {
+	end := index + 1
+	if steps[index].Alongside {
+		for end < len(steps) && steps[end].Alongside && steps[end].Phase == steps[index].Phase {
+			end++
+		}
+	}
+	return steps[index:end]
+}
+
+// runAlongside runs a group of steps declared alongside each other at once, and writes each whole in declared order:
+// a step's turn comes once it has ended and every step before it has been written, its objects and what it said held
+// until then, so the report reads as if they ran one at a time (libraries/nexus/source/steward/contract/Commands.md,
+// Fail fast). A step the run wouldn't run alone, one a verify of named steps didn't ask or a dry run's Publish, isn't
+// started, and is recorded Skipped at its turn. When one fails, refuses, is held or times out, the others already
+// running end on their own and keep their outcomes, and the group leaves the command the first such outcome in
+// declared order, so every step after the group is Skipped, after the run failed at the first step that failed.
+func (run *commandRun) runAlongside(commandContext context.Context, group []Step) report.Outcome {
+	started := make([]*startedStep, len(group))
+	for index, step := range group {
+		if !run.notAsked(step) && !run.fillMeasures(step) && !run.publishesNothing(step) {
+			started[index] = run.startStep(commandContext, step, &stepLane{})
+		}
+	}
+	outcome := report.OutcomePassed
+	for index, step := range group {
+		ended := report.OutcomePassed
+		if started[index] == nil {
+			ended = run.stepOrSkip(commandContext, step, report.OutcomePassed)
+		} else {
+			ended = run.finishStep(commandContext, started[index])
+		}
+		if outcome == report.OutcomePassed {
+			outcome = ended
+		}
+	}
+	return outcome
+}
+
 // startDeadline is the context every step runs under: done once the command's deadline passes, its cause then
 // context.DeadlineExceeded, through the Environment's Deadline when it hands one and the clock otherwise, and never
 // done before the run ends for a command with no deadline.
@@ -557,12 +623,27 @@ func (run *commandRun) isDryRun() bool {
 	return given
 }
 
-// runStep runs one step on its own goroutine, so a deadline can end the command even when the step doesn't
-// listen for it and a panic becomes a Failed step rather than a crash with no End. It answers what the
-// step leaves the command's outcome as.
-func (run *commandRun) runStep(commandContext context.Context, step Step) report.Outcome {
-	run.write(report.StepStarted{Name: step.Name, Phase: step.Phase})
-	began := run.environment.Now()
+// startedStep is a step started on its own goroutine, whose return its finish waits for.
+type startedStep struct {
+	step        Step
+	stepContext *Context
+	began       time.Time
+	returned    chan stepReturn
+}
+
+// stepReturn is what a step's Run answered, and, for a step running alongside others, when it did and whether the
+// command's deadline had passed by then, since its turn may come later and the deadline pass in between.
+type stepReturn struct {
+	failure        error
+	endedAt        time.Time
+	deadlinePassed bool
+}
+
+// startStep starts one step on its own goroutine, so a deadline can end the command even when the step doesn't
+// listen for it and a panic becomes a Failed step rather than a crash with no End. A step run alone has its
+// StepStarted written now and writes straight to the report; one running alongside others, lane not nil, has what it
+// writes held in lane until its turn, its StepStarted then too, and is closed to writing as soon as it returns.
+func (run *commandRun) startStep(commandContext context.Context, step Step, lane *stepLane) *startedStep {
 	stepContext := &Context{
 		Context:          commandContext,
 		Inputs:           run.inputs,
@@ -571,8 +652,24 @@ func (run *commandRun) runStep(commandContext context.Context, step Step) report
 		StandardError:    run.environment.StandardError,
 		step:             step,
 		run:              run,
+		lane:             lane,
 	}
-	returned := make(chan error, 1)
+	if lane == nil {
+		run.write(report.StepStarted{Name: step.Name, Phase: step.Phase})
+	} else {
+		stepContext.StandardOutput, stepContext.StandardError = lane.writer(laneOutput), lane.writer(laneError)
+	}
+	started := &startedStep{step: step, stepContext: stepContext, began: run.environment.Now(), returned: make(chan stepReturn, 1)}
+	answer := func(failure error) stepReturn {
+		answered := stepReturn{failure: failure}
+		if lane != nil {
+			answered.endedAt = run.environment.Now()
+			answered.deadlinePassed = errors.Is(context.Cause(commandContext), context.DeadlineExceeded)
+			stepContext.end()
+			lane.close()
+		}
+		return answered
+	}
 	go func() {
 		finished := false
 		defer func() {
@@ -580,29 +677,66 @@ func (run *commandRun) runStep(commandContext context.Context, step Step) report
 				return
 			}
 			if value := recover(); value != nil {
-				returned <- fmt.Errorf("the step panicked: %v", value)
+				started.returned <- answer(fmt.Errorf("the step panicked: %v", value))
 				return
 			}
 			// Only runtime.Goexit leaves a step without returning or panicking.
-			returned <- errors.New("the step stopped without returning")
+			started.returned <- answer(errors.New("the step stopped without returning"))
 		}()
 		failure := step.Run(stepContext)
 		finished = true
-		returned <- failure
+		started.returned <- answer(failure)
 	}()
+	return started
+}
 
+// finishStep waits for a started step to return or the command's deadline to pass, writes its end, and answers what
+// the step leaves the command's outcome as. A step that ran alongside others is written whole here, its turn: its
+// StepStarted, then what it held, then its end.
+func (run *commandRun) finishStep(commandContext context.Context, started *startedStep) report.Outcome {
+	step, stepContext, began := started.step, started.stepContext, started.began
+	lane := stepContext.lane
 	var failure error
+	var returned *stepReturn
 	timedOut := false
-	select {
-	case failure = <-returned:
-		// A step that gave up because the deadline cancelled its context timed out, whatever it returned.
-		timedOut = failure != nil && errors.Is(context.Cause(commandContext), context.DeadlineExceeded)
-	case <-commandContext.Done():
-		timedOut = true
+	if lane != nil {
+		// A step that ended before its turn ended then, whatever the deadline has done since.
+		select {
+		case answered := <-started.returned:
+			returned = &answered
+		default:
+		}
+	}
+	if returned == nil {
+		select {
+		case answered := <-started.returned:
+			returned = &answered
+		case <-commandContext.Done():
+			timedOut = true
+		}
+	}
+	if returned != nil {
+		failure = returned.failure
+		// A step that gave up because the deadline cancelled its context timed out, whatever it returned. One that ran
+		// alongside others is read as it stood when it returned, never at its turn, by which the deadline may have
+		// passed while a sibling ran on.
+		deadlinePassed := errors.Is(context.Cause(commandContext), context.DeadlineExceeded)
+		if lane != nil {
+			deadlinePassed = returned.deadlinePassed
+		}
+		timedOut = failure != nil && deadlinePassed
 	}
 	// A step cut off by the deadline may still be running; from here it writes nothing more.
 	stepReportedFailure, measurementFailure := stepContext.end()
 	seconds := run.secondsSince(began)
+	if lane != nil {
+		lane.close()
+		run.write(report.StepStarted{Name: step.Name, Phase: step.Phase})
+		lane.replay(run, step)
+		if returned != nil {
+			seconds = max(0, returned.endedAt.Sub(began).Seconds())
+		}
+	}
 	// What part of the tree the step judged, nil for the whole, is read from what the step read and said, never handed
 	// by the step, so every end of a step that judged carries it: one that passed, failed, timed out or replayed.
 	scope := stepContext.scope()
@@ -709,15 +843,16 @@ func (run *commandRun) tellMeasurementFailed(finding report.Finding) {
 func (run *commandRun) writeFailure(step Step, message string) {
 	failure := report.Failure{Step: step.Name, Message: message}
 	run.write(failure)
-	run.tellFailure(failure)
+	run.tellFailure(run.environment.StandardError, failure)
 }
 
 // tellFailure says a Failure on standard error too, since a person's terminal keeps the report back and
-// would otherwise show a failed step with no reason.
-func (run *commandRun) tellFailure(failure report.Failure) {
-	fmt.Fprintf(run.environment.StandardError, "steward %s: %s failed: %s\n", run.invocation.word, plain(failure.Step), run.relative(failure.Message))
+// would otherwise show a failed step with no reason. person is the standard error it is said on: a step's own, which a
+// step running alongside others holds for its turn, or the run's.
+func (run *commandRun) tellFailure(person io.Writer, failure report.Failure) {
+	fmt.Fprintf(person, "steward %s: %s failed: %s\n", run.invocation.word, plain(failure.Step), run.relative(failure.Message))
 	if failure.Rerun != nil {
-		fmt.Fprintf(run.environment.StandardError, "  rerun it alone: %s\n", run.relative(*failure.Rerun))
+		fmt.Fprintf(person, "  rerun it alone: %s\n", run.relative(*failure.Rerun))
 	}
 }
 

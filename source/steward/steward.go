@@ -81,6 +81,23 @@ type Step struct {
 	// Run does the step's work. Nil is Passed; Replayed(), Refuse(reason) and NotNow(reason) say the rest;
 	// any other error is Failed. A step fails with a reason of its own by returning Context.Fail's answer.
 	Run func(*Context) error
+	// Alongside says the step may run at the same time as the steps beside it that say so too: consecutive steps of
+	// one phase that set it start together under the command's deadline (libraries/nexus/source/steward/contract/
+	// Commands.md, Fail fast). The report still holds them one after another in the order declared, each step's
+	// objects and what it said held until it has ended and every step before it has been written, so only their
+	// seconds add up to more than the time the run took. When one fails, those already running end on their own and
+	// keep their outcomes, so every finding of the group is said, and every step after the group is Skipped.
+	//
+	// The steps of a group share the machine, so each runs its tools with its own scratch and its own variables, and
+	// anything they share must be safe to share: go's build cache is, a fixed path in the run's work tree isn't. A
+	// step that writes the project's tree never runs alongside: one of a Measure phase, whose numbers siblings sharing
+	// the cores would make noise, and one of generate are refused before the run, and one that runs a Tool marked
+	// UnderTest in the run's work tree is refused there unless it says WritesOnlyItsScratch.
+	Alongside bool
+	// WritesOnlyItsScratch says the tools the step runs marked UnderTest write only the step's own scratch, never the
+	// run's work tree, which the steps running alongside it share. It says nothing on a step that isn't Alongside, and
+	// is refused there before the run.
+	WritesOnlyItsScratch bool
 }
 
 // Flag is one flag a project adds to a standard command.
