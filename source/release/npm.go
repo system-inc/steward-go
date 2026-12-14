@@ -21,7 +21,8 @@ import (
 // manager installs only the machine's own, and a dispatcher package a person installs, whose launcher finds the
 // platform's binary and checks it against the SHA256SUMS it carries before running it. The platform packages share
 // the dispatcher's scope and carry its name as a stem, @scope/tool-darwin-arm64, so a second tool in the scope
-// shipping binaries the same way never collides with it.
+// shipping binaries the same way never collides with it. The dispatcher may publish outside the scope
+// (Npm.DispatcherUnscoped), as `tool`, while its platform packages stay in it.
 
 // Npm is how a release packages its binaries for npm.
 type Npm struct {
@@ -30,6 +31,11 @@ type Npm struct {
 	// Name is the dispatcher's name inside the scope, the package a person installs, and the stem of every platform
 	// package's name.
 	Name string
+	// DispatcherUnscoped publishes the dispatcher as Name alone, outside the scope, so a person installs `npm install
+	// tool` rather than `npm install @example/tool`. The platform packages stay in the scope: an unscoped name is
+	// whoever's claims it first, so a tool claims the one name it is installed by, and its platform packages, which
+	// nobody installs by hand, keep the scope that holds them together.
+	DispatcherUnscoped bool
 	// Commands are the command names the dispatcher installs, each npm's `bin` naming the launcher. Empty is Name.
 	Commands []string
 	// Description says what the tool does, for the dispatcher's manifest.
@@ -96,8 +102,11 @@ func (npm Npm) PackageName(target Target) string {
 	return npm.Scope + "/" + npm.Name + "-" + target.NpmOperatingSystem() + "-" + target.NpmArchitecture()
 }
 
-// DispatcherName is the package a person installs.
+// DispatcherName is the package a person installs: @scope/name, or name alone when DispatcherUnscoped.
 func (npm Npm) DispatcherName() string {
+	if npm.DispatcherUnscoped {
+		return npm.Name
+	}
 	return npm.Scope + "/" + npm.Name
 }
 
