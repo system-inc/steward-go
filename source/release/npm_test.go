@@ -240,6 +240,50 @@ func TestPackNpmStagesADispatcherPinningEveryPlatform(t *testing.T) {
 	}
 }
 
+func TestPackNpmStagesAnUnscopedDispatcherBesideScopedPlatforms(t *testing.T) {
+	root := npmRoot(t)
+	npm := npmFixture()
+	npm.DispatcherUnscoped = true
+	var packages Packages
+	result := inStep(t, root, npmPackTools(t), nil, nil, func(stepContext *steward.Context) error {
+		packed, failure := PackNpm(stepContext, npm, Build{Binary: "tool"}, npmBuilt)
+		packages = packed
+		return failure
+	})
+	if result.exit != 0 {
+		t.Fatalf("packing an unscoped dispatcher exits %d, want 0: %v\n%s", result.exit, result.failures(), result.errors)
+	}
+	manifest := npmManifest(t, root, "tool")
+	want := map[string]any{
+		"name": "tool",
+		// The platforms keep the scope, and the dispatcher pins them by their scoped names.
+		"optionalDependencies": map[string]string{"@example/tool-darwin-arm64": "1.2.3", "@example/tool-win32-x64": "1.2.3"},
+	}
+	for field, value := range want {
+		if got := asJSON(t, manifest[field]); got != asJSON(t, value) {
+			t.Errorf("the unscoped dispatcher's %s is %s, want %s", field, got, asJSON(t, value))
+		}
+	}
+	for _, platform := range []string{"tool-darwin-arm64", "tool-win32-x64"} {
+		if got := npmManifest(t, root, platform)["name"]; got != "@example/"+platform {
+			t.Errorf("%s's name is %v, want @example/%s", platform, got, platform)
+		}
+	}
+	wantDispatcher := StagedPackage{Name: "tool", Directory: "dist/npm/tool", Tarball: "dist/npm/tool-1.2.3.tgz"}
+	if packages.Dispatcher != wantDispatcher {
+		t.Errorf("the dispatcher packed is %v, want %v", packages.Dispatcher, wantDispatcher)
+	}
+	// The launcher finds the platform package by its scoped name and reads the sums by the name without the scope, so
+	// it is the same launcher a scoped dispatcher carries.
+	launcher, failure := os.ReadFile(filepath.Join(root, "dist", "npm", "tool", "bin", "tool"))
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	if string(launcher) != Launcher(npmFixture(), "tool") {
+		t.Error("the unscoped dispatcher's launcher isn't the scoped dispatcher's")
+	}
+}
+
 func TestPackNpmPacksEachPackageOnceAndRecordsItsTarball(t *testing.T) {
 	_, tools, _, result := packFixture(t)
 	wantPacks := []string{
@@ -455,6 +499,8 @@ func TestNpmRefusesWhatItCantPackage(t *testing.T) {
 	}{
 		{"a scope without @", func(npm *Npm) { npm.Scope = "example" }, `an npm scope is @ and a name, and was given "example"`},
 		{"a scope that is only @", func(npm *Npm) { npm.Scope = "@" }, `an npm scope is @ and a name, and was given "@"`},
+		// An unscoped dispatcher still needs the scope its platform packages publish under.
+		{"no scope beside an unscoped dispatcher", func(npm *Npm) { npm.DispatcherUnscoped, npm.Scope = true, "" }, `an npm scope is @ and a name, and was given ""`},
 		{"a scope in capitals", func(npm *Npm) { npm.Scope = "@Example" }, `an npm scope is @ and a name`},
 		{"a name in capitals", func(npm *Npm) { npm.Name = "Tool" }, `an npm package's name is small letters, digits and ._~-, and was given "Tool"`},
 		{"a name with a slash", func(npm *Npm) { npm.Name = "tool/other" }, `an npm package's name is small letters`},
