@@ -248,7 +248,11 @@ func (stepContext *Context) RunTool(tool Tool) (ToolResult, error) {
 		directory = root
 		roots = append(rootsOf(root), run.roots...)
 	case tool.UnderTest && stepContext.runsInWorkTree():
-		// The work tree is made only once the tool is known to run here, so a tool refused makes none.
+		// The work tree is made only once the tool is known to run here, so a tool refused makes none. Steps running
+		// alongside share it, so one whose tool might write there runs alone.
+		if stepContext.lane != nil && !stepContext.step.WritesOnlyItsScratch {
+			return ToolResult{}, Refuse(fmt.Sprintf("%s runs alongside other steps, which share the run's work tree, and runs %s there; it runs alone unless it says WritesOnlyItsScratch", stepContext.step.Name, tool.Name))
+		}
 		if problem := workFileOutsideTree(variables); problem != "" {
 			return ToolResult{}, Refuse(fmt.Sprintf("%s can't run in the candidate's tree: %s", tool.Name, problem))
 		}

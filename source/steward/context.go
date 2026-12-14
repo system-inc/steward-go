@@ -34,8 +34,11 @@ type Context struct {
 	StandardOutput io.Writer
 	StandardError  io.Writer
 
-	step   Step
-	run    *commandRun
+	step Step
+	run  *commandRun
+	// lane holds what the step writes until its turn when it runs alongside other steps, and is nil when it runs alone,
+	// writing straight to the report and the streams.
+	lane   *stepLane
 	mutex  sync.Mutex
 	ended  bool
 	failed bool
@@ -119,14 +122,21 @@ func copyOf[Value any](value *Value) *Value {
 }
 
 // write writes one object while the step is open, a Finding or a Failure past the report's bound left out and counted
-// as the run's writeObject says.
+// as the run's writeObject says. A step running alongside others has the object held for its turn, once the report
+// has checked what it can of it now, its shape, so the step is told at once of what it got wrong in the object itself.
 func (stepContext *Context) write(object report.Object) error {
 	stepContext.mutex.Lock()
 	defer stepContext.mutex.Unlock()
 	if stepContext.ended {
 		return ErrStepEnded
 	}
-	return stepContext.run.writeObject(object)
+	if stepContext.lane == nil {
+		return stepContext.run.writeObject(object)
+	}
+	if failure := stepContext.run.writer.CheckShape(object); failure != nil {
+		return failure
+	}
+	return stepContext.lane.hold(object)
 }
 
 // isEnded says whether the step is over, so a step cut off by the deadline changes nothing more.
@@ -331,7 +341,7 @@ func (stepContext *Context) Failure(failure report.Failure) error {
 	stepContext.mutex.Lock()
 	stepContext.failed = true
 	stepContext.mutex.Unlock()
-	stepContext.run.tellFailure(failure)
+	stepContext.run.tellFailure(stepContext.StandardError, failure)
 	return nil
 }
 

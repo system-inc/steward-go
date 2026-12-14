@@ -152,6 +152,40 @@ func (writer *Writer) Write(object Object) error {
 	return nil
 }
 
+// CheckShape answers the refusal Write would give object for its own shape alone, as the next object written: a field
+// missing, of the wrong type, past its bound or outside its set, or an object too large to frame. What the objects
+// written before it decide, such as a step's object with no step open or a second Baseline, isn't read, since it
+// depends on the report so far. It writes nothing. A step that runs alongside others has its objects held until its
+// turn in the report, and is told here, as it writes each, what Write would refuse of the object itself.
+func (writer *Writer) CheckShape(object Object) error {
+	writer.mutex.Lock()
+	defer writer.mutex.Unlock()
+	object, isObject := objectValue(object)
+	if !isObject {
+		return errors.New("report: a nil object can't be written")
+	}
+	number := writer.state.objectCount + 1
+	text, failed := encodeObject(object, writer.roots)
+	if failed != nil {
+		return writer.refusal(failed, number)
+	}
+	if writer.framed {
+		if _, fits := frameLines(number, text); !fits {
+			return writer.refusal(&finding{reason: ReasonObjectTooLarge}, number)
+		}
+	}
+	// The fields' grammar is read from the text as a reader reads it, under the event Begin named, which every object
+	// after Begin is read under.
+	value, parsed := parseJSONObject(text)
+	if !parsed {
+		return writer.refusal(&finding{reason: ReasonNotJson}, number)
+	}
+	if _, failed := checkObjectShape(value, len(text), writer.state.event); failed != nil {
+		return writer.refusal(failed, number)
+	}
+	return nil
+}
+
 // Close ends the report. On a log it prints the end line with the count and the sha256, without which a
 // reader keeps nothing. It doesn't close the destination, which belongs to the caller. A report with no
 // objects is refused, since it would read as none.
