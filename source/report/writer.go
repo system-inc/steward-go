@@ -169,8 +169,10 @@ func (writer *Writer) CheckShape(object Object) error {
 	if failed != nil {
 		return writer.refusal(failed, number)
 	}
+	// Framed under the largest number a report's object can have, the longest header, since the object may be written
+	// later than now, under a larger number than the next: one that fits there fits under any.
 	if writer.framed {
-		if _, fits := frameLines(number, text); !fits {
+		if _, fits := frameLines(largestObjectNumber, text); !fits {
 			return writer.refusal(&finding{reason: ReasonObjectTooLarge}, number)
 		}
 	}

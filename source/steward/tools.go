@@ -241,18 +241,22 @@ func (stepContext *Context) RunTool(tool Tool) (ToolResult, error) {
 	if tool.UnderTest {
 		tool.Arguments = trimmedGoArguments(tool.Name, tool.Arguments)
 	}
-	switch root := stepContext.toolsRootNow(); {
+	root := stepContext.toolsRootNow()
+	// Steps running alongside share the run's work tree, so one whose tool might write there runs alone: a Tool marked
+	// UnderTest headed for it, or any tool once a Write generator judged built from the base has pointed the step's
+	// tools at it.
+	if stepContext.lane != nil && !stepContext.step.WritesOnlyItsScratch &&
+		((root == "" && tool.UnderTest && stepContext.runsInWorkTree()) || (root != "" && run.workTree.holds(root))) {
+		return ToolResult{}, Refuse(fmt.Sprintf("%s runs alongside other steps, which share the run's work tree, and runs %s there; it runs alone unless it says WritesOnlyItsScratch", stepContext.step.Name, tool.Name))
+	}
+	switch {
 	case root != "":
 		// InTree's tree, or a generator's scratch tree copied from the candidate already, holds every tool, one marked
 		// UnderTest among them, since the tree was named for the tools to run in.
 		directory = root
 		roots = append(rootsOf(root), run.roots...)
 	case tool.UnderTest && stepContext.runsInWorkTree():
-		// The work tree is made only once the tool is known to run here, so a tool refused makes none. Steps running
-		// alongside share it, so one whose tool might write there runs alone.
-		if stepContext.lane != nil && !stepContext.step.WritesOnlyItsScratch {
-			return ToolResult{}, Refuse(fmt.Sprintf("%s runs alongside other steps, which share the run's work tree, and runs %s there; it runs alone unless it says WritesOnlyItsScratch", stepContext.step.Name, tool.Name))
-		}
+		// The work tree is made only once the tool is known to run here, so a tool refused makes none.
 		if problem := workFileOutsideTree(variables); problem != "" {
 			return ToolResult{}, Refuse(fmt.Sprintf("%s can't run in the candidate's tree: %s", tool.Name, problem))
 		}

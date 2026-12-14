@@ -125,6 +125,12 @@ func copyOf[Value any](value *Value) *Value {
 // as the run's writeObject says. A step running alongside others has the object held for its turn, once the report
 // has checked what it can of it now, its shape, so the step is told at once of what it got wrong in the object itself.
 func (stepContext *Context) write(object report.Object) error {
+	return stepContext.writeOrUndo(object, nil)
+}
+
+// writeOrUndo writes one object as write does, and when the step runs alongside others and the report refuses the held
+// object at its turn, calls undo, when it isn't nil, to take back what the step did beside writing it.
+func (stepContext *Context) writeOrUndo(object report.Object, undo func() error) error {
 	stepContext.mutex.Lock()
 	defer stepContext.mutex.Unlock()
 	if stepContext.ended {
@@ -136,7 +142,7 @@ func (stepContext *Context) write(object report.Object) error {
 	if failure := stepContext.run.writer.CheckShape(object); failure != nil {
 		return failure
 	}
-	return stepContext.lane.hold(object)
+	return stepContext.lane.hold(object, undo)
 }
 
 // isEnded says whether the step is over, so a step cut off by the deadline changes nothing more.
@@ -488,7 +494,13 @@ func (stepContext *Context) keepArtifact(name string, open func() (io.ReadCloser
 	if failure != nil {
 		return failure
 	}
-	if failure := stepContext.Artifact(artifact); failure != nil {
+	artifact.Step = stepContext.step.Name
+	// Refused at the turn of a step running alongside others, the Artifact takes its file and its name back with it.
+	refusedAtItsTurn := func() error {
+		run.releaseArtifactName(name)
+		return os.Remove(path)
+	}
+	if failure := stepContext.writeOrUndo(artifact, refusedAtItsTurn); failure != nil {
 		if removeFailure := os.Remove(path); removeFailure != nil {
 			return fmt.Errorf("steward: the artifact %s was refused by the report (%w), and its file in %s can't be "+
 				"removed: %w", name, failure, VariableArtifacts, unwrapPath(removeFailure))

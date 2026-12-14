@@ -27,6 +27,9 @@ type laneEntry struct {
 	stream laneStream
 	object report.Object
 	text   []byte
+	// undo takes back what the step did beside writing the object, such as an artifact's file, when the report refuses
+	// the object at its turn, nil when there is nothing to take back.
+	undo func() error
 }
 
 // stepLane holds what a step running alongside others writes, its report objects and what it and its tools say, in
@@ -44,14 +47,15 @@ type stepLane struct {
 	closed bool
 }
 
-// hold keeps one report object for the step's turn. A closed lane holds nothing more, and answers ErrStepEnded.
-func (lane *stepLane) hold(object report.Object) error {
+// hold keeps one report object for the step's turn, with what undo takes back should the report refuse it there, nil
+// for nothing. A closed lane holds nothing more, and answers ErrStepEnded.
+func (lane *stepLane) hold(object report.Object, undo func() error) error {
 	lane.mutex.Lock()
 	defer lane.mutex.Unlock()
 	if lane.closed {
 		return ErrStepEnded
 	}
-	lane.entries = append(lane.entries, laneEntry{stream: laneReport, object: object})
+	lane.entries = append(lane.entries, laneEntry{stream: laneReport, object: object, undo: undo})
 	return nil
 }
 
@@ -101,7 +105,8 @@ func (writer laneWriter) Write(text []byte) (int, error) {
 // replay writes what the lane holds, in the order its step wrote it, at the step's turn: each report object as the
 // run writes a step's, each line said onto the stream it was said on. An object the report refuses at its turn, for
 // what the objects before it decide, such as a step's second Baseline, fails the run as a report that can't be written
-// whole does, since the step was told nothing of it when it wrote it.
+// whole does, since the step was told nothing of it when it wrote it, and what came with it is taken back, as an
+// artifact's file is, so `STEWARD_ARTIFACTS` holds no file without its Artifact.
 func (lane *stepLane) replay(run *commandRun, step Step) {
 	lane.mutex.Lock()
 	entries, dropped := lane.entries, lane.dropped
@@ -112,6 +117,12 @@ func (lane *stepLane) replay(run *commandRun, step Step) {
 		case laneReport:
 			if failure := run.writeObject(entry.object); failure != nil {
 				run.noteReportFailure(fmt.Errorf("%s's %s, held for its turn, was refused there: %w", step.Name, entry.object.Type(), failure))
+				if entry.undo != nil {
+					if undone := entry.undo(); undone != nil {
+						fmt.Fprintf(run.environment.StandardError, "steward %s: %s's %s was refused, and what came with it can't be taken back: %v\n",
+							run.invocation.word, plain(step.Name), entry.object.Type(), undone)
+					}
+				}
 			}
 		case laneOutput:
 			// Ignored: standard output is a person's view of the run, and the report holds what judges it.

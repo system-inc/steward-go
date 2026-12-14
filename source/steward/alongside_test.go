@@ -376,3 +376,78 @@ func TestAGroupNeverSpansTwoPhases(t *testing.T) {
 	result := runCommand(t, project, setup{arguments: []string{"verify"}})
 	expectExit(t, result, 0)
 }
+
+// TestAStepThatEndedBeforeTheDeadlineKeepsItsOwnEnd ends Fast, which fails, and Skips, which skips itself, while the
+// command's deadline still holds, and passes the deadline while Slow, declared before them, runs on: at their turns,
+// after it, each keeps the end it returned, with no Failure for a deadline that passed after it ended, and the run is
+// Slow's, TimedOut.
+func TestAStepThatEndedBeforeTheDeadlineKeepsItsOwnEnd(t *testing.T) {
+	t.Parallel()
+	kept := &journal{}
+	deadline := &testDeadline{}
+	fastEnded, skipsEnded := make(chan struct{}), make(chan struct{})
+	project := steward.Project{Name: "example", Verify: &steward.Command{Deadline: time.Hour, Steps: alongside(
+		step(kept, "Slow", report.PhaseCheck, func(stepContext *steward.Context) error {
+			if waitFor(fastEnded, "Fast to end") != nil || waitFor(skipsEnded, "Skips to end") != nil {
+				return nil
+			}
+			// Fast and Skips have returned; the moment each answered is recorded as it returns, a step away.
+			time.Sleep(200 * time.Millisecond)
+			deadline.pass()
+			<-stepContext.Done()
+			return stepContext.Err()
+		}),
+		step(kept, "Fast", report.PhaseCheck, func(stepContext *steward.Context) error {
+			defer close(fastEnded)
+			return stepContext.Fail(report.Failure{Message: "fast found a long line"})
+		}),
+		step(kept, "Skips", report.PhaseCheck, func(*steward.Context) error {
+			defer close(skipsEnded)
+			return steward.Skip("nothing it judges changed")
+		}),
+	)}}
+	result := runCommand(t, project, setup{arguments: []string{"verify"}, deadline: deadline})
+	expectExit(t, result, 124)
+	expectReport(t, readLog(t, result),
+		"Begin Verify",
+		"Started Slow", "Failure Slow: the command's deadline of 1h0m0s passed while this step ran", "Ended Slow Failed",
+		"Started Fast", "Failure Fast: fast found a long line", "Ended Fast Failed",
+		"Started Skips", "Ended Skips Skipped",
+		"End TimedOut",
+	)
+}
+
+// TestAnArtifactRefusedAtItsTurnTakesItsFileBack keeps an artifact in a step running alongside one declared before it
+// that fills the report past its bound, so the Artifact is refused at its turn though its file was kept: the file goes
+// with it, and `STEWARD_ARTIFACTS` holds no file without its Artifact.
+func TestAnArtifactRefusedAtItsTurnTakesItsFileBack(t *testing.T) {
+	t.Parallel()
+	kept := &journal{}
+	artifacts := t.TempDir()
+	filled := make(chan struct{})
+	project := steward.Project{Name: "example", Release: &steward.Command{Steps: alongside(
+		step(kept, "Notes", report.PhasePackage, func(stepContext *steward.Context) error {
+			defer close(filled)
+			// Findings at their message's bound, as many as a report holds, take more than its 4 MiB of frames.
+			for index := range 999 {
+				// Ignored: past the report's bound a held Finding is refused at its turn, which is the point.
+				_ = stepContext.Finding(report.Finding{Rule: "Note", Message: fmt.Sprintf("%03d %s", index, strings.Repeat("n", 3990))})
+			}
+			return nil
+		}),
+		step(kept, "Archive", report.PhasePackage, func(stepContext *steward.Context) error {
+			if failure := waitFor(filled, "Notes to fill the report"); failure != nil {
+				return failure
+			}
+			return stepContext.KeepArtifactBytes("archive.tar", []byte("archive"), 0o644)
+		}),
+	)}}
+	result := runCommand(t, project, setup{arguments: releaseArguments, variables: map[string]string{steward.VariableArtifacts: artifacts}})
+	expectExit(t, result, 1)
+	if files := filesKept(t, artifacts); len(files) != 0 {
+		t.Errorf("STEWARD_ARTIFACTS holds %+v, whose Artifact the report refused", files)
+	}
+	if rows := artifactsOf(t, result); len(rows) != 0 {
+		t.Errorf("the report holds the Artifacts %+v, refused at their turn", rows)
+	}
+}

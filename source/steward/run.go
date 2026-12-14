@@ -631,11 +631,12 @@ type startedStep struct {
 	returned    chan stepReturn
 }
 
-// stepReturn is what a step's Run answered, and, for a step running alongside others, when it did, since its turn may
-// come later.
+// stepReturn is what a step's Run answered, and, for a step running alongside others, when it did and whether the
+// command's deadline had passed by then, since its turn may come later and the deadline pass in between.
 type stepReturn struct {
-	failure error
-	endedAt time.Time
+	failure        error
+	endedAt        time.Time
+	deadlinePassed bool
 }
 
 // startStep starts one step on its own goroutine, so a deadline can end the command even when the step doesn't
@@ -663,6 +664,7 @@ func (run *commandRun) startStep(commandContext context.Context, step Step, lane
 		answered := stepReturn{failure: failure}
 		if lane != nil {
 			answered.endedAt = run.environment.Now()
+			answered.deadlinePassed = errors.Is(context.Cause(commandContext), context.DeadlineExceeded)
 			stepContext.end()
 			lane.close()
 		}
@@ -715,8 +717,14 @@ func (run *commandRun) finishStep(commandContext context.Context, started *start
 	}
 	if returned != nil {
 		failure = returned.failure
-		// A step that gave up because the deadline cancelled its context timed out, whatever it returned.
-		timedOut = failure != nil && errors.Is(context.Cause(commandContext), context.DeadlineExceeded)
+		// A step that gave up because the deadline cancelled its context timed out, whatever it returned. One that ran
+		// alongside others is read as it stood when it returned, never at its turn, by which the deadline may have
+		// passed while a sibling ran on.
+		deadlinePassed := errors.Is(context.Cause(commandContext), context.DeadlineExceeded)
+		if lane != nil {
+			deadlinePassed = returned.deadlinePassed
+		}
+		timedOut = failure != nil && deadlinePassed
 	}
 	// A step cut off by the deadline may still be running; from here it writes nothing more.
 	stepReportedFailure, measurementFailure := stepContext.end()
