@@ -6,16 +6,26 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 )
 
 // The names a run's copies of the candidate's tree take in their scratch: read-only for CandidateTree, and the work
-// tree, writable directory by directory, that a Tool marked UnderTest runs in.
+// tree, writable directory by directory, that a Tool marked UnderTest runs in. candidateFilesName is the list of the
+// candidate's files CandidateFilesManifest writes beside the read-only copy, never inside it, so the tree judged holds
+// exactly the candidate's files.
 const (
-	candidateTreeName = "candidate"
-	workTreeName      = "under-test"
+	candidateTreeName  = "candidate"
+	workTreeName       = "under-test"
+	candidateFilesName = "candidate-files"
 )
+
+// ErrCandidateIsCheckout is what CandidateFiles and CandidateFilesManifest answer when STEWARD_CANDIDATE is unset: the
+// tree to judge is then the checkout itself and nothing is copied, so the steward holds no list of its files, and a
+// step that wants one lists the checkout's as it would any checkout's. It holds nothing back, so a step that checks
+// for it with errors.Is goes on.
+var ErrCandidateIsCheckout = errors.New("steward: STEWARD_CANDIDATE is unset, so the tree to judge is the checkout, and no copy of it lists its files")
 
 // gitPlaceVariables point git at another repository, index or object store than the one it finds from where it runs,
 // so the git that writes the work tree's index runs without them and writes the work tree's own.
@@ -41,6 +51,14 @@ type candidateTreeCopy struct {
 	scratch   string
 	directory string
 	failure   error
+	// files are the paths of every file and link the copy laid, a submodule's under its full path, in the order and
+	// bytes `git ls-files -z --recurse-submodules` lists them for the candidate, set once the copy is whole.
+	files []string
+	// manifestAsked is true once a step asked for the list of files written out, and manifest is the file it was
+	// written to, or manifestFailure the hold its write answered, shared by every ask after.
+	manifestAsked   bool
+	manifest        string
+	manifestFailure error
 }
 
 // Candidate is the commit the run judges: STEWARD_CANDIDATE, or the checkout's HEAD, read from git's own files, when
@@ -99,6 +117,49 @@ func (stepContext *Context) TreeUnderTest() (*os.Root, error) {
 		return nil, failure
 	}
 	return stepContext.openTree(directory)
+}
+
+// CandidateFiles answers the paths of every file and link in the candidate's tree, a submodule's under its full path,
+// with no directory or gitlink among them, in the order and bytes `git ls-files -z --recurse-submodules` lists them for
+// the candidate: bytewise, with a submodule's files where its gitlink sorts (sortAsGitLists). The copied tree holds no
+// git to ask, and the tree judged stays exactly the candidate's, so the list is gathered as the copy lays each file,
+// never by a second read of the history. It copies the tree when no step has yet, as CandidateTree does, and a copy
+// that failed answers the refusal or hold CandidateTree would, ending the run that way. With STEWARD_CANDIDATE unset it
+// answers ErrCandidateIsCheckout and holds nothing back. The slice is the step's own to change.
+func (stepContext *Context) CandidateFiles() ([]string, error) {
+	if stepContext.Inputs.Candidate == nil {
+		return nil, ErrCandidateIsCheckout
+	}
+	if _, failure := stepContext.candidateDirectory(); failure != nil {
+		return nil, failure
+	}
+	copied := &stepContext.run.candidateTree
+	copied.mutex.Lock()
+	defer copied.mutex.Unlock()
+	return slices.Clone(copied.files), nil
+}
+
+// CandidateFilesManifest answers the absolute path of a file holding CandidateFiles' list, each path followed by a NUL
+// byte as `git ls-files -z` writes it, for a tool that reads its files from a list. The file is written once a run, on
+// the first ask, read-only, into the run's own scratch beside the candidate's copied tree and never inside it, and every
+// ask after shares it; the run removes it as it ends. Its path is said nowhere, as the copied tree's isn't: from the
+// first ask the run's scratch comes out of every text the run writes or says, so a step that names the file names it
+// candidate-files. A copy that failed answers as CandidateFiles does, a file the machine can't write answers a hold
+// (NotNow, 75) that ends the run that way, and with STEWARD_CANDIDATE unset it answers ErrCandidateIsCheckout and holds
+// nothing back.
+func (stepContext *Context) CandidateFilesManifest() (string, error) {
+	if stepContext.Inputs.Candidate == nil {
+		return "", ErrCandidateIsCheckout
+	}
+	if _, failure := stepContext.candidateDirectory(); failure != nil {
+		return "", failure
+	}
+	manifest, failure := stepContext.run.candidateTree.writeManifest(stepContext)
+	if failure != nil {
+		stepContext.holdBack(failure)
+		return "", failure
+	}
+	return manifest, nil
 }
 
 // candidateDirectory is the directory of the tree the run judges, CandidateTree's, copying the candidate's tree when
@@ -221,7 +282,19 @@ func (copied *candidateTreeCopy) copyOnce(stepContext *Context, candidate string
 		name = workTreeName
 	}
 	directory := filepath.Join(scratch, name)
-	_, failure = copyTree(gitDirectory, candidate, directory, treeCopyOptions{bounds: copiedTreeBounds, readOnly: true, directoriesWritable: copied.work, submodules: true})
+	// Each file and link is listed as the copy lays it, and a directory or a gitlink, which git lists none of, isn't;
+	// the gitlinks are kept to order the list by.
+	files, gitlinks := []string{}, []string{}
+	listFile := func(entry TreeEntry, _ []byte) error {
+		switch entry.Mode {
+		case ModeRegular, ModeExecutable, ModeSymlink:
+			files = append(files, entry.Path)
+		case ModeGitlink:
+			gitlinks = append(gitlinks, entry.Path)
+		}
+		return nil
+	}
+	_, failure = copyTree(gitDirectory, candidate, directory, treeCopyOptions{bounds: copiedTreeBounds, readOnly: true, directoriesWritable: copied.work, submodules: true, each: listFile})
 	var written *copyWriteFailed
 	var unread *unreadHistory
 	switch {
@@ -240,8 +313,73 @@ func (copied *candidateTreeCopy) copyOnce(stepContext *Context, candidate string
 			return failure
 		}
 	}
+	sortAsGitLists(files, gitlinks)
+	copied.files = files
 	copied.directory = directory
 	return nil
+}
+
+// sortAsGitLists sorts files, the tree's gitlinks named in gitlinks, in the order `git ls-files --recurse-submodules`
+// lists a checkout of them: each repository's own paths bytewise, as its index holds them, and a submodule's files in
+// the place its gitlink, one entry of its superproject's index, sorts among them. So lib/inner.txt comes before lib.go
+// when lib is a submodule, since lib sorts before lib.go, and after it when lib is a directory. A tree git wrote is
+// walked in this order already; sorting holds a tree written out of order to it too.
+func sortAsGitLists(files []string, gitlinks []string) {
+	// Shortest first, so a submodule's gitlink is met before those nested in it.
+	slices.SortFunc(gitlinks, func(first string, second string) int { return len(first) - len(second) })
+	parts := make(map[string][]string, len(files))
+	for _, file := range files {
+		// Each part is a path within one repository: the superproject's down to the first gitlink, then the
+		// submodule's own down to the next, and so on to the file.
+		split, start := []string{}, 0
+		for _, gitlink := range gitlinks {
+			if strings.HasPrefix(file, gitlink+"/") {
+				split = append(split, file[start:len(gitlink)])
+				start = len(gitlink) + 1
+			}
+		}
+		parts[file] = append(split, file[start:])
+	}
+	slices.SortFunc(files, func(first string, second string) int { return slices.Compare(parts[first], parts[second]) })
+}
+
+// writeManifest writes the list of the candidate's files into the run's scratch on the first ask, the copy made
+// already, and answers the file's absolute path, or the hold its write answered, to every ask.
+func (copied *candidateTreeCopy) writeManifest(stepContext *Context) (string, error) {
+	copied.mutex.Lock()
+	defer copied.mutex.Unlock()
+	if !copied.manifestAsked {
+		copied.manifestAsked = true
+		copied.manifest, copied.manifestFailure = copied.writeManifestOnce(stepContext)
+	}
+	return copied.manifest, copied.manifestFailure
+}
+
+// writeManifestOnce writes each of the candidate's files followed by a NUL byte into a new read-only file in the run's
+// scratch, beside the copied tree, through a handle rooted at the scratch so nothing is written outside it.
+func (copied *candidateTreeCopy) writeManifestOnce(stepContext *Context) (string, error) {
+	scratch, failure := filepath.Abs(copied.scratch)
+	if failure != nil {
+		return "", NotNow(fmt.Sprintf("the run's scratch can't be named for the list of the candidate's files: %v", failure))
+	}
+	var content strings.Builder
+	for _, file := range copied.files {
+		content.WriteString(file)
+		content.WriteByte(0)
+	}
+	root, failure := os.OpenRoot(scratch)
+	if failure != nil {
+		return "", NotNow(fmt.Sprintf("the run's scratch can't be opened to write the list of the candidate's files: %v", unwrapPath(failure)))
+	}
+	defer root.Close()
+	if failure := writeNewFile(root, candidateFilesName, []byte(content.String()), 0o444); failure != nil {
+		return "", NotNow(fmt.Sprintf("the list of the candidate's files can't be written into the run's scratch: %v", unwrapPath(failure)))
+	}
+	// The scratch comes out of every text, rather than the file alone, so a step naming the file reads as its name,
+	// candidate-files, where the file alone taken out would read as `.`, the project's root. The copied tree's own
+	// root, taken out first, still makes its paths relative to the tree.
+	stepContext.run.addCopiedRoots(rootsOf(scratch))
+	return filepath.Join(scratch, candidateFilesName), nil
 }
 
 // makeWorkTreeCheckout makes the work tree at directory a git checkout of the candidate, so a tool that asks git about

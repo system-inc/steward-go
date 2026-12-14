@@ -199,8 +199,9 @@ func (result ToolResult) Lines() []string {
 
 // RunTool runs an outside program in a directory under the project's root, and answers how it ended and what
 // it said. What it says is passed on to the step's standard error as it comes, line by line with the project's
-// root taken out, so a person reading the log sees why, and its end is kept in the result for a Failure's
-// lines. The program is stopped when the standard command's deadline passes.
+// root taken out, and the candidate's copied trees and the run's scratch once a step has asked for them, so a person
+// reading the log sees why, and its end is kept in the result for a Failure's lines. The program is stopped when the
+// standard command's deadline passes.
 //
 // A program that isn't on the path holds the run NotNow (75), naming it: a toolchain or tool the box lacks is the
 // box's gap, since another box may hold it (libraries/nexus/source/steward/contract/Commands.md, The install), never
@@ -237,7 +238,7 @@ func (stepContext *Context) RunTool(tool Tool) (ToolResult, error) {
 		return ToolResult{}, NotNow(fmt.Sprintf("%s isn't on the path, and this steward needs it: the box's gap", tool.Name))
 	}
 	directory := stepContext.WorkingDirectory
-	roots := run.roots
+	roots := run.textRoots()
 	if tool.UnderTest {
 		tool.Arguments = trimmedGoArguments(tool.Name, tool.Arguments)
 	}
@@ -254,7 +255,7 @@ func (stepContext *Context) RunTool(tool Tool) (ToolResult, error) {
 		// InTree's tree, or a generator's scratch tree copied from the candidate already, holds every tool, one marked
 		// UnderTest among them, since the tree was named for the tools to run in.
 		directory = root
-		roots = append(rootsOf(root), run.roots...)
+		roots = append(rootsOf(root), roots...)
 	case tool.UnderTest && stepContext.runsInWorkTree():
 		// The work tree is made only once the tool is known to run here, so a tool refused makes none.
 		if problem := workFileOutsideTree(variables); problem != "" {
@@ -265,7 +266,7 @@ func (stepContext *Context) RunTool(tool Tool) (ToolResult, error) {
 			return ToolResult{}, failure
 		}
 		directory = tree
-		roots = append(rootsOf(tree), run.roots...)
+		roots = append(rootsOf(tree), run.textRoots()...)
 	}
 	if tool.Directory != "" {
 		directory = filepath.Join(directory, filepath.FromSlash(tool.Directory))
