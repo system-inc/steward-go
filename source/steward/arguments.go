@@ -252,6 +252,12 @@ func validateProject(project Project) error {
 				return fmt.Errorf("the project's %s step %q has the phase %q, which isn't one of the contract's", known.word, step.Name, step.Phase)
 			case step.Run == nil:
 				return fmt.Errorf("the project's %s step %q has nothing to run", known.word, step.Name)
+			case step.Alongside && step.Phase == report.PhaseMeasure:
+				return fmt.Errorf("the project's %s step %q runs alongside others in the Measure phase, and a number taken while other steps share the cores is noise", known.word, step.Name)
+			case step.Alongside && known.command == report.CommandGenerate:
+				return fmt.Errorf("the project's generate step %q runs alongside others, and a step that writes the project's tree runs alone", step.Name)
+			case step.WritesOnlyItsScratch && !step.Alongside:
+				return fmt.Errorf("the project's %s step %q says WritesOnlyItsScratch, which says something only of a step that runs alongside others", known.word, step.Name)
 			}
 			names[step.Name] = true
 		}

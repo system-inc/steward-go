@@ -462,3 +462,10 @@ func (copied *candidateTreeCopy) remove() error {
 	}
 	return removeCopiedTree(copied.scratch)
 }
+
+// holds says whether directory is this copy's tree, once it is made.
+func (copied *candidateTreeCopy) holds(directory string) bool {
+	copied.mutex.Lock()
+	defer copied.mutex.Unlock()
+	return copied.directory != "" && copied.directory == directory
+}
