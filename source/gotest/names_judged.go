@@ -20,6 +20,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/system-inc/steward-go/source/steward"
 	"github.com/system-inc/steward-go/source/tree"
 )
 
@@ -571,4 +572,23 @@ func writeFiles(root string, files map[string]string) error {
 		}
 	}
 	return nil
+}
+
+// UncontrolledCount opens the name of the Count CountUncontrolled writes for a reader, before a space and the reader's
+// own name: `UncontrolledPatterns example.com/module/census`.
+const UncontrolledCount = "UncontrolledPatterns"
+
+// CountUncontrolled writes how many of judged's Patterns its reader takes on trust, each that Uncontrolled names, as a
+// Count of the step named UncontrolledCount, a space and reader, zero included, so a report says how much of a
+// whole-tree reader's reach no test has shown can move. A step that keys a reader declaring judged calls it once for
+// each reader, since a Count's name repeated on one step makes a runner's framed reader drop every count of it. A name
+// Uncontrolled holds that isn't one of Patterns isn't counted, since Unproven refuses it.
+func (judged NamesJudged) CountUncontrolled(stepContext *steward.Context, reader string) error {
+	uncontrolled := 0
+	for _, pattern := range judged.Patterns {
+		if _, named := judged.Uncontrolled[pattern]; named {
+			uncontrolled++
+		}
+	}
+	return stepContext.Count(UncontrolledCount+" "+reader, uint64(uncontrolled))
 }
