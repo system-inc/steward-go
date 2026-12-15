@@ -227,7 +227,7 @@ func selectPackages(stepContext *steward.Context, changed steward.ChangedPaths, 
 }
 
 // listScope lists every package of the plan's modules with its test variants, each module's as
-// `go list -e -json -test ./...` finds them run from the module's own directory in the tree under test, as
+// `go list -e -json -test ./...` finds them run from the module's own directory in the checkout, as
 // ListPackages runs its listing. A go list that fails answers an error naming the module, one that answers a pattern
 // in place of a package is refused, and a module that lists no package is refused, as ListPackages refuses them.
 func listScope(stepContext *steward.Context, plan ModulesPlan) (*scopeListing, error) {
@@ -239,16 +239,11 @@ func listScope(stepContext *steward.Context, plan ModulesPlan) (*scopeListing, e
 		}
 		modules = listed
 	}
-	tree, failure := stepContext.TreeUnderTest()
-	if failure != nil {
-		return nil, failure
-	}
-	treeRoots := []string{filepath.Clean(tree.Name())}
-	if resolved, resolveFailure := filepath.EvalSymlinks(tree.Name()); resolveFailure == nil && resolved != treeRoots[0] {
+	// go list runs in the checkout and names each package's directory there, so the checkout is the root its
+	// directories are read from.
+	treeRoots := []string{filepath.Clean(stepContext.WorkingDirectory)}
+	if resolved, resolveFailure := filepath.EvalSymlinks(stepContext.WorkingDirectory); resolveFailure == nil && resolved != treeRoots[0] {
 		treeRoots = append(treeRoots, resolved)
-	}
-	if failure := tree.Close(); failure != nil {
-		return nil, fmt.Errorf("the tree under test can't be closed: %w", failure)
 	}
 	arguments := slices.Concat([]string{"list", "-e", "-json=" + strings.Join(scopeListedFields, ","), "-test"},
 		plan.Flags, []string{"./..."})

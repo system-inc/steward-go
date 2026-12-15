@@ -720,9 +720,8 @@ func TestDescribeReadsThePinsFromTheHistoryInATreeWithNoGit(test *testing.T) {
 	}
 }
 
-// TestDescribeReadsThePinsOfTheCommitItDescribes reads the pins from STEWARD_CHANGE_COMMIT when it is set, whatever the
-// steward was built from, and from STEWARD_BASE_COMMIT when only the base is named, as a Local run of one commit names
-// it.
+// TestDescribeReadsThePinsOfTheCommitItDescribes reads the pins from STEWARD_CHANGE_COMMIT when it is set, and from
+// STEWARD_BASE_COMMIT when only the base is named, as a Local run of one commit names it.
 func TestDescribeReadsThePinsOfTheCommitItDescribes(test *testing.T) {
 	test.Parallel()
 	history := writeGoProject(test, nil)
@@ -739,10 +738,7 @@ func TestDescribeReadsThePinsOfTheCommitItDescribes(test *testing.T) {
 		vendor    string
 	}{
 		{"ChangeCommit", map[string]string{"STEWARD_CHANGE_COMMIT": change, "STEWARD_BASE_COMMIT": base}, exampleGitlink},
-		{"ChangeBuiltFromTheBase", map[string]string{
-			"STEWARD_CHANGE_COMMIT": change, "STEWARD_BASE_COMMIT": base, "STEWARD_BUILT_FROM": "Base",
-		}, exampleGitlink},
-		{"LocalRunOfOneCommit", map[string]string{"STEWARD_BASE_COMMIT": base, "STEWARD_BUILT_FROM": "Base"}, exampleBaseB},
+		{"LocalRunOfOneCommit", map[string]string{"STEWARD_BASE_COMMIT": base}, exampleBaseB},
 	}
 	for _, row := range cases {
 		test.Run(row.name, func(test *testing.T) {

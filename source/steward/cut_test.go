@@ -13,8 +13,7 @@ import (
 
 // The tests here hold a ReleaseCandidate run to libraries/nexus/source/steward/contract/Commands.md, A ReleaseCandidate
 // run judges the commit a release is cut from: a runner names that commit as STEWARD_BASE_COMMIT with no change
-// commit, so Begin names ReleaseCandidate, the tree judged is the base, and a steward built from it is built from the
-// base. A change commit beside it is refused before any step, a measurement runs and never holds back the verdict, and
+// commit, so Begin names ReleaseCandidate and the tree judged is the base. A change commit beside it is refused before any step, a measurement runs and never holds back the verdict, and
 // a step the project doesn't run on a release candidate ends Skipped with its reason, a run of only such steps refused.
 // That a ReleaseCandidate run writes no Integration is held beside the other run reasons in run_test.go's
 // TestIntegration, and that the FirstParent step isn't there in first_parent_test.go.
@@ -112,55 +111,43 @@ func expectReleaseCandidate(test *testing.T, ran releaseCandidateRun, exit int, 
 }
 
 // TestAReleaseCandidateJudgesTheBase passes a ReleaseCandidate run whose checkout holds the base: Begin names
-// ReleaseCandidate, and the base as the commit judged, the base, and the commit the steward was built from, whether the
-// runner built it from the base or from the commit itself, which is the base. A step's change commit is the base, its
-// trees the checkout's. There is no FirstParent, since
-// there is no merge to hold, and its Measure step runs, as on every verify but a Warm run's.
+// ReleaseCandidate, and the base as the commit judged and as the base, and names no build. A step's change commit is
+// the base, its tree the checkout's. There is no FirstParent, since there is no merge to hold, and its Measure step
+// runs, as on every verify but a Warm run's.
 func TestAReleaseCandidateJudgesTheBase(test *testing.T) {
 	test.Parallel()
-	for _, given := range []struct {
-		name      string
-		variables map[string]string
-	}{
-		{name: "built from the base", variables: releaseCandidateOf(baseCommit, VariableBuiltFrom, string(BuiltFromBase))},
-		{name: "built from the commit itself", variables: releaseCandidateOf(baseCommit)},
-	} {
-		test.Run(given.name, func(test *testing.T) {
-			test.Parallel()
-			root, _ := writeCheckout(test, baseCommit)
-			seen := []string{}
-			judges := func(stepContext *Context) error {
-				change, found := stepContext.ChangeCommit()
-				seen = append(seen, "change "+change+" "+map[bool]string{true: "found", false: "missing"}[found])
-				tree, failure := stepContext.ChangeTree()
-				if failure != nil {
-					return failure
-				}
-				isCheckout := map[bool]string{true: "yes", false: "no"}[tree.Name() == root]
-				seen = append(seen, "tree is the checkout "+isCheckout)
-				return tree.Close()
-			}
-			ran := runReleaseCandidate(test, root, given.variables,
-				Step{Name: "Tests", Phase: report.PhaseTest, Run: judges},
-				Step{Name: "Speed", Phase: report.PhaseMeasure, Run: passes},
-			)
-			expectReleaseCandidate(test, ran, 0,
-				"Started Tests", "Ended Tests Passed", "Started Speed", "Ended Speed Passed", "End Passed")
-			begin := ran.begin
-			if begin.RunReason == nil || *begin.RunReason != report.RunReasonReleaseCandidate || begin.Event != nil {
-				test.Errorf("Begin names the run reason %v and the event %v, want ReleaseCandidate and no event",
-					begin.RunReason, begin.Event)
-			}
-			if begin.Commit == nil || *begin.Commit != baseCommit || begin.Base == nil || *begin.Base != baseCommit ||
-				begin.BuiltFrom == nil || *begin.BuiltFrom != baseCommit {
-				test.Errorf("Begin names the commit %v, the base %v and the build %v, want %s for each",
-					begin.Commit, begin.Base, begin.BuiltFrom, baseCommit)
-			}
-			want := []string{"change " + baseCommit + " found", "tree is the checkout yes"}
-			if !slices.Equal(seen, want) {
-				test.Errorf("the step saw %v, want %v", seen, want)
-			}
-		})
+	root, _ := writeCheckout(test, baseCommit)
+	seen := []string{}
+	judges := func(stepContext *Context) error {
+		change, found := stepContext.ChangeCommit()
+		seen = append(seen, "change "+change+" "+map[bool]string{true: "found", false: "missing"}[found])
+		tree, failure := stepContext.ChangeTree()
+		if failure != nil {
+			return failure
+		}
+		isCheckout := map[bool]string{true: "yes", false: "no"}[tree.Name() == root]
+		seen = append(seen, "tree is the checkout "+isCheckout)
+		return tree.Close()
+	}
+	ran := runReleaseCandidate(test, root, releaseCandidateOf(baseCommit),
+		Step{Name: "Tests", Phase: report.PhaseTest, Run: judges},
+		Step{Name: "Speed", Phase: report.PhaseMeasure, Run: passes},
+	)
+	expectReleaseCandidate(test, ran, 0,
+		"Started Tests", "Ended Tests Passed", "Started Speed", "Ended Speed Passed", "End Passed")
+	begin := ran.begin
+	if begin.RunReason == nil || *begin.RunReason != report.RunReasonReleaseCandidate || begin.Event != nil {
+		test.Errorf("Begin names the run reason %v and the event %v, want ReleaseCandidate and no event",
+			begin.RunReason, begin.Event)
+	}
+	if begin.Commit == nil || *begin.Commit != baseCommit || begin.Base == nil || *begin.Base != baseCommit ||
+		begin.BuiltFrom != nil {
+		test.Errorf("Begin names the commit %v, the base %v and the build %v, want %s for the first two and no build",
+			begin.Commit, begin.Base, begin.BuiltFrom, baseCommit)
+	}
+	want := []string{"change " + baseCommit + " found", "tree is the checkout yes"}
+	if !slices.Equal(seen, want) {
+		test.Errorf("the step saw %v, want %v", seen, want)
 	}
 }
 

@@ -81,8 +81,7 @@ func commitFiles(t *testing.T, root string, files map[string]string) string {
 	return write("commit", fmt.Appendf(nil, "tree %s\nauthor %s\ncommitter %s\n\narea: a change\n", tree(""), signature, signature))
 }
 
-// directoryTools is a ToolRunner that starts nothing and notes each program's name and the directory it ran in, but
-// for git, which writes the work tree's index on a run built from the base before any step's tool runs there.
+// directoryTools is a ToolRunner that starts nothing and notes each program's name and the directory it ran in.
 type directoryTools struct {
 	mutex sync.Mutex
 	ran   []string
@@ -92,9 +91,6 @@ func (tools *directoryTools) runner() steward.ToolRunner {
 	return steward.ToolRunner{
 		Find: func(name string) (string, error) { return "/fake/bin/" + name, nil },
 		Run: func(cancel context.Context, command steward.ToolCommand) (steward.ToolExit, error) {
-			if command.Path == "/fake/bin/git" {
-				return steward.ToolExit{}, nil
-			}
 			tools.mutex.Lock()
 			tools.ran = append(tools.ran, filepath.Base(command.Path)+" "+command.Directory)
 			tools.mutex.Unlock()
@@ -103,11 +99,10 @@ func (tools *directoryTools) runner() steward.ToolRunner {
 	}
 }
 
-// TestBuiltFromTheBaseTheStepsJudgeTheChange runs each of this steward's steps that judges the project's own files
-// on a run built from the base, where the checkout holds the base's tree: the dash and name checks read the change's
-// files, and gofmt, go test and node run in the run's work tree, a copy of the change's. Built from the change,
-// each judges the checkout.
-func TestBuiltFromTheBaseTheStepsJudgeTheChange(t *testing.T) {
+// TestTheStepsJudgeTheChangesTree runs each of this steward's steps that judges the project's own files: with a change
+// named, the dash and name checks read the change's read-only copy, here apart from the working tree's files, and with
+// none they read the checkout, while gofmt, go test and node run in the checkout either way.
+func TestTheStepsJudgeTheChangesTree(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	goMod := "module github.com/system-inc/steward-go\n\ngo 1.27\n"
@@ -125,9 +120,6 @@ func TestBuiltFromTheBaseTheStepsJudgeTheChange(t *testing.T) {
 		"notes.md": "a " + string(rune(0x2014)) + " b, and " + projectWords[0] + "\n",
 		"code.go":  "package steward\n",
 	})
-	builtFromBase := map[string]string{steward.VariableChangeCommit: change, steward.VariableBuiltFrom: string(steward.BuiltFromBase),
-		steward.VariableBaseCommit: "1111111111111111111111111111111111111111"}
-	builtFromCandidate := map[string]string{steward.VariableChangeCommit: change}
 	for _, step := range []struct {
 		name string
 		run  func(*steward.Context) error
@@ -142,23 +134,17 @@ func TestBuiltFromTheBaseTheStepsJudgeTheChange(t *testing.T) {
 	} {
 		t.Run(step.name, func(t *testing.T) {
 			t.Parallel()
-			for build, variables := range map[string]map[string]string{"Base": builtFromBase, "Candidate": builtFromCandidate} {
+			for named, variables := range map[bool]map[string]string{true: {steward.VariableChangeCommit: change}, false: {}} {
 				tools := &directoryTools{}
-				temporary := t.TempDir()
-				exit, stderr := runOneStep(t, root, variables, tools, temporary, step.name, step.run)
+				exit, stderr := runOneStep(t, root, variables, tools, t.TempDir(), step.name, step.run)
 				switch {
-				case step.tool == "" && build == "Base" && exit != 1:
-					t.Errorf("built from the base, %s exited %d, want 1 for the change's notes\n%s", step.name, exit, stderr)
-				case step.tool == "" && build == "Candidate" && exit != 0:
-					t.Errorf("built from the change, %s exited %d, want 0 for the checkout's notes\n%s", step.name, exit, stderr)
+				case step.tool == "" && named && exit != 1:
+					t.Errorf("with a change named, %s exited %d, want 1 for the change's notes\n%s", step.name, exit, stderr)
+				case step.tool == "" && !named && exit != 0:
+					t.Errorf("with no change named, %s exited %d, want 0 for the checkout's notes\n%s", step.name, exit, stderr)
 				case step.tool != "":
-					ran := tools.ran
-					want := root
-					if build == "Base" {
-						want = temporary
-					}
-					if len(ran) == 0 || !strings.HasPrefix(ran[0], step.tool+" "+want) {
-						t.Errorf("built from the %s, %s ran %q, want %s under %s\n%s", strings.ToLower(build), step.name, ran, step.tool, want, stderr)
+					if ran := tools.ran; len(ran) == 0 || !strings.HasPrefix(ran[0], step.tool+" "+root) {
+						t.Errorf("with a change named %t, %s ran %q, want %s in the checkout %s\n%s", named, step.name, ran, step.tool, root, stderr)
 					}
 				}
 			}

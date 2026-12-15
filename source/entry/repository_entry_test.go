@@ -15,7 +15,7 @@ import (
 // seconds for each of the four runs that build, so the whole test takes some seconds; the run with no toolchain on PATH
 // builds nothing.
 //
-// A tree with no `.git`, as a change's tree copied for a run built from the base is, holds no commit of its own,
+// A tree with no `.git`, as a change's tree copied for a run is, holds no commit of its own,
 // and describe reads the submodule pins `.gitmodules` names from the commit it describes in a history. The entry is then
 // checked with the history and the change the run that copied the tree was handed, so describe reads there the pins
 // it reads in the checkout. A copied tree whose run named no history to read them from can't be checked whole, and the

@@ -195,8 +195,8 @@ type Begin struct {
 	// runner set none.
 	Base *string
 	// BuiltFrom is the commit the steward itself was built from, as 40 lowercase hex digits: the base when
-	// STEWARD_BUILT_FROM is Base, otherwise the commit. Nil when the steward can't read it. The standard no longer
-	// holds it; the reader still accepts it until steward-go's writers stop writing it.
+	// STEWARD_BUILT_FROM is Base, otherwise the commit, as a steward older than the standard writes it, which the reader
+	// still accepts. The standard no longer holds it, and steward-go's own writer leaves it nil.
 	BuiltFrom *string
 	// Steps are, on a Verify run of named steps, the steps asked in the order they ran: at least one, at most 256, none
 	// twice. Nil on a run of every step, so a report of some steps never reads as a whole verify. The reader and the
@@ -414,8 +414,8 @@ type Declaration struct {
 	// Events are the project's own events, at most 32.
 	Events []DeclaredEvent
 	// BuiltFromBase says the project's steward must be built from the base, so a change can't exempt itself, written
-	// as `builtFrom` `Base`. False when either build will do. The standard no longer holds it; the reader still accepts
-	// it until steward-go's writers stop writing it.
+	// as `builtFrom` `Base`, as a steward older than the standard writes it, which the reader still accepts. False when
+	// either build will do. The standard no longer holds it, and steward-go's own writer leaves it false.
 	BuiltFromBase bool
 	// Install is what a box holds before the job starts, so the steward builds and runs offline. Nil when the project
 	// declares none.

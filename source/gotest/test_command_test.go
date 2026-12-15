@@ -429,8 +429,7 @@ func TestACommandThatCantBeUsedRefusesTheStepBeforeAnyTest(t *testing.T) {
 // run in, flags of its own, a pass's -skip, a bound on test logs the command keeps no work directory for, an
 // uncarried package that names none, a package told twice, or an empty test. So does a plan naming tests the command
 // can't carry that can't be told apart from the rest: of a package with no shard row, whose listing names nothing,
-// or of one a race token's own run or a pass selects tests of. And a steward built from the base, which judges a
-// change it lays apart from the work the runner copies, refuses the step.
+// or of one a race token's own run or a pass selects tests of.
 func TestAPlanTheCommandCantCarryRunsNothing(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
@@ -443,70 +442,66 @@ func TestAPlanTheCommandCantCarryRunsNothing(t *testing.T) {
 	uncarrying := func(uncarried ...UncarriedTests) *TestCommand {
 		return &TestCommand{Program: command.Program, Descriptor: command.Descriptor, Uncarried: uncarried}
 	}
-	builtFromBase := map[string]string{steward.VariableChangeCommit: strings.Repeat("c", 40),
-		steward.VariableBuiltFrom: string(steward.BuiltFromBase), steward.VariableBaseCommit: strings.Repeat("b", 40)}
 	for _, row := range []struct {
-		name      string
-		change    func(plan *Plan)
-		variables map[string]string
-		exit      int
-		says      string
+		name   string
+		change func(plan *Plan)
+		exit   int
+		says   string
 	}{
-		{"a directory", func(plan *Plan) { plan.Directory = "module" }, nil, 1, "run in module"},
-		{"flags", func(plan *Plan) { plan.Flags = []string{"-work"} }, nil, 1, "the flags -work"},
+		{"a directory", func(plan *Plan) { plan.Directory = "module" }, 1, "run in module"},
+		{"flags", func(plan *Plan) { plan.Flags = []string{"-work"} }, 1, "the flags -work"},
 		{"a pass's skip", func(plan *Plan) {
 			plan.Passes = []Pass{{Name: "wave 1", Packages: []string{betaPackage}, Skip: "TestHalf"}}
-		}, nil, 1, `"wave 1" skips TestHalf`},
-		{"a bound on test logs", func(plan *Plan) { plan.TestLogBound = 1 << 20 }, nil, 1, "bounds its test logs"},
+		}, 1, `"wave 1" skips TestHalf`},
+		{"a bound on test logs", func(plan *Plan) { plan.TestLogBound = 1 << 20 }, 1, "bounds its test logs"},
 		{"an empty uncarried package", func(plan *Plan) {
 			plan.TestCommand = uncarrying(UncarriedTests{})
-		}, nil, 1, "one is empty"},
+		}, 1, "one is empty"},
 		{"a package told twice", func(plan *Plan) {
 			plan.TestCommand = uncarrying(UncarriedTests{Package: alphaPackage},
 				UncarriedTests{Package: alphaPackage, Platform: "darwin", Tests: []string{"TestAdd"}})
-		}, nil, 1, "told twice what of " + alphaPackage},
+		}, 1, "told twice what of " + alphaPackage},
 		{"an empty uncarried test", func(plan *Plan) {
 			plan.Shards = []ShardRow{{Package: alphaPackage}}
 			plan.TestCommand = uncarrying(UncarriedTests{Package: alphaPackage, Tests: []string{"TestAdd", ""}})
-		}, nil, 1, "an empty test of " + alphaPackage},
+		}, 1, "an empty test of " + alphaPackage},
 		{"tests of an unsharded package", func(plan *Plan) {
 			plan.TestCommand = uncarrying(UncarriedTests{Package: alphaPackage, Tests: []string{"TestAdd"}})
-		}, nil, 1, "TestAdd of " + alphaPackage + ", which has no shard row"},
+		}, 1, "TestAdd of " + alphaPackage + ", which has no shard row"},
 		{"a race token's own run over them", func(plan *Plan) {
 			plan.Packages, plan.Shards = []string{manyPackage}, []ShardRow{manyRow}
 			plan.Races = []RaceToken{{Package: manyPackage, Run: "^TestAlpha$"}}
 			plan.TestCommand = uncarrying(UncarriedTests{Package: manyPackage, Tests: []string{"TestDelta"}})
-		}, nil, 1, "the race token " + manyPackage + "@^TestAlpha$ selects tests of"},
+		}, 1, "the race token " + manyPackage + "@^TestAlpha$ selects tests of"},
 		{"a pass's named test of them", func(plan *Plan) {
 			plan.Shards = []ShardRow{manyRow}
 			plan.Passes = []Pass{{Name: "wave 1", Tests: []NamedTest{{Package: manyPackage, Test: "TestDelta"}}}}
 			plan.TestCommand = uncarrying(UncarriedTests{Package: manyPackage, Tests: []string{"TestDelta"}})
-		}, nil, 1, `the pass "wave 1" runs tests of ` + manyPackage},
+		}, 1, `the pass "wave 1" runs tests of ` + manyPackage},
 		{"a pass's packages over them", func(plan *Plan) {
 			plan.Shards = []ShardRow{manyRow}
 			plan.Passes = []Pass{{Name: "wave 1", Packages: []string{manyPackage}, Run: "^TestA"}}
 			plan.TestCommand = uncarrying(UncarriedTests{Package: manyPackage, Tests: []string{"TestDelta"}})
-		}, nil, 1, `the pass "wave 1" runs tests of ` + manyPackage},
+		}, 1, `the pass "wave 1" runs tests of ` + manyPackage},
 		{"a test job's flags", func(plan *Plan) {
 			plan.Jobs = []TestJob{{Name: "under exec", Packages: []string{betaPackage}, Flags: []string{"-exec", "/wrap/run"}}}
-		}, nil, 1, `the test job "under exec" hands go test the flags -exec /wrap/run`},
+		}, 1, `the test job "under exec" hands go test the flags -exec /wrap/run`},
 		{"a test job's variables", func(plan *Plan) {
 			plan.Jobs = []TestJob{{Name: "seen", Packages: []string{betaPackage},
 				Variables: map[string]string{"EXTRA_ONLY": "1"}}}
-		}, nil, 1, `the test job "seen" sets EXTRA_ONLY for its go test`},
+		}, 1, `the test job "seen" sets EXTRA_ONLY for its go test`},
 		{"a test job over them", func(plan *Plan) {
 			plan.Shards = []ShardRow{manyRow}
 			plan.Jobs = []TestJob{{Name: "again", Packages: []string{manyPackage}, Race: true}}
 			plan.TestCommand = uncarrying(UncarriedTests{Package: manyPackage, Tests: []string{"TestDelta"}})
-		}, nil, 1, `the test job "again" runs tests of ` + manyPackage},
-		{"a change laid apart", func(*Plan) {}, builtFromBase, 2, "the command's verdicts would be another tree's"},
+		}, 1, `the test job "again" runs tests of ` + manyPackage},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
 			plan := plain
 			row.change(&plan)
 			fake := &fakeTestGo{answer: func([]string) fakeAnswer { return fakeAnswer{} }}
-			result := runPlanWith(t, plan, fake, planOptions{variables: row.variables})
+			result := runPlanWith(t, plan, fake, planOptions{})
 			if result.exit != row.exit || result.err == nil || !strings.Contains(result.err.Error(), row.says) {
 				t.Errorf("the run exited %d answering %v, want %d saying %q", result.exit, result.err, row.exit,
 					row.says)

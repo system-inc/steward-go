@@ -27,9 +27,7 @@ type Generator struct {
 	Owns []string
 	// Write makes the generator's files under output, a scratch directory arranged as the project's root is, and
 	// writes nothing else. A Write that answers a GeneratorFailure has its Failure carry the generator's own words. On
-	// verify it reads the sources it makes them from through Context.TreeUnderTest, and every tool it runs runs in the
-	// tree a Tool marked UnderTest runs in, since on a run built from the base the project's root holds the base's
-	// sources and the change's are judged.
+	// verify it reads the sources it makes them from through Context.ChangeTree.
 	Write func(stepContext *Context, output string) error
 	// InPlace, given in place of Write, is a tool that can write the generator's files only in the project's own
 	// tree. Generate runs it in the root, where it writes nothing outside Owns, since only Owns is read back and put
@@ -104,12 +102,10 @@ func RunGenerators(stepContext *Context, generators []Generator) error {
 	return nil
 }
 
-// CheckGenerators judges every generator in verify, writing nothing into the tree. It judges the tree under test,
-// Context.TreeUnderTest's: built from the base, the change's read-only copy, since the checkout holds the base's. A
-// generator with a Check runs it as a Tool marked UnderTest, in the run's work tree on a run built from the base, and
-// one that exits other than 0 is a Failure naming the generator with its last lines. A Write generator makes its files
-// into a scratch directory, every tool it runs meanwhile running where a Tool marked UnderTest runs, and they are
-// compared against the tree under test, read through a handle rooted at it: each file that differs, is missing or is
+// CheckGenerators judges every generator in verify, writing nothing into the tree. It judges the tree the run judges,
+// Context.ChangeTree's. A generator with a Check runs it as a Tool marked UnderTest, and one that exits other than 0 is
+// a Failure naming the generator with its last lines. A Write generator makes its files into a scratch directory, and
+// they are compared against the tree the run judges, read through a handle rooted at it: each file that differs, is missing or is
 // stale is a Finding with rule Generated, and a generator with any is a Failure. Every generator is checked even after
 // one fails, and the step then answers ErrStepFailed. A list that isn't declared as a Generator says is refused before
 // any runs.
@@ -303,25 +299,12 @@ func generatorFailed(stepContext *Context, generator Generator, output string, w
 }
 
 // judgeWrite judges a Write generator on verify: it makes its files into a scratch directory of its own and compares
-// them against the tree under test, TreeUnderTest's. Built from the base, that is the change's read-only copy, since
-// the checkout holds the base's, so a change whose files drifted from what its generator makes never reads as the
-// base's that didn't; every tool the Context runs meanwhile runs the change's code, so it runs in the run's work
-// tree, the same files with room to write beside them, and what it adds there is never compared. Within InTree the
-// tools run in the tree InTree names instead, as a Tool marked UnderTest does, and no work tree is made for them.
+// them against the tree the run judges, ChangeTree's: with STEWARD_CHANGE_COMMIT set, the change's read-only copy,
+// so what a tool the Context runs meanwhile adds to the checkout is never compared.
 func judgeWrite(stepContext *Context, generator Generator) (bool, error) {
-	tree, failure := stepContext.underTestDirectory()
+	tree, failure := stepContext.changeDirectory()
 	if failure != nil {
 		return false, failure
-	}
-	if stepContext.runsInWorkTree() && stepContext.toolsRootNow() == "" {
-		workTree, failure := stepContext.workTreeDirectory()
-		if failure != nil {
-			return false, failure
-		}
-		// A tree InTree claimed between the look above and this claim keeps the tools, as one claimed before it does.
-		if giveBack, claimed := stepContext.claimToolsRoot(workTree); claimed {
-			defer giveBack()
-		}
 	}
 	return withGenerated(stepContext, generator, func(output string, made []string) (bool, error) {
 		return compareGenerated(stepContext, generator, output, made, tree, "")
@@ -330,7 +313,7 @@ func judgeWrite(stepContext *Context, generator Generator) (bool, error) {
 
 // runGeneratorCheck runs a generator's own Check, which writes nothing, and records a Failure naming the
 // generator, with its rerun, when it exits other than 0 or its RunTool says it did no work. The Check judges the
-// change's files, so it runs as a Tool marked UnderTest, in the run's work tree on a run built from the base.
+// change's files, so it runs as a Tool marked UnderTest.
 func runGeneratorCheck(stepContext *Context, generator Generator) (bool, error) {
 	check := *generator.Check
 	check.UnderTest = true

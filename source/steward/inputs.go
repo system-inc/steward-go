@@ -23,18 +23,6 @@ const (
 	ReplayNone Replay = "None"
 )
 
-// BuiltFrom is which commit the steward itself was built from, as a runner says it in STEWARD_BUILT_FROM.
-type BuiltFrom string
-
-// The builds of libraries/nexus/source/steward/contract/Commands.md, Inputs.
-const (
-	// BuiltFromCandidate is a steward built from the code it judges, and the build when none is given.
-	BuiltFromCandidate BuiltFrom = "Candidate"
-	// BuiltFromBase is a steward built from the commit STEWARD_BASE_COMMIT names, so its own code and the policy it
-	// reads are integrated code, while the change's code still runs untrusted inside its steps.
-	BuiltFromBase BuiltFrom = "Base"
-)
-
 // The variables a runner hands a steward, and through nothing else. Run reads every one, so each is in
 // every declaration's inputs.
 const (
@@ -47,14 +35,13 @@ const (
 	VariableCacheDirectory     = "STEWARD_CACHE_DIRECTORY"
 	VariableArtifactsDirectory = "STEWARD_ARTIFACTS_DIRECTORY"
 	VariableReplay             = "STEWARD_REPLAY"
-	VariableBuiltFrom          = "STEWARD_BUILT_FROM"
 )
 
 // stewardVariables are the runner's variables in the order Commands.md lists them, the order a declaration
 // names them in.
 var stewardVariables = []string{
 	VariableRunReason, VariableChangeCommit, VariableBaseCommit, VariableGitRepository, VariableTask,
-	VariablePreviousBaseline, VariableCacheDirectory, VariableArtifactsDirectory, VariableReplay, VariableBuiltFrom,
+	VariablePreviousBaseline, VariableCacheDirectory, VariableArtifactsDirectory, VariableReplay,
 }
 
 // libraryVariables are the variables the library's own helpers read from the environment beyond the STEWARD_ ones,
@@ -69,13 +56,11 @@ var libraryVariables = []string{
 
 // Inputs are what the runner handed the steward, each read strictly by its grammar, once, as the run
 // begins: nothing a step does later moves them. A variable that isn't set is nil here, never a default,
-// except RunReason, whose absence means Local, Replay, whose absence means Kept, and BuiltFrom, whose absence means
-// Candidate.
+// except RunReason, whose absence means Local, and Replay, whose absence means Kept.
 type Inputs struct {
 	// RunReason is why the steward runs, one of report.RunReasons. A Local run of one commit, rather than of a change,
 	// and every ReleaseCandidate run name it as BaseCommit with no ChangeCommit, so the tree judged is the base itself,
-	// the checkout, as on Warm, and a steward built from it is built from the base. A ReleaseCandidate run with a
-	// ChangeCommit is refused.
+	// the checkout, as on Warm. A ReleaseCandidate run with a ChangeCommit is refused.
 	RunReason report.RunReason
 	// ChangeCommit is the full commit to judge when it isn't the checkout's own HEAD, 40 lowercase hex digits.
 	ChangeCommit *string
@@ -105,9 +90,6 @@ type Inputs struct {
 	// Replay says whether a step may replay a verdict that was kept: ReplayKept, or ReplayNone for a run
 	// that reads nothing kept and runs every unit.
 	Replay Replay
-	// BuiltFrom is which commit the steward itself was built from: BuiltFromCandidate, or BuiltFromBase, the commit
-	// BaseCommit names, which is then never nil.
-	BuiltFrom BuiltFrom
 }
 
 // readInputs reads every STEWARD_ variable of environment by its grammar. A variable set but unreadable is refused,
@@ -117,7 +99,7 @@ func readInputs(environment Environment) (Inputs, error) {
 		return Inputs{}, failure
 	}
 	workingDirectory := environment.WorkingDirectory
-	inputs := Inputs{RunReason: report.RunReasonLocal, Replay: ReplayKept, BuiltFrom: BuiltFromCandidate}
+	inputs := Inputs{RunReason: report.RunReasonLocal, Replay: ReplayKept}
 	if value, set := environment.variable(VariableRunReason); set {
 		if !slices.Contains(report.RunReasons, report.RunReason(value)) {
 			return Inputs{}, fmt.Errorf("%s is %q, and a run reason is Integrate, Preview, Warm, ReleaseCandidate, "+
@@ -188,19 +170,6 @@ func readInputs(environment Environment) (Inputs, error) {
 		default:
 			return Inputs{}, fmt.Errorf("%s is %q, and a replay is Kept or None", VariableReplay, value)
 		}
-	}
-	if value, set := environment.variable(VariableBuiltFrom); set {
-		switch BuiltFrom(value) {
-		case BuiltFromCandidate, BuiltFromBase:
-			inputs.BuiltFrom = BuiltFrom(value)
-		default:
-			return Inputs{}, fmt.Errorf("%s is %q, and a build is Candidate or Base", VariableBuiltFrom, value)
-		}
-	}
-	// A steward built from the base names the commit it was built from through STEWARD_BASE_COMMIT alone, so with no
-	// base no input names it.
-	if inputs.BuiltFrom == BuiltFromBase && inputs.BaseCommit == nil {
-		return Inputs{}, fmt.Errorf("%s is Base and %s is unset, so no input names the commit the steward was built from", VariableBuiltFrom, VariableBaseCommit)
 	}
 	return inputs, nil
 }

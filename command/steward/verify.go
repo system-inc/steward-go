@@ -35,7 +35,7 @@ func checkToolchain(stepContext *steward.Context) error {
 // judged by its own repository and not here. gofmt is run from the root with the files as its arguments, so the files
 // it lists are already relative to the root.
 func checkFormat(stepContext *steward.Context) error {
-	root, failure := treeUnderTest(stepContext)
+	root, failure := changeTree(stepContext)
 	if failure != nil {
 		return failure
 	}
@@ -117,7 +117,7 @@ const dashesRerun = `grep -rn -e $'\xe2\x80\x93' -e $'\xe2\x80\x94' --exclude-di
 // machine and stop reading, so this repository writes with commas and periods instead. Nexus's golden reports hold
 // dashes on purpose, since a reader must read every character a report may carry, and nexus is set aside.
 func checkDashes(stepContext *steward.Context) error {
-	root, failure := treeUnderTest(stepContext)
+	root, failure := changeTree(stepContext)
 	if failure != nil {
 		return failure
 	}
@@ -165,7 +165,7 @@ var projectWordsPattern = regexp.MustCompile(`(?i)\b(?:` + strings.Join(projectW
 // its users grows rules for them that no other project can read. Nexus is set aside: its contract lists the readers
 // of the format by name, and nexus's own rules judge it.
 func checkNames(stepContext *steward.Context) error {
-	root, failure := treeUnderTest(stepContext)
+	root, failure := changeTree(stepContext)
 	if failure != nil {
 		return failure
 	}

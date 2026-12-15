@@ -48,10 +48,6 @@ type Project struct {
 	// Events are the project's own events. A step's Event must match one, as a runner holding this
 	// declaration would require.
 	Events []report.DeclaredEvent
-	// BuiltFromBase says the project's steward must be built from the base, so a change can't exempt itself: a run of
-	// a command with steps whose STEWARD_BUILT_FROM isn't Base is refused before any step, and describe, which judges
-	// nothing, runs and says so. False when either build will do.
-	BuiltFromBase bool
 
 	// Each standard command the project holds. A nil one isn't held, and running it is refused, naming it.
 	Verify   *Command
@@ -90,16 +86,11 @@ type Step struct {
 	// seconds add up to more than the time the run took. When one fails, those already running end on their own and
 	// keep their outcomes, so every finding of the group is said, and every step after the group is Skipped.
 	//
-	// The steps of a group share the machine, so each runs its tools with its own scratch and its own variables, and
-	// anything they share must be safe to share: go's build cache is, a fixed path in the run's work tree isn't. A
-	// step that writes the project's tree never runs alongside: one of a Measure phase, whose numbers siblings sharing
-	// the cores would make noise, and one of generate are refused before the run, and one that runs a Tool marked
-	// UnderTest in the run's work tree is refused there unless it says WritesOnlyItsScratch.
+	// The steps of a group share the machine and the checkout, so each runs its tools with its own scratch and its own
+	// variables, and anything they share must be safe to share: go's build cache is, a fixed path in the checkout
+	// isn't. A step that writes the project's tree never runs alongside: one of a Measure phase, whose numbers siblings
+	// sharing the cores would make noise, and one of generate are refused before the run.
 	Alongside bool
-	// WritesOnlyItsScratch says the tools the step runs marked UnderTest write only the step's own scratch, never the
-	// run's work tree, which the steps running alongside it share. It says nothing on a step that isn't Alongside, and
-	// is refused there before the run.
-	WritesOnlyItsScratch bool
 }
 
 // Flag is one flag a project adds to a standard command.
@@ -138,10 +129,6 @@ type Environment struct {
 	// project's root. Empty, a step that asks for the change's tree is refused, since the run has nowhere of its own
 	// to copy it.
 	TemporaryDirectory string
-	// Executable is the path of the steward's own program, which a run built from the base reads to refuse a judge
-	// built from a cache a step's code can write, as `go run` builds one. FromProcess hands os.Executable's answer;
-	// empty reads none.
-	Executable string
 	// Deadline starts a command's deadline of length on parent: a context done once the deadline has passed, whose
 	// cause is then context.DeadlineExceeded. Nil is context.WithTimeout's clock, as a real run's is. A test hands
 	// one it ends itself, so the deadline passes when the test says, never when a busy machine's clock does.
@@ -171,11 +158,6 @@ func FromProcess() Environment {
 	}
 	// A working directory that can't be read stays empty, and Run refuses rather than guess one.
 	workingDirectory, _ := os.Getwd()
-	// An executable that can't be read stays empty, and a run built from the base reads no program to refuse.
-	executable, executableFailure := os.Executable()
-	if executableFailure != nil {
-		executable = ""
-	}
 	isTerminal := false
 	if information, failure := os.Stdout.Stat(); failure == nil {
 		isTerminal = information.Mode()&os.ModeCharDevice != 0
@@ -194,9 +176,8 @@ func FromProcess() Environment {
 			ReadFile: os.ReadFile,
 			Cores:    runtime.NumCPU,
 		},
-		Tools:      ToolRunner{Find: exec.LookPath, Run: runToolCommand},
-		Executable: executable,
-		Pool:       pool.FromProcess(),
+		Tools: ToolRunner{Find: exec.LookPath, Run: runToolCommand},
+		Pool:  pool.FromProcess(),
 	}
 }
 

@@ -3,7 +3,7 @@
 # from the tree it stands in with the standard command and its flags, and only the contract's `STEWARD_` variables set
 # (nexus, source/steward/contract/Commands.md, The entry):
 #
-#	STEWARD_BUILT_FROM=Base STEWARD_BASE_COMMIT=<sha> ./steward verify --report Log
+#	STEWARD_RUN_REASON=Integrate STEWARD_BASE_COMMIT=<sha> ./steward verify --report Log
 #	./steward describe --report Log
 #
 # It builds command/steward from this tree, offline with the go on PATH alone, and runs what it built. steward-go is a

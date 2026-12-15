@@ -112,9 +112,9 @@ func scopeGo(t *testing.T, listing []map[string]any, asked *[][]string) steward.
 	}
 }
 
-// runScopedStep runs check as the one step of a verify in root under variables, its go through tools, and reads the
-// report it wrote, answering beside it all the run said on standard output, the report among it, then on standard
-// error.
+// runScopedStep runs check as the one step of a verify in root under variables, its go through tools and its scratch,
+// where the change's tree is copied, in a temporary directory of the test's own, and reads the report it wrote,
+// answering beside it all the run said on standard output, the report among it, then on standard error.
 func runScopedStep(t *testing.T, root string, variables map[string]string, tools steward.ToolRunner, check func(*steward.Context) error) (checksRan, string) {
 	t.Helper()
 	result := checksRan{}
@@ -130,12 +130,13 @@ func runScopedStep(t *testing.T, root string, variables map[string]string, tools
 	start := time.Date(2026, time.December, 7, 12, 0, 0, 0, time.UTC)
 	var standardOutput, standardError bytes.Buffer
 	result.exit = steward.Run(project, []string{"verify", "--report", "Log"}, steward.Environment{
-		StandardOutput:   &standardOutput,
-		StandardError:    &standardError,
-		Variables:        variables,
-		WorkingDirectory: root,
-		Now:              func() time.Time { return start.Add(time.Duration(ticks.Add(1)) * time.Millisecond) },
-		Tools:            tools,
+		StandardOutput:     &standardOutput,
+		StandardError:      &standardError,
+		Variables:          variables,
+		WorkingDirectory:   root,
+		Now:                func() time.Time { return start.Add(time.Duration(ticks.Add(1)) * time.Millisecond) },
+		Tools:              tools,
+		TemporaryDirectory: t.TempDir(),
 	})
 	read, failure := report.ReadLog(strings.NewReader(standardOutput.String()), report.ReadOptions{Exit: new(result.exit)})
 	if failure != nil || read.Answer != report.AnswerRead {

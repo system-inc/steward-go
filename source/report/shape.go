@@ -273,8 +273,8 @@ var objectShapes = map[ObjectType]*kind{
 		field{name: "project", kind: plainText},
 		field{name: "commit", kind: commitKind, presence: optional},
 		field{name: "base", kind: commitKind, presence: optional},
-		// builtFrom and event are older fields the standard holds neither of. The reader still accepts event from a
-		// steward older than the standard, and builtFrom until steward-go's writer stops writing it.
+		// builtFrom and event are older fields the standard holds neither of, which the reader still accepts from a
+		// steward older than the standard. steward-go's own writer writes neither.
 		field{name: "builtFrom", kind: commitKind, presence: optional},
 		field{name: "steps", kind: stepsAskedKind, presence: optional},
 		field{name: "runReason", kind: runReasonKind, presence: optional},
@@ -390,7 +390,8 @@ var objectShapes = map[ObjectType]*kind{
 			mapKind(eventFieldKind, enumerationKind("String", "Number", "Boolean"), eventFieldsBound),
 			declaredEventsBound,
 		)},
-		// The older field the reader still accepts until steward-go's writers stop writing it.
+		// The older field the reader still accepts from a steward older than the standard. steward-go's own writer
+		// writes none.
 		field{name: "builtFrom", kind: enumerationKind("Base"), presence: optional},
 		field{name: "install", presence: optional, kind: shapeKind(
 			field{name: "paths", kind: installPathsKind},

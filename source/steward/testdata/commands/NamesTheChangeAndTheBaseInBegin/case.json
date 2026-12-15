@@ -1,5 +1,5 @@
 {
-    "description": "A project whose steward must be built from the base runs when the runner built it from the base.",
+    "description": "Begin names the commit judged, STEWARD_CHANGE_COMMIT, beside the base, STEWARD_BASE_COMMIT, and names no build, since the standard builds every steward from the commit it judges.",
     "project": {
         "name": "example",
         "toolchains": {},
@@ -17,14 +17,12 @@
                 ],
                 "flags": []
             }
-        },
-        "builtFrom": "Base"
+        }
     },
     "arguments": [
         "verify"
     ],
     "variables": {
-        "STEWARD_BUILT_FROM": "Base",
         "STEWARD_BASE_COMMIT": "fedcba9876543210fedcba9876543210fedcba98",
         "STEWARD_CHANGE_COMMIT": "0123456789abcdef0123456789abcdef01234567"
     },

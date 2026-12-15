@@ -45,7 +45,6 @@
                     "STEWARD_CACHE_DIRECTORY",
                     "STEWARD_ARTIFACTS_DIRECTORY",
                     "STEWARD_REPLAY",
-                    "STEWARD_BUILT_FROM",
                     "CGO_ENABLED",
                     "GO111MODULE",
                     "GOAMD64",

@@ -176,16 +176,13 @@ func (red stoppedAtRed) Error() string {
 // A plan handed a runner's go-test command (Plan.TestCommand) runs every go test through it, one after another, but
 // those of its uncarried packages and tests and a sharded package's listing, which run on the account's own go, and
 // reads what the command copies of go's `go test -json` exactly as go's own. Before any go test it refuses the step
-// for a program that isn't an executable file, an end that isn't an open descriptor's number of 3 or more, or a run
-// whose tree under test is a change laid apart from the work the runner copies, and answers an error for a plan
-// that asks what the command can't carry, running nothing (checkTestCommand). A go test the runner refused, or that the
+// for a program that isn't an executable file or an end that isn't an open descriptor's number of 3 or more, and
+// answers an error for a plan that asks what the command can't carry, running nothing (checkTestCommand). A go test the runner refused, or that the
 // command's program couldn't ask, as its own line on standard error says, refuses the step with it, and is never a
 // red: no test ran.
 //
 // Every go test on the account's own go runs as a steward.Tool marked UnderTest, with the plan's Directory relative to
-// the tree it runs in: built from the base, the run's work tree, a git checkout of the change, never the checkout,
-// which holds the base's. Its files are read-only and its directories writable, so a test may add a file beside its
-// package's own but fails writing over one.
+// the tree it runs in: the checkout, or the tree steward.Context.InTree names while its work runs.
 //
 // As it ends, however it ends, RunTests writes the step's tests under the three standard counts
 // (steward.Context.CountTests), so a runner reads how many ran knowing nothing of the project: every test whose pass,

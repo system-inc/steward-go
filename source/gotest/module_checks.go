@@ -54,12 +54,10 @@ var positionPattern = regexp.MustCompile(`^(?:vet: )?(?:\./)?([^\s:]+\.go):(\d+)
 // command that reruns it. Every module is vetted even after one fails, so one run says all there is to fix. It answers steward.ErrStepFailed when any module failed, so a
 // step that calls it before more work stops there, and the error that stopped it when go couldn't be run at all.
 //
-// It judges the change's code, so every go runs as a steward.Tool marked UnderTest: built from the base, in the
-// run's work tree, never the checkout, which holds the base's, while the places go names are read against the tree
-// steward.Context.TreeUnderTest opens, the change's read-only copy, so a file a build added is never the
-// project's. Empty Modules are the modules judged there, as steward.Context.JudgedSet reads them: built from the base,
-// the base's that the change still holds, then the change's own additions, so a go.work that drops a module
-// doesn't excuse it.
+// It judges the change's code, so every go runs as a steward.Tool marked UnderTest, in the checkout, while the places
+// go names are read against the tree steward.Context.ChangeTree opens, the change's read-only copy when
+// STEWARD_CHANGE_COMMIT names the change, so a file a build added is never the project's. Empty Modules are the
+// modules judged there, as Modules reads them.
 //
 // A place go vet replays from its cache, naming the same file in another checkout, names this tree's file when exactly
 // one can be said, as replayedFile says.
@@ -127,7 +125,7 @@ func runInModules(stepContext *steward.Context, plan ModulesPlan, command module
 	}
 	// The tree the modules are judged in names which file a position means, as positionsIn says, and holds the go.mod
 	// that says which packages each module holds.
-	tree, failure := stepContext.TreeUnderTest()
+	tree, failure := stepContext.ChangeTree()
 	if failure != nil {
 		return failure
 	}

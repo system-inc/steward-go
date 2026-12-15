@@ -2,7 +2,6 @@ package steward_test
 
 import (
 	"errors"
-	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -130,7 +129,7 @@ func TestDescribeDeclaration(t *testing.T) {
 		t.Errorf("declared commands %+v", declaration.Commands)
 	}
 	wantInputs := []string{"STEWARD_RUN_REASON", "STEWARD_CHANGE_COMMIT", "STEWARD_BASE_COMMIT", "STEWARD_GIT_REPOSITORY", "STEWARD_TASK",
-		"STEWARD_PREVIOUS_BASELINE", "STEWARD_CACHE_DIRECTORY", "STEWARD_ARTIFACTS_DIRECTORY", "STEWARD_REPLAY", "STEWARD_BUILT_FROM",
+		"STEWARD_PREVIOUS_BASELINE", "STEWARD_CACHE_DIRECTORY", "STEWARD_ARTIFACTS_DIRECTORY", "STEWARD_REPLAY",
 		"CGO_ENABLED", "GO111MODULE", "GOAMD64", "GOARCH", "GOARM64", "GOEXPERIMENT", "GOFLAGS", "GOOS", "GOTOOLCHAIN", "GOWORK", "EXAMPLE_ROOT"}
 	if !reflect.DeepEqual(declaration.Inputs, wantInputs) || declaration.Toolchains["go"] != "1.27.4" ||
 		len(declaration.Metrics) != 1 || len(declaration.Events) != 1 {
@@ -139,39 +138,6 @@ func TestDescribeDeclaration(t *testing.T) {
 	for _, words := range []string{"example holds verify, measure, describe, explain.", "verify runs, in order:", "Preflight  FirstParent  the library's own step", "Build      Compile      builds every package\n", "Test       Tests\n", "go 1.27.4", "EXAMPLE_ROOT", "build, in s, lower is better", "BlockBuilt: block String"} {
 		if !strings.Contains(result.stdout, words) {
 			t.Errorf("describe doesn't say %q:\n%s", words, result.stdout)
-		}
-	}
-}
-
-// TestDescribeBuiltFromBase declares builtFrom Base for a project whose steward must be built from the base and says
-// so in words, and is never refused for its build: describe judges nothing and is how a runner learns the project
-// needs a base build. A project that needs no particular build declares none.
-func TestDescribeBuiltFromBase(t *testing.T) {
-	t.Parallel()
-	builds := []struct {
-		name      string
-		variables map[string]string
-	}{
-		{name: "Unset"},
-		{name: "Candidate", variables: map[string]string{"STEWARD_BUILT_FROM": "Candidate"}},
-		{name: "Base", variables: map[string]string{"STEWARD_BUILT_FROM": "Base", "STEWARD_BASE_COMMIT": exampleBase}},
-	}
-	for _, build := range builds {
-		for _, needsBase := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s/%t", build.name, needsBase), func(t *testing.T) {
-				t.Parallel()
-				project := declaredProject()
-				project.BuiltFromBase = needsBase
-				result := runCommand(t, project, setup{arguments: []string{"describe"}, variables: build.variables})
-				expectExit(t, result, 0)
-				read := readLog(t, result)
-				expectReport(t, read, "Begin Describe", "Declaration", "End Passed")
-				declaration := read.Objects[1].Object.(report.Declaration)
-				says := strings.Contains(result.stdout, "Its steward must be built from the base, so a change can't exempt itself.\n")
-				if declaration.BuiltFromBase != needsBase || says != needsBase {
-					t.Errorf("declares built from the base %t and says it %t, want %t:\n%s", declaration.BuiltFromBase, says, needsBase, result.stdout)
-				}
-			})
 		}
 	}
 }

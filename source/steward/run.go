@@ -66,8 +66,8 @@ type commandRun struct {
 	started     time.Time
 	// roots are the project's root as the machine spells it, taken out of every text the run writes or says.
 	roots []string
-	// copiedRoots are the change's copied trees as the machine spells them, the read-only copy and the work tree,
-	// each once a step has copied it, taken out of every text as roots are. rootsMutex guards them, since a step
+	// copiedRoots are the change's read-only copy and the scratch it lies in, as the machine spells them, each once a
+	// step has asked for it, taken out of every text as roots are. rootsMutex guards them, since a step
 	// copies a tree from its own goroutine.
 	rootsMutex  sync.Mutex
 	copiedRoots []string
@@ -109,10 +109,9 @@ type commandRun struct {
 	// unreadBeneath are the submodules the declared install holds at their pin whose own submodules weren't read, for
 	// describe to name.
 	unreadBeneath []report.InstallModule
-	// changeTree is the change's tree, copied read-only on the first step that asks for it, and workTree its
-	// writable copy that a Tool marked UnderTest runs in, made on the first such tool. Each is removed as the run ends.
+	// changeTree is the change's tree, copied read-only on the first step that asks for it, and removed as the run
+	// ends.
 	changeTree changeTreeCopy
-	workTree   changeTreeCopy
 	// countedMutex guards findings and failures, and is held across the write of a Finding or a Failure, so what is
 	// counted is what the report holds, whichever goroutine writes.
 	countedMutex sync.Mutex
@@ -224,14 +223,10 @@ func Run(project Project, arguments []string, environment Environment) int {
 		held:        parsed.held,
 		started:     environment.Now(),
 		roots:       roots,
-		workTree:    changeTreeCopy{work: true},
 	}
 	outcome := run.execute()
 	if failure := run.changeTree.remove(); failure != nil {
 		fmt.Fprintf(environment.StandardError, "steward %s: the change's copied tree couldn't be removed: %v\n", parsed.word, unwrapPath(failure))
-	}
-	if failure := run.workTree.remove(); failure != nil {
-		fmt.Fprintf(environment.StandardError, "steward %s: the run's work tree couldn't be removed: %v\n", parsed.word, unwrapPath(failure))
 	}
 	if outcome == report.OutcomePassed && run.reportFailure != nil {
 		outcome = report.OutcomeFailed
@@ -336,12 +331,6 @@ func (run *commandRun) execute() report.Outcome {
 	if _, changeCommitSet := run.environment.variable(VariableChangeCommit); !changeCommitSet {
 		commit = readHead(run.environment.WorkingDirectory)
 	}
-	// The steward was built from the base when the runner says so, and otherwise from the code it judges. Inputs
-	// that didn't read name no build, so Begin names the commit judged, as a build from the change would.
-	builtFrom := commit
-	if inputs.BuiltFrom == BuiltFromBase {
-		builtFrom = inputs.BaseCommit
-	}
 	// Begin names the run reason the runner set, so a preview's report never reads as an integration's. One the inputs
 	// couldn't be read for is named nowhere, as the base isn't, since the inputs read in its place are none.
 	var runReason *report.RunReason
@@ -356,7 +345,6 @@ func (run *commandRun) execute() report.Outcome {
 	}
 	problems := []error{
 		run.invocation.commandProblem, run.invocation.argumentProblem, validateProject(run.project), inputProblem,
-		judgeCacheProblem(run.inputs.BuiltFrom, run.environment.Executable), run.builtFromProblem(),
 		run.askedProblem(steps), run.previewProblem(steps), run.measurePoolProblem(),
 	}
 	// Every problem a run is refused for before any step is known before Begin is written, so Begin names the steps
@@ -370,7 +358,7 @@ func (run *commandRun) execute() report.Outcome {
 			}
 		}
 	}
-	run.write(report.Begin{Command: run.command, Project: run.project.Name, Commit: commit, Base: inputs.BaseCommit, BuiltFrom: builtFrom, Steps: asked, RunReason: runReason})
+	run.write(report.Begin{Command: run.command, Project: run.project.Name, Commit: commit, Base: inputs.BaseCommit, Steps: asked, RunReason: runReason})
 	// Describe reads the install's pins from the commit it describes (Commands.md, describe, The install):
 	// STEWARD_CHANGE_COMMIT, else STEWARD_BASE_COMMIT, which a Local run of one commit names, else the checkout's
 	// `HEAD`.
@@ -404,17 +392,6 @@ func (run *commandRun) execute() report.Outcome {
 		return run.explain()
 	}
 	return run.runSteps(steps)
-}
-
-// builtFromProblem refuses a run of a command with steps for a project whose steward must be built from the base when
-// the runner didn't build it from the base, so a change can't exempt itself by building the steward that judges it.
-// Describe and explain judge nothing, and describe is how a runner learns the project needs a base build, so neither is
-// ever refused for this.
-func (run *commandRun) builtFromProblem() error {
-	if run.held == nil || !run.project.BuiltFromBase || run.inputs.BuiltFrom == BuiltFromBase {
-		return nil
-	}
-	return fmt.Errorf("this project's steward must be built from the base, and %s isn't Base", VariableBuiltFrom)
 }
 
 // askedProblem refuses a --step naming a step this run doesn't hold: the library's own FirstParent holds only on

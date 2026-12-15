@@ -15,14 +15,13 @@ import (
 // (libraryVariables), and then the project's own. Each command's steps hold the library's FirstParent, since any
 // command that runs steps may run on Integrate or Preview with a base, and a report that shows a step the declaration
 // never named would leave a person asking where it came from; its description says it is the library's and when it
-// runs. It says builtFrom Base when the project's steward must be built from the base.
+// runs.
 func declarationOf(project Project) report.Declaration {
 	declaration := report.Declaration{
-		Toolchains:    project.Toolchains,
-		Inputs:        slices.Concat(stewardVariables, libraryVariables, project.Inputs),
-		Metrics:       project.Metrics,
-		Events:        project.Events,
-		BuiltFromBase: project.BuiltFromBase,
+		Toolchains: project.Toolchains,
+		Inputs:     slices.Concat(stewardVariables, libraryVariables, project.Inputs),
+		Metrics:    project.Metrics,
+		Events:     project.Events,
 	}
 	for _, known := range commandWords {
 		held := heldCommand(project, known.command)
@@ -99,9 +98,6 @@ func describeDeclaration(words *strings.Builder, project string, declaration rep
 			fields = append(fields, plain(declaredField.Name)+" "+string(declaredField.Type))
 		}
 		fmt.Fprintf(words, "  %s: %s\n", plain(event.Name), strings.Join(fields, ", "))
-	}
-	if declaration.BuiltFromBase {
-		fmt.Fprintf(words, "\nIts steward must be built from the base, so a change can't exempt itself.\n")
 	}
 	describeInstall(words, declaration.Install)
 }

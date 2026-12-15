@@ -80,6 +80,25 @@ func TestARetiredVariableIsRefusedByName(test *testing.T) {
 	}
 }
 
+// TestARetiredBuildIsRefused refuses, exit 2 and before any step, a run whose runner names the commit the steward was
+// built from, which no name took over: the standard builds every steward from the commit it judges, so a runner that
+// still builds one from the base and lays the base in the checkout is told so rather than seeing the base judged.
+func TestARetiredBuildIsRefused(test *testing.T) {
+	test.Parallel()
+	for _, value := range []string{"Base", "Candidate"} {
+		test.Run(value, func(test *testing.T) {
+			test.Parallel()
+			ran := runWithRetired(test, map[string]string{"STEWARD_BUILT_FROM": value})
+			says := "STEWARD_BUILT_FROM is set, and the steward standard builds every steward from the commit it judges, " +
+				"and a runner sets nothing for that"
+			if ran.exit != 2 || ran.stepRan || !strings.Contains(ran.reason, says) || !strings.Contains(ran.stderr, says) {
+				test.Errorf("exited %d, the step ran %t, End said %q, want 2, no step, and End and standard error saying %q:\n%s",
+					ran.exit, ran.stepRan, ran.reason, says, ran.stderr)
+			}
+		})
+	}
+}
+
 // TestEveryRetiredVariableSetIsNamed names each retired variable an old runner sets together, in one refusal, and is
 // refused beside the new names, which an old runner never sets alone.
 func TestEveryRetiredVariableSetIsNamed(test *testing.T) {

@@ -71,7 +71,7 @@ func (ended *testsEnded) add(other testsEnded) {
 // (steward.Context.CountTests) as gotest.RunTests counts them: every test that passed, failed or was skipped, a subtest
 // and the test holding it each one, of every package that ran rather than replayed.
 func runTests(stepContext *steward.Context) error {
-	root, failure := treeUnderTest(stepContext)
+	root, failure := changeTree(stepContext)
 	if failure != nil {
 		return failure
 	}

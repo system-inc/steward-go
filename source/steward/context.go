@@ -48,8 +48,7 @@ type Context struct {
 	// check names the check RunChecks is running, empty outside one, and is the Where of a Failure written with none.
 	check string
 	// toolsRoot is the tree RunTool runs tools under in place of the project's root: the one InTree names while its work
-	// runs, the run's work tree while a Write generator is judged on a run built from the base, or the scratch tree a
-	// generator with no Check is judged in. Empty is the project's root.
+	// runs, or the scratch tree a generator with no Check is judged in. Empty is the project's root.
 	toolsRoot string
 	// heldBack is the first refusal or hold ChangeTree answered, which ends the step that way whatever it returns.
 	heldBack error
@@ -227,12 +226,10 @@ func (stepContext *Context) claimToolsRoot(root string) (giveBack func(), claime
 // generator's scratch tree holds them. When work returns, by an error or a panic among the ways, the tools run where
 // they ran before, and a panic goes on as it was.
 //
-// The caller named the tree, so it wins over the one a Tool marked UnderTest runs in: on a run built from the base,
-// with STEWARD_CHANGE_COMMIT naming the change, such a tool runs in this tree and not in the run's work tree, which
-// isn't made for it, and a Write generator judged meanwhile runs its tools here too. Which code the tree holds is the
-// caller's to answer for. A generator with no Check judged meanwhile still runs its tool in a scratch tree of its own,
-// since that tool writes, and the tools run in this tree again once it is judged. What TreeUnderTest opens and what
-// JudgedSet reads are the same as without it.
+// The caller named the tree, so a Tool marked UnderTest runs in it too, and so does a Write generator judged meanwhile.
+// Which code the tree holds is the caller's to answer for. A generator with no Check judged meanwhile still runs its
+// tool in a scratch tree of its own, since that tool writes, and the tools run in this tree again once it is judged.
+// What ChangeTree opens is the same as without it.
 func (stepContext *Context) InTree(role string, path string, work func() error) error {
 	named := strings.TrimSpace(report.OneLine(role))
 	if named == "" {
@@ -509,70 +506,6 @@ func (stepContext *Context) keepArtifact(name string, open func() (io.ReadCloser
 	}
 	kept = true
 	return nil
-}
-
-// JudgedSet is the set of things a step judges, its modules, packages or test files, read by read from a tree's own
-// configuration (libraries/nexus/source/steward/contract/Commands.md, Inputs, wall 4). Built from the base with
-// STEWARD_CHANGE_COMMIT naming the change, the set is the base's together with what the change adds: read from the
-// checkout, the base's tree, and from the change's read-only copy, never the work tree a tool adds to, it is every
-// name the base's set holds that still exists in the change's tree, in the base's order, then every name the
-// change's set holds that the base's doesn't, in the change's order, none twice. A change that drops a name
-// from its configuration while keeping what it names is still judged on it, so a change can't excuse itself from a
-// check by delisting it. Otherwise the set is read once from the tree TreeUnderTest opens, the tree whose code the
-// step runs, and answered as read.
-//
-// stillExists says whether a name the base's set holds is still in the change's tree, or answers why the tree can't
-// say. Nil reads a name as a path relative to the tree's root, with forward slashes, that is still there as a file,
-// directory or link, the link itself and not where it points; a name that is no such path is never there. A tree that
-// can't be copied answers as ChangeTree's does, and an error read or stillExists answers is answered as it is.
-func (stepContext *Context) JudgedSet(
-	read func(tree string) ([]string, error), stillExists func(tree string, name string) (bool, error),
-) ([]string, error) {
-	exists := stillExists
-	if exists == nil {
-		exists = pathStillExists
-	}
-	tree, failure := stepContext.underTestDirectory()
-	if failure != nil {
-		return nil, failure
-	}
-	if stepContext.Inputs.BuiltFrom != BuiltFromBase || stepContext.Inputs.ChangeCommit == nil {
-		return read(tree)
-	}
-	baseNames, failure := read(stepContext.WorkingDirectory)
-	if failure != nil {
-		return nil, failure
-	}
-	changeNames, failure := read(tree)
-	if failure != nil {
-		return nil, failure
-	}
-	judged := []string{}
-	seen := map[string]bool{}
-	for _, name := range baseNames {
-		if seen[name] {
-			continue
-		}
-		there, failure := exists(tree, name)
-		if failure != nil {
-			return nil, failure
-		}
-		if there {
-			judged = append(judged, name)
-			seen[name] = true
-		}
-	}
-	named := map[string]bool{}
-	for _, name := range baseNames {
-		named[name] = true
-	}
-	for _, name := range changeNames {
-		if !named[name] && !seen[name] {
-			judged = append(judged, name)
-			seen[name] = true
-		}
-	}
-	return judged, nil
 }
 
 // Baseline records what the next run compares against, handed back to it in STEWARD_PREVIOUS_BASELINE. The value

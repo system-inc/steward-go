@@ -105,8 +105,7 @@ func (objects looseObjects) commit(files map[string]string) string {
 // directoryGo is a ToolRunner whose go reads which.txt in the directory it runs in, says it, and for go list prints
 // the module's package unless it read added, noting each subcommand and what it read, so a test sees which tree each
 // go ran in. In a directory whose go.work uses no module there, it answers as go 1.27.4 does: it says so, and go list
-// -e prints the pattern it was handed and exits 0, while any other go exits 1. Its git, which writes the work tree's
-// index on a run built from the base, passes and is not noted.
+// -e prints the pattern it was handed and exits 0, while any other go exits 1.
 type directoryGo struct {
 	mutex sync.Mutex
 	ran   []string
@@ -116,9 +115,6 @@ func (fake *directoryGo) runner() steward.ToolRunner {
 	return steward.ToolRunner{
 		Find: func(name string) (string, error) { return "/fake/bin/" + name, nil },
 		Run: func(cancel context.Context, command steward.ToolCommand) (steward.ToolExit, error) {
-			if command.Path == "/fake/bin/git" {
-				return steward.ToolExit{}, nil
-			}
 			content, _ := os.ReadFile(filepath.Join(command.Directory, "which.txt"))
 			fake.mutex.Lock()
 			said := command.Arguments[0]
@@ -160,24 +156,23 @@ func (fake *directoryGo) commands() []string {
 	return slices.Clone(fake.ran)
 }
 
-// TestBuiltFromTheBaseGoRunsInTheChangesTree builds, vets, lists and tests the change's tree, and checks a go
-// test generator's golden files in it, when the steward was
-// built from the base, since the checkout holds the base's: every go runs in the change's copied tree, and the
-// modules are the change's own, so a module it adds is judged. Built from the change, every go runs in the
-// checkout.
-func TestBuiltFromTheBaseGoRunsInTheChangesTree(t *testing.T) {
+// TestGoRunsInTheCheckout builds, vets, lists and tests the change's tree, and checks a go test generator's golden
+// files in it: every go runs in the checkout, which holds the change's tree, and the modules are the change's own, read
+// from its read-only copy when a change is named, so a module it adds is judged.
+func TestGoRunsInTheCheckout(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	writeFixture(t, root, "go.mod", "module example.com/fixture\n\ngo 1.27\n")
-	writeFixture(t, root, "go.work", "go 1.27\n\nuse .\n")
-	writeFixture(t, root, "which.txt", "base\n")
-	change := looseObjects{t: t, gitDirectory: filepath.Join(root, ".git")}.commit(map[string]string{
+	files := map[string]string{
 		"go.mod":          "module example.com/fixture\n\ngo 1.27\n",
 		"go.work":         "go 1.27\n\nuse (\n\t.\n\t./added\n)\n",
 		"which.txt":       "change\n",
 		"added/go.mod":    "module example.com/fixture/added\n\ngo 1.27\n",
 		"added/which.txt": "added\n",
-	})
+	}
+	for name, contents := range files {
+		writeFixture(t, root, name, contents)
+	}
+	change := looseObjects{t: t, gitDirectory: filepath.Join(root, ".git")}.commit(files)
 	step := func(stepContext *steward.Context) error {
 		if failure := BuildModules(stepContext, ModulesPlan{}); failure != nil {
 			return failure
@@ -198,27 +193,18 @@ func TestBuiltFromTheBaseGoRunsInTheChangesTree(t *testing.T) {
 			GoTestGenerator("goldens", "./parser", "TestGolden", "update", []string{"parser/testdata"})})
 		return nil
 	}
-	for name, want := range map[string]struct {
-		variables map[string]string
-		ran       []string
-	}{
-		"built from the base": {
-			variables: map[string]string{steward.VariableChangeCommit: change, steward.VariableBuiltFrom: string(steward.BuiltFromBase),
-				steward.VariableBaseCommit: "1111111111111111111111111111111111111111"},
-			ran: []string{"build read change", "build read added", "vet read change", "vet read added", "list read change", "list read added", "env read added", "test -list read change",
-				"test read change", "test -run read change"},
-		},
-		"built from the change": {
-			variables: map[string]string{steward.VariableChangeCommit: change},
-			ran:       []string{"build read base", "vet read base", "list read base", "list read ", "test -list read base", "test read base", "test -run read base"},
-		},
+	want := []string{"build read change", "build read added", "vet read change", "vet read added", "list read change",
+		"list read added", "env read added", "test -list read change", "test read change", "test -run read change"}
+	for name, variables := range map[string]map[string]string{
+		"a change named":  {steward.VariableChangeCommit: change},
+		"no change named": {},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			fake := &directoryGo{}
-			runTreeStep(t, root, want.variables, fake.runner(), step)
-			if ran := fake.commands(); !slices.Equal(ran, want.ran) {
-				t.Errorf("go ran\n  %s\nwant\n  %s", strings.Join(ran, "\n  "), strings.Join(want.ran, "\n  "))
+			runTreeStep(t, root, variables, fake.runner(), step)
+			if ran := fake.commands(); !slices.Equal(ran, want) {
+				t.Errorf("go ran\n  %s\nwant\n  %s", strings.Join(ran, "\n  "), strings.Join(want, "\n  "))
 			}
 		})
 	}

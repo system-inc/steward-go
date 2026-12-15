@@ -1,13 +1,11 @@
 package steward
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 
 	"github.com/system-inc/steward-go/source/report"
@@ -215,30 +213,16 @@ func TestInTreeGivesTheToolsBack(t *testing.T) {
 	}
 }
 
-// countingGit counts the git commands a ToolRunner runs, the work tree's among them, and hands every command on.
-func countingGit(runner ToolRunner, count *atomic.Int64) ToolRunner {
-	run := runner.Run
-	runner.Run = func(cancel context.Context, command ToolCommand) (ToolExit, error) {
-		if filepath.Base(command.Path) == "git" {
-			count.Add(1)
-		}
-		return run(cancel, command)
-	}
-	return runner
-}
-
-// TestInTreeWinsOverTheWorkTree runs a Tool marked UnderTest, and a Write generator's tool, in InTree's tree on a run
-// built from the base with a change, where each would otherwise run in the run's work tree, and makes no work tree
-// for them, while the generator's files are still judged against the change's.
-func TestInTreeWinsOverTheWorkTree(t *testing.T) {
+// TestInTreeHoldsAToolUnderTestAndAWriteGenerator runs a Tool marked UnderTest, and a Write generator's tool, in
+// InTree's tree on a run with a change, while the generator's files are still judged against the change's.
+func TestInTreeHoldsAToolUnderTestAndAWriteGenerator(t *testing.T) {
 	t.Parallel()
 	root, change := generatorCheckout(t, regular("made\n"))
 	tree := namedTree(t)
-	variables := map[string]string{VariableChangeCommit: change, VariableBuiltFrom: string(BuiltFromBase), VariableBaseCommit: baseCommit}
+	variables := map[string]string{VariableChangeCommit: change, VariableBaseCommit: baseCommit}
 	tools := &treeReadingTools{}
-	var gitRuns atomic.Int64
 	var said string
-	ran := runVerifyStep(t, "verify", root, variables, countingGit(tools.runner(), &gitRuns), Project{Name: "example", Verify: &Command{Steps: []Step{{
+	ran := runVerifyStep(t, "verify", root, variables, tools.runner(), Project{Name: "example", Verify: &Command{Steps: []Step{{
 		Name: "Tests", Phase: report.PhaseTest, Run: func(stepContext *Context) error {
 			return stepContext.InTree(inTreeRole, tree, func() error {
 				if said := toolSaid(t, stepContext, Tool{Name: "go", UnderTest: true}); said != "read named at which.txt\n" {
@@ -251,9 +235,6 @@ func TestInTreeWinsOverTheWorkTree(t *testing.T) {
 	expectScratchRun(t, ran, 0, "Started Tests", "Ended Tests Passed", "End Passed")
 	if said != "read named at which.txt\n" {
 		t.Errorf("the Write generator's tool said %q, want InTree's tree's which.txt", said)
-	}
-	if runs := gitRuns.Load(); runs != 0 {
-		t.Errorf("git ran %d times, which makes a work tree, and InTree's tree holds the tools", runs)
 	}
 }
 
