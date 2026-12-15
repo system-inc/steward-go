@@ -91,9 +91,9 @@ func releaseCandidateOf(base string, others ...string) map[string]string {
 func passes(*Context) error { return nil }
 
 // skipsOnAReleaseCandidate is a step the project runs on every run reason but ReleaseCandidate, where it skips itself,
-// saying why. It reads the run reason from the inputs its Context holds.
+// saying why. It reads the run reason through its Context.
 func skipsOnAReleaseCandidate(stepContext *Context) error {
-	if stepContext.Inputs.RunReason == report.RunReasonReleaseCandidate {
+	if stepContext.RunReason() == report.RunReasonReleaseCandidate {
 		return Skip(notOnAReleaseCandidate)
 	}
 	return nil

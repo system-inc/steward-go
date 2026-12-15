@@ -69,6 +69,7 @@
                     "STEWARD_TASK",
                     "STEWARD_PREVIOUS_BASELINE",
                     "STEWARD_CACHE_DIRECTORY",
+                    "STEWARD_VERDICTS_DIRECTORY",
                     "STEWARD_ARTIFACTS_DIRECTORY",
                     "STEWARD_REPLAY",
                     "CGO_ENABLED",

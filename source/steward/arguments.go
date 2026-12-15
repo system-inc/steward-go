@@ -238,7 +238,8 @@ func commandList(project Project) string {
 
 // validateProject refuses a project whose declaration a report couldn't hold or a person couldn't call: an input the
 // library reads itself, a step with no name, a name used twice or one of the library's own steps', a phase outside the
-// contract's set, a step with nothing to run, a flag whose name is malformed, repeated or already taken, generators
+// contract's set, a step with nothing to run, a step whose declared reads stepReadsProblem refuses, a flag whose name is
+// malformed, repeated or already taken, generators
 // generatorsProblem refuses, or the project's own commands projectCommandsProblem refuses.
 func validateProject(project Project) error {
 	for _, input := range project.Inputs {
@@ -266,6 +267,9 @@ func validateProject(project Project) error {
 				return fmt.Errorf("the project's %s step %q has nothing to run", known.word, step.Name)
 			case step.Alongside && step.Phase == report.PhaseMeasure:
 				return fmt.Errorf("the project's %s step %q runs alongside others in the Measure phase, and a number taken while other steps share the cores is noise", known.word, step.Name)
+			}
+			if problem := stepReadsProblem(project, known.word, step); problem != nil {
+				return problem
 			}
 			names[step.Name] = true
 		}

@@ -199,6 +199,22 @@ func (checkout verdictCheckout) goEnvironment(names ...string) []string {
 	return strings.Split(strings.TrimSuffix(string(output), "\n"), "\n")
 }
 
+// programDigest is the sha256 of the file name finds on the path, or missing when it finds none, as a key's program
+// line holds it.
+func programDigest(t *testing.T, name string) string {
+	t.Helper()
+	found, failure := exec.LookPath(name)
+	if failure != nil {
+		return "missing"
+	}
+	content, failure := os.ReadFile(found)
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	digest := sha256.Sum256(content)
+	return hex.EncodeToString(digest[:])
+}
+
 func TestAVerdictsKeyIsTheSha256OfTheLinesTheContractSpells(t *testing.T) {
 	checkout := newVerdictCheckout(t, "/.cache/\n")
 	kept := &journal{}
@@ -213,7 +229,8 @@ func TestAVerdictsKeyIsTheSha256OfTheLinesTheContractSpells(t *testing.T) {
 	if failure != nil {
 		t.Fatalf("uname -r: %v", failure)
 	}
-	goSays := checkout.goEnvironment("GOVERSION", "GOOS", "GOARCH", "CGO_ENABLED", "GOEXPERIMENT", "GOFLAGS", "GOAMD64", "GOARM64")
+	goSays := checkout.goEnvironment("GOVERSION", "GOOS", "GOARCH", "CGO_ENABLED", "GOEXPERIMENT", "GOFLAGS", "GOAMD64", "GOARM64",
+		"GO111MODULE", "GOWORK", "CC", "CXX", "CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_LDFLAGS")
 	want := []string{
 		"contract 1",
 		`project "example"`,
@@ -236,6 +253,17 @@ func TestAVerdictsKeyIsTheSha256OfTheLinesTheContractSpells(t *testing.T) {
 		want = append(want, `variable GOAMD64 "`+goSays[6]+`"`)
 	case "arm64":
 		want = append(want, `variable GOARM64 "`+goSays[7]+`"`)
+	}
+	// The checkout is outside every workspace, so go env says GOWORK is empty.
+	want = append(want, `variable GO111MODULE "`+goSays[8]+`"`, `variable GOWORK "`+goSays[9]+`"`)
+	if goSays[3] == "1" {
+		for index, name := range []string{"CC", "CXX", "CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_LDFLAGS"} {
+			want = append(want, "variable "+name+` "`+goSays[10+index]+`"`)
+		}
+		for _, compiler := range []string{goSays[10], goSays[11]} {
+			name := strings.Fields(compiler)[0]
+			want = append(want, "program "+name+" "+programDigest(t, name))
+		}
 	}
 	want = append(want, "platform "+goSays[1]+" "+goSays[2]+" "+strings.TrimSpace(string(release)))
 	digest := sha256.Sum256([]byte(strings.Join(want, "\n") + "\n"))

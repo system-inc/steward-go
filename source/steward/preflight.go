@@ -88,7 +88,7 @@ type changeHistory struct {
 // in STEWARD_GIT_REPOSITORY's repository, or the checkout's when that is unset. Either missing is a refusal, but for a
 // change STEWARD_GIT_REPOSITORY's repository is behind on, which holds the run.
 func readChangeHistory(stepContext *Context) (changeHistory, error) {
-	change := stepContext.Inputs.ChangeCommit
+	change := stepContext.changeCommitInput()
 	if change == nil {
 		change = readHead(stepContext.WorkingDirectory)
 	}
@@ -99,7 +99,7 @@ func readChangeHistory(stepContext *Context) (changeHistory, error) {
 	if !found {
 		return changeHistory{}, Refuse(fmt.Sprintf("the checkout holds no git directory and %s is unset, so the change %s can't be read", VariableGitRepository, *change))
 	}
-	if behind := changeBehind(stepContext.WorkingDirectory, stepContext.Inputs.GitRepository, *change); behind != nil {
+	if behind := changeBehind(stepContext.WorkingDirectory, stepContext.GitRepository(), *change); behind != nil {
 		return changeHistory{}, behind
 	}
 	return changeHistory{change: *change, gitDirectory: gitDirectory, source: source}, nil
@@ -108,8 +108,8 @@ func readChangeHistory(stepContext *Context) (changeHistory, error) {
 // stepGitDirectory is the git directory a step reads history from: STEWARD_GIT_REPOSITORY's, or the checkout's when
 // that is unset, and source names which for a refusal's words. found is false when neither names one.
 func stepGitDirectory(stepContext *Context) (gitDirectory string, source string, found bool) {
-	if stepContext.Inputs.GitRepository != nil {
-		return historyGitDirectory(stepContext.WorkingDirectory, *stepContext.Inputs.GitRepository), VariableGitRepository, true
+	if repository := stepContext.GitRepository(); repository != nil {
+		return historyGitDirectory(stepContext.WorkingDirectory, *repository), VariableGitRepository, true
 	}
 	gitDirectory, found = gitDirectoryOf(stepContext.WorkingDirectory)
 	return gitDirectory, "the checkout's history", found
@@ -122,10 +122,11 @@ func (judged changeHistory) unreadable(failure error) error {
 
 // requireBase answers the base, or a refusal naming STEWARD_BASE_COMMIT for a step that needs one.
 func requireBase(stepContext *Context, purpose string) (string, error) {
-	if stepContext.Inputs.BaseCommit == nil {
+	base := stepContext.BaseCommit()
+	if base == nil {
 		return "", Refuse(fmt.Sprintf("%s is unset, and %s needs the base", VariableBaseCommit, purpose))
 	}
-	return *stepContext.Inputs.BaseCommit, nil
+	return *base, nil
 }
 
 // checkNotHeldByBase is NotHeldByBase's work.

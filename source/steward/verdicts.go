@@ -295,22 +295,8 @@ func recordVerdict(directory string, kept verdict, now time.Time) error {
 	if failure := encoder.Encode(kept); failure != nil {
 		return failure
 	}
-	if failure := os.MkdirAll(directory, 0o755); failure != nil {
-		return unwrapPath(failure)
-	}
-	written, failure := os.CreateTemp(directory, kept.Key+".json.*.writing")
-	if failure != nil {
-		return unwrapPath(failure)
-	}
-	_, failure = written.Write(text.Bytes())
-	failure = errors.Join(failure, written.Close())
-	if failure == nil {
-		failure = os.Rename(written.Name(), filepath.Join(directory, kept.Key+".json"))
-	}
-	if failure != nil {
-		// Ignored: the file half written is the run's own, and one left behind matches no verdict's name.
-		_ = os.Remove(written.Name())
-		return unwrapPath(failure)
+	if failure := writeFileWhole(directory, kept.Key+".json", text.Bytes()); failure != nil {
+		return failure
 	}
 	entries, failure := os.ReadDir(directory)
 	if failure != nil {
@@ -340,7 +326,7 @@ func ReadCheckoutInputs(bounded context.Context, root string, variables map[stri
 	if failure != nil {
 		return CheckoutInputs{}, failure
 	}
-	goLines, failure := readGoInputs(bounded, outermost, variables)
+	goLines, failure := readGoInputs(bounded, root, variables)
 	if failure != nil {
 		return CheckoutInputs{}, failure
 	}
@@ -448,43 +434,26 @@ func checkoutChange(status string, relative string) error {
 	return nil
 }
 
-// goInputNames are what readGoInputs asks `go env`, in the order it prints them.
-var goInputNames = []string{"GOVERSION", "GOOS", "GOARCH", "CGO_ENABLED", "GOEXPERIMENT", "GOFLAGS", "GOAMD64", "GOARM64"}
-
-// readGoInputs is what a Go steward's steps read from outside every tree, as the contract's key spells it for one:
-// `runtime go <version>` as `go env GOVERSION` says it; `variable <name> <value>` for each of CGO_ENABLED, GOEXPERIMENT,
-// GOFLAGS, and GOAMD64 on amd64 or GOARM64 on arm64, as `go env` says them; and `platform <GOOS> <GOARCH> <release>`,
-// the release as `uname -r` says it. No `installed` line, since go's module cache is named by content and pinned by
-// go.sum, which is in a tree. go runs in root with the run's variables, so it reads what the steps' go reads.
+// readGoInputs is what a Go steward's steps read from outside every tree, as the contract's key spells it for one
+// (goToolchainLines): the runtime, Go's variables as `go env` says them, its workspace and module mode among them,
+// cgo's compilers and their flags when cgo is on, and the platform, the release as `uname -r` says it. No `installed`
+// line, since go's module cache is named by content and pinned by go.sum, which is in a tree. go runs in root with the
+// run's variables, so it reads what the steps' go reads.
 func readGoInputs(bounded context.Context, root string, variables map[string]string) ([]string, error) {
-	said, failure := runVerdictProgram(bounded, root, variables, "go", append([]string{"env"}, goInputNames...)...)
+	said, failure := runVerdictProgram(bounded, root, variables, "go", append([]string{"env", "-json"}, goEnvironmentNames...)...)
 	if failure != nil {
 		return nil, failure
 	}
-	values := strings.Split(said, "\n")
-	if len(values) != len(goInputNames) || values[0] == "" {
-		return nil, fmt.Errorf("go env printed %d lines for %d names, so the go a step runs can't be named", len(values), len(goInputNames))
-	}
 	goEnvironment := map[string]string{}
-	for index, name := range goInputNames {
-		goEnvironment[name] = values[index]
+	if failure := json.Unmarshal([]byte(said), &goEnvironment); failure != nil {
+		return nil, fmt.Errorf("go env -json printed what isn't JSON, so the go a step runs can't be named: %v", failure)
 	}
 	release, failure := runVerdictProgram(bounded, root, variables, "uname", "-r")
 	if failure != nil {
 		return nil, failure
 	}
-	lines := []string{"runtime go " + goEnvironment["GOVERSION"]}
-	names := []string{"CGO_ENABLED", "GOEXPERIMENT", "GOFLAGS"}
-	switch goEnvironment["GOARCH"] {
-	case "amd64":
-		names = append(names, "GOAMD64")
-	case "arm64":
-		names = append(names, "GOARM64")
-	}
-	for _, name := range names {
-		lines = append(lines, "variable "+name+" "+jsonText(goEnvironment[name]))
-	}
-	return append(lines, "platform "+goEnvironment["GOOS"]+" "+goEnvironment["GOARCH"]+" "+release), nil
+	lines, _, failure := goToolchainLines(goEnvironment, rootsOf(root), release, pathProgramDigest(root, variables["PATH"]))
+	return lines, failure
 }
 
 // gitRepositoryVariables are the variables git reads for which repository, index and objects to use, which git sets

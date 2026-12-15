@@ -47,9 +47,9 @@ func orderedSteps(held *Command, withFirstParent bool, generators []Generator) [
 // files. The change is STEWARD_CHANGE_COMMIT, or the checkout's HEAD when that is unset, and its history is
 // STEWARD_GIT_REPOSITORY's, or the checkout's when that is unset. A change it can't read is a refusal, never a pass.
 func checkFirstParent(stepContext *Context) error {
-	inputs := stepContext.Inputs
+	base := stepContext.BaseCommit()
 	// The step runs only with a base, and says so rather than read a nil one should that ever change.
-	if inputs.BaseCommit == nil {
+	if base == nil {
 		return Refuse(VariableBaseCommit + " is unset, and the first parent check needs the base to hold the change to")
 	}
 	judged, failure := readChangeHistory(stepContext)
@@ -61,10 +61,10 @@ func checkFirstParent(stepContext *Context) error {
 		return Refuse(fmt.Sprintf("the change %s can't be read from %s: %v", judged.change, judged.source, failure))
 	}
 	if parent == nil {
-		return fmt.Errorf("the change %s has no parent, and %s is %s, so it isn't a merge made on the base", judged.change, VariableBaseCommit, *inputs.BaseCommit)
+		return fmt.Errorf("the change %s has no parent, and %s is %s, so it isn't a merge made on the base", judged.change, VariableBaseCommit, *base)
 	}
-	if *parent != *inputs.BaseCommit {
-		return fmt.Errorf("the change %s has the first parent %s, and %s is %s, so it isn't the merge made on the base", judged.change, *parent, VariableBaseCommit, *inputs.BaseCommit)
+	if *parent != *base {
+		return fmt.Errorf("the change %s has the first parent %s, and %s is %s, so it isn't the merge made on the base", judged.change, *parent, VariableBaseCommit, *base)
 	}
 	return nil
 }

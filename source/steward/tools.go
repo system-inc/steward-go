@@ -303,7 +303,8 @@ func (stepContext *Context) runProgram(tool Tool, program string, variables []st
 
 // toolVariables are the variables a tool runs with: the run's own, with the tool's set over them and its unset
 // taken out, as name=value sorted by name, each name once, so the same run hands the same tool the same list.
-// A name both set and unset, or one no program could be handed, is an error to the step.
+// STEWARD_VERDICTS_DIRECTORY is never among them, so no tool's write lands on a step verdict. A name both set and
+// unset, or one no program could be handed, is an error to the step.
 func toolVariables(runVariables map[string]string, tool Tool) ([]string, error) {
 	for name := range tool.Variables {
 		if name == "" || strings.ContainsAny(name, "=\x00") {
@@ -323,6 +324,7 @@ func toolVariables(runVariables map[string]string, tool Tool) ([]string, error) 
 	for _, name := range tool.Unset {
 		delete(merged, name)
 	}
+	delete(merged, VariableVerdictsDirectory)
 	variables := make([]string, 0, len(merged))
 	for _, name := range slices.Sorted(maps.Keys(merged)) {
 		variables = append(variables, name+"="+merged[name])

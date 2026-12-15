@@ -230,7 +230,7 @@ func runGenerate(project Project, arguments []string, environment Environment) i
 	for _, listed := range withReads(generatorGrammar.listed(project.Generators, nil), reached.listed(project.Generators)) {
 		generatorContext := &Context{
 			Context:          context.Background(),
-			Inputs:           inputs,
+			inputs:           inputs,
 			WorkingDirectory: environment.WorkingDirectory,
 			StandardOutput:   environment.StandardOutput,
 			StandardError:    environment.StandardError,

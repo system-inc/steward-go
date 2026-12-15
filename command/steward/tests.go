@@ -115,10 +115,10 @@ func testModule(stepContext *steward.Context, root string, module gotest.ModuleP
 	// runs -count=1 too, and keeps the cache program, since it keeps what it warms.
 	var variables map[string]string
 	switch {
-	case stepContext.Inputs.Replay == steward.ReplayNone:
+	case stepContext.Replay() == steward.ReplayNone:
 		arguments = append(arguments, "-count=1")
 		variables = map[string]string{"GOCACHEPROG": ""}
-	case gotest.RunsEveryTest(stepContext.Inputs):
+	case gotest.RunsEveryTest(stepContext.RunReason()):
 		arguments = append(arguments, "-count=1")
 	}
 	result, failure := stepContext.RunTool(steward.Tool{Name: "go", UnderTest: true, Arguments: append(arguments, module.Packages...), Directory: directory, Variables: variables, StandardOutput: &events})

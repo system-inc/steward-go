@@ -25,8 +25,6 @@ import (
 type Context struct {
 	// Context is cancelled when the command's deadline passes. A step passes it to whatever it waits on.
 	context.Context
-	// Inputs are the STEWARD_ variables, already read by their grammar.
-	Inputs Inputs
 	// WorkingDirectory is the project's root, an absolute path. Text a step puts in the report names
 	// paths relative to it, never this path.
 	WorkingDirectory string
@@ -36,6 +34,15 @@ type Context struct {
 
 	step Step
 	run  *commandRun
+	// inputs are the STEWARD_ variables, already read by their grammar, which a step reads through the method named
+	// for each, so each one it reads is noted in reads.
+	inputs Inputs
+	// reads are each value of the run the step read, in the order first read: a STEWARD_ variable, one of the
+	// project's own variables, or the commit judged. A verdict kept of the step answers only a run that reads the same
+	// (step_verdicts.go).
+	reads []verdictRead
+	// verdict is how the step's verdict is kept and replayed on this run, nil for a step that declares nothing.
+	verdict *stepVerdictOfRun
 	// lane holds what the step writes until its turn when it runs alongside other steps, and is nil when it runs alone,
 	// writing straight to the report and the streams.
 	lane   *stepLane
@@ -92,14 +99,114 @@ func (stepContext *Context) Flag(name string) (value string, given bool) {
 	return value, given
 }
 
-// Variable reads one of the variables the project declares in Project.Inputs. Reading a variable the
-// project doesn't declare panics, which fails the step: a declaration that leaves out what the steward
-// reads would mislead whoever trusts it. The STEWARD_ variables are read already, in Inputs.
+// Variable reads one of the variables the project declares in Project.Inputs, noting the read, so a verdict kept of
+// the step answers only a run where it reads the same. Reading a variable the project doesn't declare panics, which
+// fails the step: a declaration that leaves out what the steward reads would mislead whoever trusts it. The STEWARD_
+// variables are read already, each through the method named for it.
 func (stepContext *Context) Variable(name string) (value string, set bool) {
 	if !slices.Contains(stepContext.run.project.Inputs, name) {
 		panic(fmt.Sprintf("the step reads the variable %s, which the project doesn't declare in its inputs", name))
 	}
-	return stepContext.run.environment.variable(name)
+	value, set = stepContext.run.environment.variable(name)
+	if set {
+		stepContext.noteRead(name, &value)
+	} else {
+		stepContext.noteRead(name, nil)
+	}
+	return value, set
+}
+
+// verdictRead is one value of the run a step read, as a kept step verdict holds it: its name, and its value, nil for
+// a variable that wasn't set.
+type verdictRead struct {
+	Name  string  `json:"name"`
+	Value *string `json:"value,omitempty"`
+}
+
+// noteRead notes that the step read name as value, nil for unset, keeping the place of its first read.
+func (stepContext *Context) noteRead(name string, value *string) {
+	stepContext.mutex.Lock()
+	defer stepContext.mutex.Unlock()
+	if slices.ContainsFunc(stepContext.reads, func(read verdictRead) bool { return read.Name == name }) {
+		return
+	}
+	stepContext.reads = append(stepContext.reads, verdictRead{Name: name, Value: copyOf(value)})
+}
+
+// readsNow are the values of the run the step has read so far, in the order first read.
+func (stepContext *Context) readsNow() []verdictRead {
+	stepContext.mutex.Lock()
+	defer stepContext.mutex.Unlock()
+	return slices.Clone(stepContext.reads)
+}
+
+// RunReason is STEWARD_RUN_REASON: why the steward runs, Local when the runner set none. A Local run of one commit,
+// rather than of a change, and every ReleaseCandidate run name it as BaseCommit with no change commit, so the tree
+// judged is the base itself, as on Warm. Each of these methods notes the read, so a verdict kept of the step answers
+// only a run where it reads the same.
+func (stepContext *Context) RunReason() report.RunReason {
+	stepContext.noteRead(VariableRunReason, new(string(stepContext.inputs.RunReason)))
+	return stepContext.inputs.RunReason
+}
+
+// changeCommitInput is STEWARD_CHANGE_COMMIT, nil when it isn't set: the commit to judge when it isn't the checkout's
+// own HEAD. A step reads the commit judged through ChangeCommit.
+func (stepContext *Context) changeCommitInput() *string {
+	stepContext.noteRead(VariableChangeCommit, stepContext.inputs.ChangeCommit)
+	return copyOf(stepContext.inputs.ChangeCommit)
+}
+
+// BaseCommit is STEWARD_BASE_COMMIT, nil when it isn't set: the full commit the change is judged against, the base's
+// tip the runner merged it onto. A step that needs one and finds nil refuses, naming STEWARD_BASE_COMMIT, rather than
+// guess one such as HEAD^.
+func (stepContext *Context) BaseCommit() *string {
+	stepContext.noteRead(VariableBaseCommit, stepContext.inputs.BaseCommit)
+	return copyOf(stepContext.inputs.BaseCommit)
+}
+
+// GitRepository is STEWARD_GIT_REPOSITORY, nil when it isn't set: a directory holding a git repository with the
+// change's history, to read only.
+func (stepContext *Context) GitRepository() *string {
+	stepContext.noteRead(VariableGitRepository, stepContext.inputs.GitRepository)
+	return copyOf(stepContext.inputs.GitRepository)
+}
+
+// Task is STEWARD_TASK, nil when it isn't set: the task the change finishes, for an integration's message.
+func (stepContext *Context) Task() *string {
+	stepContext.noteRead(VariableTask, stepContext.inputs.Task)
+	return copyOf(stepContext.inputs.Task)
+}
+
+// PreviousBaseline is the JSON the last Baseline object held, from STEWARD_PREVIOUS_BASELINE, nil when the runner
+// handed none or handed it empty to say there is none: a step says so rather than comparing with nothing.
+func (stepContext *Context) PreviousBaseline() json.RawMessage {
+	if stepContext.inputs.PreviousBaseline == nil {
+		stepContext.noteRead(VariablePreviousBaseline, nil)
+		return nil
+	}
+	stepContext.noteRead(VariablePreviousBaseline, new(string(stepContext.inputs.PreviousBaseline)))
+	return slices.Clone(stepContext.inputs.PreviousBaseline)
+}
+
+// CacheDirectory is STEWARD_CACHE_DIRECTORY, nil when it isn't set: a directory the steward may keep across runs on
+// this machine, as Inputs.CacheDirectory says.
+func (stepContext *Context) CacheDirectory() *string {
+	stepContext.noteRead(VariableCacheDirectory, stepContext.inputs.CacheDirectory)
+	return copyOf(stepContext.inputs.CacheDirectory)
+}
+
+// ArtifactsDirectory is STEWARD_ARTIFACTS_DIRECTORY, nil when it isn't set: where release writes each Artifact's
+// file, as Inputs.ArtifactsDirectory says.
+func (stepContext *Context) ArtifactsDirectory() *string {
+	stepContext.noteRead(VariableArtifactsDirectory, stepContext.inputs.ArtifactsDirectory)
+	return copyOf(stepContext.inputs.ArtifactsDirectory)
+}
+
+// Replay is STEWARD_REPLAY, Kept when the runner set none: whether a step may replay a verdict that was kept, or
+// ReplayNone for a run that reads nothing kept and runs every unit.
+func (stepContext *Context) Replay() Replay {
+	stepContext.noteRead(VariableReplay, new(string(stepContext.inputs.Replay)))
+	return stepContext.inputs.Replay
 }
 
 // Machine is the machine the run is on, as the report's Machine says it, read as the run began: nil when nothing
@@ -274,7 +381,7 @@ func (stepContext *Context) toolsRootNow() string {
 // filled in with this step's name. A Replayed unit is refused when STEWARD_REPLAY is None, since that run reads
 // nothing kept and every unit runs.
 func (stepContext *Context) Unit(unit report.UnitEnded) error {
-	if unit.Outcome == report.StepReplayed && stepContext.Inputs.Replay == ReplayNone {
+	if unit.Outcome == report.StepReplayed && stepContext.inputs.Replay == ReplayNone {
 		return fmt.Errorf("steward: the unit %q says it was replayed, and %s is None, so every unit runs", unit.Name, VariableReplay)
 	}
 	unit.Step = stepContext.step.Name
@@ -483,7 +590,8 @@ func (stepContext *Context) keepArtifact(name string, open func() (io.ReadCloser
 		return fmt.Errorf("steward: the artifact %s's file can't be read: %w", name, unwrapPath(failure))
 	}
 	defer content.Close() // Ignored: the bytes were only read, and what was read is checked as it is copied.
-	if stepContext.Inputs.ArtifactsDirectory == nil {
+	artifactsDirectory := stepContext.ArtifactsDirectory()
+	if artifactsDirectory == nil {
 		artifact, failure := describeArtifact(name, content, io.Discard)
 		if failure != nil {
 			return failure
@@ -494,7 +602,7 @@ func (stepContext *Context) keepArtifact(name string, open func() (io.ReadCloser
 		kept = true
 		return nil
 	}
-	directory := *stepContext.Inputs.ArtifactsDirectory
+	directory := *artifactsDirectory
 	if !filepath.IsAbs(directory) {
 		directory = filepath.Join(stepContext.WorkingDirectory, directory)
 	}

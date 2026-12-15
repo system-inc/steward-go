@@ -1,0 +1,659 @@
+package steward
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"github.com/system-inc/steward-go/source/report"
+)
+
+// A step verdict's key (libraries/nexus/source/steward/contract/Commands.md, verify, Verdicts kept step by step) is the
+// sha256 of lines: what every step's key holds without the step saying so, the contract, the project, the command, the
+// project's own flags given, the toolchains at the versions the Machine read, Go's own lines, the steward's build and
+// every file under steward/, then the step and what it declares it reads. Each line is written as How a line is
+// written says, a field a project, a person or a tool chooses as a JSON string (jsonText) and every other field plain.
+// Nexus's source/steward/verdicts/tests/VerdictCases.json holds a few steps' inputs with the exact lines and key each
+// yields, and step_verdict_key_test.go holds every Go case to them.
+
+// stewardFolderPath is the folder of a Go steward's own code and settings: `go list -deps -json ./steward` names its
+// build, and every file of the tree under it is a settings line.
+const stewardFolderPath = "steward"
+
+// stewardMainPath is the file a root must hold for its steward's build to be keyed.
+const stewardMainPath = stewardFolderPath + "/main.go"
+
+// missingDigest is the digest written for a file git tracks that the disk lost, a go.sum a module lacks, or a program
+// the path finds nowhere.
+const missingDigest = "missing"
+
+// StepVerdictKeeper reads what a verify's step verdicts are keyed and kept by outside the steward itself.
+// FromProcess hands ReadStepVerdictSources; a test hands a keeper of its own, or none.
+type StepVerdictKeeper struct {
+	// Read reads, for the project at root with variables as the run's own, the tree's files, where the store is kept,
+	// what go says of the toolchain and the steward's build, and how to find a program's digest, or answers why they
+	// can't be read, when no step verdict is kept or replayed. bounded ends with the command's deadline. Nil reads
+	// none, and nothing is kept or replayed.
+	Read func(bounded context.Context, root string, variables map[string]string) (StepVerdictSources, error)
+}
+
+// StepVerdictSources are what a step verdict's key and store read from outside the steward: the tree, git's store, go
+// and the path.
+type StepVerdictSources struct {
+	// Files are every file the tree holds: what git tracks, a file deleted on disk among them, and every file it
+	// neither tracks nor ignores, in root's repository and through each submodule checked out under it, relative to the
+	// root with forward slashes, sorted by code point.
+	Files []string
+	// StoreRoot is the directory whose .cache/steward/verdicts/steps keeps the step verdicts when
+	// STEWARD_VERDICTS_DIRECTORY is unset: the main checkout of the project's repository, the working tree whose .git
+	// is git's common directory, or the project's own root when that directory has no working tree as its parent, or
+	// outside any repository.
+	StoreRoot string
+	// StoreIgnored says whether git ignores .cache/steward/verdicts/steps in StoreRoot, as a store there must be.
+	StoreIgnored bool
+	// GoEnvironment is what `go env` says of each of goEnvironmentNames, run from the root with the run's variables.
+	GoEnvironment map[string]string
+	// Roots are the root as go may spell it, as handed and with its links resolved, by which `go env GOWORK` names a
+	// workspace file.
+	Roots []string
+	// Release is the operating system's release, as `uname -r` says it.
+	Release string
+	// Packages are each package of the steward's build outside the standard library and the module cache, as
+	// `go list -deps -json ./steward` names them, run from the root. Empty when the root holds no steward/main.go.
+	Packages []GoPackage
+	// ProgramDigest is the sha256 of the file a program's name finds on the run's path, or the file itself when the
+	// name holds a slash, or missing. Nil finds none.
+	ProgramDigest func(name string) string
+}
+
+// GoPackage is one package of a Go steward's build, as `go list -deps -json` names it.
+type GoPackage struct {
+	// Directory is the package's directory relative to the root, with forward slashes, starting `../` for one outside it.
+	Directory string
+	// Module is the directory holding its module's go.mod, relative to the root, or nil for a vendored package, whose
+	// module has no go.mod in the tree.
+	Module *string
+	// Files are every file go list names for the package, relative to its directory: GoFiles, CgoFiles, CFiles,
+	// CXXFiles, MFiles, HFiles, FFiles, SFiles, SwigFiles, SwigCXXFiles, SysoFiles, EmbedFiles, IgnoredGoFiles and
+	// IgnoredOtherFiles, so no build constraint hides one.
+	Files []string
+}
+
+// goEnvironmentNames are what ReadStepVerdictSources asks `go env`: the facts Go's toolchain lines and the steward's
+// build read.
+var goEnvironmentNames = []string{
+	"GOVERSION", "GOOS", "GOARCH", "CGO_ENABLED", "GOEXPERIMENT", "GOFLAGS", "GOAMD64", "GOARM64", "GO111MODULE", "GOWORK",
+	"CC", "CXX", "CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_LDFLAGS", "GOMODCACHE",
+}
+
+// stepKeySources are everything a step's key is made of beyond the step: the project, the flags given, each declared
+// toolchain at the version the Machine read, empty for one it didn't, what was read outside the steward, and the tree's
+// digests.
+type stepKeySources struct {
+	project    string
+	flags      map[string]string
+	toolchains map[string]string
+	read       StepVerdictSources
+	digests    *treeDigests
+}
+
+// stepKeyBase is what every step's key holds that the step needn't say, in the contract's order: the contract's
+// version, the project, the command, the project's own flags given sorted by name, each toolchain the declaration names
+// sorted by name at the version the Machine read, Go's own toolchain lines (goToolchainLines), the steward's build
+// (goBuildLines), and a settings line for each file of the tree under steward/. It answers why none can be named: a
+// toolchain whose version wasn't read, a workspace file outside the root, or a build that can't be keyed.
+func stepKeyBase(sources stepKeySources) ([]string, error) {
+	lines := []string{
+		"contract " + strconv.Itoa(verdictContractVersion),
+		"project " + jsonText(sources.project),
+		"command Verify",
+	}
+	for _, name := range slices.Sorted(maps.Keys(sources.flags)) {
+		lines = append(lines, "flag "+name+" "+jsonText(sources.flags[name]))
+	}
+	for _, name := range slices.Sorted(maps.Keys(sources.toolchains)) {
+		version := sources.toolchains[name]
+		if version == "" {
+			return nil, fmt.Errorf("%s's version wasn't read", name)
+		}
+		lines = append(lines, "toolchain "+name+" "+jsonText(version))
+	}
+	toolchain, workspace, failure := goToolchainLines(sources.read.GoEnvironment, sources.read.Roots, sources.read.Release, sources.read.ProgramDigest)
+	if failure != nil {
+		return nil, failure
+	}
+	lines = append(lines, toolchain...)
+	build, failure := goBuildLines(sources.read.Packages, workspace, sources.digests)
+	if failure != nil {
+		return nil, failure
+	}
+	lines = append(lines, build...)
+	for _, file := range sources.read.Files {
+		if strings.HasPrefix(file, stewardFolderPath+"/") {
+			lines = append(lines, "settings "+jsonText(file)+" "+sources.digests.digest(file))
+		}
+	}
+	return lines, nil
+}
+
+// stepKeyLines are a step's own lines after the base's: `step <phase> <name>`, a program line for each program it
+// declares in the order declared, a variable line for each variable it declares in the order declared, `unset` for one
+// that isn't set, a file line for each file of the tree its globs match in the tree's order, and then the lines it names
+// itself. value reads a variable as the run has it.
+func stepKeyLines(step Step, sources stepKeySources, value func(name string) (string, bool), own []string) []string {
+	lines := []string{"step " + string(step.Phase) + " " + jsonText(step.Name)}
+	for _, program := range step.Reads.Programs {
+		lines = append(lines, "program "+program+" "+programDigestOf(sources.read.ProgramDigest, program))
+	}
+	for _, name := range step.Reads.Variables {
+		read, set := value(name)
+		if !set {
+			lines = append(lines, "variable "+name+" unset")
+			continue
+		}
+		lines = append(lines, "variable "+name+" "+jsonText(read))
+	}
+	if len(step.Reads.Files) > 0 {
+		for _, file := range sources.read.Files {
+			if slices.ContainsFunc(step.Reads.Files, func(glob string) bool { return globMatches(glob, file) }) {
+				lines = append(lines, "file "+jsonText(file)+" "+sources.digests.digest(file))
+			}
+		}
+	}
+	return append(lines, own...)
+}
+
+// programDigestOf is what find answers for name, or missing when there is nothing to ask.
+func programDigestOf(find func(name string) string, name string) string {
+	if find == nil {
+		return missingDigest
+	}
+	return find(name)
+}
+
+/*
+ * goToolchainLines are a Go steward's own lines, as Verdicts a local run keeps names them: `runtime go <version>` as
+ * `go env GOVERSION` says it; `variable <name> <value>` for each of CGO_ENABLED, GOEXPERIMENT, GOFLAGS, GOAMD64 on
+ * amd64 or GOARM64 on arm64, GO111MODULE and GOWORK, in that order, as go env says them, GOWORK's workspace file named
+ * by its path relative to the root; with cgo on, the variable lines of CC, CXX, CGO_CFLAGS, CGO_CPPFLAGS, CGO_CXXFLAGS
+ * and CGO_LDFLAGS, then a program line for CC and then CXX, its name the first word of the value; and
+ * `platform <GOOS> <GOARCH> <release>`. It answers the workspace file too, relative to the root, empty when go builds
+ * with none, and refuses one outside the root, since no line would hold its bytes.
+ */
+func goToolchainLines(environment map[string]string, roots []string, release string, programDigest func(name string) string) ([]string, string, error) {
+	for _, name := range []string{"GOVERSION", "GOOS", "GOARCH"} {
+		if environment[name] == "" {
+			return nil, "", fmt.Errorf("go env says nothing of %s, so the go a step runs can't be named", name)
+		}
+	}
+	workspace, written, failure := goWorkspace(environment["GOWORK"], roots)
+	if failure != nil {
+		return nil, "", failure
+	}
+	lines := []string{"runtime go " + environment["GOVERSION"]}
+	names := []string{"CGO_ENABLED", "GOEXPERIMENT", "GOFLAGS"}
+	switch environment["GOARCH"] {
+	case "amd64":
+		names = append(names, "GOAMD64")
+	case "arm64":
+		names = append(names, "GOARM64")
+	}
+	for _, name := range append(names, "GO111MODULE") {
+		lines = append(lines, "variable "+name+" "+jsonText(environment[name]))
+	}
+	lines = append(lines, "variable GOWORK "+jsonText(written))
+	// cgo's compilers and their flags change what builds, so they key only a build that runs them.
+	if environment["CGO_ENABLED"] == "1" {
+		for _, name := range []string{"CC", "CXX", "CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_LDFLAGS"} {
+			lines = append(lines, "variable "+name+" "+jsonText(environment[name]))
+		}
+		for _, name := range []string{"CC", "CXX"} {
+			words := strings.Fields(environment[name])
+			if len(words) == 0 {
+				return nil, "", fmt.Errorf("go env says %s is empty, so the compiler cgo runs can't be named", name)
+			}
+			lines = append(lines, "program "+words[0]+" "+programDigestOf(programDigest, words[0]))
+		}
+	}
+	return append(lines, "platform "+environment["GOOS"]+" "+environment["GOARCH"]+" "+release), workspace, nil
+}
+
+// goWorkspace reads `go env GOWORK`: the workspace file relative to the first of roots holding it, with forward
+// slashes, as both the file go builds with and the value its variable line writes; or, for off and the empty value,
+// no file and the value as it is. A workspace file under none of roots is refused.
+func goWorkspace(said string, roots []string) (workspace string, written string, failure error) {
+	if said == "" || said == "off" || !filepath.IsAbs(said) {
+		return "", said, nil
+	}
+	for _, root := range roots {
+		relative, failure := filepath.Rel(root, said)
+		if failure == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+			return filepath.ToSlash(relative), filepath.ToSlash(relative), nil
+		}
+	}
+	return "", "", errors.New("go env names a workspace file outside the root, whose bytes no line can hold")
+}
+
+/*
+ * goBuildLines are `build <path> <digest>` for a Go steward's own build, so a change to the steward's code reruns every
+ * step: every file go list names for each package, a vendored one among them; the go.mod and go.sum of each package's
+ * module that has them in the tree, a go.sum that isn't there written missing; vendor/modules.txt when the root holds
+ * it; and, when go builds with a workspace file, that file and the .sum beside it; each path once, in code point order.
+ * A package of the standard library or the module cache is keyed by the runtime line and go.sum, and is never among
+ * packages. A root holding no steward/main.go, or a package or module outside the root, keeps and replays nothing.
+ */
+func goBuildLines(packages []GoPackage, workspace string, digests *treeDigests) ([]string, error) {
+	if digests.digest(stewardMainPath) == missingDigest {
+		return nil, fmt.Errorf("the root holds no %s, so the steward's build can't be keyed", stewardMainPath)
+	}
+	paths := map[string]bool{}
+	for _, built := range packages {
+		if !isInsideRoot(built.Directory) {
+			return nil, fmt.Errorf("the steward builds %s from outside the root, so its build can't be keyed", built.Directory)
+		}
+		for _, file := range built.Files {
+			paths[path.Join(built.Directory, file)] = true
+		}
+		if built.Module == nil {
+			continue
+		}
+		if !isInsideRoot(*built.Module) {
+			return nil, fmt.Errorf("the steward builds %s of a module outside the root, so its build can't be keyed", built.Directory)
+		}
+		paths[path.Join(*built.Module, "go.mod")] = true
+		paths[path.Join(*built.Module, "go.sum")] = true
+	}
+	if digests.digest("vendor/modules.txt") != missingDigest {
+		paths["vendor/modules.txt"] = true
+	}
+	if workspace != "" {
+		paths[workspace] = true
+		paths[workspace+".sum"] = true
+	}
+	lines := make([]string, 0, len(paths))
+	// Go orders strings by their bytes, which in UTF-8 is the order of their code points.
+	for _, file := range slices.Sorted(maps.Keys(paths)) {
+		lines = append(lines, "build "+jsonText(file)+" "+digests.digest(file))
+	}
+	return lines, nil
+}
+
+// isInsideRoot says whether a path relative to the root, with forward slashes, lies inside it.
+func isInsideRoot(relative string) bool {
+	cleaned := path.Clean(relative)
+	return relative != "" && !path.IsAbs(cleaned) && cleaned != ".." && !strings.HasPrefix(cleaned, "../")
+}
+
+// treeDigests are the digests of files under one root, each read once however many lines hold it.
+type treeDigests struct {
+	root    string
+	digests map[string]string
+}
+
+func newTreeDigests(root string) *treeDigests {
+	return &treeDigests{root: root, digests: map[string]string{}}
+}
+
+// digest is the sha256 of the file at file, relative to the root with forward slashes, or missing when there is no
+// file there to read, as a file git tracks that the disk lost.
+func (digests *treeDigests) digest(file string) string {
+	if known, found := digests.digests[file]; found {
+		return known
+	}
+	digest := missingDigest
+	if content, failure := os.ReadFile(filepath.Join(digests.root, filepath.FromSlash(file))); failure == nil {
+		digest = sha256Text(content)
+	}
+	digests.digests[file] = digest
+	return digest
+}
+
+// sha256Text is the lowercase hex sha256 of content.
+func sha256Text(content []byte) string {
+	sum := sha256.Sum256(content)
+	return hex.EncodeToString(sum[:])
+}
+
+// wholeFolderGlobProblem says why glob isn't a glob over whole folders, or nil when it is: every part but the last a
+// folder's name or `**`, and the last `**`, `*` and what a name ends with (`*.go`, `*.{json,jsonc}`), or `.*`, every dot
+// file. A step that can't be watched as it runs replays only on such globs, never on a file named alone, since a file it
+// reads beside the one named would go unkeyed.
+func wholeFolderGlobProblem(glob string) error {
+	parts := strings.Split(glob, "/")
+	last := parts[len(parts)-1]
+	for _, part := range parts[:len(parts)-1] {
+		if part == "" || part == "." || part == ".." || (part != "**" && strings.ContainsAny(part, "*?[]{}")) {
+			return fmt.Errorf("%s names a folder by a part that is no folder's name: %s", jsonText(glob), jsonText(part))
+		}
+	}
+	if last == "**" || last == ".*" || (strings.HasPrefix(last, "*") && !strings.Contains(last[1:], "*") && !strings.Contains(last, "?")) {
+		return nil
+	}
+	return fmt.Errorf("%s names files by %s, and a step that isn't watched declares globs over whole folders, its last part `**`, `*` and an ending such as `*.go`, or `.*`", jsonText(glob), jsonText(last))
+}
+
+// globMatches says whether file, relative to the root with forward slashes, matches glob as Node's path.matchesGlob
+// matches one over whole folders: braces offer each of their choices, `**` is any number of folders, `*` any run of a
+// name, and neither `*` nor `**` matches a name starting with a dot, which only a part starting with a dot names.
+func globMatches(glob string, file string) bool {
+	parts := strings.Split(file, "/")
+	for _, expanded := range expandBraces(glob) {
+		if partsMatch(strings.Split(expanded, "/"), parts) {
+			return true
+		}
+	}
+	return false
+}
+
+// partsMatch says whether a path's parts match a glob's.
+func partsMatch(pattern []string, parts []string) bool {
+	if len(pattern) == 0 {
+		return len(parts) == 0
+	}
+	if pattern[0] == "**" {
+		for index := 0; index <= len(parts); index++ {
+			if partsMatch(pattern[1:], parts[index:]) {
+				return true
+			}
+			if index < len(parts) && strings.HasPrefix(parts[index], ".") {
+				return false
+			}
+		}
+		return false
+	}
+	if len(parts) == 0 || (strings.HasPrefix(parts[0], ".") && !strings.HasPrefix(pattern[0], ".")) {
+		return false
+	}
+	matched, failure := path.Match(pattern[0], parts[0])
+	return failure == nil && matched && partsMatch(pattern[1:], parts[1:])
+}
+
+// expandBraces is every glob a glob's braces offer, the first brace's choices in order, each choice expanded in turn.
+// A brace with no comma, or one left open, is a brace of the name.
+func expandBraces(glob string) []string {
+	open := strings.IndexByte(glob, '{')
+	if open < 0 {
+		return []string{glob}
+	}
+	depth, commas := 0, []int{}
+	for index := open; index < len(glob); index++ {
+		switch glob[index] {
+		case '{':
+			depth++
+		case ',':
+			if depth == 1 {
+				commas = append(commas, index)
+			}
+		case '}':
+			depth--
+			if depth > 0 {
+				continue
+			}
+			if len(commas) == 0 {
+				var expanded []string
+				for _, rest := range expandBraces(glob[index+1:]) {
+					expanded = append(expanded, glob[:index+1]+rest)
+				}
+				return expanded
+			}
+			var expanded []string
+			start := open + 1
+			for _, end := range append(commas, index) {
+				expanded = append(expanded, expandBraces(glob[:open]+glob[start:end]+glob[index+1:])...)
+				start = end + 1
+			}
+			return expanded
+		}
+	}
+	return []string{glob}
+}
+
+// stepReadsProblem refuses a step's declared reads outside the contract's rules, naming the step: any declaration on a
+// step of the Measure phase, since a measurement is taken fresh each time; a glob that isn't over whole folders; a
+// variable the project doesn't declare, or one named twice; and a program that isn't a name on the path, or one named
+// twice.
+func stepReadsProblem(project Project, word string, step Step) error {
+	reads := step.Reads
+	if reads == nil {
+		return nil
+	}
+	if step.Phase == report.PhaseMeasure {
+		return fmt.Errorf("the project's %s step %q declares what it reads, and a step of the Measure phase declares nothing, since a measurement is taken fresh each time", word, step.Name)
+	}
+	for _, glob := range reads.Files {
+		if problem := wholeFolderGlobProblem(glob); problem != nil {
+			return fmt.Errorf("the project's %s step %q declares the files %v", word, step.Name, problem)
+		}
+	}
+	for index, name := range reads.Variables {
+		switch {
+		case !slices.Contains(project.Inputs, name):
+			return fmt.Errorf("the project's %s step %q declares it reads %s, which isn't one of the project's own variables", word, step.Name, name)
+		case slices.Contains(reads.Variables[:index], name):
+			return fmt.Errorf("the project's %s step %q declares it reads %s twice", word, step.Name, name)
+		}
+	}
+	for index, name := range reads.Programs {
+		switch {
+		case name == "" || strings.ContainsRune(name, '/') || strings.IndexFunc(name, func(character rune) bool { return unicode.IsSpace(character) || unicode.IsControl(character) }) >= 0:
+			return fmt.Errorf("the project's %s step %q declares the program %s, and a program is a name the path finds, with no slash or space", word, step.Name, jsonText(name))
+		case slices.Contains(reads.Programs[:index], name):
+			return fmt.Errorf("the project's %s step %q declares the program %s twice", word, step.Name, name)
+		}
+	}
+	return nil
+}
+
+// ReadStepVerdictSources reads what a step verdict's key and store need from outside the steward, as FromProcess's
+// keeper does: the tree's files (listTreeFiles), where the store is kept and whether git ignores it there, what go env
+// says, the release as `uname -r` says it, and the steward's build as `go list -deps -json ./steward` names it from the
+// root. Every program it runs is handed variables, and nothing else of the process's, so go reads what the steps' go
+// reads.
+func ReadStepVerdictSources(bounded context.Context, root string, variables map[string]string) (StepVerdictSources, error) {
+	files, failure := listTreeFiles(bounded, root, variables)
+	if failure != nil {
+		return StepVerdictSources{}, fmt.Errorf("the tree's files can't be named: %w", failure)
+	}
+	storeRoot := stepVerdictStoreRoot(bounded, root, variables)
+	_, notIgnored := runVerdictProgram(bounded, storeRoot, variables, "git", "check-ignore", "--quiet", stepVerdictsDirectoryPath+"/verdict.json")
+	said, failure := runVerdictProgram(bounded, root, variables, "go", append([]string{"env", "-json"}, goEnvironmentNames...)...)
+	if failure != nil {
+		return StepVerdictSources{}, failure
+	}
+	goEnvironment := map[string]string{}
+	if failure := json.Unmarshal([]byte(said), &goEnvironment); failure != nil {
+		return StepVerdictSources{}, fmt.Errorf("go env -json printed what isn't JSON: %v", failure)
+	}
+	release, failure := runVerdictProgram(bounded, root, variables, "uname", "-r")
+	if failure != nil {
+		return StepVerdictSources{}, failure
+	}
+	roots := rootsOf(root)
+	sources := StepVerdictSources{
+		Files: files, StoreRoot: storeRoot, StoreIgnored: notIgnored == nil, GoEnvironment: goEnvironment, Roots: roots,
+		Release: release, ProgramDigest: pathProgramDigest(root, variables["PATH"]),
+	}
+	// A root holding no steward has no build to list, and its key says so.
+	if _, failure := os.Stat(filepath.Join(root, filepath.FromSlash(stewardMainPath))); failure != nil {
+		return sources, nil
+	}
+	sources.Packages, failure = listStewardPackages(bounded, root, variables, roots, goEnvironment["GOMODCACHE"])
+	if failure != nil {
+		return StepVerdictSources{}, fmt.Errorf("the steward's build can't be named: %w", failure)
+	}
+	return sources, nil
+}
+
+// listedPackage is what ReadStepVerdictSources reads of each package `go list -json` prints.
+type listedPackage struct {
+	Dir      string
+	Standard bool
+	Module   *struct {
+		Dir string
+	}
+	GoFiles, CgoFiles, CFiles, CXXFiles, MFiles, HFiles, FFiles, SFiles, SwigFiles, SwigCXXFiles, SysoFiles []string
+	EmbedFiles, IgnoredGoFiles, IgnoredOtherFiles                                                           []string
+}
+
+// listStewardPackages are the packages `go list -deps -json ./steward` names from root outside the standard library
+// and the module cache, each directory relative to the first of roots holding it, a vendored package's module nil.
+func listStewardPackages(bounded context.Context, root string, variables map[string]string, roots []string, moduleCache string) ([]GoPackage, error) {
+	said, failure := runVerdictProgram(bounded, root, variables, "go", "list", "-deps", "-json", "./"+stewardFolderPath)
+	if failure != nil {
+		return nil, failure
+	}
+	relative := func(directory string) string {
+		for _, candidate := range roots {
+			if within, failure := filepath.Rel(candidate, directory); failure == nil && isInsideRoot(filepath.ToSlash(within)) {
+				return filepath.ToSlash(within)
+			}
+		}
+		within, failure := filepath.Rel(root, directory)
+		if failure != nil {
+			return filepath.ToSlash(directory)
+		}
+		return filepath.ToSlash(within)
+	}
+	caches := []string{}
+	if moduleCache != "" {
+		caches = rootsOf(moduleCache)
+	}
+	var packages []GoPackage
+	decoder := json.NewDecoder(strings.NewReader(said))
+	for {
+		var listed listedPackage
+		failure := decoder.Decode(&listed)
+		if errors.Is(failure, io.EOF) {
+			break
+		}
+		if failure != nil {
+			return nil, fmt.Errorf("go list printed what isn't JSON: %v", failure)
+		}
+		if listed.Standard || slices.ContainsFunc(caches, func(cache string) bool {
+			return listed.Dir == cache || strings.HasPrefix(listed.Dir, cache+string(filepath.Separator))
+		}) {
+			continue
+		}
+		built := GoPackage{Directory: relative(listed.Dir)}
+		if listed.Module != nil && listed.Module.Dir != "" && built.Directory != "vendor" && !strings.HasPrefix(built.Directory, "vendor/") {
+			built.Module = new(relative(listed.Module.Dir))
+		}
+		built.Files = slices.Concat(listed.GoFiles, listed.CgoFiles, listed.CFiles, listed.CXXFiles, listed.MFiles, listed.HFiles,
+			listed.FFiles, listed.SFiles, listed.SwigFiles, listed.SwigCXXFiles, listed.SysoFiles, listed.EmbedFiles,
+			listed.IgnoredGoFiles, listed.IgnoredOtherFiles)
+		packages = append(packages, built)
+	}
+	return packages, nil
+}
+
+// stepVerdictStoreRoot is the directory whose .cache keeps the step verdicts of the project at root: the main checkout
+// of its repository, the working tree whose .git is git's common directory, so every worktree made from it and the
+// checkout itself share one store; or root itself when the common directory has no working tree as its parent, as a
+// bare repository's hasn't, or root is in no repository.
+func stepVerdictStoreRoot(bounded context.Context, root string, variables map[string]string) string {
+	common, failure := runVerdictProgram(bounded, root, variables, "git", "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if failure != nil || filepath.Base(common) != ".git" {
+		return root
+	}
+	if information, failure := os.Stat(common); failure != nil || !information.IsDir() {
+		return root
+	}
+	return filepath.Dir(common)
+}
+
+// listTreeFiles are every file the tree at root holds that a step may read: what git tracks, a file deleted on disk
+// among them, and every file it neither tracks nor ignores, in root's repository and through each submodule checked
+// out under it, relative to root with forward slashes and sorted by code point. A file git ignores is no input, since
+// a step whose verdict such a file decides is a bug in that step. A root in no repository can't be listed.
+func listTreeFiles(bounded context.Context, root string, variables map[string]string) ([]string, error) {
+	var repositories []string
+	var visit func(relative string) error
+	visit = func(relative string) error {
+		repositories = append(repositories, relative)
+		staged, failure := runVerdictProgram(bounded, filepath.Join(root, filepath.FromSlash(relative)), variables, "git", "ls-files", "-z", "--stage")
+		if failure != nil {
+			return failure
+		}
+		for record := range strings.SplitSeq(staged, "\x00") {
+			// A record is `<mode> <object> <stage>\t<path>`, and a gitlink's mode is 160000.
+			meta, file, found := strings.Cut(record, "\t")
+			if !found || !strings.HasPrefix(meta, "160000 ") {
+				continue
+			}
+			submodule := path.Join(relative, file)
+			// A submodule not checked out holds no files to read.
+			if _, failure := os.Stat(filepath.Join(root, filepath.FromSlash(submodule), ".git")); failure != nil {
+				continue
+			}
+			if failure := visit(submodule); failure != nil {
+				return failure
+			}
+		}
+		return nil
+	}
+	if failure := visit("."); failure != nil {
+		return nil, failure
+	}
+	files := map[string]bool{}
+	for _, relative := range repositories {
+		listed, failure := runVerdictProgram(bounded, filepath.Join(root, filepath.FromSlash(relative)), variables, "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+		if failure != nil {
+			return nil, failure
+		}
+		for file := range strings.SplitSeq(listed, "\x00") {
+			joined := path.Join(relative, file)
+			if file == "" || slices.Contains(repositories, joined) {
+				continue
+			}
+			files[joined] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(files)), nil
+}
+
+// pathProgramDigest finds a program's digest as a step's tools find the program: a name holding a slash is the file
+// itself, read from root when it isn't absolute, and any other name is the first executable file of that name in the
+// directories of searchPath, in order, an empty directory read as root. A program found nowhere, or not read, is
+// missing.
+func pathProgramDigest(root string, searchPath string) func(name string) string {
+	return func(name string) string {
+		candidates := []string{}
+		if strings.ContainsRune(name, '/') {
+			candidates = append(candidates, name)
+		} else {
+			for _, directory := range filepath.SplitList(searchPath) {
+				if directory == "" {
+					directory = root
+				}
+				candidates = append(candidates, filepath.Join(directory, name))
+			}
+		}
+		for _, candidate := range candidates {
+			if !filepath.IsAbs(candidate) {
+				candidate = filepath.Join(root, candidate)
+			}
+			information, failure := os.Stat(candidate)
+			if failure != nil || information.IsDir() || information.Mode()&0o111 == 0 {
+				continue
+			}
+			content, failure := os.ReadFile(candidate)
+			if failure != nil {
+				return missingDigest
+			}
+			return sha256Text(content)
+		}
+		return missingDigest
+	}
+}

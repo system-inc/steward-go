@@ -16,13 +16,13 @@ type Replay string
 
 // The replays of libraries/nexus/source/steward/contract/Commands.md, Inputs.
 const (
-	// ReplayKept lets a step replay what an integrated or base run kept, and a verify a Local run makes on the
-	// checkout itself replay what a green Local verify of the same exact inputs kept (verdicts.go). It is the replay
-	// when none is given.
+	// ReplayKept lets a step replay what an integrated or base run kept, a verify's step replay the verdict a run
+	// kept of it (step_verdicts.go), and a verify a Local run makes on the checkout itself replay what a green Local
+	// verify of the same exact inputs kept (verdicts.go). It is the replay when none is given.
 	ReplayKept Replay = "Kept"
 	// ReplayNone reads nothing kept: no verdict is replayed, STEWARD_CACHE_DIRECTORY is not read, and every unit runs.
-	// Writes still follow the run reason's rule, so an Integrated run refreshes the kept cache from a cold run, and a
-	// green Local verify still keeps its verdict.
+	// Writes still follow the run reason's rule, so an Integrated run refreshes the kept cache from a cold run, a
+	// verify still keeps the step verdicts of what it ran green, and a green Local verify still keeps its verdict.
 	ReplayNone Replay = "None"
 )
 
@@ -36,6 +36,7 @@ const (
 	VariableTask               = "STEWARD_TASK"
 	VariablePreviousBaseline   = "STEWARD_PREVIOUS_BASELINE"
 	VariableCacheDirectory     = "STEWARD_CACHE_DIRECTORY"
+	VariableVerdictsDirectory  = "STEWARD_VERDICTS_DIRECTORY"
 	VariableArtifactsDirectory = "STEWARD_ARTIFACTS_DIRECTORY"
 	VariableReplay             = "STEWARD_REPLAY"
 )
@@ -44,7 +45,7 @@ const (
 // names them in.
 var stewardVariables = []string{
 	VariableRunReason, VariableChangeCommit, VariableBaseCommit, VariableGitRepository, VariableTask,
-	VariablePreviousBaseline, VariableCacheDirectory, VariableArtifactsDirectory, VariableReplay,
+	VariablePreviousBaseline, VariableCacheDirectory, VariableVerdictsDirectory, VariableArtifactsDirectory, VariableReplay,
 }
 
 // libraryVariables are the variables the library's own helpers read from the environment beyond the STEWARD_ ones,
@@ -83,10 +84,16 @@ type Inputs struct {
 	// read, so what a run writes is kept, red or green: on Integrate, Warm, ReleaseCandidate and Preview the kind's
 	// shared content-keyed cache, or a layer over it for an author outside the project's; on Local a copy that dies
 	// with the run; on Integrated the kept cache itself. A step expects nothing it writes to be there next time.
-	// Verdicts are apart from it: a verdict a step replays comes from the runner's recorder, or on a Local verify of
-	// the checkout from the person's own green verify (verdicts.go), never from what a change wrote here. Under
+	// Verdicts are apart from it: a verdict a step replays comes from the runner's recorder, from a step verdict the
+	// steward kept in VerdictsDirectory or the project's own .cache (step_verdicts.go), or on a Local verify of the
+	// checkout from the person's own green verify (verdicts.go), never from what a change wrote here. Under
 	// ReplayNone a step reads nothing from it, and still writes it as the run reason's rule says.
 	CacheDirectory *string
+	// VerdictsDirectory is a directory the steward keeps verify's step verdicts in, and nothing else
+	// (step_verdicts.go), apart from CacheDirectory and every other cache. No tool a step runs is handed it, so no
+	// tool's write lands on a verdict, and no step reads it. Nil keeps them in .cache/steward/verdicts/steps of the
+	// main checkout of the project's repository.
+	VerdictsDirectory *string
 	// ArtifactsDirectory is a directory the runner hands for what a release makes: Context.KeepArtifact writes each
 	// Artifact's file there by its name, and nothing else, and nothing there is read back as input. Nil writes nothing,
 	// and the Artifacts are said in the report alone.
@@ -160,6 +167,12 @@ func readInputs(environment Environment) (Inputs, error) {
 			return Inputs{}, failure
 		}
 		inputs.CacheDirectory = new(value)
+	}
+	if value, set := environment.variable(VariableVerdictsDirectory); set {
+		if failure := checkDirectory(VariableVerdictsDirectory, value, workingDirectory); failure != nil {
+			return Inputs{}, failure
+		}
+		inputs.VerdictsDirectory = new(value)
 	}
 	if value, set := environment.variable(VariableArtifactsDirectory); set {
 		if failure := checkDirectory(VariableArtifactsDirectory, value, workingDirectory); failure != nil {

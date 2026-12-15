@@ -998,6 +998,20 @@ func TestFlagsAndVariables(t *testing.T) {
 	)
 }
 
+// inputsSeen are the inputs a step reads through its Context, gathered as one Inputs, the commit judged as its change
+// commit when one is judged.
+func inputsSeen(stepContext *steward.Context) steward.Inputs {
+	inputs := steward.Inputs{
+		RunReason: stepContext.RunReason(), BaseCommit: stepContext.BaseCommit(), GitRepository: stepContext.GitRepository(),
+		Task: stepContext.Task(), PreviousBaseline: stepContext.PreviousBaseline(), CacheDirectory: stepContext.CacheDirectory(),
+		ArtifactsDirectory: stepContext.ArtifactsDirectory(), Replay: stepContext.Replay(),
+	}
+	if commit, judged := stepContext.ChangeCommit(); judged {
+		inputs.ChangeCommit = &commit
+	}
+	return inputs
+}
+
 // TestInputsReachTheStep hands a step the runner's inputs, read by their grammar, and names the change
 // as the commit judged.
 func TestInputsReachTheStep(t *testing.T) {
@@ -1010,7 +1024,7 @@ func TestInputsReachTheStep(t *testing.T) {
 	}
 	seen := make(chan steward.Inputs, 1)
 	project := verifyProject(step(&journal{}, "Tests", report.PhaseTest, func(stepContext *steward.Context) error {
-		seen <- stepContext.Inputs
+		seen <- inputsSeen(stepContext)
 		return stepContext.Baseline(map[string]float64{"build": 40.5})
 	}))
 	result := runCommand(t, project, setup{arguments: []string{"verify"}, directory: directory, variables: map[string]string{
@@ -1039,7 +1053,7 @@ func TestInputsReachTheStep(t *testing.T) {
 
 	// With no run reason given, the run reason is Local; an empty baseline is none.
 	project = verifyProject(step(&journal{}, "Tests", report.PhaseTest, func(stepContext *steward.Context) error {
-		seen <- stepContext.Inputs
+		seen <- inputsSeen(stepContext)
 		return nil
 	}))
 	expectExit(t, runCommand(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_PREVIOUS_BASELINE": ""}}), 0)
@@ -1063,7 +1077,7 @@ func TestInputsAreReadOnce(t *testing.T) {
 			return nil
 		}),
 		step(&journal{}, "Tests", report.PhaseTest, func(stepContext *steward.Context) error {
-			seen <- stepContext.Inputs
+			seen <- inputsSeen(stepContext)
 			return nil
 		}),
 	)

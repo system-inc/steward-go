@@ -129,7 +129,7 @@ func TestDescribeDeclaration(t *testing.T) {
 		t.Errorf("declared commands %+v", declaration.Commands)
 	}
 	wantInputs := []string{"STEWARD_RUN_REASON", "STEWARD_CHANGE_COMMIT", "STEWARD_BASE_COMMIT", "STEWARD_GIT_REPOSITORY", "STEWARD_TASK",
-		"STEWARD_PREVIOUS_BASELINE", "STEWARD_CACHE_DIRECTORY", "STEWARD_ARTIFACTS_DIRECTORY", "STEWARD_REPLAY",
+		"STEWARD_PREVIOUS_BASELINE", "STEWARD_CACHE_DIRECTORY", "STEWARD_VERDICTS_DIRECTORY", "STEWARD_ARTIFACTS_DIRECTORY", "STEWARD_REPLAY",
 		"CGO_ENABLED", "GO111MODULE", "GOAMD64", "GOARCH", "GOARM64", "GOEXPERIMENT", "GOFLAGS", "GOOS", "GOTOOLCHAIN", "GOWORK", "EXAMPLE_ROOT"}
 	if !reflect.DeepEqual(declaration.Inputs, wantInputs) || declaration.Toolchains["go"] != "1.27.4" ||
 		len(declaration.Metrics) != 1 || len(declaration.Events) != 1 {

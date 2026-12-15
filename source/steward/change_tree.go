@@ -45,15 +45,18 @@ type changeTreeCopy struct {
 
 // ChangeCommit is the commit the run judges: STEWARD_CHANGE_COMMIT, or the checkout's HEAD, read from git's own files,
 // when that is unset, and false only when HEAD can't be read. With no STEWARD_CHANGE_COMMIT the tree to judge is the
-// checkout itself, as ChangeTree opens it, which may hold edits HEAD doesn't.
+// checkout itself, as ChangeTree opens it, which may hold edits HEAD doesn't. The read is noted as the commit judged,
+// so a verdict kept of the step answers only a run judging the same commit.
 func (stepContext *Context) ChangeCommit() (string, bool) {
-	if stepContext.Inputs.ChangeCommit != nil {
-		return *stepContext.Inputs.ChangeCommit, true
+	commit := copyOf(stepContext.inputs.ChangeCommit)
+	if commit == nil {
+		commit = readHead(stepContext.WorkingDirectory)
 	}
-	if head := readHead(stepContext.WorkingDirectory); head != nil {
-		return *head, true
+	stepContext.noteRead(commitReadName, commit)
+	if commit == nil {
+		return "", false
 	}
-	return "", false
+	return *commit, true
 }
 
 // ChangeTree opens the tree the run judges (libraries/nexus/source/steward/contract/Commands.md, Inputs, Where a
@@ -95,7 +98,7 @@ func (stepContext *Context) ChangeTree() (*os.Root, error) {
 // answers the refusal or hold ChangeTree would, ending the run that way. With STEWARD_CHANGE_COMMIT unset it answers
 // ErrChangeIsCheckout and holds nothing back. The slice is the step's own to change.
 func (stepContext *Context) ChangeFiles() ([]string, error) {
-	if stepContext.Inputs.ChangeCommit == nil {
+	if stepContext.changeCommitInput() == nil {
 		return nil, ErrChangeIsCheckout
 	}
 	if _, failure := stepContext.changeDirectory(); failure != nil {
@@ -116,7 +119,7 @@ func (stepContext *Context) ChangeFiles() ([]string, error) {
 // 75) that ends the run that way, and with STEWARD_CHANGE_COMMIT unset it answers ErrChangeIsCheckout and holds nothing
 // back.
 func (stepContext *Context) ChangeFilesManifest() (string, error) {
-	if stepContext.Inputs.ChangeCommit == nil {
+	if stepContext.changeCommitInput() == nil {
 		return "", ErrChangeIsCheckout
 	}
 	if _, failure := stepContext.changeDirectory(); failure != nil {
@@ -133,7 +136,7 @@ func (stepContext *Context) ChangeFilesManifest() (string, error) {
 // changeDirectory is the directory of the tree the run judges, ChangeTree's, copying the change's tree when
 // STEWARD_CHANGE_COMMIT is set. A copy that failed is held back for the run to end with.
 func (stepContext *Context) changeDirectory() (string, error) {
-	change := stepContext.Inputs.ChangeCommit
+	change := stepContext.changeCommitInput()
 	if change == nil {
 		return stepContext.WorkingDirectory, nil
 	}
@@ -180,7 +183,7 @@ func (copied *changeTreeCopy) copyOnce(stepContext *Context, change string) erro
 			"the history of the change %s can't be read from %s: %v", change, source, failure,
 		))
 	}
-	if behind := changeBehind(stepContext.WorkingDirectory, stepContext.Inputs.GitRepository, change); behind != nil {
+	if behind := changeBehind(stepContext.WorkingDirectory, stepContext.GitRepository(), change); behind != nil {
 		return behind
 	}
 	if held, failure := newObjectStore(gitDirectory).holds(change); failure != nil || !held {

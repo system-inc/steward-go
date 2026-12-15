@@ -97,6 +97,32 @@ type Step struct {
 	// isn't. A step of the Measure phase never runs alongside, since siblings sharing the cores would make its numbers
 	// noise, and is refused before the run.
 	Alongside bool
+	// Reads declares the inputs the step reads on a verify, so a green run of it is kept and a later verify whose step
+	// reads the same replays it (libraries/nexus/source/steward/contract/Commands.md, verify, Verdicts kept step by
+	// step). Nil declares nothing, and the step never replays. A step of the Measure phase declares nothing, since a
+	// measurement is taken fresh each time, and a declaration outside the contract's rules refuses every run.
+	Reads *StepReads
+}
+
+// StepReads are the inputs a step declares it reads, each keyed by what it holds on the run, so the step replays only
+// while every one reads the same. Everything else a step reads of the run, a STEWARD_ variable, the commit judged or one
+// of the project's variables read as it runs, is noted through its Context as it reads it.
+type StepReads struct {
+	// Files are globs of the tree's files, relative to the root with forward slashes, each over whole folders, since a
+	// step isn't watched as it runs and a file it reads beside one named alone would go unkeyed: every part but the last
+	// a folder's name or `**`, and the last `**`, `*` and an ending (`*.go`, `*.{json,jsonc}`), or `.*`. A glob matches
+	// as Node's path.matchesGlob does, so `*` and `**` pass over a name starting with a dot, which only `.*` names.
+	Files []string
+	// Variables are the project's own variables the step reads, each one Project.Inputs names, keyed by its value.
+	Variables []string
+	// Programs are the programs the step runs from the path, each a name with no slash, keyed by the digest of the file
+	// the path finds.
+	Programs []string
+	// Lines names, as the step's root is, the inputs no glob over whole folders names short of the whole tree: lines
+	// the step makes before it runs, such as a tool's version, each written as the key's other lines are. A step whose
+	// lines can't be named before it runs answers an error saying why: it runs, and is asked again once it has run green,
+	// to key what it keeps. Nil names none.
+	Lines func(root string) ([]string, error)
 }
 
 // Flag is one flag a project adds to a standard command.
@@ -147,6 +173,10 @@ type Environment struct {
 	// replays it (verdicts.go). Its zero value names none, and a test's Environment keeps and replays no verdict
 	// unless it hands a keeper of its own.
 	Verdicts VerdictKeeper
+	// StepVerdicts reads what a verify's step verdicts are keyed and kept by outside the run itself, so a green step is
+	// kept and a later verify whose step reads the same replays it (step_verdicts.go). Its zero value reads nothing,
+	// and a test's Environment keeps and replays no step verdict unless it hands a keeper of its own.
+	StepVerdicts StepVerdictKeeper
 }
 
 // variable reads one variable of the environment by its name, the one way the library reads a variable it names, so
@@ -186,9 +216,10 @@ func FromProcess() Environment {
 			ReadFile: os.ReadFile,
 			Cores:    runtime.NumCPU,
 		},
-		Tools:    ToolRunner{Find: exec.LookPath, Run: runToolCommand},
-		Pool:     pool.FromProcess(),
-		Verdicts: VerdictKeeper{Inputs: ReadCheckoutInputs},
+		Tools:        ToolRunner{Find: exec.LookPath, Run: runToolCommand},
+		Pool:         pool.FromProcess(),
+		Verdicts:     VerdictKeeper{Inputs: ReadCheckoutInputs},
+		StepVerdicts: StepVerdictKeeper{Read: ReadStepVerdictSources},
 	}
 }
 

@@ -65,7 +65,7 @@ const unsaidScope = "less than the whole tree may have been judged: the step rea
 // reason, so on any other JudgesPart fails the step, as Fail does, and answers ErrStepFailed for the step to return: a
 // step that judged part of an Integrate run judged less than an Integrate run must.
 func (stepContext *Context) JudgesPart(words string) error {
-	runReason := stepContext.Inputs.RunReason
+	runReason := stepContext.RunReason()
 	if runReason != report.RunReasonPreview && runReason != report.RunReasonLocal {
 		return stepContext.Fail(report.Failure{Message: fmt.Sprintf("the step judges part of the tree (%s), and a run "+
 			"whose reason is %s judges the whole tree: only a Preview or a Local run may judge part of it", words,
@@ -109,15 +109,17 @@ func (stepContext *Context) scope() *string {
 // readChangedPaths is ChangedPaths' read, which leaves the step's scope as it was. SkipUnlessChanged reads through it,
 // since a step it lets run judges what it would have judged without it: its skip says what it skipped, in its reason.
 func (stepContext *Context) readChangedPaths() ChangedPaths {
-	inputs := stepContext.Inputs
-	if inputs.RunReason != report.RunReasonPreview && inputs.RunReason != report.RunReasonLocal {
+	runReason := stepContext.RunReason()
+	if runReason != report.RunReasonPreview && runReason != report.RunReasonLocal {
 		return ChangedPaths{Whole: fmt.Sprintf("a run whose reason is %s judges the whole tree, and only a Preview or a "+
-			"Local run may judge what a change reaches", inputs.RunReason)}
+			"Local run may judge what a change reaches", runReason)}
 	}
-	if inputs.BaseCommit == nil {
+	base := stepContext.BaseCommit()
+	if base == nil {
 		return ChangedPaths{Whole: fmt.Sprintf("%s is unset, so there is no base to read the change against", VariableBaseCommit)}
 	}
-	if inputs.ChangeCommit == nil {
+	change := stepContext.changeCommitInput()
+	if change == nil {
 		return ChangedPaths{Whole: fmt.Sprintf("%s is unset, so the tree judged is the checkout, which may hold edits "+
 			"no commit records", VariableChangeCommit)}
 	}
@@ -125,10 +127,9 @@ func (stepContext *Context) readChangedPaths() ChangedPaths {
 	if failure != nil {
 		return ChangedPaths{Whole: fmt.Sprintf("the change can't be read: %v", failure)}
 	}
-	changes, failure := history.Changes(*inputs.BaseCommit, *inputs.ChangeCommit)
+	changes, failure := history.Changes(*base, *change)
 	if failure != nil {
-		return ChangedPaths{Whole: fmt.Sprintf("the change from %s to %s can't be read: %v", *inputs.BaseCommit, *inputs.ChangeCommit,
-			failure)}
+		return ChangedPaths{Whole: fmt.Sprintf("the change from %s to %s can't be read: %v", *base, *change, failure)}
 	}
 	paths := []string{}
 	for _, change := range changes {

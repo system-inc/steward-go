@@ -781,7 +781,8 @@ func TestSubmitsPreflightRunsTheProjectsOwnStepsOnTheMerge(t *testing.T) {
 	world := newWorld(t, "Measure the module")
 	var change, base string
 	scan := steward.Step{Name: "MessageScan", Phase: report.PhasePreflight, Run: func(stepContext *steward.Context) error {
-		change, base = *stepContext.Inputs.ChangeCommit, *stepContext.Inputs.BaseCommit
+		change, _ = stepContext.ChangeCommit()
+		base = *stepContext.BaseCommit()
 		return stepContext.Fail(report.Failure{Message: "the merge's message holds a word the scan refuses"})
 	}}
 	ran := world.submit(withPreflight(declared(Program("the tests", "tests")), scan), standardArguments...)
@@ -869,7 +870,8 @@ func TestSubmitSquashesTheHeadIntoOneCommitOnTheBase(t *testing.T) {
 	var checked string
 	var change, base string
 	scan := steward.Step{Name: "MessageScan", Phase: report.PhasePreflight, Run: func(stepContext *steward.Context) error {
-		change, base = *stepContext.Inputs.ChangeCommit, *stepContext.Inputs.BaseCommit
+		change, _ = stepContext.ChangeCommit()
+		base = *stepContext.BaseCommit()
 		return nil
 	}}
 	declaration := withPreflight(squashDeclared(Check{Said: "the head", Run: func(checking *Checking) (string, error) {

@@ -129,6 +129,14 @@ type commandRun struct {
 	replayedFrom string
 	// verdictToKeep is the verdict this verify keeps once it ends Passed, its report whole, nil when it keeps none.
 	verdictToKeep *verdictToKeep
+	// judgedCommit is the commit the run judges, the change commit or the checkout's HEAD, nil when it can't be named,
+	// and then no step verdict is kept, since a kept verdict names the run it came from by its commit.
+	judgedCommit *string
+	// stepVerdicts is how the run keeps and replays step verdicts, read on the first step that declares what it reads
+	// (step_verdicts.go), nil until then. Only the run's own goroutine reads or writes it.
+	stepVerdicts *stepVerdictPolicy
+	// keptStepVerdicts is true once a step's verdict was kept, so the store is pruned once as the run ends.
+	keptStepVerdicts bool
 }
 
 // countedObjects counts the objects of one type a report holds a bounded number of: those written, and those left out
@@ -280,6 +288,7 @@ func Run(project Project, arguments []string, environment Environment) int {
 	if outcome == report.OutcomePassed {
 		run.keepVerdict()
 	}
+	run.pruneStepVerdicts()
 	return exitCodes[outcome]
 }
 
@@ -363,6 +372,7 @@ func (run *commandRun) execute() report.Outcome {
 	if _, changeCommitSet := run.environment.variable(VariableChangeCommit); !changeCommitSet {
 		commit = readHead(run.environment.WorkingDirectory)
 	}
+	run.judgedCommit = commit
 	// Begin names the run reason the runner set, so a preview's report never reads as an integration's. One the inputs
 	// couldn't be read for is named nowhere, as the base isn't, since the inputs read in its place are none.
 	var runReason *report.RunReason
@@ -581,7 +591,14 @@ func (run *commandRun) stepOrSkip(commandContext context.Context, step Step, out
 		// A replayed step stands alone with 0 seconds, as Report.md's StepEnded holds a Replayed end.
 		run.endStep(step, report.StepReplayed, 0, run.replayedFrom)
 	default:
-		return run.finishStep(commandContext, run.startStep(commandContext, step, nil))
+		// A step whose kept verdict answers this run replays it, standing alone, rather than running.
+		deciding := run.environment.Now()
+		verdict := run.stepVerdictOf(commandContext, step)
+		if verdict != nil && verdict.found != nil && verdict.replays {
+			run.endReplayedStep(step, verdict, run.secondsSince(deciding))
+			return outcome
+		}
+		return run.finishStep(commandContext, run.startStep(commandContext, step, nil, verdict))
 	}
 	return outcome
 }
@@ -617,17 +634,30 @@ func alongsideGroup(steps []Step, index int) []Step {
 // declared order, so every step after the group is Skipped, after the run failed at the first step that failed.
 func (run *commandRun) runAlongside(commandContext context.Context, group []Step) report.Outcome {
 	started := make([]*startedStep, len(group))
+	// A step its kept verdict answers isn't started either, and is recorded Replayed at its turn, its seconds what
+	// deciding took.
+	replayed := make([]*stepVerdictOfRun, len(group))
+	replayedSeconds := make([]float64, len(group))
 	for index, step := range group {
 		if !run.notAsked(step) && !run.warmMeasures(step) && !run.publishesNothing(step) {
-			started[index] = run.startStep(commandContext, step, &stepLane{})
+			deciding := run.environment.Now()
+			verdict := run.stepVerdictOf(commandContext, step)
+			if verdict != nil && verdict.found != nil && verdict.replays {
+				replayed[index], replayedSeconds[index] = verdict, run.secondsSince(deciding)
+				continue
+			}
+			started[index] = run.startStep(commandContext, step, &stepLane{}, verdict)
 		}
 	}
 	outcome := report.OutcomePassed
 	for index, step := range group {
 		ended := report.OutcomePassed
-		if started[index] == nil {
+		switch {
+		case replayed[index] != nil:
+			run.endReplayedStep(step, replayed[index], replayedSeconds[index])
+		case started[index] == nil:
 			ended = run.stepOrSkip(commandContext, step, report.OutcomePassed)
-		} else {
+		default:
 			ended = run.finishStep(commandContext, started[index])
 		}
 		if outcome == report.OutcomePassed {
@@ -692,11 +722,13 @@ type stepReturn struct {
 // startStep starts one step on its own goroutine, so a deadline can end the command even when the step doesn't
 // listen for it and a panic becomes a Failed step rather than a crash with no End. A step run alone has its
 // StepStarted written now and writes straight to the report; one running alongside others, lane not nil, has what it
-// writes held in lane until its turn, its StepStarted then too, and is closed to writing as soon as it returns.
-func (run *commandRun) startStep(commandContext context.Context, step Step, lane *stepLane) *startedStep {
+// writes held in lane until its turn, its StepStarted then too, and is closed to writing as soon as it returns. verdict
+// is how the step's verdict is kept on this run, nil for a step that declares nothing.
+func (run *commandRun) startStep(commandContext context.Context, step Step, lane *stepLane, verdict *stepVerdictOfRun) *startedStep {
 	stepContext := &Context{
 		Context:          commandContext,
-		Inputs:           run.inputs,
+		inputs:           run.inputs,
+		verdict:          verdict,
 		WorkingDirectory: run.environment.WorkingDirectory,
 		StandardOutput:   run.output,
 		StandardError:    run.environment.StandardError,
@@ -799,6 +831,14 @@ func (run *commandRun) finishStep(commandContext context.Context, started *start
 	if heldBack := stepContext.heldBackNow(); heldBack != nil && !errors.As(failure, &refused) && !errors.As(failure, &held) {
 		failure = heldBack
 	}
+	// A run that runs everything compares what replay would have answered: a step that fails fresh where a kept green
+	// verdict would have replayed it records a Failure naming its key too small, beside its own, since its key couldn't
+	// see what changed.
+	failedFresh := stepReportedFailure || (failure != nil && !errors.As(failure, &refused) && !errors.As(failure, &held) &&
+		!errors.As(failure, &skip) && !errors.Is(failure, errorReplayed))
+	if verdict := stepContext.verdict; !timedOut && failedFresh && verdict != nil && verdict.found != nil && !verdict.replays {
+		run.writeFailure(step, keyTooSmall(step, verdict))
+	}
 	switch {
 	case timedOut:
 		run.writeFailure(step, fmt.Sprintf("the command's deadline of %s passed while this step ran", run.held.Deadline))
@@ -834,6 +874,7 @@ func (run *commandRun) finishStep(commandContext context.Context, started *start
 		return report.OutcomePassed
 	case failure == nil:
 		run.endJudged(step, report.StepPassed, seconds, scope)
+		run.keepStepVerdict(stepContext)
 		return report.OutcomePassed
 	case errors.Is(failure, errorReplayed) && run.inputs.Replay == ReplayNone:
 		// A run that reads nothing kept has no verdict to replay, so a step that says it replayed one judged

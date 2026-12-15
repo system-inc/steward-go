@@ -112,8 +112,8 @@ func (ran TestsRan) WriteUnits(stepContext *steward.Context, rerunReport *RerunR
 // RunsEveryTest says whether a run judges everything whole, as Warm and ReleaseCandidate do: they run every step and
 // replay nothing (libraries/nexus/source/steward/contract/Commands.md, verify, Verdicts kept step by step), so every go
 // test they run is given -count=1 and Go's test cache replays no result, though their STEWARD_REPLAY is Kept.
-func RunsEveryTest(inputs steward.Inputs) bool {
-	return inputs.RunReason == report.RunReasonWarm || inputs.RunReason == report.RunReasonReleaseCandidate
+func RunsEveryTest(runReason report.RunReason) bool {
+	return runReason == report.RunReasonWarm || runReason == report.RunReasonReleaseCandidate
 }
 
 // stoppedAtRed is the cause a red hands the run's shared stop, so every go test it stops answers it.
@@ -209,10 +209,10 @@ func (red stoppedAtRed) Error() string {
 // deadline's error. A red answers an error saying it, beside its Failures. A plan that doesn't read answers an error
 // and runs nothing.
 func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
-	if stepContext.Inputs.Replay == steward.ReplayNone {
+	if stepContext.Replay() == steward.ReplayNone {
 		plan = plan.replaysNothing()
 	}
-	if RunsEveryTest(stepContext.Inputs) {
+	if RunsEveryTest(stepContext.RunReason()) {
 		plan.CountOnce = true
 	}
 	passes, planError := testPasses(plan)
