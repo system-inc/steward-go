@@ -61,12 +61,6 @@ func readInputCases(test *testing.T) inputCases {
 	return cases
 }
 
-// inputCasesSkipped are the file's refusals this steward can't run yet, each with why.
-var inputCasesSkipped = map[string]string{
-	"GenerateIsRefused": "this steward's generate writes a report and judges drift, and the case holds the generate " +
-		"that writes the tree and no report (Commands.md, generate)",
-}
-
 // TestTheRetiredNamesAreTheInputCases names each retired variable and what holds it now as the file does, in its order.
 func TestTheRetiredNamesAreTheInputCases(test *testing.T) {
 	test.Parallel()
@@ -95,36 +89,46 @@ func TestTheRetiredNamesAreTheInputCases(test *testing.T) {
 // TestTheInputCasesRefusals refuses a steward started with a retired name set before anything runs, whatever it was
 // asked, as each of the file's refusals says: its exit, whether it writes a report, and the words it says, on standard
 // error and in its End's reason. A report of a refusal names no run reason and holds no step. The steward under test
-// holds verify, measure and release, each one step that passes, and a generate of one step; it holds no command of its
-// own, so develop is a command it doesn't hold, refused for the retired name before it is refused for that.
+// holds verify, measure and release, each one step that passes, and one generator, which writes schema.txt; it holds no
+// command of its own, so develop is a command it doesn't hold, refused for the retired name before it is refused for
+// that. The tree holds schema.txt as the generator writes it, so verify's Generated step passes, and no refusal runs
+// the generator.
 func TestTheInputCasesRefusals(test *testing.T) {
 	test.Parallel()
 	passes := func(name string, phase report.Phase) *Command {
 		return &Command{Steps: []Step{{Name: name, Phase: phase, Run: func(*Context) error { return nil }}}}
 	}
-	project := Project{
-		Name:     "example",
-		Verify:   passes("Tests", report.PhaseTest),
-		Measure:  passes("Speed", report.PhaseMeasure),
-		Release:  passes("Package", report.PhasePackage),
-		Generate: passes("Schemas", report.PhaseBuild),
-	}
 	for _, refusal := range readInputCases(test).RetiredRefusals {
 		test.Run(refusal.Name, func(test *testing.T) {
 			test.Parallel()
-			if why, skipped := inputCasesSkipped[refusal.Name]; skipped {
-				test.Skip(why)
+			var generated atomic.Bool
+			project := Project{
+				Name:    "example",
+				Verify:  passes("Tests", report.PhaseTest),
+				Measure: passes("Speed", report.PhaseMeasure),
+				Release: passes("Package", report.PhasePackage),
+				Generators: []Generator{{Name: "schemas", Description: "schema.txt", Generate: func(*Context) (Generated, error) {
+					generated.Store(true)
+					return Generated{Files: map[string][]byte{"schema.txt": []byte("schema\n")}}, nil
+				}}},
+			}
+			directory := test.TempDir()
+			if failure := os.WriteFile(filepath.Join(directory, "schema.txt"), []byte("schema\n"), 0o644); failure != nil {
+				test.Fatal(failure)
 			}
 			var standardOutput, standardError bytes.Buffer
 			exit := Run(project, refusal.Arguments, Environment{
 				StandardOutput:   &standardOutput,
 				StandardError:    &standardError,
 				Variables:        refusal.Variables,
-				WorkingDirectory: test.TempDir(),
+				WorkingDirectory: directory,
 				Now:              func() time.Time { return time.Date(2026, time.December, 14, 12, 0, 0, 0, time.UTC) },
 			})
 			if exit != refusal.Exit {
 				test.Fatalf("exited %d, want %d:\n%s", exit, refusal.Exit, standardError.String())
+			}
+			if refusal.Exit != 0 && generated.Load() {
+				test.Error("the generator ran on a refusal")
 			}
 			for _, word := range refusal.Says {
 				if !strings.Contains(standardError.String(), word) {

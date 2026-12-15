@@ -6,7 +6,7 @@ Every project has a steward: its own developer and continuous integration comman
 steward verify      is this change good?
 steward measure     how fast is it, on the project's named reference?
 steward release     build, sign, package, publish
-steward generate    rebuild everything derived, then fail on drift
+steward generate    write every derived file from its sources
 steward describe    what this project checks and needs
 steward explain     a report in plain words
 steward run         any command, under the machine's shared budget

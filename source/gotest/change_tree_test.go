@@ -40,6 +40,10 @@ func (objects looseObjects) write(kind string, content []byte) string {
 	_, _ = writer.Write(whole)
 	_ = writer.Close()
 	file := filepath.Join(objects.gitDirectory, "objects", name[:2], name[2:])
+	// An object is named by its content, so one written already holds these bytes, and its file is read only.
+	if _, failure := os.Stat(file); failure == nil {
+		return name
+	}
 	if failure := os.MkdirAll(filepath.Dir(file), 0o755); failure != nil {
 		objects.t.Fatal(failure)
 	}
@@ -156,9 +160,9 @@ func (fake *directoryGo) commands() []string {
 	return slices.Clone(fake.ran)
 }
 
-// TestGoRunsInTheCheckout builds, vets, lists and tests the change's tree, and checks a go test generator's golden
-// files in it: every go runs in the checkout, which holds the change's tree, and the modules are the change's own, read
-// from its read-only copy when a change is named, so a module it adds is judged.
+// TestGoRunsInTheCheckout builds, vets, lists and tests the change's tree: every go runs in the checkout, which holds
+// the change's tree, and the modules are the change's own, read from its read-only copy when a change is named, so a
+// module it adds is judged.
 func TestGoRunsInTheCheckout(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -188,13 +192,10 @@ func TestGoRunsInTheCheckout(t *testing.T) {
 		// The fake's go test reports nothing, so the run is red; the directory it ran in is what's held here.
 		_, _ = RunTests(stepContext, Plan{Packages: []string{"example.com/fixture"},
 			Shards: []ShardRow{{Package: "example.com/fixture", Shards: 1}}})
-		// A generator's check judges the change's golden files with the change's test.
-		_ = steward.CheckGenerators(stepContext, []steward.Generator{
-			GoTestGenerator("goldens", "./parser", "TestGolden", "update", []string{"parser/testdata"})})
 		return nil
 	}
 	want := []string{"build read change", "build read added", "vet read change", "vet read added", "list read change",
-		"list read added", "env read added", "test -list read change", "test read change", "test -run read change"}
+		"list read added", "env read added", "test -list read change", "test read change"}
 	for name, variables := range map[string]map[string]string{
 		"a change named":  {steward.VariableChangeCommit: change},
 		"no change named": {},

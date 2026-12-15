@@ -1,0 +1,93 @@
+{
+    "exit": 1,
+    "report": {
+        "answer": "Read",
+        "outcome": "Failed",
+        "notes": [],
+        "objects": [
+            {
+                "type": "Begin",
+                "format": "StewardReport",
+                "version": 1,
+                "command": "Verify",
+                "project": "example"
+            },
+            {
+                "type": "StepStarted",
+                "name": "Compile",
+                "phase": "Build"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Compile",
+                "phase": "Build",
+                "outcome": "Passed"
+            },
+            {
+                "type": "StepStarted",
+                "name": "Generated",
+                "phase": "Check"
+            },
+            {
+                "type": "Finding",
+                "step": "Generated",
+                "file": "generated/missing.txt",
+                "rule": "Generated",
+                "message": "steward generate tables makes it and the tree lacks it: run it, then commit what it writes"
+            },
+            {
+                "type": "Finding",
+                "step": "Generated",
+                "file": "generated/table.txt",
+                "rule": "Generated",
+                "message": "its bytes aren't what steward generate tables makes: run it, then commit what it writes"
+            },
+            {
+                "type": "Finding",
+                "step": "Generated",
+                "file": "retired/table.txt",
+                "rule": "Generated",
+                "message": "no generator makes it any more: run steward generate tables, then commit its removal"
+            },
+            {
+                "type": "Failure",
+                "step": "Generated",
+                "message": "3 files drifted from what steward generate tables makes, each named in a Generated finding: run steward generate tables, then commit what it writes",
+                "lines": [
+                    "generated/missing.txt",
+                    "generated/table.txt",
+                    "retired/table.txt"
+                ]
+            },
+            {
+                "type": "Failure",
+                "step": "Generated",
+                "message": "the generator broken failed: it couldn't read its source",
+                "rerun": "steward generate broken"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Generated",
+                "phase": "Check",
+                "outcome": "Failed"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Vet",
+                "phase": "Check",
+                "outcome": "Skipped",
+                "reason": "after the run failed at Generated"
+            },
+            {
+                "type": "End",
+                "outcome": "Failed"
+            }
+        ]
+    },
+    "files": {
+        "generated/table.txt": "old table\n",
+        "index.txt": "index\n",
+        "retired/table.txt": "old table\n"
+    },
+    "framesOnStandardOutput": true
+}

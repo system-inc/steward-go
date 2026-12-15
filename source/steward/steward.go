@@ -22,8 +22,8 @@ import (
 )
 
 // Project is everything a project declares about its steward: who it is, what it needs, what it reads,
-// what it measures and prints, and the steps of each standard command it holds. Describe and explain are always held
-// and built in.
+// what it measures and prints, the steps of each standard command it holds, and its generators. Describe, explain and
+// run are always held and built in.
 type Project struct {
 	// Name is the project's own name for itself, as Begin carries it.
 	Name string
@@ -49,11 +49,14 @@ type Project struct {
 	// declaration would require.
 	Events []report.DeclaredEvent
 
-	// Each standard command the project holds. A nil one isn't held, and running it is refused, naming it.
-	Verify   *Command
-	Measure  *Command
-	Release  *Command
-	Generate *Command
+	// Each standard command the project holds. A nil one isn't held, and running it is refused, naming it. Verify holds
+	// the library's Generated step beside its own when the project holds a generator.
+	Verify  *Command
+	Measure *Command
+	Release *Command
+	// Generators are the project's generators and groups of them, in the order --help says them and generate runs
+	// them. A project holding none doesn't hold generate.
+	Generators []Generator
 }
 
 // Command is one standard command a project holds: its steps, its own flags and its deadline.
@@ -88,8 +91,8 @@ type Step struct {
 	//
 	// The steps of a group share the machine and the checkout, so each runs its tools with its own scratch and its own
 	// variables, and anything they share must be safe to share: go's build cache is, a fixed path in the checkout
-	// isn't. A step that writes the project's tree never runs alongside: one of a Measure phase, whose numbers siblings
-	// sharing the cores would make noise, and one of generate are refused before the run.
+	// isn't. A step of the Measure phase never runs alongside, since siblings sharing the cores would make its numbers
+	// noise, and is refused before the run.
 	Alongside bool
 }
 

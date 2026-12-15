@@ -254,7 +254,7 @@ var objectShapes = map[ObjectType]*kind{
 	TypeBegin: shapeKind(
 		field{name: "format", kind: &kind{form: formFormat}},
 		field{name: "version", kind: &kind{form: formVersion}},
-		field{name: "command", kind: enumerationKind("Verify", "Measure", "Release", "Generate", "Describe", "Explain")},
+		field{name: "command", kind: enumerationKind("Verify", "Measure", "Release", "Describe", "Explain")},
 		field{name: "project", kind: plainText},
 		field{name: "commit", kind: commitKind, presence: optional},
 		field{name: "base", kind: commitKind, presence: optional},
@@ -345,7 +345,7 @@ var objectShapes = map[ObjectType]*kind{
 	),
 	TypeDeclaration: shapeKind(
 		field{name: "commands", kind: mapKind(
-			enumerationKind("Verify", "Measure", "Release", "Generate"),
+			enumerationKind("Verify", "Measure", "Release"),
 			shapeKind(field{name: "steps", kind: arrayKind(shapeKind(
 				field{name: "name", kind: plainText},
 				field{name: "phase", kind: phaseKind},

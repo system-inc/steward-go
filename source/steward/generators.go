@@ -15,40 +15,88 @@ import (
 	"github.com/system-inc/steward-go/source/report"
 )
 
-// Generator is one of a project's generators: a program that makes files from the project's sources, such as a
-// fixture writer, a table or a golden file. RunGenerators is generate's step for a project's generators, and
-// CheckGenerators is the check verify runs to find the same drift without writing.
+// GeneratedStepName names verify's step of the library's own that holds the tree to what the project's generators make
+// (libraries/nexus/source/steward/contract/Commands.md, verify, Generated files). A project's own step may not take
+// it, since a report holds each step name once.
+const GeneratedStepName = "Generated"
+
+// ruleGenerated is the rule of each Finding the Generated step writes for a file that drifted from what its generator
+// makes.
+const ruleGenerated = "Generated"
+
+// generatedStepDescription says what the Generated step checks, for --help and describe's declaration, and that it is
+// the library's own.
+const generatedStepDescription = "the library's own step: every file the project's generators make is in the tree as they make it, and none they no longer make is"
+
+// findingsPerGeneratorBound is how many drifted files the Generated step names one by one for a generator, well inside
+// a report's 1,000 Findings; past it, the generator's Failure counts them all.
+const findingsPerGeneratorBound = 100
+
+// Generator is one of a project's generators (libraries/nexus/source/steward/contract/Commands.md, generate), or a
+// group of them. A generator derives files from the project's sources, such as a fixture, a table or a golden file,
+// and answers what it makes: each file with its whole content, and each file it made once and no longer makes. It
+// writes nothing in the project's tree itself: `steward generate` writes what it answers, and verify's Generated step
+// compares what it answers with the tree the run judges, so the two never disagree about what is derived.
+//
+// A generator makes its files one of three ways: Generate answers them, Write makes them into a scratch directory of
+// its own, read back as its answer, and InPlace is a tool that can write them only in a tree laid out as the project's,
+// run where it changes nothing a person or the run keeps. A group holds Generators and makes nothing itself.
 type Generator struct {
-	// Name says which generator it is, in a Failure and in each of its Findings.
+	// Name is the word a person types for it after `steward generate`, or after its group's words: small letters and
+	// digits joined by single dashes. The first word is never a standard command's, and each is used once beside what
+	// stands with it.
 	Name string
-	// Owns are the files and directories, relative to the project's root with forward slashes, that hold only what
-	// this generator makes. A file under them it no longer makes is stale, and generate removes it. No two
-	// generators own the same file, since each would remove the other's as stale.
+	// Description says in a line what it derives, or for a group what its generators derive, for --help and describe's
+	// declaration.
+	Description string
+	// Reads are the full words of each generator whose files this one reads, joined by single spaces, as
+	// `graphql schema`, each declared before it. generate runs them first, so a generator never reads a file left stale.
+	Reads []string
+	// Generators, when not nil, make this a group: the generators and groups it holds, in the order generate runs
+	// them, at least one. A group takes no Reads and none of the fields below.
+	Generators []Generator
+
+	// Generate answers every file the generator makes and every file it no longer makes. On verify it reads the sources
+	// it derives them from through Context.ChangeTree.
+	Generate func(stepContext *Context) (Generated, error)
+	// Owns are the files and directories, relative to the project's root with forward slashes, that hold only what this
+	// generator makes: a file under them it doesn't make is answered as one it no longer makes, and a file it makes
+	// outside them fails it, since nothing would ever remove it. No two generators own the same file. Write and InPlace
+	// need it, and Generate may give it.
 	Owns []string
-	// Write makes the generator's files under output, a scratch directory arranged as the project's root is, and
-	// writes nothing else. A Write that answers a GeneratorFailure has its Failure carry the generator's own words. On
-	// verify it reads the sources it makes them from through Context.ChangeTree.
+	// Write makes the generator's files under output, a scratch directory arranged as the project's root is, and writes
+	// nothing else. What it leaves there is what it answers. On verify it reads the sources it makes them from through
+	// Context.ChangeTree.
 	Write func(stepContext *Context, output string) error
-	// InPlace, given in place of Write, is a tool that can write the generator's files only in the project's own
-	// tree. Generate runs it in the root, where it writes nothing outside Owns, since only Owns is read back and put
-	// back. Verify never runs it in the tree it judges: it runs the Check when there is one, and otherwise runs the
-	// tool in a scratch tree copied from the change, as CheckGenerators says.
+	// InPlace is a tool that can write the generator's files only in a tree laid out as the project's. generate runs it
+	// in the project's root, reads back what it left under Owns as its answer, and puts what Owns holds back as it was
+	// before writing that answer, so the files it wrote are written by generate as any generator's are. Verify never runs
+	// it in the tree it judges, but in a scratch tree copied from the change (answerInScratch).
 	InPlace *Tool
-	// Check, when set, is what verify runs to judge the generator in place of making its files: a tool that writes
-	// nothing and exits other than 0 when the tree differs from what the generator makes. An InPlace generator with
-	// a cheap Check declares it, since judging one without copies the change's whole tree.
-	Check *Tool
-	// Rerun is the command a person runs to see the generator fail alone, empty when it has none.
-	Rerun string
-	// RunTool, when set, runs InPlace and Check in place of Context.RunTool, for a tool whose exit alone can't say
-	// whether it did its work, such as a go test that exits 0 having run no test. It runs the tool through the
-	// Context's RunTool and answers its result, whose Output it may put in words a person reads, with RunTool's own
-	// error; or a GeneratorFailure, when the tool exited 0 without doing its work, which fails the generator.
+	// RunTool, when set, runs InPlace in place of Context.RunTool, for a tool whose exit alone can't say whether it did
+	// its work, such as a go test that exits 0 having run no test. It runs the tool through the Context's RunTool and
+	// answers its result, whose Output it may put in words a person reads, with RunTool's own error; or a
+	// GeneratorFailure, when the tool exited 0 without doing its work, which fails the generator.
 	RunTool func(stepContext *Context, tool Tool) (ToolResult, error)
+	// Submodules, beside InPlace alone, has the scratch tree verify runs the tool in hold each submodule at the commit
+	// the change pins, read from the history's own objects and never fetched, for a tool that reads a submodule's
+	// files. Without it each submodule is an empty directory there, as a checkout leaves one it wasn't asked to fill. It
+	// costs every submodule's files copied into scratch for this generator on every verify, so only a generator whose
+	// tool reads one sets it, and a pin the history doesn't hold fails the generator.
+	Submodules bool
 }
 
-// GeneratorFailure is what a generator's Write answers when the generator itself failed, such as a tool that
-// exited other than 0, so the generator's Failure carries its own words in Lines. Any other error a Write answers
+// Generated is what a generator answers: every file it makes, and every file it made once and makes no longer.
+type Generated struct {
+	// Files are each file it makes, its path relative to the project's root with forward slashes, to its whole content.
+	Files map[string][]byte
+	// Retired are each file it no longer makes, by the same kind of path, which the tree must not hold. A path the tree
+	// doesn't hold is no drift.
+	Retired []string
+}
+
+// GeneratorFailure is what a generator's Generate, Write or RunTool answers when the generator itself failed, such as a
+// tool that exited other than 0, so what says it carries the generator's own words in Lines. Any other error it answers
 // is said by its text alone.
 type GeneratorFailure struct {
 	Message string
@@ -59,137 +107,157 @@ func (generatorFailure *GeneratorFailure) Error() string {
 	return generatorFailure.Message
 }
 
-// RunGenerators runs every generator, each into a scratch directory of its own, then hands each file it made to
-// Context.Generated and each file under its Owns it didn't make to Context.RemoveGenerated, so each drift is a
-// Generated finding and the tree is left as the generators leave it. A generator that fails records a Failure
-// naming it and changes nothing in the tree, and the rest still run, since generate leaves the tree whole; the
-// step then answers ErrStepFailed. A list that isn't declared as a Generator says is refused before any runs.
-func RunGenerators(stepContext *Context, generators []Generator) error {
-	if problem := checkGeneratorsDeclared(generators); problem != nil {
-		return Refuse(problem.Error())
-	}
-	anyFailed := false
-	for _, generator := range generators {
-		failed, failure := withGenerated(stepContext, generator, func(output string, made []string) (bool, error) {
-			for _, file := range made {
-				content, failure := os.ReadFile(filepath.Join(output, filepath.FromSlash(file)))
-				if failure != nil {
-					return false, fmt.Errorf("steward: reading back %s, which the generator %s made: %w", file, generator.Name, unwrapPath(failure))
-				}
-				if failure := stepContext.Generated(file, content); failure != nil {
-					return false, failure
-				}
-			}
-			stale, failure := staleFiles(stepContext.WorkingDirectory, generator, made)
-			if failure != nil {
-				return false, failure
-			}
-			for _, file := range stale {
-				if failure := stepContext.RemoveGenerated(file); failure != nil {
-					return false, failure
-				}
-			}
-			return false, nil
-		})
-		if failure != nil {
-			return failure
-		}
-		anyFailed = anyFailed || failed
-	}
-	if anyFailed {
-		return ErrStepFailed
-	}
-	return nil
+// failedGenerator is a generator's own failure as the library says it: its words, with any scratch directory named in
+// words, its tool's last lines, and whether it wrote its own Failure already, through its Context.
+type failedGenerator struct {
+	message string
+	lines   []string
+	said    bool
 }
 
-// CheckGenerators judges every generator in verify, writing nothing into the tree. It judges the tree the run judges,
-// Context.ChangeTree's. A generator with a Check runs it as a Tool marked UnderTest, and one that exits other than 0 is
-// a Failure naming the generator with its last lines. A Write generator makes its files into a scratch directory, and
-// they are compared against the tree the run judges, read through a handle rooted at it: each file that differs, is missing or is
-// stale is a Finding with rule Generated, and a generator with any is a Failure. Every generator is checked even after
-// one fails, and the step then answers ErrStepFailed. A list that isn't declared as a Generator says is refused before
-// any runs.
-//
-// An InPlace generator with no Check is judged in a scratch tree, since running it in the tree it judges would write
-// that tree, and even a tree put back afterwards is left changed by a run stopped mid-write. The change's tree is
-// copied into a scratch directory from git's objects by the library's one copy, the one ChangeTree copies through, held
-// to its bounds and refusing a . or .. part and two paths a disk folding case takes for one, but left writable for the
-// tool, reading each object Tree lists once and writing each file once, with the files under Owns copied a second time
-// beside it as the change holds them. The tool runs in that tree as its root, through the generator's RunTool when it
-// has one, and every tool the Context runs meanwhile runs there too, so a RunTool that calls the Context's RunTool
-// never runs in the judged tree. What it leaves under Owns is then compared against the change's, never the disk's, so
-// a working tree that differs from the change reads as no drift: each file that changed, appeared or vanished is a
-// Finding with rule Generated, and the generator a Failure. What it writes outside Owns is the scratch's own, and is
-// never read. The change is `STEWARD_CHANGE_COMMIT` or the checkout's `HEAD`, read from the run's History; neither
-// found, or a history that doesn't read whole, is a refusal. A symlink whose target leads outside the scratch tree,
-// directly or through another link, fails the generator before the tool runs, so nothing ever follows it out, and so
-// does an owned path the change records as anything but a file, since a generator makes only regular files. A
-// submodule's commit is another repository's, so each gitlink is copied as an empty directory, and a Failure of the
-// generator then says so. The scratch is removed whatever happens. Copying a large tree is real work, so a project
-// whose tool has a cheap Check declares it.
-func CheckGenerators(stepContext *Context, generators []Generator) error {
-	if problem := checkGeneratorsDeclared(generators); problem != nil {
-		return Refuse(problem.Error())
-	}
-	anyFailed := false
-	for _, generator := range generators {
-		var failed bool
-		var failure error
-		switch {
-		case generator.Check != nil:
-			failed, failure = runGeneratorCheck(stepContext, generator)
-		case generator.InPlace != nil:
-			failed, failure = judgeInScratch(stepContext, generator)
-		default:
-			failed, failure = judgeWrite(stepContext, generator)
-		}
-		if failure != nil {
-			return failure
-		}
-		anyFailed = anyFailed || failed
-	}
-	if anyFailed {
-		return ErrStepFailed
-	}
-	return nil
+func (failed *failedGenerator) Error() string {
+	return failed.message
 }
 
-// checkGeneratorsDeclared holds a list of generators to what a Generator says: each named once, owning at least
-// one path relative to the root and none another owns, with Write or InPlace and not both, and RunTool only beside
-// InPlace.
-func checkGeneratorsDeclared(generators []Generator) error {
-	names := map[string]bool{}
+// listedGenerator is one generator that is no group, with its full words joined by single spaces.
+type listedGenerator struct {
+	words     string
+	generator Generator
+}
+
+// generatorsByWords are each generator generators hold that is no group, a group's where the group stands, with its
+// full words after groupWords, in the order generate runs them.
+func generatorsByWords(generators []Generator, groupWords []string) []listedGenerator {
+	var listed []listedGenerator
+	for _, generator := range generators {
+		words := append(slices.Clone(groupWords), generator.Name)
+		if generator.Generators != nil {
+			listed = append(listed, generatorsByWords(generator.Generators, words)...)
+			continue
+		}
+		listed = append(listed, listedGenerator{words: strings.Join(words, " "), generator: generator})
+	}
+	return listed
+}
+
+// standardWords are the standard commands as a person types them, the two that judge nothing among them. No generator's
+// first word is one, as no first word of the project's own commands is.
+func standardWords() []string {
+	words := make([]string, 0, len(commandWords)+2)
+	for _, known := range commandWords {
+		words = append(words, known.word)
+	}
+	return append(words, generateWord, runWord)
+}
+
+// generatorsProblem refuses the project's generators when a person couldn't reach one by its words or a declaration
+// couldn't hold them (libraries/nexus/source/steward/contract/Commands.md, generate): a name outside the grammar the
+// project's own commands keep, a standard command's word first, a name used twice beside what stands with it, a
+// description that says nothing, a group holding none, more than a declaration holds, a generator that makes its files
+// no one way, a path two generators own, or one it reads that isn't declared before it, which also keeps generators
+// from reading each other in a loop. Nil when they read.
+func generatorsProblem(generators []Generator) error {
+	listed := generatorsByWords(generators, nil)
+	if len(listed) > report.GeneratorsBound {
+		return fmt.Errorf("the project holds %d generators, and a declaration holds at most %d", len(listed), report.GeneratorsBound)
+	}
+	if problem := generatorEntriesProblem(generators, nil); problem != nil {
+		return problem
+	}
 	type ownedBy struct {
-		path      string
-		generator string
+		path  string
+		words string
 	}
 	var owned []ownedBy
-	for index, generator := range generators {
-		switch {
-		case generator.Name == "":
-			return fmt.Errorf("the generator %d has no name", index+1)
-		case names[generator.Name]:
-			return fmt.Errorf("two generators are named %q, and each is named once", generator.Name)
-		case len(generator.Owns) == 0:
-			return fmt.Errorf("the generator %s owns nothing, so nothing it no longer makes could be found", generator.Name)
-		case generator.Write == nil && generator.InPlace == nil:
-			return fmt.Errorf("the generator %s has neither a Write nor an InPlace tool, so nothing makes its files", generator.Name)
-		case generator.Write != nil && generator.InPlace != nil:
-			return fmt.Errorf("the generator %s has both a Write and an InPlace tool, and makes its files one way", generator.Name)
-		case generator.RunTool != nil && generator.InPlace == nil:
-			return fmt.Errorf("the generator %s has a RunTool and no InPlace tool, so nothing would run through it", generator.Name)
-		}
-		names[generator.Name] = true
-		for _, path := range generator.Owns {
-			if !isRelativePath(path) {
-				return fmt.Errorf("the generator %s owns %q, and what a generator owns is relative to the project's root, with no empty, . or .. segment", generator.Name, path)
-			}
+	for index, each := range listed {
+		for _, path := range each.generator.Owns {
 			for _, other := range owned {
 				if isUnder(path, other.path) || isUnder(other.path, path) {
-					return fmt.Errorf("the generators %s and %s both own %s, and each would remove what the other makes", other.generator, generator.Name, shorterOf(path, other.path))
+					return fmt.Errorf("the generators %s and %s both own %s, and each would answer what the other makes as no longer made", other.words, each.words, shorterOf(path, other.path))
 				}
 			}
-			owned = append(owned, ownedBy{path: path, generator: generator.Name})
+			owned = append(owned, ownedBy{path: path, words: each.words})
+		}
+		for _, read := range each.generator.Reads {
+			at := slices.IndexFunc(listed, func(candidate listedGenerator) bool { return candidate.words == read })
+			switch {
+			case at < 0:
+				return fmt.Errorf("the project's generator %s reads %q, which names no generator", each.words, read)
+			case at >= index:
+				return fmt.Errorf("the project's generator %s reads %s, which is declared after it, and a generator is declared after every one it reads", each.words, read)
+			}
+		}
+	}
+	return nil
+}
+
+// generatorEntriesProblem is the problem with generators, the ones held together at the level groupWords name, empty
+// for the first words, or nil when each reads.
+func generatorEntriesProblem(generators []Generator, groupWords []string) error {
+	names := map[string]bool{}
+	for _, generator := range generators {
+		words := strings.Join(append(slices.Clone(groupWords), generator.Name), " ")
+		kind := "generator"
+		if generator.Generators != nil {
+			kind = "group"
+		}
+		switch {
+		case !wordPattern.MatchString(generator.Name):
+			return fmt.Errorf("the project's %s %q isn't named as a command is: small letters and digits, joined by dashes", kind, words)
+		case len(groupWords) == 0 && slices.Contains(standardWords(), generator.Name):
+			return fmt.Errorf("the project's %s %s has a standard command's name, which no generator's first word takes", kind, generator.Name)
+		case names[generator.Name] && len(groupWords) == 0:
+			return fmt.Errorf("the project names two generators %s, and a person calls each by its name", generator.Name)
+		case names[generator.Name]:
+			return fmt.Errorf("the project's group %s names two generators %s, and a person calls each by its words", strings.Join(groupWords, " "), generator.Name)
+		case strings.TrimSpace(generator.Description) == "":
+			return fmt.Errorf("the project's %s %s has no description, which --help and describe say", kind, words)
+		}
+		names[generator.Name] = true
+		if generator.Generators == nil {
+			if problem := generatorKindProblem(generator, words); problem != nil {
+				return problem
+			}
+			continue
+		}
+		switch {
+		case len(generator.Generators) == 0:
+			return fmt.Errorf("the project's group %s holds no generator, and a group is typed to reach one", words)
+		case generator.Reads != nil || generator.Generate != nil || generator.Owns != nil || generator.Write != nil || generator.InPlace != nil || generator.RunTool != nil || generator.Submodules:
+			return fmt.Errorf("the project's group %s holds generators and makes nothing itself, so it reads nothing and takes no Generate, Owns, Write, InPlace, RunTool or Submodules", words)
+		}
+		if problem := generatorEntriesProblem(generator.Generators, append(slices.Clone(groupWords), generator.Name)); problem != nil {
+			return problem
+		}
+	}
+	return nil
+}
+
+// generatorKindProblem holds one generator to the one way it makes its files: exactly one of Generate, Write and
+// InPlace, Owns beside Write and InPlace, each owned path relative to the root, and RunTool and Submodules only beside
+// InPlace.
+func generatorKindProblem(generator Generator, words string) error {
+	ways := 0
+	for _, given := range []bool{generator.Generate != nil, generator.Write != nil, generator.InPlace != nil} {
+		if given {
+			ways++
+		}
+	}
+	switch {
+	case ways == 0:
+		return fmt.Errorf("the project's generator %s has no Generate, Write or InPlace tool, so nothing makes its files", words)
+	case ways > 1:
+		return fmt.Errorf("the project's generator %s has more than one of Generate, Write and an InPlace tool, and makes its files one way", words)
+	case generator.Generate == nil && len(generator.Owns) == 0:
+		return fmt.Errorf("the project's generator %s owns nothing, so nothing it no longer makes could be found", words)
+	case generator.RunTool != nil && generator.InPlace == nil:
+		return fmt.Errorf("the project's generator %s has a RunTool and no InPlace tool, so nothing would run through it", words)
+	case generator.Submodules && generator.InPlace == nil:
+		return fmt.Errorf("the project's generator %s asks for Submodules and has no InPlace tool, and only an InPlace tool runs in a scratch tree that could hold them", words)
+	}
+	for _, path := range generator.Owns {
+		if !isRelativePath(path) {
+			return fmt.Errorf("the project's generator %s owns %q, and what a generator owns is relative to the project's root, with no empty, . or .. segment", words, path)
 		}
 	}
 	return nil
@@ -208,19 +276,59 @@ func shorterOf(first string, second string) string {
 	return first
 }
 
-// withGenerated makes one generator's files into a scratch directory of its own and hands use the directory and
-// the files made, relative to it with forward slashes, in lexical order. It answers whether the generator failed,
-// with its Failure recorded, and an error only for what stops the step: a refusal, the deadline, a report that
-// can't be written. A generator that failed, or made a file outside what it owns, is never handed to use, so
-// nothing of what it made reaches the tree.
-func withGenerated(stepContext *Context, generator Generator, use func(output string, made []string) (bool, error)) (bool, error) {
+// typedGenerate is how a person types generate, then words, empty for none.
+func typedGenerate(words string) string {
+	if words == "" {
+		return "steward " + generateWord
+	}
+	return "steward " + generateWord + " " + words
+}
+
+// answer runs one generator and hands use what it answers, with the tree that answer is held against and a clause
+// that says how that tree was laid, empty for none. On generate (judging false) the tree is the project's root, and
+// on verify the tree the run judges, Context.ChangeTree's, or for an InPlace tool the change's own files under Owns,
+// copied beside the scratch tree it ran in (answerInScratch). Owns adds each file under it the tree holds and the
+// generator didn't make to what it no longer makes. A generator's own failure is a failedGenerator, and what stops the
+// run, a refusal, a hold, the deadline or a step that has ended, is answered as it is.
+func answer(stepContext *Context, generator Generator, judging bool, use func(made Generated, tree string, note string) error) error {
+	if judging && generator.InPlace != nil {
+		return answerInScratch(stepContext, generator, use)
+	}
+	tree := stepContext.WorkingDirectory
+	if judging {
+		changed, failure := stepContext.changeDirectory()
+		if failure != nil {
+			return failure
+		}
+		tree = changed
+	}
+	made, failure := madeBy(stepContext, generator)
+	if failure != nil {
+		return failure
+	}
+	if made, failure = withRetiredUnderOwns(tree, generator, made); failure != nil {
+		return failure
+	}
+	return use(made, tree, "")
+}
+
+// madeBy is what a generator answers through Generate, or what its Write or InPlace tool leaves in a scratch directory
+// of its own, read back. A generator that fails is a failedGenerator, and so is one whose tool leaves anything but a
+// regular file.
+func madeBy(stepContext *Context, generator Generator) (Generated, error) {
+	if generator.Generate != nil {
+		made, failure := generator.Generate(stepContext)
+		if failure != nil {
+			return Generated{}, generatorFailedFor(stepContext, failure, "", "")
+		}
+		return Generated{Files: maps.Clone(made.Files), Retired: slices.Clone(made.Retired)}, nil
+	}
 	output, failure := os.MkdirTemp("", "steward-generator-")
 	if failure != nil {
-		return false, fmt.Errorf("steward: a scratch directory for the generator %s couldn't be made: %w", generator.Name, unwrapPath(failure))
+		return Generated{}, fmt.Errorf("steward: a scratch directory for a generator couldn't be made: %w", unwrapPath(failure))
 	}
 	// The scratch directory is this call's own, made above, so removing it removes nothing else.
 	defer os.RemoveAll(output)
-
 	var written error
 	if generator.Write != nil {
 		written = generator.Write(stepContext, output)
@@ -228,51 +336,83 @@ func withGenerated(stepContext *Context, generator Generator, use func(output st
 		written = writeInPlace(stepContext, generator, output)
 	}
 	if written != nil {
-		return generatorFailed(stepContext, generator, output, written, "")
+		return Generated{}, generatorFailedFor(stepContext, written, output, "")
 	}
-
-	made, failure := filesUnder(output, ".")
+	left, failure := filesUnder(output, ".")
 	if failure != nil {
-		return false, fmt.Errorf("steward: listing what the generator %s made: %w", generator.Name, failure)
+		return Generated{}, fmt.Errorf("steward: listing what a generator made: %w", failure)
+	}
+	made := Generated{Files: map[string][]byte{}}
+	var irregular []string
+	for _, file := range left {
+		if !file.kind.IsRegular() {
+			irregular = append(irregular, file.path)
+			continue
+		}
+		content, failure := os.ReadFile(filepath.Join(output, filepath.FromSlash(file.path)))
+		if failure != nil {
+			return Generated{}, fmt.Errorf("steward: reading back %s, which a generator made: %w", file.path, unwrapPath(failure))
+		}
+		made.Files[file.path] = content
+	}
+	if len(irregular) > 0 {
+		return Generated{}, &failedGenerator{
+			message: fmt.Sprintf("it made %s that isn't a regular file, and a generator makes only regular files", countedFiles(len(irregular))),
+			lines:   report.FailureLines(irregular),
+		}
+	}
+	return made, nil
+}
+
+// withRetiredUnderOwns is what a generator that gives Owns answered, with each file under Owns in tree it didn't make
+// added to what it no longer makes. One that made a file outside Owns fails, since nothing would ever remove it. One
+// that gives no Owns is answered as it answered.
+func withRetiredUnderOwns(tree string, generator Generator, made Generated) (Generated, error) {
+	if len(generator.Owns) == 0 {
+		return made, nil
 	}
 	var outside []string
-	for _, file := range made {
-		switch {
-		case !slices.ContainsFunc(generator.Owns, func(owned string) bool { return isUnder(file.path, owned) }):
-			outside = append(outside, file.path)
-		case !file.kind.IsRegular():
-			outside = append(outside, file.path+" (not a regular file)")
+	for _, file := range slices.Sorted(maps.Keys(made.Files)) {
+		if !slices.ContainsFunc(generator.Owns, func(owned string) bool { return isUnder(file, owned) }) {
+			outside = append(outside, file)
 		}
 	}
 	if len(outside) > 0 {
-		return true, stepContext.Failure(report.Failure{
-			Message: fmt.Sprintf("the generator %s made %s outside what it owns, or that isn't a regular file, which nothing would ever write or remove", generator.Name, countedFiles(len(outside))),
-			Lines:   report.FailureLines(outside),
-		})
+		return Generated{}, &failedGenerator{
+			message: fmt.Sprintf("it made %s outside what it owns, which nothing would ever write or remove", countedFiles(len(outside))),
+			lines:   report.FailureLines(outside),
+		}
 	}
-	paths := make([]string, len(made))
-	for index, file := range made {
-		paths[index] = file.path
+	stale, failure := staleFiles(tree, generator, slices.Collect(maps.Keys(made.Files)))
+	if failure != nil {
+		return Generated{}, failure
 	}
-	return use(output, paths)
+	for _, file := range stale {
+		if !slices.Contains(made.Retired, file) {
+			made.Retired = append(made.Retired, file)
+		}
+	}
+	return made, nil
 }
 
-// generatorFailed records the Failure of a generator whose Write answered an error, and answers whether it was
-// the generator's own failure. What stops the step, a refusal, a hold, the deadline or a step that has ended, is
-// answered as it is, and a Write that recorded its own Failure is taken at its word. A note, when not empty, is a
-// clause the Failure's message ends with, such as how the tree the generator ran in was copied.
-func generatorFailed(stepContext *Context, generator Generator, output string, written error, note string) (bool, error) {
+// generatorFailedFor reads an error a generator answered in place of its files. What stops the run, a refusal, a hold,
+// the deadline or a step that has ended, is answered as it is. Anything else is the generator's own failure, its words
+// and lines with each spelling of scratch named in words, since the scratch is a path on this machine outside the
+// project's root, which the report's writer can't take out, ending with note when it isn't empty, such as how the tree
+// it ran in was copied. A generator that wrote its own Failure through its Context is taken at its word.
+func generatorFailedFor(stepContext *Context, written error, scratch string, note string) error {
 	var refused *refusal
 	var held *notNow
 	switch {
 	case errors.As(written, &refused), errors.As(written, &held), errors.Is(written, ErrStepEnded), stepContext.Err() != nil:
-		return false, written
+		return written
 	case errors.Is(written, ErrStepFailed):
-		return true, nil
+		return &failedGenerator{message: "it failed and said why" + noted(note), said: true}
 	}
-	// The scratch directory is a path on this machine outside the project's root, so the report's writer can't
-	// take it out of the generator's words; it is named in words here instead.
-	scratchRoots := rootsOf(output)
+	var scratchRoots []string
+	if scratch != "" {
+		scratchRoots = rootsOf(scratch)
+	}
 	withoutScratch := func(text string) string {
 		for _, root := range scratchRoots {
 			text = strings.ReplaceAll(text, root, "<scratch>")
@@ -288,60 +428,10 @@ func generatorFailed(stepContext *Context, generator Generator, output string, w
 	for index, line := range lines {
 		lines[index] = withoutScratch(line)
 	}
-	failure := report.Failure{
-		Message: fmt.Sprintf("the generator %s failed: %s%s", generator.Name, withoutScratch(message), noted(note)),
-		Lines:   lines,
-	}
-	if generator.Rerun != "" {
-		failure.Rerun = new(generator.Rerun)
-	}
-	return true, stepContext.Failure(failure)
+	return &failedGenerator{message: withoutScratch(message) + noted(note), lines: lines}
 }
 
-// judgeWrite judges a Write generator on verify: it makes its files into a scratch directory of its own and compares
-// them against the tree the run judges, ChangeTree's: with STEWARD_CHANGE_COMMIT set, the change's read-only copy,
-// so what a tool the Context runs meanwhile adds to the checkout is never compared.
-func judgeWrite(stepContext *Context, generator Generator) (bool, error) {
-	tree, failure := stepContext.changeDirectory()
-	if failure != nil {
-		return false, failure
-	}
-	return withGenerated(stepContext, generator, func(output string, made []string) (bool, error) {
-		return compareGenerated(stepContext, generator, output, made, tree, "")
-	})
-}
-
-// runGeneratorCheck runs a generator's own Check, which writes nothing, and records a Failure naming the
-// generator, with its rerun, when it exits other than 0 or its RunTool says it did no work. The Check judges the
-// change's files, so it runs as a Tool marked UnderTest.
-func runGeneratorCheck(stepContext *Context, generator Generator) (bool, error) {
-	check := *generator.Check
-	check.UnderTest = true
-	result, failure := runGeneratorTool(stepContext, generator, check)
-	var generatorFailure *GeneratorFailure
-	checkFailure := report.Failure{}
-	switch {
-	case failure != nil && stepContext.Err() != nil:
-		// A check the deadline ended judged nothing, whatever its RunTool made of it.
-		return false, failure
-	case errors.As(failure, &generatorFailure):
-		checkFailure.Message = fmt.Sprintf("the check of the generator %s failed: %s", generator.Name, generatorFailure.Message)
-		checkFailure.Lines = generatorFailure.Lines
-	case failure != nil:
-		return false, failure
-	case !result.Failed():
-		return false, nil
-	default:
-		checkFailure.Message = fmt.Sprintf("the check of the generator %s exited %d, so the tree isn't what it makes; run generate to write its files again", generator.Name, result.ExitCode)
-		checkFailure.Lines = result.Lines()
-	}
-	if generator.Rerun != "" {
-		checkFailure.Rerun = new(generator.Rerun)
-	}
-	return true, stepContext.Failure(checkFailure)
-}
-
-// runGeneratorTool runs one of a generator's tools, through the generator's own RunTool when it has one.
+// runGeneratorTool runs a generator's tool, through the generator's own RunTool when it has one.
 func runGeneratorTool(stepContext *Context, generator Generator, tool Tool) (ToolResult, error) {
 	if generator.RunTool != nil {
 		return generator.RunTool(stepContext, tool)
@@ -349,58 +439,151 @@ func runGeneratorTool(stepContext *Context, generator Generator, tool Tool) (Too
 	return stepContext.RunTool(tool)
 }
 
-// compareGenerated compares what a generator made in output against the files under its Owns in tree, writing
-// nothing: a Finding with rule Generated for each file that differs, is missing or is stale, and a Failure for the
-// generator when any did. Tree is the project's root, or for a generator judged in scratch the change's files
-// under Owns as copied before its tool ran, and a note, when not empty, ends the Failure's message. The rerun is the
-// project's own steward's generate, which the library can't name, so the Failure says it in words.
-func compareGenerated(stepContext *Context, generator Generator, output string, made []string, tree string, note string) (bool, error) {
-	var drifted []string
-	drift := func(file string, message string) error {
-		drifted = append(drifted, file)
-		return stepContext.Finding(report.Finding{File: new(file), Rule: "Generated", Message: message})
-	}
-	// The tree is read through a handle rooted at it, so a link in the change's files never reads outside it.
+// driftKind is one way a generated file differs from the tree: its bytes, the tree lacking it, or the tree still
+// holding a file no generator makes any more.
+type driftKind string
+
+const (
+	driftDiffers driftKind = "Differs"
+	driftMissing driftKind = "Missing"
+	driftRetired driftKind = "Retired"
+)
+
+// drift is one file the tree doesn't hold as a generator answered it, with what the generator makes, nil for a file it
+// no longer makes.
+type drift struct {
+	path    string
+	kind    driftKind
+	content []byte
+}
+
+// driftOf is every file made that tree doesn't hold as made, the files it makes in lexical order and then those it no
+// longer makes, read through a handle rooted at tree, so a link in the tree never reads outside it. A path that isn't
+// relative to the root, one answered as both made and no longer made, and one no longer made that names a directory
+// fail the generator, since generate holds files one at a time, by name, and never outside the root.
+func driftOf(tree string, made Generated) ([]drift, error) {
 	treeRoot, failure := os.OpenRoot(tree)
 	if failure != nil {
-		return false, fmt.Errorf("steward: opening the tree to compare the generator %s's files against: %w", generator.Name, unwrapPath(failure))
+		return nil, fmt.Errorf("steward: opening the tree to hold a generator's files against: %w", unwrapPath(failure))
 	}
 	defer treeRoot.Close()
-	for _, file := range made {
-		want, failure := os.ReadFile(filepath.Join(output, filepath.FromSlash(file)))
-		if failure != nil {
-			return false, fmt.Errorf("steward: reading back %s, which the generator %s made: %w", file, generator.Name, unwrapPath(failure))
+	var drifted []drift
+	for _, path := range slices.Sorted(maps.Keys(made.Files)) {
+		if !isRelativePath(path) {
+			return nil, &failedGenerator{message: fmt.Sprintf("a generated file's path is relative to the project's root, with no empty, . or .. segment, and it answered %q", path)}
 		}
-		have, failure := treeRoot.ReadFile(filepath.FromSlash(file))
+		have, failure := treeRoot.ReadFile(filepath.FromSlash(path))
 		switch {
 		case errors.Is(failure, fs.ErrNotExist):
-			failure = drift(file, "is missing, and the generator "+generator.Name+" makes it")
+			drifted = append(drifted, drift{path: path, kind: driftMissing, content: made.Files[path]})
 		case failure != nil:
-			return false, fmt.Errorf("steward: reading %s: %w", file, unwrapPath(failure))
-		case !bytes.Equal(have, want):
-			failure = drift(file, "differs from what the generator "+generator.Name+" makes")
-		}
-		if failure != nil {
-			return false, failure
+			return nil, &failedGenerator{message: fmt.Sprintf("reading %s: %v", path, unwrapPath(failure))}
+		case !bytes.Equal(have, made.Files[path]):
+			drifted = append(drifted, drift{path: path, kind: driftDiffers, content: made.Files[path]})
 		}
 	}
-	stale, failure := staleFiles(tree, generator, made)
-	if failure != nil {
-		return false, failure
+	for _, path := range slices.Compact(slices.Sorted(slices.Values(made.Retired))) {
+		_, both := made.Files[path]
+		switch {
+		case !isRelativePath(path):
+			return nil, &failedGenerator{message: fmt.Sprintf("a generated file's path is relative to the project's root, with no empty, . or .. segment, and it answered %q as no longer made", path)}
+		case both:
+			return nil, &failedGenerator{message: fmt.Sprintf("%s is answered as both made and no longer made", path)}
+		}
+		information, failure := treeRoot.Lstat(filepath.FromSlash(path))
+		switch {
+		case errors.Is(failure, fs.ErrNotExist):
+			continue
+		case failure != nil:
+			return nil, &failedGenerator{message: fmt.Sprintf("reading %s: %v", path, unwrapPath(failure))}
+		case information.IsDir():
+			return nil, &failedGenerator{message: fmt.Sprintf("%s is a directory, and a generator answers what it no longer makes one file at a time, by name", path)}
+		}
+		drifted = append(drifted, drift{path: path, kind: driftRetired})
 	}
-	for _, file := range stale {
-		if failure := drift(file, "is stale: it is owned by the generator "+generator.Name+", which no longer makes it"); failure != nil {
-			return false, failure
+	return drifted, nil
+}
+
+// driftMessage is what a Finding says of one drifted file, naming the command that writes it.
+func driftMessage(drifted drift, words string) string {
+	command := typedGenerate(words)
+	switch drifted.kind {
+	case driftDiffers:
+		return fmt.Sprintf("its bytes aren't what %s makes: run it, then commit what it writes", command)
+	case driftMissing:
+		return fmt.Sprintf("%s makes it and the tree lacks it: run it, then commit what it writes", command)
+	}
+	return fmt.Sprintf("no generator makes it any more: run %s, then commit its removal", command)
+}
+
+// generatedStep is verify's Generated step, which the library gives every project holding a generator, first in Check.
+func generatedStep(generators []Generator) Step {
+	return Step{Name: GeneratedStepName, Phase: report.PhaseCheck, Description: generatedStepDescription, Run: func(stepContext *Context) error {
+		return judgeGenerators(stepContext, generators)
+	}}
+}
+
+// judgeGenerators runs every generator, in the order generate runs them, and compares what each answers with the tree
+// the run judges, writing nothing: each file that differs, that the tree lacks, or that the tree holds though the
+// generator no longer makes it is a Finding with rule Generated naming the file and the `steward generate <words>`
+// that writes it, at most findingsPerGeneratorBound a generator, and each generator with any is one Failure naming that
+// command. A generator that fails is a Failure naming it, and the next generator still runs, so one run names every
+// drift. The step then answers ErrStepFailed.
+func judgeGenerators(stepContext *Context, generators []Generator) error {
+	anyFailed := false
+	for _, listed := range generatorsByWords(generators, nil) {
+		judged := answer(stepContext, listed.generator, true, func(made Generated, tree string, note string) error {
+			drifted, failure := driftOf(tree, made)
+			if failure != nil {
+				return failure
+			}
+			for _, each := range drifted[:min(len(drifted), findingsPerGeneratorBound)] {
+				if failure := stepContext.Finding(report.Finding{File: new(each.path), Rule: ruleGenerated, Message: driftMessage(each, listed.words)}); failure != nil {
+					return failure
+				}
+			}
+			if len(drifted) == 0 {
+				return nil
+			}
+			named := "named in a Generated finding"
+			switch {
+			case len(drifted) > findingsPerGeneratorBound:
+				named = fmt.Sprintf("the first %d named in Generated findings", findingsPerGeneratorBound)
+			case len(drifted) > 1:
+				named = "each named in a Generated finding"
+			}
+			paths := make([]string, len(drifted))
+			for index, each := range drifted {
+				paths[index] = each.path
+			}
+			command := typedGenerate(listed.words)
+			anyFailed = true
+			return stepContext.Failure(report.Failure{
+				Message: fmt.Sprintf("%s drifted from what %s makes, %s: run %s, then commit what it writes%s", countedFiles(len(drifted)), command, named, command, noted(note)),
+				Lines:   report.FailureLines(paths),
+			})
+		})
+		var failed *failedGenerator
+		switch {
+		case errors.As(judged, &failed) && failed.said:
+			anyFailed = true
+		case errors.As(judged, &failed):
+			anyFailed = true
+			if failure := stepContext.Failure(report.Failure{
+				Message: fmt.Sprintf("the generator %s failed: %s", listed.words, failed.message),
+				Lines:   failed.lines,
+				Rerun:   new(typedGenerate(listed.words)),
+			}); failure != nil {
+				return failure
+			}
+		case judged != nil:
+			return judged
 		}
 	}
-	if len(drifted) == 0 {
-		return false, nil
+	if anyFailed {
+		return ErrStepFailed
 	}
-	slices.Sort(drifted)
-	return true, stepContext.Failure(report.Failure{
-		Message: fmt.Sprintf("the tree differs from what the generator %s makes, in %s; run generate to write it as the generator makes it%s", generator.Name, countedFiles(len(drifted)), noted(note)),
-		Lines:   report.FailureLines(drifted),
-	})
+	return nil
 }
 
 // staleFiles are the files the tree holds under a generator's Owns that it didn't make, in lexical order.
@@ -480,8 +663,9 @@ func countedFiles(count int) string {
 
 // writeInPlace is Write for a generator whose tool writes only in place. It reads what the tree holds under the
 // generator's Owns, runs the tool in the root, copies the owned files as the tool left them into output, and then
-// puts the tree back exactly as it was. The tree is put back because Generated and RemoveGenerated compare against
-// it: a tree the tool had already rewritten would match what it made, and no drift could ever be seen.
+// puts the tree back exactly as it was. The tree is put back because generate holds what the tool made against it,
+// writing and saying each file that changed: a tree the tool had already rewritten would match what it made, and no
+// change could ever be said.
 func writeInPlace(stepContext *Context, generator Generator, output string) (written error) {
 	root := stepContext.WorkingDirectory
 	before, failure := takeSnapshot(root, generator.Owns)

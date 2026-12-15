@@ -1,0 +1,10 @@
+{
+    "exit": 0,
+    "report": null,
+    "files": {
+        "generated/table.txt": "new table\n",
+        "index.txt": "new index\n",
+        "steady.txt": "steady\n"
+    },
+    "framesOnStandardOutput": false
+}

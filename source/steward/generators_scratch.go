@@ -16,22 +16,36 @@ import (
 // never proven inside.
 const linkHopsMost = 40
 
-// judgeInScratch judges an InPlace generator with no Check in a scratch directory of its own, never touching the
-// tree it judges, as CheckGenerators says: the change's tree is copied there, the tool runs in it, and what it
-// leaves under Owns is compared against the change's files under Owns, copied beside it before the tool ran. It
-// answers whether the generator failed, with its Failure recorded, and an error only for what stops the step.
-func judgeInScratch(stepContext *Context, generator Generator) (bool, error) {
+// answerInScratch answers an InPlace generator on verify in a scratch directory of its own, never touching the tree it
+// judges, since running the tool there would write that tree, and even a tree put back afterwards is left changed by a
+// run stopped mid-write. The change's tree is copied into a scratch directory from git's objects by the library's one
+// copy, the one ChangeTree copies through, held to its bounds and refusing a . or .. part and two paths a disk folding
+// case takes for one, but left writable for the tool, reading each object Tree lists once and writing each file once,
+// with the files under Owns copied a second time beside it as the change holds them. The tool runs in that tree as its
+// root, through the generator's RunTool when it has one, and every tool the Context runs meanwhile runs there too, so a
+// RunTool that calls the Context's RunTool never runs in the judged tree. What it leaves under Owns is its answer, held
+// against the change's files under Owns, never the disk's, so a working tree that differs from the change reads as no
+// drift; what it writes outside Owns is the scratch's own, and is never read.
+//
+// The change is `STEWARD_CHANGE_COMMIT` or the checkout's `HEAD`, read from the run's History; neither found, or a
+// history that doesn't read whole, is a refusal. A symlink whose target leads outside the scratch tree, directly or
+// through another link, fails the generator before the tool runs, so nothing ever follows it out, and so does an owned
+// path the change records as anything but a file, since a generator makes only regular files. Each gitlink is copied
+// as an empty directory, and the note handed to use, which ends what says the generator failed or drifted, says so,
+// unless the generator asks for Submodules: then each is copied at the commit the change pins, from the history's own
+// objects, and one the history doesn't hold fails the generator. The scratch is removed whatever happens.
+func answerInScratch(stepContext *Context, generator Generator, use func(made Generated, tree string, note string) error) error {
 	judged, failure := readChangeHistory(stepContext)
 	if failure != nil {
-		return false, failure
+		return failure
 	}
 	// Opening the history refuses one that holds no objects, in the words every step's refusal of it uses.
 	if _, failure := stepContext.History(); failure != nil {
-		return false, failure
+		return failure
 	}
 	scratch, failure := os.MkdirTemp("", "steward-generator-")
 	if failure != nil {
-		return false, fmt.Errorf("steward: a scratch directory for the generator %s couldn't be made: %w", generator.Name, unwrapPath(failure))
+		return fmt.Errorf("steward: a scratch directory for a generator couldn't be made: %w", unwrapPath(failure))
 	}
 	// The scratch directory is this call's own, made above, so removing it removes nothing else.
 	defer os.RemoveAll(scratch)
@@ -41,17 +55,28 @@ func judgeInScratch(stepContext *Context, generator Generator) (bool, error) {
 	var unread *unreadHistory
 	switch {
 	case errors.As(failure, &unread):
-		return false, judged.unreadable(unread.failure)
+		return judged.unreadable(unread.failure)
 	case failure != nil:
-		return generatorFailed(stepContext, generator, scratch, failure, "")
+		return generatorFailedFor(stepContext, failure, scratch, "")
 	}
 	note := copied.note()
-	made, failure := runInPlaceTool(stepContext, generator, tree)
+	left, failure := runInPlaceTool(stepContext, generator, tree)
 	if failure != nil {
 		// The tree the tool ran in is the scratch a person would name, so its path is the one said in words.
-		return generatorFailed(stepContext, generator, tree, failure, note)
+		return generatorFailedFor(stepContext, failure, tree, note)
 	}
-	return compareGenerated(stepContext, generator, tree, made, change, note)
+	made := Generated{Files: map[string][]byte{}}
+	for _, file := range left {
+		content, failure := os.ReadFile(filepath.Join(tree, filepath.FromSlash(file)))
+		if failure != nil {
+			return fmt.Errorf("steward: reading %s, which %s left: %w", file, generator.InPlace.Name, unwrapPath(failure))
+		}
+		made.Files[file] = content
+	}
+	if made, failure = withRetiredUnderOwns(change, generator, made); failure != nil {
+		return failure
+	}
+	return use(made, change, note)
 }
 
 // changeCopy is what copying a change's tree found worth saying of it.
@@ -85,7 +110,8 @@ func noted(note string) string {
 
 // copyChange copies the tree commit records into tree through copyTree, the library's one copy, with the files it
 // records under the generator's Owns copied into change too, for the comparison once the tool has run. The tree
-// stays writable, since the tool writes in it, and each gitlink is an empty directory. Each link copied is then
+// stays writable, since the tool writes in it, and each gitlink is an empty directory, or for a generator that asks
+// for Submodules the tree of the commit it pins. Each link copied is then
 // followed through the copied tree as the system would, and one that leads outside it is an error, so the tool, which
 // runs only once this answers and reads the tree through no handle rooted at it, never meets one. An owned path the
 // change records as anything but a file is an error too, since a generator makes only regular files. A read of the
@@ -124,7 +150,7 @@ func copyChange(gitDirectory string, commit string, tree string, change string, 
 		}
 		return nil
 	}
-	copiedFromCommit, failure := copyTree(gitDirectory, commit, tree, treeCopyOptions{bounds: copiedTreeBounds, each: besideOwned})
+	copiedFromCommit, failure := copyTree(gitDirectory, commit, tree, treeCopyOptions{bounds: copiedTreeBounds, submodules: generator.Submodules, each: besideOwned})
 	if failure != nil {
 		return copied, failure
 	}

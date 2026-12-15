@@ -256,7 +256,7 @@ func generatorCheckout(t *testing.T, changeOut committedFile) (root string, chan
 // madeGenerator is a Write generator that makes gen/out.txt as made, after running a tool that says whose tree it
 // ran in, kept in said.
 func madeGenerator(said *string) Generator {
-	return Generator{Name: "out", Owns: []string{"gen"}, Write: func(stepContext *Context, output string) error {
+	return Generator{Name: "out", Description: "gen/out.txt", Owns: []string{"gen"}, Write: func(stepContext *Context, output string) error {
 		result, failure := stepContext.RunTool(Tool{Name: "go"})
 		if failure != nil {
 			return failure
@@ -270,8 +270,8 @@ func madeGenerator(said *string) Generator {
 }
 
 // TestGeneratorsJudgeTheChangesTree checks a Write generator's files against the tree the run judges, ChangeTree's,
-// while its tools and a generator's Check run in the checkout: with a change named, its read-only copy, so a change
-// whose generated file drifted fails though the working tree's file matches; with none, the checkout, which passes.
+// while its tools run in the checkout: with a change named, its read-only copy, so a change whose generated file
+// drifted fails though the working tree's file matches; with none, the checkout, which passes.
 func TestGeneratorsJudgeTheChangesTree(t *testing.T) {
 	t.Parallel()
 	root, change := generatorCheckout(t, regular("drifted\n"))
@@ -287,18 +287,10 @@ func TestGeneratorsJudgeTheChangesTree(t *testing.T) {
 			var said string
 			tools := &treeReadingTools{}
 			ran := runUnderTest(t, root, want.variables, tools, t.TempDir(), func(stepContext *Context) error {
-				return CheckGenerators(stepContext, []Generator{madeGenerator(&said)})
+				return judgeGenerators(stepContext, []Generator{madeGenerator(&said)})
 			})
 			if ran.exit != want.exit || said != "read base at which.txt\n" {
 				t.Errorf("exit %d with the Write's tool saying %q, want exit %d and its tool reading the checkout's which.txt\n%s", ran.exit, said, want.exit, ran.stderr)
-			}
-			checked := &treeReadingTools{}
-			check := Generator{Name: "checked", Owns: []string{"gen"}, InPlace: &Tool{Name: "go"}, Check: &Tool{Name: "go"}}
-			ran = runUnderTest(t, root, want.variables, checked, t.TempDir(), func(stepContext *Context) error {
-				return CheckGenerators(stepContext, []Generator{check})
-			})
-			if ran.exit != 0 || len(checked.directories) != 1 || checked.directories[0] != root {
-				t.Errorf("the Check ran in %q, exit %d, want the checkout %s\n%s", checked.directories, ran.exit, root, ran.stderr)
 			}
 		})
 	}
@@ -316,7 +308,7 @@ func TestAGeneratorsFileIsReadThroughTheTree(t *testing.T) {
 	variables := map[string]string{VariableChangeCommit: change}
 	var said string
 	ran := runUnderTest(t, root, variables, &treeReadingTools{}, t.TempDir(), func(stepContext *Context) error {
-		return CheckGenerators(stepContext, []Generator{madeGenerator(&said)})
+		return judgeGenerators(stepContext, []Generator{madeGenerator(&said)})
 	})
 	if ran.exit == 0 {
 		t.Errorf("a generated file linked out of the tree passed:\n%s", ran.stderr)

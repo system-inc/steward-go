@@ -73,9 +73,8 @@ type commandRun struct {
 	copiedRoots []string
 
 	// mutex guards what steps hand back from their own goroutines.
-	mutex            sync.Mutex
-	integration      *report.Integration
-	generatedChanged []string
+	mutex       sync.Mutex
+	integration *report.Integration
 	// artifactsKept names every artifact a step kept with its bytes, or is keeping, each one file, so a name is kept
 	// once a run.
 	artifactsKept map[string]bool
@@ -168,8 +167,8 @@ func (run *commandRun) because(reason string) {
 }
 
 // Run runs the command its arguments name, writes its report, and answers the exit code: 0 Passed, 1 Failed,
-// 2 Refused, 75 NotNow, 124 TimedOut. run, which judges nothing, writes no report and answers its command's own exit
-// code (runUnderPool). It reads nothing of the process but what environment holds.
+// 2 Refused, 75 NotNow, 124 TimedOut. run and generate, which judge nothing, write no report and answer their own exit
+// codes (runUnderPool, runGenerate). It reads nothing of the process but what environment holds.
 func Run(project Project, arguments []string, environment Environment) int {
 	if environment.StandardOutput == nil {
 		environment.StandardOutput = io.Discard
@@ -177,10 +176,12 @@ func Run(project Project, arguments []string, environment Environment) int {
 	if environment.StandardError == nil {
 		environment.StandardError = io.Discard
 	}
-	// Run reads nothing of the project, and writes no frame for a half line to hide, so its command's output passes
-	// through unguarded.
+	// Run and generate write no frame for a half line to hide, so their output passes through unguarded.
 	if len(arguments) > 0 && arguments[0] == runWord {
-		return runUnderPool(arguments[1:], environment)
+		return runUnderPool(project, arguments[1:], environment)
+	}
+	if len(arguments) > 0 && arguments[0] == generateWord {
+		return runGenerate(project, arguments[1:], environment)
 	}
 	output := newLineGuard(environment.StandardOutput, environment.StandardError)
 	// Everything the run writes to standard error, its own words and the programs its steps run, goes through the
@@ -295,7 +296,10 @@ func (run *commandRun) addCopiedRoots(roots []string) {
 	run.rootsMutex.Lock()
 	run.copiedRoots = append(run.copiedRoots, roots...)
 	run.rootsMutex.Unlock()
-	run.writer.SetRoots(run.textRoots()...)
+	// Generate's run writes no report, and holds no writer.
+	if run.writer != nil {
+		run.writer.SetRoots(run.textRoots()...)
+	}
 }
 
 // openReport opens the report's destination: framed on standard output for Log, or when none is named and
@@ -348,10 +352,10 @@ func (run *commandRun) execute() report.Outcome {
 		runReason = &inputs.RunReason
 	}
 	// The FirstParent step exists only on Integrate or Preview with a base: on any other run there is no merge to hold
-	// the change to.
+	// the change to. The Generated step is verify's alone, whenever the project holds a generator.
 	var steps []Step
 	if run.held != nil {
-		steps = orderedSteps(run.held, (run.inputs.RunReason == report.RunReasonIntegrate || run.inputs.RunReason == report.RunReasonPreview) && run.inputs.BaseCommit != nil)
+		steps = orderedSteps(run.held, (run.inputs.RunReason == report.RunReasonIntegrate || run.inputs.RunReason == report.RunReasonPreview) && run.inputs.BaseCommit != nil, run.generatorsJudged())
 	}
 	// A retired name comes first, before any other refusal, since a runner that set one learns from it to set the new
 	// names whatever else it asked.
@@ -405,6 +409,15 @@ func (run *commandRun) execute() report.Outcome {
 		return run.explain()
 	}
 	return run.runSteps(steps)
+}
+
+// generatorsJudged are the generators the run's command judges in the library's Generated step: the project's on
+// verify, and none on any other command.
+func (run *commandRun) generatorsJudged() []Generator {
+	if run.command != report.CommandVerify {
+		return nil
+	}
+	return run.project.Generators
 }
 
 // askedProblem refuses a --step naming a step this run doesn't hold: the library's own FirstParent holds only on
@@ -496,14 +509,8 @@ func (run *commandRun) runSteps(steps []Step) report.Outcome {
 
 	// A step cut off by the deadline may still be running, so what steps hand back is read under the mutex.
 	run.mutex.Lock()
-	changed, integration := len(run.generatedChanged), run.integration
+	integration := run.integration
 	run.mutex.Unlock()
-	if outcome == report.OutcomePassed && changed > 0 {
-		// Every step did its job, so each passed; the tree they found was not the one they left, and that is
-		// the command's failure, said file by file in the Findings.
-		run.say("%d generated files changed, and the report's Generated findings name each; commit them", changed)
-		outcome = report.OutcomeFailed
-	}
 	if integration != nil && outcome == report.OutcomePassed && run.firstSkipped != "" {
 		// An integration is printed only once every step that judges the change passed, and the runner would otherwise
 		// integrate the change without the tree its project asked for, so the run fails. A measurement that skipped

@@ -1,43 +1,8 @@
 {
-    "exit": 1,
-    "report": {
-        "answer": "Read",
-        "outcome": "Failed",
-        "notes": [],
-        "objects": [
-            {
-                "type": "Begin",
-                "format": "StewardReport",
-                "version": 1,
-                "command": "Generate",
-                "project": "example"
-            },
-            {
-                "type": "StepStarted",
-                "name": "Tables",
-                "phase": "Build"
-            },
-            {
-                "type": "Finding",
-                "step": "Tables",
-                "file": "retired/table.txt",
-                "rule": "Generated",
-                "message": "<any>"
-            },
-            {
-                "type": "StepEnded",
-                "name": "Tables",
-                "phase": "Build",
-                "outcome": "Passed"
-            },
-            {
-                "type": "End",
-                "outcome": "Failed"
-            }
-        ]
-    },
+    "exit": 0,
+    "report": null,
     "files": {
         "steady.txt": "steady\n"
     },
-    "framesOnStandardOutput": true
+    "framesOnStandardOutput": false
 }

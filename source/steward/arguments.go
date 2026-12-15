@@ -24,7 +24,8 @@ const (
 // reportToLog is the --report destination that prints the report framed on standard output.
 const reportToLog = "Log"
 
-// commandWords are the standard commands as a person types them, in the order the contract lists them.
+// commandWords are the standard commands that print a report, as a person types them, in the order the contract lists
+// them. Generate and run judge nothing and print none, and Run reaches each before these are read.
 var commandWords = []struct {
 	word        string
 	command     report.Command
@@ -33,13 +34,12 @@ var commandWords = []struct {
 	{word: "verify", command: report.CommandVerify, description: "is this change good?"},
 	{word: "measure", command: report.CommandMeasure, description: "how fast is it, on the project's named reference?"},
 	{word: "release", command: report.CommandRelease, description: "build, sign, package, publish"},
-	{word: "generate", command: report.CommandGenerate, description: "rebuild everything derived, then fail on drift"},
 	{word: "describe", command: report.CommandDescribe, description: "what this project checks and needs"},
 	{word: "explain", command: report.CommandExplain, description: "a report in plain words"},
 }
 
-// flagNamePattern is a flag's name: small letters and digits, words joined by single dashes.
-var flagNamePattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+// wordPattern is a flag's name and a generator's word: small letters and digits, words joined by single dashes.
+var wordPattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
 
 // invocation is what the arguments asked for. Parsing reads as far as it can past a problem, so a refused
 // run still knows its command and where its report goes, and can write a report that says Refused.
@@ -88,8 +88,6 @@ func heldCommand(project Project, command report.Command) *Command {
 		return project.Measure
 	case report.CommandRelease:
 		return project.Release
-	case report.CommandGenerate:
-		return project.Generate
 	}
 	return nil
 }
@@ -228,13 +226,14 @@ func commandList() string {
 	for _, known := range commandWords {
 		words = append(words, known.word)
 	}
-	words = append(words, runWord)
+	words = append(words, generateWord, runWord)
 	return strings.Join(words, ", ")
 }
 
 // validateProject refuses a project whose declaration a report couldn't hold or a person couldn't call: an input the
-// library reads itself, a step with no name, a name used twice, a phase outside the contract's set, a step with
-// nothing to run, or a flag whose name is malformed, repeated or already taken.
+// library reads itself, a step with no name, a name used twice or one of the library's own steps', a phase outside the
+// contract's set, a step with nothing to run, a flag whose name is malformed, repeated or already taken, or generators
+// generatorsProblem refuses.
 func validateProject(project Project) error {
 	for _, input := range project.Inputs {
 		if slices.Contains(stewardVariables, input) || slices.Contains(libraryVariables, input) {
@@ -251,7 +250,7 @@ func validateProject(project Project) error {
 			switch {
 			case step.Name == "":
 				return fmt.Errorf("the project's %s step %d has no name", known.word, index+1)
-			case step.Name == FirstParentStepName:
+			case step.Name == FirstParentStepName, step.Name == GeneratedStepName:
 				return fmt.Errorf("the project's %s names a step %s, which is the library's own step's name", known.word, step.Name)
 			case names[step.Name]:
 				return fmt.Errorf("the project's %s names two steps %q, and a report holds each name once", known.word, step.Name)
@@ -261,8 +260,6 @@ func validateProject(project Project) error {
 				return fmt.Errorf("the project's %s step %q has nothing to run", known.word, step.Name)
 			case step.Alongside && step.Phase == report.PhaseMeasure:
 				return fmt.Errorf("the project's %s step %q runs alongside others in the Measure phase, and a number taken while other steps share the cores is noise", known.word, step.Name)
-			case step.Alongside && known.command == report.CommandGenerate:
-				return fmt.Errorf("the project's generate step %q runs alongside others, and a step that writes the project's tree runs alone", step.Name)
 			}
 			names[step.Name] = true
 		}
@@ -275,13 +272,16 @@ func validateProject(project Project) error {
 		}
 		for _, flag := range held.Flags {
 			switch {
-			case !flagNamePattern.MatchString(flag.Name):
+			case !wordPattern.MatchString(flag.Name):
 				return fmt.Errorf("the project's %s flag %q isn't a flag's name: small letters and digits, joined by dashes, given without its leading dashes", known.word, flag.Name)
 			case flagNames[flag.Name]:
 				return fmt.Errorf("the project's %s flag --%s is taken already, by %s itself or by another of the project's flags", known.word, flag.Name, known.word)
 			}
 			flagNames[flag.Name] = true
 		}
+	}
+	if problem := generatorsProblem(project.Generators); problem != nil {
+		return problem
 	}
 	return checkToolchainVersions(project)
 }
@@ -295,8 +295,14 @@ func writeHelp(destination io.Writer, project Project, parsed invocation) {
 				fmt.Fprintf(destination, "  %-10s %s\n", known.word, known.description)
 			}
 		}
-		// Every steward gives run, and a project declares nothing for it.
-		fmt.Fprintf(destination, "\nThe standard command that judges nothing:\n  %-10s %s\n", runWord, runDescription)
+		// Generate is held by a project holding a generator, and every steward gives run, for which a project declares
+		// nothing.
+		if len(project.Generators) > 0 {
+			fmt.Fprintf(destination, "\nThe standard commands that judge nothing:\n  %-10s %s\n", generateWord, generateDescription)
+		} else {
+			fmt.Fprintf(destination, "\nThe standard command that judges nothing:\n")
+		}
+		fmt.Fprintf(destination, "  %-10s %s\n", runWord, runDescription)
 		fmt.Fprintf(destination, "\nsteward <command> --help says what a command takes.\n")
 		return
 	}

@@ -191,8 +191,9 @@ func parentCores(environment Environment) int {
 }
 
 // runUnderPool runs `steward run` with the arguments after its word, and answers the exit code. environment's writers
-// are the process's own, unguarded, since run writes no frame for a line to hide.
-func runUnderPool(arguments []string, environment Environment) int {
+// are the process's own, unguarded, since run writes no frame for a line to hide. Run declares nothing of the project,
+// and still refuses a project whose declaration doesn't read, as every run of its steward is refused.
+func runUnderPool(project Project, arguments []string, environment Environment) int {
 	refuse := func(problem error) int {
 		fmt.Fprintf(environment.StandardError, "steward run: refused: %s\n", problem)
 		return exitCodes[report.OutcomeRefused]
@@ -200,6 +201,9 @@ func runUnderPool(arguments []string, environment Environment) int {
 	// A retired name refuses run before anything else, its help among it (retiredVariableProblem).
 	if retired := retiredVariableProblem(environment); retired != nil {
 		return refuse(retired)
+	}
+	if problem := validateProject(project); problem != nil {
+		return refuse(problem)
 	}
 	parsed, failure := parseRunArguments(arguments)
 	if failure != nil {

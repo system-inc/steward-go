@@ -67,7 +67,7 @@ type ToolCommand struct {
 	Path      string
 	Arguments []string
 	// Directory is where it runs, an absolute path under the project's root, under the tree InTree names while its
-	// work runs, or under the scratch tree a generator with no Check is judged in.
+	// work runs, or under the scratch tree an InPlace generator is judged in.
 	Directory string
 	// Variables are every variable the program runs with, as name=value, sorted by name and each name once:
 	// the run's own Environment.Variables with the Tool's set over them and its unset taken out. A runner
@@ -207,7 +207,7 @@ func (result ToolResult) Lines() []string {
 // was said, and the result's HeldOutput says so. It never signals what the program left running: the runner
 // stops only the program it started, and only when the deadline passes.
 //
-// While InTree's work runs, or a generator with no Check is judged in a scratch tree copied from the change, the tool
+// While InTree's work runs, or an InPlace generator is judged in a scratch tree copied from the change, the tool
 // runs under that tree in place of the project's root, whoever asks, the generator's own RunTool among them, and the
 // tree's path is taken out of what it says as the root's is, so its words name paths relative to the tree it ran in.
 // Every go marked UnderTest builds with -trimpath, wherever it runs, so the code under test reads its own paths the

@@ -103,6 +103,47 @@ type scriptedProject struct {
 	Metrics    []report.DeclaredMetric      `json:"metrics"`
 	Events     map[string]map[string]string `json:"events"`
 	Commands   map[string]scriptedCommand   `json:"commands"`
+	Generators []scriptedGenerator          `json:"generators"`
+}
+
+// scriptedGenerator is one of a case's generators, or a group of them when it holds generators: what it answers, the
+// files it makes by path to content and the files it no longer makes, or, when fails is given, its failure's words.
+type scriptedGenerator struct {
+	Name        string              `json:"name"`
+	Description string              `json:"description"`
+	Reads       []string            `json:"reads"`
+	Generators  []scriptedGenerator `json:"generators"`
+	Files       map[string]string   `json:"files"`
+	Retired     []string            `json:"retired"`
+	Fails       string              `json:"fails"`
+}
+
+// buildGenerators builds the Generators a case's script declares.
+func buildGenerators(scripted []scriptedGenerator) []steward.Generator {
+	var generators []steward.Generator
+	for _, each := range scripted {
+		generator := steward.Generator{Name: each.Name, Description: each.Description, Reads: each.Reads}
+		if each.Generators != nil {
+			generator.Generators = buildGenerators(each.Generators)
+			if generator.Generators == nil {
+				generator.Generators = []steward.Generator{}
+			}
+			generators = append(generators, generator)
+			continue
+		}
+		generator.Generate = func(*steward.Context) (steward.Generated, error) {
+			if each.Fails != "" {
+				return steward.Generated{}, &steward.GeneratorFailure{Message: each.Fails}
+			}
+			made := steward.Generated{Files: map[string][]byte{}, Retired: each.Retired}
+			for path, content := range each.Files {
+				made.Files[path] = []byte(content)
+			}
+			return made, nil
+		}
+		generators = append(generators, generator)
+	}
+	return generators
 }
 
 type scriptedCommand struct {
@@ -215,10 +256,9 @@ func decodeStrictly(path string, value any) error {
 
 // commandsByWord maps each command a person types to where the project holds it.
 var commandsByWord = map[string]func(*steward.Project) **steward.Command{
-	"verify":   func(project *steward.Project) **steward.Command { return &project.Verify },
-	"measure":  func(project *steward.Project) **steward.Command { return &project.Measure },
-	"release":  func(project *steward.Project) **steward.Command { return &project.Release },
-	"generate": func(project *steward.Project) **steward.Command { return &project.Generate },
+	"verify":  func(project *steward.Project) **steward.Command { return &project.Verify },
+	"measure": func(project *steward.Project) **steward.Command { return &project.Measure },
+	"release": func(project *steward.Project) **steward.Command { return &project.Release },
 }
 
 // buildProject builds the Project a case's script declares, each step doing its actions in order. variables are
@@ -229,6 +269,7 @@ func buildProject(script scriptedProject, variables map[string]string) (steward.
 		Toolchains: script.Toolchains,
 		Inputs:     script.Inputs,
 		Metrics:    script.Metrics,
+		Generators: buildGenerators(script.Generators),
 	}
 	// A declaration's events are kept in order, so the script's map is read in its names' order.
 	for _, name := range slices.Sorted(maps.Keys(script.Events)) {
@@ -469,19 +510,6 @@ func buildAction(name string, fields json.RawMessage, variables map[string]strin
 			Message string `json:"message"`
 		}
 		return func(stepContext *steward.Context) error { return stepContext.Integration(given.Tree, given.Message) }, decodeFields(fields, &given)
-	case "Generated":
-		var given struct {
-			Path    string `json:"path"`
-			Content string `json:"content"`
-		}
-		return func(stepContext *steward.Context) error {
-			return stepContext.Generated(given.Path, []byte(given.Content))
-		}, decodeFields(fields, &given)
-	case "RemoveGenerated":
-		var given struct {
-			Path string `json:"path"`
-		}
-		return func(stepContext *steward.Context) error { return stepContext.RemoveGenerated(given.Path) }, decodeFields(fields, &given)
 	case "ExpectBaseline":
 		var given struct {
 			Value json.RawMessage `json:"value"`

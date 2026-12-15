@@ -41,12 +41,12 @@ type Object interface {
 // Command is the standard command a report was printed by.
 type Command string
 
-// The standard commands of libraries/nexus/source/steward/contract/Commands.md that print a report.
+// The standard commands of libraries/nexus/source/steward/contract/Commands.md that print a report. Generate and run
+// judge nothing and print none.
 const (
 	CommandVerify   Command = "Verify"
 	CommandMeasure  Command = "Measure"
 	CommandRelease  Command = "Release"
-	CommandGenerate Command = "Generate"
 	CommandDescribe Command = "Describe"
 	CommandExplain  Command = "Explain"
 )

@@ -48,7 +48,7 @@ type Context struct {
 	// check names the check RunChecks is running, empty outside one, and is the Where of a Failure written with none.
 	check string
 	// toolsRoot is the tree RunTool runs tools under in place of the project's root: the one InTree names while its work
-	// runs, or the scratch tree a generator with no Check is judged in. Empty is the project's root.
+	// runs, or the scratch tree an InPlace generator is judged in. Empty is the project's root.
 	toolsRoot string
 	// heldBack is the first refusal or hold ChangeTree answered, which ends the step that way whatever it returns.
 	heldBack error
@@ -80,6 +80,10 @@ func (stepContext *Context) heldBackNow() error {
 // ErrStepEnded is answered by a Context whose step has already ended, since an object written then
 // would belong to no open step. A step cut off by its command's deadline meets it.
 var ErrStepEnded = errors.New("steward: the step has ended, and writes nothing more to the report")
+
+// errNoReport is answered by the Context generate hands a generator when it asks to write a report object, since
+// generate writes no report: a generator answers its files, or an error saying why it failed.
+var errNoReport = errors.New("steward: generate writes no report, so a generator writes nothing to one: it answers its files, or an error saying why it failed")
 
 // Flag is the value of one of the command's flags: its value when it takes one, empty for a switch. given is
 // false when the flag wasn't given.
@@ -134,6 +138,9 @@ func (stepContext *Context) writeOrUndo(object report.Object, undo func() error)
 	defer stepContext.mutex.Unlock()
 	if stepContext.ended {
 		return ErrStepEnded
+	}
+	if stepContext.run.writer == nil {
+		return errNoReport
 	}
 	if stepContext.lane == nil {
 		return stepContext.run.writeObject(object)
@@ -227,8 +234,8 @@ func (stepContext *Context) claimToolsRoot(root string) (giveBack func(), claime
 // they ran before, and a panic goes on as it was.
 //
 // The caller named the tree, so a Tool marked UnderTest runs in it too, and so does a Write generator judged meanwhile.
-// Which code the tree holds is the caller's to answer for. A generator with no Check judged meanwhile still runs its
-// tool in a scratch tree of its own, since that tool writes, and the tools run in this tree again once it is judged.
+// Which code the tree holds is the caller's to answer for. An InPlace generator judged meanwhile still runs its tool in
+// a scratch tree of its own, since that tool writes, and the tools run in this tree again once it is judged.
 // What ChangeTree opens is the same as without it.
 func (stepContext *Context) InTree(role string, path string, work func() error) error {
 	named := strings.TrimSpace(report.OneLine(role))
@@ -549,99 +556,6 @@ func (stepContext *Context) Integration(tree string, message string) error {
 	return nil
 }
 
-// Generated writes one generated file, path relative to the project's root with forward slashes, when
-// its bytes differ from what is there, and records a Finding with rule Generated for it. Any file that
-// changed fails generate once every step has run, so a runner on a clean checkout fails on drift while a
-// person running it by hand gets the whole tree fixed in one run.
-func (stepContext *Context) Generated(path string, content []byte) error {
-	run := stepContext.run
-	if stepContext.isEnded() {
-		return ErrStepEnded
-	}
-	if run.command != report.CommandGenerate {
-		return errors.New("steward: only generate writes generated files")
-	}
-	if !isRelativePath(path) {
-		return fmt.Errorf("steward: a generated file's path is relative to the project's root, with no empty, . or .. segment, and was given %q", path)
-	}
-	full := filepath.Join(stepContext.WorkingDirectory, filepath.FromSlash(path))
-	mode := fs.FileMode(0o644)
-	existing, failure := os.ReadFile(full)
-	switch {
-	case failure == nil && bytes.Equal(existing, content):
-		return nil
-	case failure == nil:
-		if information, statFailure := os.Stat(full); statFailure == nil {
-			mode = information.Mode().Perm()
-		}
-	case !errors.Is(failure, fs.ErrNotExist):
-		return fmt.Errorf("steward: reading %s: %w", path, unwrapPath(failure))
-	}
-	if failure := os.MkdirAll(filepath.Dir(full), 0o755); failure != nil {
-		return fmt.Errorf("steward: making the directory for %s: %w", path, unwrapPath(failure))
-	}
-	if failure := os.WriteFile(full, content, mode); failure != nil {
-		return fmt.Errorf("steward: writing %s: %w", path, unwrapPath(failure))
-	}
-	run.mutex.Lock()
-	run.generatedChanged = append(run.generatedChanged, path)
-	run.mutex.Unlock()
-	return stepContext.write(report.Finding{
-		Step:    stepContext.step.Name,
-		File:    new(path),
-		Rule:    "Generated",
-		Message: "generated again, and its bytes changed: commit it",
-	})
-}
-
-// RemoveGenerated removes a generated file the generators no longer make, path relative to the project's root
-// with forward slashes, when it is there, and records a Finding with rule Generated for it, as Generated does
-// for a file whose bytes changed: the tree was not what the generators leave, so generate fails once every
-// step has run. A directory the removal leaves empty is removed too, up to the project's root, so a generated
-// directory that no longer holds anything doesn't stay behind as one. A path that names nothing changes
-// nothing, and one that names a directory is refused: generate removes files one at a time, by name.
-func (stepContext *Context) RemoveGenerated(path string) error {
-	run := stepContext.run
-	if stepContext.isEnded() {
-		return ErrStepEnded
-	}
-	if run.command != report.CommandGenerate {
-		return errors.New("steward: only generate removes generated files")
-	}
-	if !isRelativePath(path) {
-		return fmt.Errorf("steward: a generated file's path is relative to the project's root, with no empty, . or .. segment, and was given %q", path)
-	}
-	full := filepath.Join(stepContext.WorkingDirectory, filepath.FromSlash(path))
-	information, failure := os.Lstat(full)
-	switch {
-	case errors.Is(failure, fs.ErrNotExist):
-		return nil
-	case failure != nil:
-		return fmt.Errorf("steward: reading %s: %w", path, unwrapPath(failure))
-	case information.IsDir():
-		return fmt.Errorf("steward: %s is a directory, and generate removes files one at a time, by name", path)
-	}
-	if failure := os.Remove(full); failure != nil {
-		return fmt.Errorf("steward: removing %s: %w", path, unwrapPath(failure))
-	}
-	// os.Remove takes a directory only when it is empty, so the walk up stops at the first that still holds
-	// something, and never reaches past the project's root.
-	for directory := filepath.Dir(full); directory != stepContext.WorkingDirectory && strings.HasPrefix(directory, stepContext.WorkingDirectory+string(filepath.Separator)); directory = filepath.Dir(directory) {
-		if os.Remove(directory) != nil {
-			break
-		}
-	}
-	run.mutex.Lock()
-	run.generatedChanged = append(run.generatedChanged, path)
-	run.mutex.Unlock()
-	return stepContext.write(report.Finding{
-		Step:    stepContext.step.Name,
-		File:    new(path),
-		Rule:    "Generated",
-		Message: "no generator makes it any more, so it was removed: commit its removal",
-	})
-}
-
 // unwrapPath keeps a file error's cause and drops its path, which is the machine's own.
 func unwrapPath(failure error) error {
 	var pathError *fs.PathError
@@ -651,8 +565,8 @@ func unwrapPath(failure error) error {
 	return failure
 }
 
-// isRelativePath holds a path to the report's grammar for a relative path, so a generated file's Finding
-// is one a reader accepts and its write lands under the project's root.
+// isRelativePath holds a path to the report's grammar for a relative path, so a generated file's Finding is one a
+// reader accepts and generate's write of it lands under the project's root.
 func isRelativePath(path string) bool {
 	if path == "" || strings.HasPrefix(path, "/") || strings.Contains(path, `\`) {
 		return false

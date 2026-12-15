@@ -228,7 +228,7 @@ func TestInTreeHoldsAToolUnderTestAndAWriteGenerator(t *testing.T) {
 				if said := toolSaid(t, stepContext, Tool{Name: "go", UnderTest: true}); said != "read named at which.txt\n" {
 					t.Errorf("a tool marked UnderTest within InTree said %q, want InTree's tree's which.txt", said)
 				}
-				return CheckGenerators(stepContext, []Generator{madeGenerator(&said)})
+				return judgeGenerators(stepContext, []Generator{madeGenerator(&said)})
 			})
 		},
 	}}}})
@@ -238,8 +238,8 @@ func TestInTreeHoldsAToolUnderTestAndAWriteGenerator(t *testing.T) {
 	}
 }
 
-// TestAGeneratorsScratchTreeWithinInTree judges a generator with no Check within InTree in a scratch tree of its own,
-// copied from the change, since its tool writes, and runs the tools in InTree's tree again once it is judged.
+// TestAGeneratorsScratchTreeWithinInTree judges an InPlace generator within InTree in a scratch tree of its own, copied
+// from the change, since its tool writes, and runs the tools in InTree's tree again once it is judged.
 func TestAGeneratorsScratchTreeWithinInTree(t *testing.T) {
 	t.Parallel()
 	root, change := generatorCheckout(t, regular("made\n"))
@@ -247,8 +247,8 @@ func TestAGeneratorsScratchTreeWithinInTree(t *testing.T) {
 	tools := &treeReadingTools{}
 	ran := runUnderTest(t, root, map[string]string{VariableChangeCommit: change}, tools, t.TempDir(), func(stepContext *Context) error {
 		return stepContext.InTree(inTreeRole, tree, func() error {
-			inPlace := Generator{Name: "out", Owns: []string{"gen"}, InPlace: &Tool{Name: "go"}}
-			if failure := CheckGenerators(stepContext, []Generator{inPlace}); failure != nil {
+			inPlace := Generator{Name: "out", Description: "gen/out.txt", Owns: []string{"gen"}, InPlace: &Tool{Name: "go"}}
+			if failure := judgeGenerators(stepContext, []Generator{inPlace}); failure != nil {
 				return failure
 			}
 			if said := toolSaid(t, stepContext, Tool{Name: "go"}); said != "read named at which.txt\n" {

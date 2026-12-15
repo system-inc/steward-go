@@ -25,10 +25,14 @@ func firstParentStep() Step {
 }
 
 // orderedSteps are a command's steps in the order they run: phase order, the project's own order within a phase,
-// and the library's FirstParent first in Preflight when withFirstParent says it runs. It still runs after a
-// Prepare step, since steps run in phase order whoever wrote them.
-func orderedSteps(held *Command, withFirstParent bool) []Step {
+// the library's FirstParent first in Preflight when withFirstParent says it runs, and the library's Generated first in
+// Check when generators holds any, as it does for verify alone. FirstParent still runs after a Prepare step, since
+// steps run in phase order whoever wrote them.
+func orderedSteps(held *Command, withFirstParent bool, generators []Generator) []Step {
 	steps := slices.Clone(held.Steps)
+	if len(generators) > 0 {
+		steps = slices.Insert(steps, 0, generatedStep(generators))
+	}
 	if withFirstParent {
 		steps = slices.Insert(steps, 0, firstParentStep())
 	}

@@ -106,6 +106,17 @@ func TestADeclarationsGenerators(t *testing.T) {
 	}
 }
 
+// TestGenerateIsNoReportsCommand refuses the command Generate in a Begin and as a Declaration's commands key, since
+// generate writes no report and no steward writes either (Report.md, Receivers first).
+func TestGenerateIsNoReportsCommand(t *testing.T) {
+	t.Parallel()
+	generateBegin := `{"type":"Begin","format":"StewardReport","version":1,"command":"Generate","project":"example"}`
+	begun := readLines(t, 0, generateBegin, `{"type":"End","outcome":"Passed","seconds":0.2}`)
+	expectRefusedAt(t, begun, ReasonValueNotInSet, 1, "command")
+	declared := readLines(t, 0, describeBegin, `{"type":"Declaration","commands":{"Generate":{"steps":[]}},`+declarationEnd, describeEnd)
+	expectRefusedAt(t, declared, ReasonValueNotInSet, 2, "commands.Generate")
+}
+
 // TestADescribeReportHoldsItsDeclarationSecond holds a Describe report's place rule: its second object is its
 // Declaration, so a Describe report without one is refused there.
 func TestADescribeReportHoldsItsDeclarationSecond(t *testing.T) {

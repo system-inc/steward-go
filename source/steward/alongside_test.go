@@ -258,7 +258,7 @@ func TestAGroupMeetsTheDeadlineTogether(t *testing.T) {
 }
 
 // TestAlongsideIsRefusedWhereAStepMustRunAlone refuses, before any step runs, a Measure step alongside others, whose
-// numbers would be noise, and a generate step alongside others, which writes the project's tree.
+// numbers would be noise.
 func TestAlongsideIsRefusedWhereAStepMustRunAlone(t *testing.T) {
 	t.Parallel()
 	kept := &journal{}
@@ -270,8 +270,6 @@ func TestAlongsideIsRefusedWhereAStepMustRunAlone(t *testing.T) {
 	}{
 		{name: "Measure", project: verifyProject(alongside(step(kept, "Speed", report.PhaseMeasure, nil), step(kept, "Size", report.PhaseMeasure, nil))...),
 			arguments: []string{"verify"}, says: "a number taken while other steps share the cores is noise"},
-		{name: "Generate", project: steward.Project{Name: "example", Generate: &steward.Command{Steps: alongside(step(kept, "Schema", report.PhaseBuild, nil), step(kept, "Notices", report.PhaseBuild, nil))}},
-			arguments: []string{"generate"}, says: "a step that writes the project's tree runs alone"},
 	}
 	for _, refused := range cases {
 		t.Run(refused.name, func(t *testing.T) {

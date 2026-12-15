@@ -1,0 +1,31 @@
+{
+    "description": "generate whose generator no longer makes a file the tree doesn't hold changes nothing, writes no report, and exits 0.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {},
+        "generators": [
+            {
+                "name": "tables",
+                "description": "the tables",
+                "files": {
+                    "steady.txt": "steady\n"
+                },
+                "retired": [
+                    "retired/table.txt"
+                ]
+            }
+        ]
+    },
+    "arguments": [
+        "generate"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {
+        "steady.txt": "steady\n"
+    }
+}

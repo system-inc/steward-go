@@ -15,7 +15,8 @@ import (
 // (libraryVariables), and then the project's own. Each command's steps hold the library's FirstParent, since any
 // command that runs steps may run on Integrate or Preview with a base, and a report that shows a step the declaration
 // never named would leave a person asking where it came from; its description says it is the library's and when it
-// runs.
+// runs. Verify's hold the library's Generated too, when the project holds a generator, and the generators are named
+// by their full words, in the order generate runs them, when they read, since a declaration names none that don't.
 func declarationOf(project Project) report.Declaration {
 	declaration := report.Declaration{
 		Toolchains: project.Toolchains,
@@ -23,12 +24,21 @@ func declarationOf(project Project) report.Declaration {
 		Metrics:    project.Metrics,
 		Events:     project.Events,
 	}
+	if len(project.Generators) > 0 && generatorsProblem(project.Generators) == nil {
+		for _, listed := range generatorsByWords(project.Generators, nil) {
+			declaration.Generators = append(declaration.Generators, report.DeclaredGenerator{Name: listed.words, Description: listed.generator.Description})
+		}
+	}
 	for _, known := range commandWords {
 		held := heldCommand(project, known.command)
 		if held == nil {
 			continue
 		}
-		steps := orderedSteps(held, true)
+		var generators []Generator
+		if known.command == report.CommandVerify {
+			generators = project.Generators
+		}
+		steps := orderedSteps(held, true, generators)
 		declared := report.DeclaredCommand{Command: known.command, Steps: []report.DeclaredStep{}}
 		for _, step := range steps {
 			declaredStep := report.DeclaredStep{Name: step.Name, Phase: step.Phase}
@@ -62,6 +72,9 @@ func describeDeclaration(words *strings.Builder, project string, declaration rep
 		held = append(held, strings.ToLower(string(declared.Command)))
 	}
 	held = append(held, "describe", "explain")
+	if len(declaration.Generators) > 0 {
+		held = append(held, generateWord)
+	}
 	fmt.Fprintf(words, "%s holds %s.\n", plain(project), strings.Join(held, ", "))
 	for _, declared := range declaration.Commands {
 		fmt.Fprintf(words, "\n%s runs, in order:\n", strings.ToLower(string(declared.Command)))
@@ -69,6 +82,16 @@ func describeDeclaration(words *strings.Builder, project string, declaration rep
 			fmt.Fprintf(words, "  no steps\n")
 		}
 		describeSteps(words, declared.Steps)
+	}
+	if len(declaration.Generators) > 0 {
+		fmt.Fprintf(words, "\ngenerate runs, in order:\n")
+		width := 0
+		for _, generator := range declaration.Generators {
+			width = max(width, utf8.RuneCountInString(plain(generator.Name)))
+		}
+		for _, generator := range declaration.Generators {
+			fmt.Fprintf(words, "  %-*s  %s\n", width, plain(generator.Name), plain(generator.Description))
+		}
 	}
 	fmt.Fprintf(words, "\nToolchains it needs:\n")
 	if len(declaration.Toolchains) == 0 {
