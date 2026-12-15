@@ -92,10 +92,10 @@ func TestADeclarationsGenerators(t *testing.T) {
 	}{
 		{name: "GenerateFirst", generators: `[{"name":"generate schema","description":"x"}]`, reason: ReasonValueNotInSet, field: "generators.0.name"},
 		{name: "AWordOutsideTheGrammar", generators: `[{"name":"graphql Schema","description":"x"}]`, reason: ReasonValueNotInSet, field: "generators.0.name"},
-		{name: "ANameGivenTwice", generators: `[{"name":"sources","description":"x"},{"name":"sources","description":"y"}]`, reason: ReasonValueNotInSet, field: "generators.1"},
+		{name: "ANameGivenTwice", generators: `[{"name":"orm schema","description":"x"},{"name":"orm schema","description":"y"}]`, reason: ReasonValueNotInSet, field: "generators.1"},
 		{name: "None", generators: `[]`, reason: ReasonValueNotInSet, field: "generators"},
 		{name: "SixtyFive", generators: generatorsOf(GeneratorsBound + 1), reason: ReasonFieldPastBound, field: "generators"},
-		{name: "NoDescription", generators: `[{"name":"sources"}]`, reason: ReasonFieldMissing, field: "generators.0.description"},
+		{name: "NoDescription", generators: `[{"name":"orm schema"}]`, reason: ReasonFieldMissing, field: "generators.0.description"},
 	}
 	for _, refused := range cases {
 		t.Run(refused.name, func(t *testing.T) {

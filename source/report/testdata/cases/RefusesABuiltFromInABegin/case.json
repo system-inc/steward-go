@@ -1,5 +1,5 @@
 {
-    "description": "A Begin naming the commit its steward was built from, a field the standard doesn't list: a steward is always built from the commit it judges.",
+    "description": "A Begin naming its run by runReason and the commit its steward was built from: builtFrom is the earlier standard's, and a writer of this standard never names it, since a steward is always built from the commit it judges.",
     "form": "File",
     "exit": 0
 }

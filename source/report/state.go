@@ -12,9 +12,9 @@ type reportState struct {
 	declaration *EventDeclaration
 	objectCount int
 	command     string
-	// runReason is the run reason Begin names, empty when it names none. An Integration follows only an Integrate's
-	// Begin, or one naming none, and a StepEnded says its scope only after a Preview's, a Local's, or one naming none,
-	// which means Local.
+	// runReason is the run reason Begin names, by runReason or by the earlier standard's event, empty when it names none.
+	// An Integration follows only an Integrate's Begin, or one naming none, and a StepEnded says its scope only after a
+	// Preview's, a Local's, or one naming none, which means Local.
 	runReason     string
 	typeCounts    map[ObjectType]int
 	openStep      *stepKey
@@ -196,9 +196,7 @@ func (state *reportState) accept(object *jsonValue, objectType ObjectType, text 
 	switch objectType {
 	case TypeBegin:
 		state.command = object.member("command").text
-		if runReason := object.member("runReason"); runReason != nil {
-			state.runReason = runReason.text
-		}
+		state.runReason = string(beginRunReason(object))
 	case TypeMachine:
 		state.seenMachine = true
 	case TypeBaseline:

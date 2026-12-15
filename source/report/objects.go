@@ -171,7 +171,8 @@ type Begin struct {
 	Steps []string
 	// RunReason is STEWARD_RUN_REASON, why the steward ran. Nil when the runner set none, or when the run was refused
 	// for an input it couldn't read. A Preview and a ReleaseCandidate name themselves here, so no reader mistakes either
-	// for an integration's green.
+	// for an integration's green. A report from a writer of the earlier standard names its run by `event`, read here as
+	// the run reason it maps to; its `builtFrom` reaches no caller.
 	RunReason *RunReason
 }
 
@@ -215,6 +216,20 @@ type StepEnded struct {
 	// reader refuses it on a Skipped step, which judged nothing, and in a report whose Begin names a run reason other
 	// than Preview or Local, since every other run judges the whole tree. A Begin naming no run reason is a Local's.
 	Scope *string
+	// ReplayedFrom is the run whose kept step verdict a Replayed step replays. Nil on any other outcome, and on a
+	// Replayed step that names none, as a verify a Local run's own kept verdict answered whole.
+	ReplayedFrom *ReplayedFrom
+}
+
+// ReplayedFrom names the run a step's kept verdict came from
+// (libraries/nexus/source/steward/contract/Commands.md, verify, Verdicts kept step by step).
+type ReplayedFrom struct {
+	// Commit is the commit that run judged, as 40 lowercase hex digits.
+	Commit string
+	// RunReason is that run's, any of them, since every run keeps its green verdicts.
+	RunReason RunReason
+	// RecordedAtInMilliseconds is when that run kept the verdict, in milliseconds since the Unix epoch.
+	RecordedAtInMilliseconds uint64
 }
 
 // Part is one piece of a step's work.
@@ -258,13 +273,16 @@ type Count struct {
 	Step *string
 }
 
-// The three count names every project means the same by, so a runner reads them knowing nothing of the project: the
+// The four count names every project means the same by, so a runner reads them knowing nothing of the project: the
 // tests a step ran that passed, that failed and that were skipped, one of each per step that runs tests, written as it
-// ends (libraries/nexus/source/steward/contract/Report.md, Count). Every other count's name is the project's own.
+// ends, and the tests a kept green run passed that the step replayed rather than ran, written beside them by a step that
+// may replay its tests (libraries/nexus/source/steward/contract/Report.md, Count). Every other count's name is the
+// project's own.
 const (
-	CountTestsPassed  = "TestsPassed"
-	CountTestsFailed  = "TestsFailed"
-	CountTestsSkipped = "TestsSkipped"
+	CountTestsPassed   = "TestsPassed"
+	CountTestsFailed   = "TestsFailed"
+	CountTestsSkipped  = "TestsSkipped"
+	CountTestsReplayed = "TestsReplayed"
 )
 
 // Metric is one measurement, compared by name across runs.
@@ -382,6 +400,14 @@ type Declaration struct {
 	// Install is what a box holds before the job starts, so the steward builds and runs offline. Nil when the project
 	// declares none.
 	Install *Install
+	// Caches are the directories a runner may carry into another working copy of the same repository, each in the
+	// grammar a runner copies a path by, sorted by code points with none repeated, at least one and at most 64. Nil when
+	// the project declares none.
+	Caches []string
+	// Secrets are the patterns naming the files that hold the project's secrets, which a runner never copies: install
+	// paths whose parts may also hold `*`, or be `**` alone, sorted by code points with none repeated, at least one and
+	// at most 64. Nil when the project declares none.
+	Secrets []string
 }
 
 // Install is what a box holds before the job starts. Both lists are sorted by code points with none repeated, the
@@ -393,6 +419,10 @@ type Install struct {
 	Paths []string
 	// Modules are every module the closure holds. At most 8,192.
 	Modules []InstallModule
+	// Command is what a runner runs from a working copy's root, offline, once the box holds the modules, to put them
+	// where the steps read them: the program first, then its arguments, run exactly as named, at least one and at most
+	// 64. Nil when nothing needs laying.
+	Command []string
 }
 
 // InstallModule is one module of an install's closure, with its exact version.

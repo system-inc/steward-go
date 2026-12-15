@@ -1,7 +1,7 @@
 {
     "answer": "Refused",
-    "reason": "FieldUnknown",
+    "reason": "ValueNotInSet",
     "object": 1,
-    "field": "event",
+    "field": "builtFrom",
     "early": 0
 }

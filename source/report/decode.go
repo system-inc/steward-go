@@ -17,8 +17,9 @@ func decodeObject(objectType ObjectType, object *jsonValue, text []byte) Object 
 		if steps := object.member("steps"); steps != nil {
 			begin.Steps = texts(steps)
 		}
-		if runReason := object.member("runReason"); runReason != nil {
-			begin.RunReason = new(RunReason(runReason.text))
+		// Taken from the earlier standard's event when the Begin names its run by that, which no caller sees.
+		if runReason := beginRunReason(object); runReason != "" {
+			begin.RunReason = new(runReason)
 		}
 		return begin
 	case TypeMachine:
@@ -42,6 +43,13 @@ func decodeObject(objectType ObjectType, object *jsonValue, text []byte) Object 
 			Seconds: object.member("seconds").float(),
 			Reason:  optionalText(object.member("reason")),
 			Scope:   optionalText(object.member("scope")),
+		}
+		if replayedFrom := object.member("replayedFrom"); replayedFrom != nil {
+			ended.ReplayedFrom = &ReplayedFrom{
+				Commit:                   replayedFrom.member("commit").text,
+				RunReason:                RunReason(replayedFrom.member("runReason").text),
+				RecordedAtInMilliseconds: count(replayedFrom.member("recordedAtInMilliseconds")),
+			}
 		}
 		if parts := object.member("parts"); parts != nil {
 			ended.Parts = make([]Part, 0, len(parts.items))
@@ -222,6 +230,15 @@ func decodeDeclaration(object *jsonValue) Declaration {
 				Version: module.member("version").text,
 			})
 		}
+		if command := install.member("command"); command != nil {
+			declaration.Install.Command = texts(command)
+		}
+	}
+	if caches := object.member("caches"); caches != nil {
+		declaration.Caches = texts(caches)
+	}
+	if secrets := object.member("secrets"); secrets != nil {
+		declaration.Secrets = texts(secrets)
 	}
 	return declaration
 }

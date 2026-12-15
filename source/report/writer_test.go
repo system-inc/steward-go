@@ -85,9 +85,12 @@ func greenVerifyReport() []Object {
 			Slowest: &Slowest{Name: "parse", Seconds: 0.25},
 		},
 		StepEnded{Name: "Build", Phase: PhaseBuild, Outcome: StepPassed, Seconds: 41.2},
-		StepEnded{Name: "Lint", Phase: PhaseCheck, Outcome: StepReplayed, Seconds: 0.01},
+		StepEnded{Name: "Lint", Phase: PhaseCheck, Outcome: StepReplayed, Seconds: 0.01, ReplayedFrom: &ReplayedFrom{
+			Commit: strings.Repeat("cd", 20), RunReason: RunReasonIntegrated, RecordedAtInMilliseconds: 1797307112341,
+		}},
 		StepStarted{Name: "Tests", Phase: PhaseTest},
 		Count{Name: "tests", Value: 1204, Step: new("Tests")},
+		Count{Name: CountTestsReplayed, Value: 96, Step: new("Tests")},
 		Finding{Step: "Tests", File: new("source/reader.go"), Line: new(uint64(12)), Column: new(uint64(3)), Rule: "Unused", Message: "a value is never read"},
 		Event{Name: "BlockBuilt", Fields: []EventField{
 			{Name: "block", Value: EventString("stage3")},
@@ -140,7 +143,7 @@ func describeReport() []Object {
 			},
 			Generators: []DeclaredGenerator{
 				{Name: "graphql schema", Description: "the GraphQL schema each worker serves"},
-				{Name: "sources", Description: "steward/Sources.jsonc, the files a runner copies to build the steward"},
+				{Name: "orm schema", Description: "each database's schema, as its entities make it"},
 			},
 			Toolchains: map[string]string{"go": "1.27.4"},
 			Inputs:     []string{"STEWARD_RUN_REASON", "STEWARD_CACHE_DIRECTORY", "EXAMPLE_ROOT"},
@@ -150,6 +153,13 @@ func describeReport() []Object {
 				{Name: "units", Type: FieldNumber},
 				{Name: "vouched", Type: FieldBoolean},
 			}}},
+			Install: &Install{
+				Paths:   []string{"pnpm-lock.yaml"},
+				Modules: []InstallModule{{System: ModuleSystemNpm, Name: "typescript", Version: "5.7.2"}},
+				Command: []string{"pnpm", "install", "--offline", "--frozen-lockfile"},
+			},
+			Caches:  []string{".cache", "node_modules/.cache"},
+			Secrets: []string{"**/*.pem", ".env", "secrets/**"},
 		},
 		End{Outcome: OutcomePassed, Seconds: 0.2},
 	}

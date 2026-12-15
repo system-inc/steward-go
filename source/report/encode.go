@@ -331,6 +331,13 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 		}
 		builder.optionalLine("reason", value.Reason)
 		builder.optionalLine("scope", value.Scope)
+		if value.ReplayedFrom != nil {
+			replayedFrom := builder.child("replayedFrom")
+			replayedFrom.exact("commit", value.ReplayedFrom.Commit)
+			replayedFrom.exact("runReason", string(value.ReplayedFrom.RunReason))
+			replayedFrom.count("recordedAtInMilliseconds", value.ReplayedFrom.RecordedAtInMilliseconds)
+			builder.nested("replayedFrom", replayedFrom)
+		}
 	case UnitEnded:
 		builder.text("step", value.Step, TextBound)
 		builder.text("name", value.Name, TextBound)
@@ -467,7 +474,19 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 				module.exact("name", value.Install.Modules[index].Name)
 				module.exact("version", value.Install.Modules[index].Version)
 			})
+			if value.Install.Command != nil {
+				// A runner runs the command exactly, so an argument cut short would run something else.
+				install.exactTexts("command", value.Install.Command)
+			}
 			builder.nested("install", install)
+		}
+		// A cache and a secret pattern name paths a runner acts on, held to their grammar where they are declared, so
+		// each is written as given.
+		if value.Caches != nil {
+			builder.exactTexts("caches", value.Caches)
+		}
+		if value.Secrets != nil {
+			builder.exactTexts("secrets", value.Secrets)
 		}
 	case Integration:
 		builder.exact("tree", value.Tree)
