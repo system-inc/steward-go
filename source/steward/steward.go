@@ -22,8 +22,8 @@ import (
 )
 
 // Project is everything a project declares about its steward: who it is, what it needs, what it reads,
-// what it measures and prints, the steps of each standard command it holds, and its generators. Describe, explain and
-// run are always held and built in.
+// what it measures and prints, the steps of each standard command it holds, its generators, and its own commands.
+// Describe, explain and run are always held and built in.
 type Project struct {
 	// Name is the project's own name for itself, as Begin carries it.
 	Name string
@@ -57,6 +57,9 @@ type Project struct {
 	// Generators are the project's generators and groups of them, in the order --help says them and generate runs
 	// them. A project holding none doesn't hold generate.
 	Generators []Generator
+	// Commands are the project's own commands and groups of them, beside the standard ones, in the order --help and
+	// describe say them. A preset's come first, then the project's, appended after them. Nil holds none.
+	Commands []ProjectCommand
 }
 
 // Command is one standard command a project holds: its steps, its own flags and its deadline.

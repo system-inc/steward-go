@@ -120,34 +120,24 @@ func (failed *failedGenerator) Error() string {
 }
 
 // listedGenerator is one generator that is no group, with its full words joined by single spaces.
-type listedGenerator struct {
-	words     string
-	generator Generator
-}
+type listedGenerator = byWords[Generator]
 
-// generatorsByWords are each generator generators hold that is no group, a group's where the group stands, with its
-// full words after groupWords, in the order generate runs them.
-func generatorsByWords(generators []Generator, groupWords []string) []listedGenerator {
-	var listed []listedGenerator
-	for _, generator := range generators {
-		words := append(slices.Clone(groupWords), generator.Name)
-		if generator.Generators != nil {
-			listed = append(listed, generatorsByWords(generator.Generators, words)...)
-			continue
+// generatorGrammar is the grammar the project's generators keep, the one its own commands keep: generatorGrammar.listed
+// are each generator that is no group, a group's where the group stands, in the order generate runs them.
+var generatorGrammar = wordGrammar[Generator]{
+	kind:            "generator",
+	kinds:           "generators",
+	name:            func(generator Generator) string { return generator.Name },
+	description:     func(generator Generator) string { return generator.Description },
+	held:            func(generator Generator) []Generator { return generator.Generators },
+	firstWordReason: "which no generator's first word takes",
+	groupProblem: func(group Generator, words string) error {
+		if group.Reads != nil || group.Generate != nil || group.Owns != nil || group.Write != nil || group.InPlace != nil || group.RunTool != nil || group.Submodules {
+			return fmt.Errorf("the project's group %s holds generators and makes nothing itself, so it reads nothing and takes no Generate, Owns, Write, InPlace, RunTool or Submodules", words)
 		}
-		listed = append(listed, listedGenerator{words: strings.Join(words, " "), generator: generator})
-	}
-	return listed
-}
-
-// standardWords are the standard commands as a person types them, the two that judge nothing among them. No generator's
-// first word is one, as no first word of the project's own commands is.
-func standardWords() []string {
-	words := make([]string, 0, len(commandWords)+2)
-	for _, known := range commandWords {
-		words = append(words, known.word)
-	}
-	return append(words, generateWord, runWord)
+		return nil
+	},
+	entryProblem: generatorKindProblem,
 }
 
 // generatorsProblem refuses the project's generators when a person couldn't reach one by its words or a declaration
@@ -157,11 +147,11 @@ func standardWords() []string {
 // no one way, a path two generators own, or one it reads that isn't declared before it, which also keeps generators
 // from reading each other in a loop. Nil when they read.
 func generatorsProblem(generators []Generator) error {
-	listed := generatorsByWords(generators, nil)
+	listed := generatorGrammar.listed(generators, nil)
 	if len(listed) > report.GeneratorsBound {
 		return fmt.Errorf("the project holds %d generators, and a declaration holds at most %d", len(listed), report.GeneratorsBound)
 	}
-	if problem := generatorEntriesProblem(generators, nil); problem != nil {
+	if problem := generatorGrammar.problem(generators, nil); problem != nil {
 		return problem
 	}
 	type ownedBy struct {
@@ -170,7 +160,7 @@ func generatorsProblem(generators []Generator) error {
 	}
 	var owned []ownedBy
 	for index, each := range listed {
-		for _, path := range each.generator.Owns {
+		for _, path := range each.entry.Owns {
 			for _, other := range owned {
 				if isUnder(path, other.path) || isUnder(other.path, path) {
 					return fmt.Errorf("the generators %s and %s both own %s, and each would answer what the other makes as no longer made", other.words, each.words, shorterOf(path, other.path))
@@ -178,7 +168,7 @@ func generatorsProblem(generators []Generator) error {
 			}
 			owned = append(owned, ownedBy{path: path, words: each.words})
 		}
-		for _, read := range each.generator.Reads {
+		for _, read := range each.entry.Reads {
 			at := slices.IndexFunc(listed, func(candidate listedGenerator) bool { return candidate.words == read })
 			switch {
 			case at < 0:
@@ -186,48 +176,6 @@ func generatorsProblem(generators []Generator) error {
 			case at >= index:
 				return fmt.Errorf("the project's generator %s reads %s, which is declared after it, and a generator is declared after every one it reads", each.words, read)
 			}
-		}
-	}
-	return nil
-}
-
-// generatorEntriesProblem is the problem with generators, the ones held together at the level groupWords name, empty
-// for the first words, or nil when each reads.
-func generatorEntriesProblem(generators []Generator, groupWords []string) error {
-	names := map[string]bool{}
-	for _, generator := range generators {
-		words := strings.Join(append(slices.Clone(groupWords), generator.Name), " ")
-		kind := "generator"
-		if generator.Generators != nil {
-			kind = "group"
-		}
-		switch {
-		case !wordPattern.MatchString(generator.Name):
-			return fmt.Errorf("the project's %s %q isn't named as a command is: small letters and digits, joined by dashes", kind, words)
-		case len(groupWords) == 0 && slices.Contains(standardWords(), generator.Name):
-			return fmt.Errorf("the project's %s %s has a standard command's name, which no generator's first word takes", kind, generator.Name)
-		case names[generator.Name] && len(groupWords) == 0:
-			return fmt.Errorf("the project names two generators %s, and a person calls each by its name", generator.Name)
-		case names[generator.Name]:
-			return fmt.Errorf("the project's group %s names two generators %s, and a person calls each by its words", strings.Join(groupWords, " "), generator.Name)
-		case strings.TrimSpace(generator.Description) == "":
-			return fmt.Errorf("the project's %s %s has no description, which --help and describe say", kind, words)
-		}
-		names[generator.Name] = true
-		if generator.Generators == nil {
-			if problem := generatorKindProblem(generator, words); problem != nil {
-				return problem
-			}
-			continue
-		}
-		switch {
-		case len(generator.Generators) == 0:
-			return fmt.Errorf("the project's group %s holds no generator, and a group is typed to reach one", words)
-		case generator.Reads != nil || generator.Generate != nil || generator.Owns != nil || generator.Write != nil || generator.InPlace != nil || generator.RunTool != nil || generator.Submodules:
-			return fmt.Errorf("the project's group %s holds generators and makes nothing itself, so it reads nothing and takes no Generate, Owns, Write, InPlace, RunTool or Submodules", words)
-		}
-		if problem := generatorEntriesProblem(generator.Generators, append(slices.Clone(groupWords), generator.Name)); problem != nil {
-			return problem
 		}
 	}
 	return nil
@@ -531,8 +479,8 @@ func generatedStep(generators []Generator) Step {
 // drift. The step then answers ErrStepFailed.
 func judgeGenerators(stepContext *Context, generators []Generator) error {
 	anyFailed := false
-	for _, listed := range generatorsByWords(generators, nil) {
-		judged := answer(stepContext, listed.generator, true, func(made Generated, tree string, note string) error {
+	for _, listed := range generatorGrammar.listed(generators, nil) {
+		judged := answer(stepContext, listed.entry, true, func(made Generated, tree string, note string) error {
 			drifted, failure := driftOf(tree, made)
 			if failure != nil {
 				return failure

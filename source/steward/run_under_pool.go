@@ -48,8 +48,8 @@ const (
 
 // poolVariables are the variables the pool's commands read beyond the runner's inputs: the rung, the pool's own two,
 // which name where the machine's pool is and how many tokens it holds rather than anything about a run, the held mark,
-// and the cores a parent's share is worth. No declaration names them, since only run and measure's pool read them
-// (libraries/nexus/source/steward/contract/Commands.md, Inputs).
+// and the cores a parent's share is worth. No declaration names them, since only run, measure's pool and the project's
+// own commands read them (libraries/nexus/source/steward/contract/Commands.md, Inputs).
 var poolVariables = []string{
 	pool.VariablePriority, pool.VariableDirectory, pool.VariableTokens, pool.VariableTokenHeld, pool.VariableCores,
 }

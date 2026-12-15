@@ -22,11 +22,12 @@ const libraryModule = "github.com/system-inc/steward-go"
 // FromProcess builds the Environment from the process's, RunTool hands a tool the run's variables, the machine's reads
 // and gotest's RunGoWithVariables start a program with the process's own, submit's Command and preflightCheck hand the author's to the preflight kit's own run, and
 // entry's Problems hands the process's own, every STEWARD_ variable left out, to the entry it runs, run hands its
-// command the steward's own beside its share's, and a measure sets its share's among the run's. A variable is named only
-// where it is read by name, so these read none.
+// command the steward's own beside its share's, a measure sets its share's among the run's, and a project's own command
+// hands its heavy work the steward's own beside its share's. A variable is named only where it is read by name, so
+// these read none.
 var wholesaleReaders = []string{
 	"FromProcess", "runMachineCommand", "Context.RunTool", "RunGoWithVariables", "Command",
-	"preflightCheck", "Problems", "runCommandHeld", "commandRun.takeMeasureShare",
+	"preflightCheck", "Problems", "runCommandHeld", "commandRun.takeMeasureShare", "ProjectCommandContext.WithPoolShare",
 }
 
 // TestTheDeclarationNamesEveryVariableTheLibraryReads type-checks every package of the library from its source, finds
@@ -50,8 +51,8 @@ func TestTheDeclarationNamesEveryVariableTheLibraryReads(t *testing.T) {
 			t.Error(problem)
 		}
 	}
-	// The pool's variables are read by name too, and named in no declaration, since only run and measure's pool read
-	// them (poolVariables).
+	// The pool's variables are read by name too, and named in no declaration, since only run, measure's pool and the
+	// project's own commands read them (poolVariables).
 	declared := slices.Concat(stewardVariables, libraryVariables, poolVariables)
 	// A retired variable is read only to refuse it (retiredVariableProblem), so no declaration names it.
 	for _, name := range slices.Sorted(maps.Keys(read)) {

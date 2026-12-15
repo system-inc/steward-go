@@ -16,7 +16,8 @@ import (
 // command that runs steps may run on Integrate or Preview with a base, and a report that shows a step the declaration
 // never named would leave a person asking where it came from; its description says it is the library's and when it
 // runs. Verify's hold the library's Generated too, when the project holds a generator, and the generators are named
-// by their full words, in the order generate runs them, when they read, since a declaration names none that don't.
+// by their full words, in the order generate runs them, when they read, since a declaration names none that don't. The
+// project's own commands are named the same way, by their full words, in the order --help says them.
 func declarationOf(project Project) report.Declaration {
 	declaration := report.Declaration{
 		Toolchains: project.Toolchains,
@@ -25,8 +26,13 @@ func declarationOf(project Project) report.Declaration {
 		Events:     project.Events,
 	}
 	if len(project.Generators) > 0 && generatorsProblem(project.Generators) == nil {
-		for _, listed := range generatorsByWords(project.Generators, nil) {
-			declaration.Generators = append(declaration.Generators, report.DeclaredGenerator{Name: listed.words, Description: listed.generator.Description})
+		for _, listed := range generatorGrammar.listed(project.Generators, nil) {
+			declaration.Generators = append(declaration.Generators, report.DeclaredGenerator{Name: listed.words, Description: listed.entry.Description})
+		}
+	}
+	if len(project.Commands) > 0 && projectCommandsProblem(project.Commands) == nil {
+		for _, listed := range projectCommandGrammar.listed(project.Commands, nil) {
+			declaration.ProjectCommands = append(declaration.ProjectCommands, report.DeclaredProjectCommand{Name: listed.words, Description: listed.entry.Description})
 		}
 	}
 	for _, known := range commandWords {
@@ -91,6 +97,16 @@ func describeDeclaration(words *strings.Builder, project string, declaration rep
 		}
 		for _, generator := range declaration.Generators {
 			fmt.Fprintf(words, "  %-*s  %s\n", width, plain(generator.Name), plain(generator.Description))
+		}
+	}
+	if len(declaration.ProjectCommands) > 0 {
+		fmt.Fprintf(words, "\nThe project's own commands, which give no verdict:\n")
+		width := 0
+		for _, command := range declaration.ProjectCommands {
+			width = max(width, utf8.RuneCountInString(plain(command.Name)))
+		}
+		for _, command := range declaration.ProjectCommands {
+			fmt.Fprintf(words, "  %-*s  %s\n", width, plain(command.Name), plain(command.Description))
 		}
 	}
 	fmt.Fprintf(words, "\nToolchains it needs:\n")

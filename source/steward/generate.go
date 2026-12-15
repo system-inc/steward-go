@@ -48,22 +48,11 @@ func reachedBy(generators []Generator, arguments []string) (generatorsReached, b
 	if len(arguments) == 0 || arguments[0] == helpArgument {
 		return generatorsReached{after: arguments}, true
 	}
-	index := slices.IndexFunc(generators, func(generator Generator) bool { return generator.Name == arguments[0] })
-	if index < 0 {
+	entry, words, after, found := generatorGrammar.walk(generators, arguments)
+	if !found {
 		return generatorsReached{}, false
 	}
-	reached := generatorsReached{entry: &generators[index], words: []string{arguments[0]}}
-	for reached.entry.Generators != nil && len(reached.words) < len(arguments) {
-		held := reached.entry.Generators
-		inside := slices.IndexFunc(held, func(generator Generator) bool { return generator.Name == arguments[len(reached.words)] })
-		if inside < 0 {
-			break
-		}
-		reached.entry = &held[inside]
-		reached.words = append(reached.words, arguments[len(reached.words)])
-	}
-	reached.after = arguments[len(reached.words):]
-	return reached, true
+	return generatorsReached{entry: entry, words: words, after: after}, true
 }
 
 // isGroup says whether the words reached a group of generators rather than one generator, every generator counting as
@@ -76,11 +65,11 @@ func (reached generatorsReached) isGroup() bool {
 func (reached generatorsReached) listed(generators []Generator) []listedGenerator {
 	switch {
 	case reached.entry == nil:
-		return generatorsByWords(generators, nil)
+		return generatorGrammar.listed(generators, nil)
 	case reached.entry.Generators != nil:
-		return generatorsByWords(reached.entry.Generators, reached.words)
+		return generatorGrammar.listed(reached.entry.Generators, reached.words)
 	}
-	return []listedGenerator{{words: strings.Join(reached.words, " "), generator: *reached.entry}}
+	return []listedGenerator{{words: strings.Join(reached.words, " "), entry: *reached.entry}}
 }
 
 // argumentsProblem is why generate refuses the arguments after the words that reached what it holds, naming what it
@@ -90,7 +79,7 @@ func (reached generatorsReached) argumentsProblem(generators []Generator) string
 	typed := typedGenerate(given)
 	listedAmong, among := reached.listed(generators), "it holds"
 	if !reached.isGroup() || reached.entry == nil {
-		listedAmong, among = generatorsByWords(generators, nil), "there are"
+		listedAmong, among = generatorGrammar.listed(generators, nil), "there are"
 	}
 	names := make([]string, len(listedAmong))
 	for index, each := range listedAmong {
@@ -146,7 +135,7 @@ func writeGenerateHelp(destination io.Writer, generators []Generator, reached ge
 	}
 	fmt.Fprintf(destination, "\nGenerators:\n")
 	for _, each := range listed {
-		fmt.Fprintf(destination, "  %-*s %s\n", width, plain(each.words), plain(each.generator.Description))
+		fmt.Fprintf(destination, "  %-*s %s\n", width, plain(each.words), plain(each.entry.Description))
 	}
 	fmt.Fprintf(destination, "\n%s <words> runs the generators under those words, after the ones they read.\n", typedGenerate(given))
 }
@@ -161,7 +150,7 @@ func withReads(listed []listedGenerator, chosen []listedGenerator) []listedGener
 	// A generator reads only generators declared before it, so one pass from the last takes in every one read.
 	for _, each := range slices.Backward(listed) {
 		if needed[each.words] {
-			for _, read := range each.generator.Reads {
+			for _, read := range each.entry.Reads {
 				needed[read] = true
 			}
 		}
@@ -238,7 +227,7 @@ func runGenerate(project Project, arguments []string, environment Environment) i
 		}
 	}()
 	wrote, removed := 0, 0
-	for _, listed := range withReads(generatorsByWords(project.Generators, nil), reached.listed(project.Generators)) {
+	for _, listed := range withReads(generatorGrammar.listed(project.Generators, nil), reached.listed(project.Generators)) {
 		generatorContext := &Context{
 			Context:          context.Background(),
 			Inputs:           inputs,
@@ -248,7 +237,7 @@ func runGenerate(project Project, arguments []string, environment Environment) i
 			step:             Step{Name: listed.words, Phase: report.PhaseBuild},
 			run:              run,
 		}
-		failure := answer(generatorContext, listed.generator, false, func(made Generated, tree string, _ string) error {
+		failure := answer(generatorContext, listed.entry, false, func(made Generated, tree string, _ string) error {
 			drifted, failure := driftOf(tree, made)
 			if failure != nil {
 				return failure

@@ -167,8 +167,9 @@ func (run *commandRun) because(reason string) {
 }
 
 // Run runs the command its arguments name, writes its report, and answers the exit code: 0 Passed, 1 Failed,
-// 2 Refused, 75 NotNow, 124 TimedOut. run and generate, which judge nothing, write no report and answer their own exit
-// codes (runUnderPool, runGenerate). It reads nothing of the process but what environment holds.
+// 2 Refused, 75 NotNow, 124 TimedOut. run and generate, which judge nothing, and the project's own commands write no
+// report and answer their own exit codes (runUnderPool, runGenerate, runProjectCommand). It reads nothing of the
+// process but what environment holds.
 func Run(project Project, arguments []string, environment Environment) int {
 	if environment.StandardOutput == nil {
 		environment.StandardOutput = io.Discard
@@ -182,6 +183,10 @@ func Run(project Project, arguments []string, environment Environment) int {
 	}
 	if len(arguments) > 0 && arguments[0] == generateWord {
 		return runGenerate(project, arguments[1:], environment)
+	}
+	// The project's own commands write no report either, and their exit is their own.
+	if findsProjectCommand(project, arguments) {
+		return runProjectCommand(project, arguments, environment)
 	}
 	output := newLineGuard(environment.StandardOutput, environment.StandardError)
 	// Everything the run writes to standard error, its own words and the programs its steps run, goes through the
@@ -202,6 +207,10 @@ func Run(project Project, arguments []string, environment Environment) int {
 	// Help beside a command the project doesn't hold, or an argument it doesn't know, isn't help: the run is
 	// refused, and where a command is named its report says so below.
 	if parsed.help && parsed.commandProblem == nil && parsed.argumentProblem == nil {
+		// A project whose declaration doesn't read is refused on every run of its steward, help among them.
+		if problem := validateProject(project); problem != nil {
+			return refuse(problem)
+		}
 		writeHelp(lineStart{guard: output}, project, parsed)
 		return exitCodes[report.OutcomePassed]
 	}

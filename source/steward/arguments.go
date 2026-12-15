@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/system-inc/steward-go/source/report"
 )
@@ -97,7 +98,7 @@ func heldCommand(project Project, command report.Command) *Command {
 func parseArguments(project Project, arguments []string) invocation {
 	parsed := invocation{flags: map[string]string{}}
 	if len(arguments) == 0 {
-		parsed.commandProblem = errors.New("no command was given; name one of " + commandList())
+		parsed.commandProblem = errors.New("no command was given; name one of " + commandList(project))
 		return parsed
 	}
 	if arguments[0] == "--"+flagHelp {
@@ -116,7 +117,7 @@ func parseArguments(project Project, arguments []string) invocation {
 		}
 	}
 	if parsed.command == "" {
-		parsed.commandProblem = fmt.Errorf("%q is no command; name one of %s", arguments[0], commandList())
+		parsed.commandProblem = fmt.Errorf("%q is no command; name one of %s", arguments[0], commandList(project))
 		return parsed
 	}
 	if parsed.command != report.CommandDescribe && parsed.command != report.CommandExplain {
@@ -221,19 +222,24 @@ func parseArguments(project Project, arguments []string) invocation {
 	return parsed
 }
 
-func commandList() string {
-	words := make([]string, 0, len(commandWords))
-	for _, known := range commandWords {
-		words = append(words, known.word)
+// commandList names every command a person may type first: the standard ones, then the project's own by their first
+// words.
+func commandList(project Project) string {
+	list := strings.Join(standardWords(), ", ")
+	if len(project.Commands) == 0 {
+		return list
 	}
-	words = append(words, generateWord, runWord)
-	return strings.Join(words, ", ")
+	own := make([]string, len(project.Commands))
+	for index, command := range project.Commands {
+		own[index] = command.Name
+	}
+	return list + ", or one of the project's own: " + strings.Join(own, ", ")
 }
 
 // validateProject refuses a project whose declaration a report couldn't hold or a person couldn't call: an input the
 // library reads itself, a step with no name, a name used twice or one of the library's own steps', a phase outside the
-// contract's set, a step with nothing to run, a flag whose name is malformed, repeated or already taken, or generators
-// generatorsProblem refuses.
+// contract's set, a step with nothing to run, a flag whose name is malformed, repeated or already taken, generators
+// generatorsProblem refuses, or the project's own commands projectCommandsProblem refuses.
 func validateProject(project Project) error {
 	for _, input := range project.Inputs {
 		if slices.Contains(stewardVariables, input) || slices.Contains(libraryVariables, input) {
@@ -283,26 +289,41 @@ func validateProject(project Project) error {
 	if problem := generatorsProblem(project.Generators); problem != nil {
 		return problem
 	}
+	if problem := projectCommandsProblem(project.Commands); problem != nil {
+		return problem
+	}
 	return checkToolchainVersions(project)
 }
 
-// writeHelp says what each command the project holds does, or what one command does and every flag it takes.
+// writeHelp says what each standard command the project holds does and, in a list of their own, each of its own
+// commands and groups by its first word, or what one command does and every flag it takes.
 func writeHelp(destination io.Writer, project Project, parsed invocation) {
 	if parsed.command == "" {
+		// Both lists line up on one column, so the project's own commands read beside the standard ones and apart.
+		width := 10
+		for _, command := range project.Commands {
+			width = max(width, utf8.RuneCountInString(plain(command.Name)))
+		}
 		fmt.Fprintf(destination, "steward <command> [flags]\n\n")
 		for _, known := range commandWords {
 			if known.command == report.CommandDescribe || known.command == report.CommandExplain || heldCommand(project, known.command) != nil {
-				fmt.Fprintf(destination, "  %-10s %s\n", known.word, known.description)
+				fmt.Fprintf(destination, "  %-*s %s\n", width, known.word, known.description)
 			}
 		}
 		// Generate is held by a project holding a generator, and every steward gives run, for which a project declares
 		// nothing.
 		if len(project.Generators) > 0 {
-			fmt.Fprintf(destination, "\nThe standard commands that judge nothing:\n  %-10s %s\n", generateWord, generateDescription)
+			fmt.Fprintf(destination, "\nThe standard commands that judge nothing:\n  %-*s %s\n", width, generateWord, generateDescription)
 		} else {
 			fmt.Fprintf(destination, "\nThe standard command that judges nothing:\n")
 		}
-		fmt.Fprintf(destination, "  %-10s %s\n", runWord, runDescription)
+		fmt.Fprintf(destination, "  %-*s %s\n", width, runWord, runDescription)
+		if len(project.Commands) > 0 {
+			fmt.Fprintf(destination, "\nThe project's own commands, which give no verdict:\n")
+			for _, command := range project.Commands {
+				fmt.Fprintf(destination, "  %-*s %s\n", width, plain(command.Name), plain(command.Description))
+			}
+		}
 		fmt.Fprintf(destination, "\nsteward <command> --help says what a command takes.\n")
 		return
 	}
