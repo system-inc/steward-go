@@ -16,10 +16,13 @@ type Replay string
 
 // The replays of libraries/nexus/source/steward/contract/Commands.md, Inputs.
 const (
-	// ReplayKept lets a step replay what an integrated or base run kept, and is the replay when none is given.
+	// ReplayKept lets a step replay what an integrated or base run kept, and a verify a Local run makes on the
+	// checkout itself replay what a green Local verify of the same exact inputs kept (verdicts.go). It is the replay
+	// when none is given.
 	ReplayKept Replay = "Kept"
 	// ReplayNone reads nothing kept: no verdict is replayed, STEWARD_CACHE_DIRECTORY is not read, and every unit runs.
-	// Writes still follow the run reason's rule, so an Integrated run refreshes the kept cache from a cold run.
+	// Writes still follow the run reason's rule, so an Integrated run refreshes the kept cache from a cold run, and a
+	// green Local verify still keeps its verdict.
 	ReplayNone Replay = "None"
 )
 
@@ -80,8 +83,9 @@ type Inputs struct {
 	// read, so what a run writes is kept, red or green: on Integrate, Warm, ReleaseCandidate and Preview the kind's
 	// shared content-keyed cache, or a layer over it for an author outside the project's; on Local a copy that dies
 	// with the run; on Integrated the kept cache itself. A step expects nothing it writes to be there next time.
-	// Verdicts are apart from it: a verdict a step replays comes from the runner's recorder, never from what a change
-	// wrote here. Under ReplayNone a step reads nothing from it, and still writes it as the run reason's rule says.
+	// Verdicts are apart from it: a verdict a step replays comes from the runner's recorder, or on a Local verify of
+	// the checkout from the person's own green verify (verdicts.go), never from what a change wrote here. Under
+	// ReplayNone a step reads nothing from it, and still writes it as the run reason's rule says.
 	CacheDirectory *string
 	// ArtifactsDirectory is a directory the runner hands for what a release makes: Context.KeepArtifact writes each
 	// Artifact's file there by its name, and nothing else, and nothing there is read back as input. Nil writes nothing,

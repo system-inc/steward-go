@@ -124,6 +124,11 @@ type commandRun struct {
 	// takes no -p or `GOMAXPROCS` from poolCores (sharedGoTool). False inside a parent's share, whose tokens it can't
 	// see.
 	poolHoldsEveryToken bool
+	// replayedFrom says the key a kept verdict that answers this verify was found at, empty while none does: every step
+	// the run would run then ends Replayed, and every Measure step Skipped (verdicts.go).
+	replayedFrom string
+	// verdictToKeep is the verdict this verify keeps once it ends Passed, its report whole, nil when it keeps none.
+	verdictToKeep *verdictToKeep
 }
 
 // countedObjects counts the objects of one type a report holds a bounded number of: those written, and those left out
@@ -270,6 +275,10 @@ func Run(project Project, arguments []string, environment Environment) int {
 	}
 	if outcome == report.OutcomePassed && run.reportFailure != nil {
 		outcome = report.OutcomeFailed
+	}
+	// Only a verify that ends Passed, its report whole, is kept as green.
+	if outcome == report.OutcomePassed {
+		run.keepVerdict()
 	}
 	return exitCodes[outcome]
 }
@@ -474,7 +483,7 @@ func (run *commandRun) publishesNothing(step Step) bool {
 // runSteps runs the command's steps, already in phase order, failing fast: once a step fails, refuses, is held or
 // times out, every later step is recorded Skipped, standing alone. On a verify of named steps, the steps asked run in
 // phase order, failing fast among themselves, and every other is Skipped, not asked, wherever it falls, since it was
-// never asked whatever the steps before it did.
+// never asked whatever the steps before it did. A verify a kept verdict answers runs no step.
 func (run *commandRun) runSteps(steps []Step) report.Outcome {
 	// A measure's steps run alone on the machine's pool, since a number taken beside other work is noise: it waits until
 	// it holds every token before its first step, and its deadline counts from then, since waiting is not running.
@@ -488,12 +497,15 @@ func (run *commandRun) runSteps(steps []Step) report.Outcome {
 	commandContext, cancel := run.startDeadline()
 	defer cancel()
 	run.writeMachine(commandContext)
+	// A verify a Local run makes on the checkout is answered by a green verdict of its exact inputs, every step it would
+	// run Replayed, and otherwise runs and keeps one once it passes. Its key names the toolchains the Machine read.
+	run.lookUpVerdict(commandContext, steps)
 
 	outcome := report.OutcomePassed
 	for index := 0; index < len(steps); {
-		// Steps declared alongside each other run at once only while nothing has ended the run, since otherwise
-		// every one of them is skipped as a step run alone would be.
-		if group := alongsideGroup(steps, index); len(group) > 1 && outcome == report.OutcomePassed && commandContext.Err() == nil {
+		// Steps declared alongside each other run at once only while nothing has ended the run and no verdict answers
+		// it, since otherwise every one of them ends as a step run alone would.
+		if group := alongsideGroup(steps, index); len(group) > 1 && outcome == report.OutcomePassed && commandContext.Err() == nil && run.replayedFrom == "" {
 			outcome = run.runAlongside(commandContext, group)
 			index += len(group)
 			continue
@@ -563,6 +575,11 @@ func (run *commandRun) stepOrSkip(commandContext context.Context, step Step, out
 		run.skip(step, "the deadline passed", "")
 		run.because(fmt.Sprintf("the deadline of %s passed before %s began", run.held.Deadline, step.Name))
 		return report.OutcomeTimedOut
+	case run.replayedFrom != "" && run.measuresOnVerify(step.Phase):
+		run.skip(step, replayedMeasuresNothing, replayedMeasuresNothing)
+	case run.replayedFrom != "":
+		// A replayed step stands alone with 0 seconds, as Report.md's StepEnded holds a Replayed end.
+		run.endStep(step, report.StepReplayed, 0, run.replayedFrom)
 	default:
 		return run.finishStep(commandContext, run.startStep(commandContext, step, nil))
 	}

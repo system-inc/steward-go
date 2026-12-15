@@ -27,7 +27,8 @@ const (
 
 // setup is how one test runs a command: its arguments, the variables a runner hands it, whether standard
 // output is a terminal, the project's root, a fresh temporary directory when empty, the fake that runs
-// its outside tools, none when zero, and the command's deadline, the clock's when nil.
+// its outside tools, none when zero, the command's deadline, the clock's when nil, the keeper of a verify's verdicts,
+// none when zero, and the clock, fakeClock's when nil.
 type setup struct {
 	arguments []string
 	variables map[string]string
@@ -35,6 +36,8 @@ type setup struct {
 	directory string
 	tools     steward.ToolRunner
 	deadline  *testDeadline
+	verdicts  steward.VerdictKeeper
+	clock     func() time.Time
 }
 
 // testDeadline is a command's deadline that passes when the test calls pass, never on the clock, so a busy machine
@@ -93,10 +96,17 @@ func answered(t *testing.T, answers <-chan error, result ran) error {
 	}
 }
 
+// fakeClockStart is the moment fakeClock starts from.
+var fakeClockStart = time.Date(2026, time.December, 3, 12, 0, 0, 0, time.UTC)
+
 // fakeClock moves half a second each time it is read, so every run's seconds are the same on any machine.
 func fakeClock() func() time.Time {
+	return fakeClockFrom(fakeClockStart)
+}
+
+// fakeClockFrom is fakeClock started at start, for a run that comes a set time after another.
+func fakeClockFrom(start time.Time) func() time.Time {
 	var ticks atomic.Int64
-	start := time.Date(2026, time.December, 3, 12, 0, 0, 0, time.UTC)
 	return func() time.Time {
 		return start.Add(time.Duration(ticks.Add(1)) * 500 * time.Millisecond)
 	}
@@ -111,6 +121,9 @@ func runCommand(t *testing.T, project steward.Project, given setup) ran {
 	if given.variables == nil {
 		given.variables = map[string]string{}
 	}
+	if given.clock == nil {
+		given.clock = fakeClock()
+	}
 	var stdout, stderr bytes.Buffer
 	exit := steward.Run(project, given.arguments, steward.Environment{
 		StandardOutput:           &stdout,
@@ -118,10 +131,11 @@ func runCommand(t *testing.T, project steward.Project, given setup) ran {
 		Variables:                given.variables,
 		WorkingDirectory:         given.directory,
 		StandardOutputIsTerminal: given.terminal,
-		Now:                      fakeClock(),
+		Now:                      given.clock,
 		Tools:                    given.tools,
 		Deadline:                 deadlineOf(given.deadline),
 		Pool:                     testPool(t, nil),
+		Verdicts:                 given.verdicts,
 	})
 	return ran{exit: exit, stdout: stdout.String(), stderr: stderr.String(), directory: given.directory}
 }

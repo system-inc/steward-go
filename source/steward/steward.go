@@ -143,6 +143,10 @@ type Environment struct {
 	// (source/pool). Its zero value is no pool, and a run that needs one is NotNow, so a test's Environment never sets
 	// its own process's niceness or reads the account's home unless it hands a host of its own.
 	Pool pool.Host
+	// Verdicts names the exact inputs of a person's own verify, so a green one is kept and the next of the same inputs
+	// replays it (verdicts.go). Its zero value names none, and a test's Environment keeps and replays no verdict
+	// unless it hands a keeper of its own.
+	Verdicts VerdictKeeper
 }
 
 // variable reads one variable of the environment by its name, the one way the library reads a variable it names, so
@@ -182,8 +186,9 @@ func FromProcess() Environment {
 			ReadFile: os.ReadFile,
 			Cores:    runtime.NumCPU,
 		},
-		Tools: ToolRunner{Find: exec.LookPath, Run: runToolCommand},
-		Pool:  pool.FromProcess(),
+		Tools:    ToolRunner{Find: exec.LookPath, Run: runToolCommand},
+		Pool:     pool.FromProcess(),
+		Verdicts: VerdictKeeper{Inputs: ReadCheckoutInputs},
 	}
 }
 

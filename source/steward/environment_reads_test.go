@@ -22,12 +22,14 @@ const libraryModule = "github.com/system-inc/steward-go"
 // FromProcess builds the Environment from the process's, RunTool hands a tool the run's variables, the machine's reads
 // and gotest's RunGoWithVariables start a program with the process's own, submit's Command and preflightCheck hand the author's to the preflight kit's own run, and
 // entry's Problems hands the process's own, every STEWARD_ variable left out, to the entry it runs, run hands its
-// command the steward's own beside its share's, a measure sets its share's among the run's, and a project's own command
-// hands its heavy work the steward's own beside its share's. A variable is named only where it is read by name, so
-// these read none.
+// command the steward's own beside its share's, a measure sets its share's among the run's, a project's own command
+// hands its heavy work the steward's own beside its share's, and a verify's verdict keys each variable the project
+// declares, as Context.Variable reads them, and hands its keeper the run's own for the programs it runs. A variable is
+// named only where it is read by name, so these read none.
 var wholesaleReaders = []string{
 	"FromProcess", "runMachineCommand", "Context.RunTool", "RunGoWithVariables", "Command",
 	"preflightCheck", "Problems", "runCommandHeld", "commandRun.takeMeasureShare", "ProjectCommandContext.WithPoolShare",
+	"commandRun.verdictInputs",
 }
 
 // TestTheDeclarationNamesEveryVariableTheLibraryReads type-checks every package of the library from its source, finds
