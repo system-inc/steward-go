@@ -189,7 +189,7 @@ func (declaration Declaration) Measure(stepContext *steward.Context, measurement
 		return steward.Refuse(fmt.Sprintf("the project measures on %s, and this machine is %s, whose numbers would never "+
 			"compare with the series", declaration.Reference, measurement.Machine.Name))
 	}
-	previous := Read(stepContext.Inputs.Baseline)
+	previous := Read(stepContext.Inputs.PreviousBaseline)
 	toTake := slices.DeleteFunc(slices.Clone(declaration.Groups), func(group GroupDeclaration) bool {
 		return slices.Contains(measurement.Unchanged, group.Name)
 	})

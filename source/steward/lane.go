@@ -106,7 +106,7 @@ func (writer laneWriter) Write(text []byte) (int, error) {
 // run writes a step's, each line said onto the stream it was said on. An object the report refuses at its turn, for
 // what the objects before it decide, such as a step's second Baseline, fails the run as a report that can't be written
 // whole does, since the step was told nothing of it when it wrote it, and what came with it is taken back, as an
-// artifact's file is, so `STEWARD_ARTIFACTS` holds no file without its Artifact.
+// artifact's file is, so `STEWARD_ARTIFACTS_DIRECTORY` holds no file without its Artifact.
 func (lane *stepLane) replay(run *commandRun, step Step) {
 	lane.mutex.Lock()
 	entries, dropped := lane.entries, lane.dropped

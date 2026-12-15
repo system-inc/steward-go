@@ -1,5 +1,5 @@
 {
-    "description": "A project whose steward must be built from the base refuses a run built from the candidate before any step, exit 2, its Begin naming the candidate as the build.",
+    "description": "A project whose steward must be built from the base refuses a run built from the change before any step, exit 2, its Begin naming the change as the build.",
     "project": {
         "name": "example",
         "toolchains": {},
@@ -25,8 +25,8 @@
     ],
     "variables": {
         "STEWARD_BUILT_FROM": "Candidate",
-        "STEWARD_BASE": "fedcba9876543210fedcba9876543210fedcba98",
-        "STEWARD_CANDIDATE": "0123456789abcdef0123456789abcdef01234567"
+        "STEWARD_BASE_COMMIT": "fedcba9876543210fedcba9876543210fedcba98",
+        "STEWARD_CHANGE_COMMIT": "0123456789abcdef0123456789abcdef01234567"
     },
     "terminal": false,
     "files": {}

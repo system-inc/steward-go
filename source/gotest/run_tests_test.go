@@ -490,7 +490,7 @@ func TestInSeriesARedStopsTheJobsAfterItBeforeTheyStart(t *testing.T) {
 }
 
 // runnerCacheProgram is the `GOCACHEPROG` a runner hands every job, a program answering Go's cache from a snapshot of
-// what landed runs kept.
+// what integrated runs kept.
 const runnerCacheProgram = "/runner/cache-program"
 
 // fakeTestCache is Go's test cache as a fake go keeps it: the packages whose verdict each cache holds, by the
@@ -543,9 +543,9 @@ func (cache *fakeTestCache) answer(t *testing.T, command steward.ToolCommand) fa
 // TestReplayNoneRunsCold runs alpha twice through one Go test cache, the runner handing every job its cache program.
 // Under STEWARD_REPLAY Kept the second run replays the first's verdict, and go is handed the environment as given: the
 // runner's program, or the plan's own over it. Under None every unit runs both times, though the runner's program
-// already holds alpha's verdict from a landed run: every go test is given -count=1 and an empty `GOCACHEPROG`, over
-// the runner's program and the plan's, and in place of the plan's unset, which steward.Tool would refuse beside a set.
-// The plan RunTests was handed is left as it was.
+// already holds alpha's verdict from an integrated run: every go test is given -count=1 and an empty `GOCACHEPROG`,
+// over the runner's program and the plan's, and in place of the plan's unset, which steward.Tool would refuse beside a
+// set. The plan RunTests was handed is left as it was.
 func TestReplayNoneRunsCold(t *testing.T) {
 	t.Parallel()
 	for _, given := range []struct {

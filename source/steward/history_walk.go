@@ -16,17 +16,17 @@ type paintedCommit struct {
 	time   int64
 	// order is when it was read, so commits of one time leave the queue in the order they entered it.
 	order int
-	// fromCandidate and fromBase say from which side it is reachable. fromBase is only ever set of a commit the base
+	// fromChange and fromBase say from which side it is reachable. fromBase is only ever set of a commit the base
 	// truly reaches, since it is passed only from a commit to its parents.
-	fromCandidate bool
-	fromBase      bool
+	fromChange bool
+	fromBase   bool
 	// walked says it has left the queue and its parents have been read.
 	walked bool
 }
 
-// candidateOnly says the commit is reached from the candidate and not, so far, from the base.
-func (painted *paintedCommit) candidateOnly() bool {
-	return painted.fromCandidate && !painted.fromBase
+// changeOnly says the commit is reached from the change and not, so far, from the base.
+func (painted *paintedCommit) changeOnly() bool {
+	return painted.fromChange && !painted.fromBase
 }
 
 // paintQueue is the commits still to walk, the newest committer time first.
@@ -49,24 +49,24 @@ func (queue *paintQueue) Pop() any {
 	return last
 }
 
-// paintedHistory is what a walk from a candidate and a base found.
+// paintedHistory is what a walk from a change and a base found.
 type paintedHistory struct {
-	// brought are the commits the walk found reached from the candidate and not from the base, the candidate first.
-	// It holds every commit the candidate brings, and a clock gone wrong can add one the base holds.
+	// brought are the commits the walk found reached from the change and not from the base, the change first.
+	// It holds every commit the change brings, and a clock gone wrong can add one the base holds.
 	brought []BroughtCommit
-	// held says the walk found the base reaching the candidate itself, which is always so when it says it.
+	// held says the walk found the base reaching the change itself, which is always so when it says it.
 	held bool
-	// baseReached says the candidate's own walk reached the base, so the candidate descends from it and is none of its
+	// baseReached says the change's own walk reached the base, so the change descends from it and is none of its
 	// ancestors, which is always so when it says it.
 	baseReached bool
 }
 
-// holds says whether base reaches candidate, exactly, whatever the clocks say. The walk in time order answers when
-// it can prove its answer: the base's paint reaching the candidate proves it held, and the candidate's walk reaching
+// holds says whether base reaches change, exactly, whatever the clocks say. The walk in time order answers when
+// it can prove its answer: the base's paint reaching the change proves it held, and the change's walk reaching
 // the base proves it isn't, since a commit that descends from the base is none of its ancestors. Otherwise, as for a
-// candidate that forked from the base's line, it reads the base's whole history, and wholeHistory says so.
-func (read commitWalk) holds(base string, candidate string) (held bool, wholeHistory bool, failure error) {
-	painted, failure := read.paint(candidate, base)
+// change that forked from the base's line, it reads the base's whole history, and wholeHistory says so.
+func (read commitWalk) holds(base string, change string) (held bool, wholeHistory bool, failure error) {
+	painted, failure := read.paint(change, base)
 	if failure != nil {
 		return false, false, failure
 	}
@@ -75,16 +75,16 @@ func (read commitWalk) holds(base string, candidate string) (held bool, wholeHis
 	}
 	reached := false
 	failure = read.walkWhole(base, nil, func(name string, _ commitObject) bool {
-		reached = name == candidate
+		reached = name == change
 		return !reached
 	})
 	return reached, true, failure
 }
 
-// exactBrought are the commits reachable from candidate and not from base, by the whole history's walk: every commit
-// the base reaches, then the candidate's walk stopping there, in the order it meets them, the candidate first. It
+// exactBrought are the commits reachable from change and not from base, by the whole history's walk: every commit
+// the base reaches, then the change's walk stopping there, in the order it meets them, the change first. It
 // reads the base's whole history, so it answers only what the walk in time order can't prove.
-func (read commitWalk) exactBrought(candidate string, base string) ([]BroughtCommit, error) {
+func (read commitWalk) exactBrought(change string, base string) ([]BroughtCommit, error) {
 	reachedFromBase := map[string]bool{}
 	failure := read.walkWhole(base, nil, func(name string, _ commitObject) bool {
 		reachedFromBase[name] = true
@@ -94,7 +94,7 @@ func (read commitWalk) exactBrought(candidate string, base string) ([]BroughtCom
 		return nil, failure
 	}
 	brought := []BroughtCommit{}
-	failure = read.walkWhole(candidate, reachedFromBase, func(name string, commit commitObject) bool {
+	failure = read.walkWhole(change, reachedFromBase, func(name string, commit commitObject) bool {
 		brought = append(brought, broughtOf(name, commit))
 		return true
 	})
@@ -143,35 +143,35 @@ func (read commitWalk) walkWhole(start string, stop map[string]bool, visit func(
 	return nil
 }
 
-// paint walks from the candidate and the base together, as git's merge-base does (commit-reach.c,
-// paint_down_to_common): one queue, the newest committer time first, each commit painted from the candidate's side,
+// paint walks from the change and the base together, as git's merge-base does (commit-reach.c,
+// paint_down_to_common): one queue, the newest committer time first, each commit painted from the change's side,
 // the base's, or both. A commit taken off the queue passes its paint to its parents, reading each the first time it
-// is met; the base's paint also runs on through any commit already walked, so a commit walked as the candidate's
+// is met; the base's paint also runs on through any commit already walked, so a commit walked as the change's
 // alone is the base's once the base turns out to reach it. Each commit is read once, so reads grow with what the
-// candidate brings and how far back it forked, not with the history's length.
+// change brings and how far back it forked, not with the history's length.
 //
-// It stops as git's rev-list does for base..candidate (revision.c, limit_list and still_interesting): when nothing is
-// queued, or when every commit still queued from the candidate's side is the base's too and the newest one queued is
-// older than the last commit walked as the candidate's alone, then after paintSlop more commits.
+// It stops as git's rev-list does for base..change (revision.c, limit_list and still_interesting): when nothing is
+// queued, or when every commit still queued from the change's side is the base's too and the newest one queued is
+// older than the last commit walked as the change's alone, then after paintSlop more commits.
 //
 // Time order is only a guess at the graph's order, so this walk's answers are used only where they hold whatever the
 // clocks say. The base's paint passes only from a commit to its parents, so a commit it marks is the base's, and the
-// candidate's walk can't stop before it meets every commit the candidate brings, since the commits between those and
-// the candidate are the candidate's alone and keep it going. So held and baseReached are proofs, and brought holds
-// every commit the candidate brings. What a wrong clock can do is stop the walk while a commit the base reaches, a
+// change's walk can't stop before it meets every commit the change brings, since the commits between those and
+// the change are the change's alone and keep it going. So held and baseReached are proofs, and brought holds
+// every commit the change brings. What a wrong clock can do is stop the walk while a commit the base reaches, a
 // merge stamped older than its own parents, still waits in the queue, leaving a commit beneath it marked the
-// candidate's alone. Checking the clocks on the edges the walk reads can't see that: the backward clock is on an edge
+// change's alone. Checking the clocks on the edges the walk reads can't see that: the backward clock is on an edge
 // beneath the commit still waiting, which the walk never reads, however deep it hides. So holds and SubjectsFit turn
 // to the whole history's walk for anything this walk can't prove, and neither answer depends on the clocks.
 //
 // A commit it can't read whole, a parent a history that isn't shallow there doesn't hold included, and a commit
 // with no committer time to order it by, end the walk with an error, never a shorter walk. A shallow history's edge
 // is walked to and not past.
-func (read commitWalk) paint(candidate string, base string) (paintedHistory, error) {
+func (read commitWalk) paint(change string, base string) (paintedHistory, error) {
 	painted := map[string]*paintedCommit{}
 	queue := &paintQueue{}
-	// candidateOnly counts the queued commits painted from the candidate's side alone.
-	candidateOnly := 0
+	// changeOnly counts the queued commits painted from the change's side alone.
+	changeOnly := 0
 	meet := func(name string) (*paintedCommit, error) {
 		if met := painted[name]; met != nil {
 			return met, nil
@@ -188,13 +188,13 @@ func (read commitWalk) paint(candidate string, base string) (paintedHistory, err
 		heap.Push(queue, met)
 		return met, nil
 	}
-	paintCandidate := func(commit *paintedCommit) {
-		if commit.fromCandidate {
+	paintChange := func(commit *paintedCommit) {
+		if commit.fromChange {
 			return
 		}
-		commit.fromCandidate = true
-		if commit.candidateOnly() && !commit.walked {
-			candidateOnly++
+		commit.fromChange = true
+		if commit.changeOnly() && !commit.walked {
+			changeOnly++
 		}
 	}
 	// paintBase paints a commit the base's and, through every commit already walked, its parents too. Every parent of
@@ -207,8 +207,8 @@ func (read commitWalk) paint(candidate string, base string) (paintedHistory, err
 			if current.fromBase {
 				continue
 			}
-			if current.candidateOnly() && !current.walked {
-				candidateOnly--
+			if current.changeOnly() && !current.walked {
+				changeOnly--
 			}
 			current.fromBase = true
 			if current.walked && !read.shallow[current.name] {
@@ -219,11 +219,11 @@ func (read commitWalk) paint(candidate string, base string) (paintedHistory, err
 		}
 	}
 
-	met, failure := meet(candidate)
+	met, failure := meet(change)
 	if failure != nil {
 		return paintedHistory{}, failure
 	}
-	paintCandidate(met)
+	paintChange(met)
 	if met, failure = meet(base); failure != nil {
 		return paintedHistory{}, failure
 	}
@@ -231,14 +231,14 @@ func (read commitWalk) paint(candidate string, base string) (paintedHistory, err
 
 	walked := []*paintedCommit{}
 	slop := paintSlop
-	var lastCandidateTime *int64
+	var lastChangeTime *int64
 	for queue.Len() > 0 {
 		commit := heap.Pop(queue).(*paintedCommit)
 		commit.walked = true
-		fromCandidateAlone := commit.candidateOnly()
-		if fromCandidateAlone {
-			candidateOnly--
-			lastCandidateTime = &commit.time
+		fromChangeAlone := commit.changeOnly()
+		if fromChangeAlone {
+			changeOnly--
+			lastChangeTime = &commit.time
 			slop = paintSlop
 			walked = append(walked, commit)
 		}
@@ -248,21 +248,21 @@ func (read commitWalk) paint(candidate string, base string) (paintedHistory, err
 				if failure != nil {
 					return paintedHistory{}, failure
 				}
-				if fromCandidateAlone {
-					paintCandidate(parent)
+				if fromChangeAlone {
+					paintChange(parent)
 				} else {
 					paintBase(parent)
 				}
 			}
 		}
-		if fromCandidateAlone {
+		if fromChangeAlone {
 			continue
 		}
 		// Still interesting, as revision.c's still_interesting asks it after each commit of the base's.
 		if queue.Len() == 0 {
 			break
 		}
-		if candidateOnly > 0 || (lastCandidateTime != nil && (*queue)[0].time >= *lastCandidateTime) {
+		if changeOnly > 0 || (lastChangeTime != nil && (*queue)[0].time >= *lastChangeTime) {
 			slop = paintSlop
 			continue
 		}
@@ -272,7 +272,7 @@ func (read commitWalk) paint(candidate string, base string) (paintedHistory, err
 		}
 	}
 
-	answered := paintedHistory{brought: []BroughtCommit{}, held: painted[candidate].fromBase, baseReached: painted[base].fromCandidate}
+	answered := paintedHistory{brought: []BroughtCommit{}, held: painted[change].fromBase, baseReached: painted[base].fromChange}
 	for _, commit := range walked {
 		if !commit.fromBase {
 			answered.brought = append(answered.brought, broughtOf(commit.name, commit.commit))

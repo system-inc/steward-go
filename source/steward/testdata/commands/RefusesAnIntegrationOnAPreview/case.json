@@ -1,0 +1,42 @@
+{
+    "description": "Only an Integrate run integrates: asked for on a Preview, the integration is refused to the step that asked, which fails with that refusal, and the report holds no Integration.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Stamp",
+                        "phase": "Build",
+                        "does": [
+                            {
+                                "Integration": {
+                                    "message": "Stamp the version",
+                                    "tree": "89abcdef0123456789abcdef0123456789abcdef"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {
+        "STEWARD_RUN_REASON": "Preview"
+    },
+    "terminal": false,
+    "files": {}
+}

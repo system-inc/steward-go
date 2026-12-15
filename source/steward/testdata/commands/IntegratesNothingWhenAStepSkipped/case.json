@@ -1,0 +1,48 @@
+{
+    "description": "On an Integrate run, a step that skips itself after an integration was asked for leaves no Integration, and the run fails, since the change would integrate without the tree its project asked for.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Stamp",
+                        "phase": "Build",
+                        "does": [
+                            {
+                                "Integration": {
+                                    "message": "Stamp the version",
+                                    "tree": "89abcdef0123456789abcdef0123456789abcdef"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": [
+                            {
+                                "Skip": {
+                                    "reason": "this machine has no display"
+                                }
+                            }
+                        ]
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {
+        "STEWARD_RUN_REASON": "Integrate"
+    },
+    "terminal": false,
+    "files": {}
+}

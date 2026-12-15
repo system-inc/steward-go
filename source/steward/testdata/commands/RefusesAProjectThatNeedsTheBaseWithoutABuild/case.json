@@ -24,8 +24,8 @@
         "verify"
     ],
     "variables": {
-        "STEWARD_BASE": "fedcba9876543210fedcba9876543210fedcba98",
-        "STEWARD_CANDIDATE": "0123456789abcdef0123456789abcdef01234567"
+        "STEWARD_BASE_COMMIT": "fedcba9876543210fedcba9876543210fedcba98",
+        "STEWARD_CHANGE_COMMIT": "0123456789abcdef0123456789abcdef01234567"
     },
     "terminal": false,
     "files": {}

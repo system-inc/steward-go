@@ -331,7 +331,7 @@ func buildAction(name string, fields json.RawMessage, variables map[string]strin
 			Value *string `json:"value"`
 		}
 		return func(stepContext *steward.Context) error {
-			handed := stepContext.Inputs.Base
+			handed := stepContext.Inputs.BaseCommit
 			if (handed == nil) != (given.Value == nil) || (handed != nil && *handed != *given.Value) {
 				return fmt.Errorf("the step was handed the base %v, and expected %v", describedCommit(handed), describedCommit(given.Value))
 			}
@@ -472,12 +472,12 @@ func buildAction(name string, fields json.RawMessage, variables map[string]strin
 			Value json.RawMessage `json:"value"`
 		}
 		return func(stepContext *steward.Context) error { return stepContext.Baseline(given.Value) }, decodeFields(fields, &given)
-	case "Landing":
+	case "Integration":
 		var given struct {
 			Tree    string `json:"tree"`
 			Message string `json:"message"`
 		}
-		return func(stepContext *steward.Context) error { return stepContext.Landing(given.Tree, given.Message) }, decodeFields(fields, &given)
+		return func(stepContext *steward.Context) error { return stepContext.Integration(given.Tree, given.Message) }, decodeFields(fields, &given)
 	case "Generated":
 		var given struct {
 			Path    string `json:"path"`
@@ -497,15 +497,15 @@ func buildAction(name string, fields json.RawMessage, variables map[string]strin
 		}
 		return func(stepContext *steward.Context) error {
 			if len(given.Value) == 0 || string(given.Value) == "null" {
-				if stepContext.Inputs.Baseline != nil {
-					return fmt.Errorf("the step was handed the baseline %s, and expected none", stepContext.Inputs.Baseline)
+				if stepContext.Inputs.PreviousBaseline != nil {
+					return fmt.Errorf("the step was handed the baseline %s, and expected none", stepContext.Inputs.PreviousBaseline)
 				}
 				return nil
 			}
 			var handed, wanted any
-			if stepContext.Inputs.Baseline == nil || json.Unmarshal(stepContext.Inputs.Baseline, &handed) != nil ||
+			if stepContext.Inputs.PreviousBaseline == nil || json.Unmarshal(stepContext.Inputs.PreviousBaseline, &handed) != nil ||
 				json.Unmarshal(given.Value, &wanted) != nil || !reflect.DeepEqual(handed, wanted) {
-				return fmt.Errorf("the step was handed the baseline %s, and expected %s", stepContext.Inputs.Baseline, given.Value)
+				return fmt.Errorf("the step was handed the baseline %s, and expected %s", stepContext.Inputs.PreviousBaseline, given.Value)
 			}
 			return nil
 		}, decodeFields(fields, &given)

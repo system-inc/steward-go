@@ -14,10 +14,10 @@ import (
 	"github.com/system-inc/steward-go/source/steward"
 )
 
-// TestReleaseKeepsWhatItMakesInTheArtifactsDirectory writes each file a release makes into `STEWARD_ARTIFACTS` by its
-// Artifact's name, on a dry run and on one that publishes: every file there has an Artifact of its name, byte count
-// and sha256, read back from the file, and every Artifact has its file, a published one the file kept when it was
-// made, so the report and the directory can't disagree.
+// TestReleaseKeepsWhatItMakesInTheArtifactsDirectory writes each file a release makes into
+// `STEWARD_ARTIFACTS_DIRECTORY` by its Artifact's name, on a dry run and on one that publishes: every file there has an
+// Artifact of its name, byte count and sha256, read back from the file, and every Artifact has its file, a published
+// one the file kept when it was made, so the report and the directory can't disagree.
 func TestReleaseKeepsWhatItMakesInTheArtifactsDirectory(test *testing.T) {
 	test.Parallel()
 	for name, arguments := range map[string][]string{
@@ -31,7 +31,7 @@ func TestReleaseKeepsWhatItMakesInTheArtifactsDirectory(test *testing.T) {
 			declaration := toolDeclaration()
 			project := steward.Project{Name: "tool", Release: declaration.Command(), Inputs: declaration.Inputs()}
 			result := runCommand(test, project, world.root, world.tools(test),
-				map[string]string{steward.VariableArtifacts: artifacts}, append([]string{"release"}, arguments...)...)
+				map[string]string{steward.VariableArtifactsDirectory: artifacts}, append([]string{"release"}, arguments...)...)
 			if result.exit != 0 {
 				test.Fatalf("the release exits %d, want 0: %v %v\n%s",
 					result.exit, result.steps(), result.failures(), result.errors)

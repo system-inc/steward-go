@@ -54,8 +54,9 @@ func TestTheDeclarationNamesEveryVariableTheLibraryReads(t *testing.T) {
 	// The pool's variables are read by name too, and named in no declaration, since only run and measure's pool read
 	// them (poolVariables).
 	declared := slices.Concat(stewardVariables, libraryVariables, poolVariables)
+	// A retired variable is read only to refuse it (retiredVariableProblem), so no declaration names it.
 	for _, name := range slices.Sorted(maps.Keys(read)) {
-		if !slices.Contains(declared, name) {
+		if !slices.Contains(declared, name) && !slices.Contains(retiredVariables, name) {
 			t.Errorf("the library reads %s, at %s, and every declaration's inputs leave it out; name it in libraryVariables", name, strings.Join(read[name], ", "))
 		}
 	}

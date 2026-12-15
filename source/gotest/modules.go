@@ -52,9 +52,9 @@ func Modules(root string) ([]string, error) {
 }
 
 // modulesUnderTest are the modules a step judges, as steward.Context.JudgedSet reads them with Modules
-// (libraries/nexus/source/steward/contract/Commands.md, Inputs, wall 4). Built from the base with a candidate, they are
+// (libraries/nexus/source/steward/contract/Commands.md, Inputs, wall 4). Built from the base with a change, they are
 // every module the base's go.work names, or with none at the base the root's own, that still holds its go.mod in the
-// candidate's tree, then each module the candidate's go.work adds: a candidate whose go.work drops a module it keeps,
+// change's tree, then each module the change's go.work adds: a change whose go.work drops a module it keeps,
 // the root's own among them, is still judged on it, and a module it adds is judged. On any other run they are the
 // modules of the tree steward.Context.TreeUnderTest opens, as Modules reads them there.
 func modulesUnderTest(stepContext *steward.Context) ([]string, error) {
@@ -63,9 +63,9 @@ func modulesUnderTest(stepContext *steward.Context) ([]string, error) {
 
 // moduleStillExists says whether module, a module directory as Modules names it, still holds its go.mod in tree, as
 // the go command reads it: a go.mod that is a link, or under a directory that is one, is followed to what it names, as
-// go follows it, so a module whose go.mod a candidate makes a link is still judged. It is read through a handle rooted
+// go follows it, so a module whose go.mod a change makes a link is still judged. It is read through a handle rooted
 // at the tree, so a link that leads out of the tree reads nothing there, and that is refused, naming the go.mod, since
-// go would build the module from files no copy of the candidate holds. A go.mod that is missing, or isn't a file,
+// go would build the module from files no copy of the change holds. A go.mod that is missing, or isn't a file,
 // holds no module.
 func moduleStillExists(tree string, module string) (bool, error) {
 	goMod := "go.mod"
@@ -74,7 +74,7 @@ func moduleStillExists(tree string, module string) (bool, error) {
 	}
 	root, failure := os.OpenRoot(tree)
 	if failure != nil {
-		return false, fmt.Errorf("the candidate's tree can't be opened to read %s: %w", goMod, failure)
+		return false, fmt.Errorf("the change's tree can't be opened to read %s: %w", goMod, failure)
 	}
 	defer root.Close() // Ignored: the handle was only read through.
 	information, failure := root.Stat(filepath.FromSlash(goMod))
@@ -87,8 +87,8 @@ func moduleStillExists(tree string, module string) (bool, error) {
 	case errors.Is(failure, fs.ErrNotExist), errors.Is(failure, syscall.ENOTDIR):
 		return false, nil
 	case !errors.As(failure, &systemFailure):
-		return false, steward.Refuse(fmt.Sprintf("the candidate's %s, the module %s names, leads out of its tree "+
-			"through a link, so the module can't be judged from the candidate's own files", goMod, module))
+		return false, steward.Refuse(fmt.Sprintf("the change's %s, the module %s names, leads out of its tree "+
+			"through a link, so the module can't be judged from the change's own files", goMod, module))
 	}
-	return false, fmt.Errorf("the candidate's %s, the module %s names, can't be read: %w", goMod, module, failure)
+	return false, fmt.Errorf("the change's %s, the module %s names, can't be read: %w", goMod, module, failure)
 }

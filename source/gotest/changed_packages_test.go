@@ -290,7 +290,7 @@ func TestASelectionIsWholeWhenItCantBeSure(t *testing.T) {
 		listing []map[string]any
 		saying  string
 	}{
-		{"Unread", steward.ChangedPaths{Whole: "a Land judges the whole tree"}, nil, "a Land judges the whole tree"},
+		{"Unread", steward.ChangedPaths{Whole: "an Integrate run judges the whole tree"}, nil, "an Integrate run judges the whole tree"},
 		{"NoPath", known(), nil, "the change touches no path"},
 		{"Unmapped", known("core/core.go", "README.md"), nil, "the change touches README.md, which no package's files name"},
 		{"GoFileOutsideAPackage", known("scripts/generate.go"), nil, "the change touches scripts/generate.go"},
@@ -333,9 +333,9 @@ func TestASelectionRefusesAReadNamingNoListedPackage(t *testing.T) {
 	}
 }
 
-// changeHistory writes a checkout at root holding go.mod, whose history holds a base and a candidate made on it, the
-// candidate's first parent the base, the candidate changing each of changed.
-func changeHistory(t *testing.T, root string, changed ...string) (base string, candidate string) {
+// changeHistory writes a checkout at root holding go.mod, whose history holds a base and a change made on it, the
+// change's first parent the base, the change changing each of changed.
+func changeHistory(t *testing.T, root string, changed ...string) (base string, change string) {
 	t.Helper()
 	gitDirectory := filepath.Join(root, ".git")
 	writeObject := func(kind string, content string) string {
@@ -404,11 +404,11 @@ func changeHistory(t *testing.T, root string, changed ...string) (base string, c
 	for _, name := range changed {
 		changedFiles[name] += "// changed\n"
 	}
-	return base, commit(changedFiles, "candidate", base)
+	return base, commit(changedFiles, "change", base)
 }
 
-// TestASelectionOfAReadChangeSaysItsScope ends a Proof's step that read the change through Changed and selected part of
-// the tree with that part as its scope, and one whose selection went whole, for a path no package names, with none:
+// TestASelectionOfAReadChangeSaysItsScope ends a Preview's step that read the change through Changed and selected part
+// of the tree with that part as its scope, and one whose selection went whole, for a path no package names, with none:
 // the selection said it judged the whole, so the steward doesn't write that it may have judged less.
 func TestASelectionOfAReadChangeSaysItsScope(t *testing.T) {
 	t.Parallel()
@@ -420,9 +420,9 @@ func TestASelectionOfAReadChangeSaysItsScope(t *testing.T) {
 		{"README.md", ""},
 	} {
 		root := t.TempDir()
-		base, candidate := changeHistory(t, root, test.changed)
+		base, change := changeHistory(t, root, test.changed)
 		asked := [][]string{}
-		ran, said := runScopedStep(t, root, map[string]string{"STEWARD_EVENT": "Proof", "STEWARD_BASE": base, "STEWARD_CANDIDATE": candidate},
+		ran, said := runScopedStep(t, root, map[string]string{"STEWARD_RUN_REASON": "Preview", "STEWARD_BASE_COMMIT": base, "STEWARD_CHANGE_COMMIT": change},
 			scopeGo(t, scopeFixture, &asked), func(stepContext *steward.Context) error {
 				_, failure := Readers(stepContext, Changed(stepContext), Scope{})
 				return failure
@@ -434,9 +434,9 @@ func TestASelectionOfAReadChangeSaysItsScope(t *testing.T) {
 	}
 }
 
-// TestChangedIsWholeWhereItCantBeSure reads a Proof's change to a Go file as its path, and answers whole, saying why,
-// for a change to go.mod, go.sum, go.work or go.work.sum at any depth, and on Land, Fill, Cut and Push, whose change is
-// never read.
+// TestChangedIsWholeWhereItCantBeSure reads a Preview's change to a Go file as its path, and answers whole, saying why,
+// for a change to go.mod, go.sum, go.work or go.work.sum at any depth, and on Integrate, Warm, ReleaseCandidate and
+// Integrated, whose change is never read.
 func TestChangedIsWholeWhereItCantBeSure(t *testing.T) {
 	t.Parallel()
 	readChanged := func(t *testing.T, root string, variables map[string]string) steward.ChangedPaths {
@@ -452,26 +452,26 @@ func TestChangedIsWholeWhereItCantBeSure(t *testing.T) {
 		return read
 	}
 	root := t.TempDir()
-	base, candidate := changeHistory(t, root, "core/core.go")
-	proof := map[string]string{"STEWARD_EVENT": "Proof", "STEWARD_BASE": base, "STEWARD_CANDIDATE": candidate}
-	if read := readChanged(t, root, proof); !read.Known || strings.Join(read.Paths, " ") != "core/core.go" {
-		t.Errorf("a Proof's change to core/core.go read %+v", read)
+	base, change := changeHistory(t, root, "core/core.go")
+	preview := map[string]string{"STEWARD_RUN_REASON": "Preview", "STEWARD_BASE_COMMIT": base, "STEWARD_CHANGE_COMMIT": change}
+	if read := readChanged(t, root, preview); !read.Known || strings.Join(read.Paths, " ") != "core/core.go" {
+		t.Errorf("a Preview's change to core/core.go read %+v", read)
 	}
 	for _, changedFile := range []string{"go.mod", "go.sum", "tools/go.work", "go.work.sum"} {
 		root := t.TempDir()
-		base, candidate := changeHistory(t, root, "core/core.go", changedFile)
-		read := readChanged(t, root, map[string]string{"STEWARD_EVENT": "Proof", "STEWARD_BASE": base, "STEWARD_CANDIDATE": candidate})
+		base, change := changeHistory(t, root, "core/core.go", changedFile)
+		read := readChanged(t, root, map[string]string{"STEWARD_RUN_REASON": "Preview", "STEWARD_BASE_COMMIT": base, "STEWARD_CHANGE_COMMIT": change})
 		if read.Known || len(read.Paths) > 0 || !strings.Contains(read.Whole, "the change touches "+changedFile) {
 			t.Errorf("a change to %s read %+v, want the whole tree, naming it", changedFile, read)
 		}
 	}
-	for _, event := range []string{"Land", "Fill", "Cut", "Push"} {
-		variables := map[string]string{"STEWARD_EVENT": event, "STEWARD_BASE": base, "STEWARD_CANDIDATE": candidate}
-		if event == "Cut" {
-			delete(variables, "STEWARD_CANDIDATE")
+	for _, runReason := range []string{"Integrate", "Warm", "ReleaseCandidate", "Integrated"} {
+		variables := map[string]string{"STEWARD_RUN_REASON": runReason, "STEWARD_BASE_COMMIT": base, "STEWARD_CHANGE_COMMIT": change}
+		if runReason == "ReleaseCandidate" {
+			delete(variables, "STEWARD_CHANGE_COMMIT")
 		}
-		if read := readChanged(t, root, variables); read.Known || !strings.Contains(read.Whole, "a "+event+" judges the whole tree") {
-			t.Errorf("a %s read %+v, want the whole tree, naming the event", event, read)
+		if read := readChanged(t, root, variables); read.Known || !strings.Contains(read.Whole, "a run whose reason is "+runReason+" judges the whole tree") {
+			t.Errorf("a run whose reason is %s read %+v, want the whole tree, naming the run reason", runReason, read)
 		}
 	}
 }

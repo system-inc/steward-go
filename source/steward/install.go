@@ -21,9 +21,9 @@ const gitModulesPath = ".gitmodules"
 // InstallSource is where a project's install is derived from: the project's root, holding its pins, the commit explain
 // explains, whose tree records the .gitmodules and pins each submodule, and the git directory holding that commit.
 // Commit is nil and GitDirectory empty when the run can't read them, and an install that needs them is refused rather
-// than guessed. FromHistory says GitDirectory is STEWARD_HISTORY's, the runner's copy of the history, so one that lacks
-// Commit is behind it and holds the run rather than refusing it. GoFlags is `GOFLAGS` as the run was handed it, whose
-// -mod flag decides whether a Go project builds from vendor/.
+// than guessed. FromHistory says GitDirectory is STEWARD_GIT_REPOSITORY's, the runner's copy of the history, so one
+// that lacks Commit is behind it and holds the run rather than refusing it. GoFlags is `GOFLAGS` as the run was handed
+// it, whose -mod flag decides whether a Go project builds from vendor/.
 type InstallSource struct {
 	Root         string
 	Commit       *string
@@ -73,16 +73,16 @@ func (run *commandRun) writeDeclaration(accepted bool, commit *string) error {
 }
 
 // installSource is where this run's install is derived from: the project's root, the commit explained, the git
-// directory STEWARD_HISTORY names, or the checkout's own when it is unset, and the run's GOFLAGS.
+// directory STEWARD_GIT_REPOSITORY names, or the checkout's own when it is unset, and the run's GOFLAGS.
 func (run *commandRun) installSource(commit *string) InstallSource {
 	goFlags, _ := run.environment.variable("GOFLAGS")
 	root := run.environment.WorkingDirectory
 	gitDirectory, _ := gitDirectoryOf(root)
-	if run.inputs.History != nil {
-		gitDirectory = historyGitDirectory(root, *run.inputs.History)
+	if run.inputs.GitRepository != nil {
+		gitDirectory = historyGitDirectory(root, *run.inputs.GitRepository)
 	}
 	return InstallSource{
-		Root: root, Commit: commit, GitDirectory: gitDirectory, FromHistory: run.inputs.History != nil,
+		Root: root, Commit: commit, GitDirectory: gitDirectory, FromHistory: run.inputs.GitRepository != nil,
 		GoFlags: goFlags,
 	}
 }
@@ -130,8 +130,8 @@ func describeUnreadBeneath(words *strings.Builder, unread []report.InstallModule
 
 // readInstallFile reads a file under the project's root by its path in the install, found false when it isn't there.
 // Any other failure is refused, naming the file and not the machine's path to it. It reads through a handle rooted at
-// root, so a link that leads out of the root reads nothing outside it and is refused, as a candidate's copied tree
-// holds every read to it (Commands.md, Where a candidate is copied).
+// root, so a link that leads out of the root reads nothing outside it and is refused, as a change's copied tree
+// holds every read to it (Commands.md, Where a change is copied).
 func readInstallFile(root string, path string) (content []byte, found bool, failure error) {
 	tree, failure := os.OpenRoot(root)
 	if errors.Is(failure, fs.ErrNotExist) {
@@ -171,7 +171,7 @@ const submoduleNestingDeepest = 8
 // changes nothing. Found is false when the commit records no .gitmodules. With no git directory or no commit to read
 // them from it is refused, naming what the run needs, whatever the tree holds, since only the commit says whether it
 // pins any submodule (Commands.md, explain, The install). A history that can't be read is refused, and
-// STEWARD_HISTORY's lacking the commit holds the run, NotNow, as a candidate's copy is held. A path outside the
+// STEWARD_GIT_REPOSITORY's lacking the commit holds the run, NotNow, as a change's copy is held. A path outside the
 // install's grammar, a commit that can't be read, and a path its tree pins no submodule at are each refused, naming
 // why.
 func installGitModules(source InstallSource) (walk submoduleWalk, found bool, failure error) {
@@ -180,18 +180,18 @@ func installGitModules(source InstallSource) (walk submoduleWalk, found bool, fa
 		return walk, false, fmt.Errorf(
 			"the pins are read from the commit explained, in %s's repository or the checkout's own git directory, "+
 				"and there is neither: hand %s",
-			VariableHistory, VariableHistory,
+			VariableGitRepository, VariableGitRepository,
 		)
 	}
 	if source.Commit == nil {
 		return walk, false, fmt.Errorf(
 			"the run names no commit to read its pins from: %s and %s are unset, and the checkout's HEAD can't be read",
-			VariableCandidate, VariableBase,
+			VariableChangeCommit, VariableBaseCommit,
 		)
 	}
 	history := "the checkout's history"
 	if source.FromHistory {
-		history = VariableHistory
+		history = VariableGitRepository
 	}
 	if _, failure := openGitDirectory(source.GitDirectory); failure != nil {
 		return walk, false, fmt.Errorf("the history can't be read from %s: %w", history, failure)

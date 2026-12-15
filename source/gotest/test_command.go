@@ -146,11 +146,11 @@ func checkTestCommand(stepContext *steward.Context, plan Plan) error {
 		return uncarriedError
 	}
 	// Failing closed on purpose: the command tests a tree the runner lays from the job's work, and a steward built from
-	// the base judges a candidate it lays in a tree of its own, so on such a run the command's tree is not the tree the
+	// the base judges a change it lays in a tree of its own, so on such a run the command's tree is not the tree the
 	// step judges, and refusing is the right failure.
-	if stepContext.Inputs.BuiltFrom == steward.BuiltFromBase && stepContext.Inputs.Candidate != nil {
+	if stepContext.Inputs.BuiltFrom == steward.BuiltFromBase && stepContext.Inputs.ChangeCommit != nil {
 		return steward.Refuse("the tests are handed a runner's go-test command, which tests the runner's copy of " +
-			"the job's work, and this steward, built from the base, judges a candidate it lays in a tree of its own, " +
+			"the job's work, and this steward, built from the base, judges a change it lays in a tree of its own, " +
 			"so the command's verdicts would be another tree's")
 	}
 	if programError := commandProgramHeld(command.Program); programError != nil {

@@ -318,12 +318,12 @@ func TestMachineToolchainVersions(t *testing.T) {
 }
 
 // TestMachineBeforeASkippedFirstStep writes the Machine before a step that ends Skipped with no StepStarted, the
-// first step object of a fill that measures nothing, and so judges nothing and is refused.
+// first step object of a Warm run that measures nothing, and so judges nothing and is refused.
 func TestMachineBeforeASkippedFirstStep(t *testing.T) {
 	t.Parallel()
 	fake := &fakeMachine{system: "darwin", commands: macCommands()}
 	project := verifyProject(steward.Step{Name: "Speed", Phase: report.PhaseMeasure, Run: func(*steward.Context) error { return nil }})
-	exit, objects, _, _ := runOnMachine(t, project, fake, map[string]string{steward.VariableEvent: "Fill"})
+	exit, objects, _, _ := runOnMachine(t, project, fake, map[string]string{steward.VariableRunReason: "Warm"})
 	if exit != 2 {
 		t.Fatalf("exit %d, want 2", exit)
 	}
@@ -337,7 +337,7 @@ func TestMachineBeforeASkippedFirstStep(t *testing.T) {
 func TestMachineNotReadWhenNothingRuns(t *testing.T) {
 	t.Parallel()
 	fake := &fakeMachine{system: "darwin", commands: macCommands()}
-	exit, objects, machine, _ := runOnMachine(t, passingProject(nil, nil), fake, map[string]string{steward.VariableEvent: "Sometime"})
+	exit, objects, machine, _ := runOnMachine(t, passingProject(nil, nil), fake, map[string]string{steward.VariableRunReason: "Sometime"})
 	if exit != 2 || machine != nil {
 		t.Errorf("exit %d and report %v, want 2 and no Machine", exit, objects)
 	}

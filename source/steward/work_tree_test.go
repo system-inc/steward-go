@@ -72,16 +72,16 @@ func (box *workTreeBox) commands(name string) []ToolCommand {
 	return named
 }
 
-// workTreeRun runs verify, built from the base with STEWARD_CANDIDATE naming candidate, of a project whose steps are
+// workTreeRun runs verify, built from the base with STEWARD_CHANGE_COMMIT naming change, of a project whose steps are
 // runs, in the checkout at root, with box's tools and its scratch in temporary. The run's variables keep git from
 // every configuration of the machine's, and name the checkout's own git directory in `GIT_DIR`, so the work tree's git
 // is seen to write its own index whatever the run hands its tools.
-func workTreeRun(t *testing.T, root string, candidate string, box *workTreeBox, temporary string, runs ...func(*Context) error) scratchRun {
+func workTreeRun(t *testing.T, root string, change string, box *workTreeBox, temporary string, runs ...func(*Context) error) scratchRun {
 	t.Helper()
 	variables := map[string]string{
-		VariableCandidate:     candidate,
+		VariableChangeCommit:  change,
 		VariableBuiltFrom:     string(BuiltFromBase),
-		VariableBase:          baseCommit,
+		VariableBaseCommit:    baseCommit,
 		"PATH":                box.bin,
 		"HOME":                t.TempDir(),
 		"GIT_CONFIG_NOSYSTEM": "1",
@@ -108,39 +108,39 @@ func shellUnderTest(t *testing.T, stepContext *Context, script string) string {
 	return said.String()
 }
 
-// workTreeCheckout is a checkout whose working tree holds the base's which.txt and whose history holds a candidate with
-// its own and a file in a directory, answering the root, its git directory and the candidate.
-func workTreeCheckout(t *testing.T) (root string, gitDirectory string, candidate string) {
+// workTreeCheckout is a checkout whose working tree holds the base's which.txt and whose history holds a change with
+// its own and a file in a directory, answering the root, its git directory and the change.
+func workTreeCheckout(t *testing.T) (root string, gitDirectory string, change string) {
 	t.Helper()
-	root, gitDirectory, candidate = candidateCheckout(t, map[string]committedFile{"which.txt": regular("candidate\n"), "tools/run.sh": executable("#!/bin/sh\n")})
+	root, gitDirectory, change = changeTreeCheckout(t, map[string]committedFile{"which.txt": regular("change\n"), "tools/run.sh": executable("#!/bin/sh\n")})
 	if failure := os.WriteFile(filepath.Join(root, "which.txt"), []byte("base\n"), 0o644); failure != nil {
 		t.Fatal(failure)
 	}
-	return root, gitDirectory, candidate
+	return root, gitDirectory, change
 }
 
 // TestAToolUnderTestWritesInTheWorkTreeAndNeverInTheCopy runs tools marked UnderTest, built from the base, in the run's
 // work tree, shared by every step: a tool adds files and directories there that a later step's tool reads, but writes
-// over none of the candidate's files, which stay read-only, while the read-only copy CandidateTree and TreeUnderTest
+// over none of the change's files, which stay read-only, while the read-only copy ChangeTree and TreeUnderTest
 // open never holds what a tool added, nor a .git.
 func TestAToolUnderTestWritesInTheWorkTreeAndNeverInTheCopy(t *testing.T) {
 	t.Parallel()
-	root, _, candidate := workTreeCheckout(t)
+	root, _, change := workTreeCheckout(t)
 	box := newWorkTreeBox(t, "git", "sh", "cat", "mkdir")
 	writes := func(stepContext *Context) error {
 		said := shellUnderTest(t, stepContext, "echo made > built.txt && mkdir -p tools/out && echo cached > tools/out/cache.txt && "+
 			"if (echo changed > which.txt) 2>/dev/null; then echo wrote which.txt; fi")
 		// The superuser writes a file whatever its mode, so only another account is held to the files' modes.
 		if os.Geteuid() != 0 && said != "" {
-			t.Errorf("a tool under test wrote over a file of the candidate's: %q", said)
+			t.Errorf("a tool under test wrote over a file of the change's: %q", said)
 		}
 		return nil
 	}
 	reads := func(stepContext *Context) error {
-		if said := shellUnderTest(t, stepContext, "cat built.txt tools/out/cache.txt which.txt"); said != "made\ncached\ncandidate\n" {
-			t.Errorf("a later step's tool read %q, want what the first added beside the candidate's which.txt", said)
+		if said := shellUnderTest(t, stepContext, "cat built.txt tools/out/cache.txt which.txt"); said != "made\ncached\nchange\n" {
+			t.Errorf("a later step's tool read %q, want what the first added beside the change's which.txt", said)
 		}
-		for name, open := range map[string]func() (*os.Root, error){"CandidateTree": stepContext.CandidateTree, "TreeUnderTest": stepContext.TreeUnderTest} {
+		for name, open := range map[string]func() (*os.Root, error){"ChangeTree": stepContext.ChangeTree, "TreeUnderTest": stepContext.TreeUnderTest} {
 			tree, failure := open()
 			if failure != nil {
 				return failure
@@ -150,8 +150,8 @@ func TestAToolUnderTestWritesInTheWorkTreeAndNeverInTheCopy(t *testing.T) {
 					t.Errorf("%s opened a tree holding %s, which only the work tree may hold", name, added)
 				}
 			}
-			if content, failure := tree.ReadFile("which.txt"); failure != nil || string(content) != "candidate\n" {
-				t.Errorf("%s read which.txt as %q, %v, want the candidate's", name, content, failure)
+			if content, failure := tree.ReadFile("which.txt"); failure != nil || string(content) != "change\n" {
+				t.Errorf("%s read which.txt as %q, %v, want the change's", name, content, failure)
 			}
 			if failure := tree.Close(); failure != nil {
 				return failure
@@ -159,7 +159,7 @@ func TestAToolUnderTestWritesInTheWorkTreeAndNeverInTheCopy(t *testing.T) {
 		}
 		return nil
 	}
-	ran := workTreeRun(t, root, candidate, box, t.TempDir(), writes, reads)
+	ran := workTreeRun(t, root, change, box, t.TempDir(), writes, reads)
 	expectScratchRun(t, ran, 0, "Started StepA", "Ended StepA Passed", "Started StepB", "Ended StepB Passed", "End Passed")
 	directories := []string{}
 	for _, shell := range box.commands("sh") {
@@ -192,28 +192,28 @@ func historySnapshot(t *testing.T, gitDirectory string) []string {
 	return entries
 }
 
-// TestTheWorkTreeIsAGitCheckoutOfTheCandidate answers a tool under test that asks git about its own repository about
-// the candidate: `HEAD` names it, its index holds the candidate's tree, so the tree reads as unchanged, and nothing is
+// TestTheWorkTreeIsAGitCheckoutOfTheChange answers a tool under test that asks git about its own repository about
+// the change: `HEAD` names it, its index holds the change's tree, so the tree reads as unchanged, and nothing is
 // written into the history the work tree borrows its objects from, though the run hands its tools a `GIT_DIR` naming
 // that history.
-func TestTheWorkTreeIsAGitCheckoutOfTheCandidate(t *testing.T) {
+func TestTheWorkTreeIsAGitCheckoutOfTheChange(t *testing.T) {
 	t.Parallel()
-	root, gitDirectory, candidate := workTreeCheckout(t)
+	root, gitDirectory, change := workTreeCheckout(t)
 	before := historySnapshot(t, gitDirectory)
 	box := newWorkTreeBox(t, "git", "sh", "cat")
 	asks := func(stepContext *Context) error {
-		if said := shellUnderTest(t, stepContext, "git rev-parse HEAD"); said != candidate+"\n" {
-			t.Errorf("git in the work tree names HEAD %q, want the candidate %s", said, candidate)
+		if said := shellUnderTest(t, stepContext, "git rev-parse HEAD"); said != change+"\n" {
+			t.Errorf("git in the work tree names HEAD %q, want the change %s", said, change)
 		}
 		if said := shellUnderTest(t, stepContext, "git ls-files"); said != "tools/run.sh\nwhich.txt\n" {
-			t.Errorf("git in the work tree lists %q, want the candidate's files", said)
+			t.Errorf("git in the work tree lists %q, want the change's files", said)
 		}
 		if said := shellUnderTest(t, stepContext, "git status --porcelain"); said != "" {
 			t.Errorf("git in the work tree reads it as changed: %q", said)
 		}
 		return nil
 	}
-	ran := workTreeRun(t, root, candidate, box, t.TempDir(), asks)
+	ran := workTreeRun(t, root, change, box, t.TempDir(), asks)
 	expectScratchRun(t, ran, 0, "Started StepA", "Ended StepA Passed", "End Passed")
 	if after := historySnapshot(t, gitDirectory); !slices.Equal(before, after) {
 		t.Errorf("the history was written while the work tree was made:\nbefore %q\nafter  %q", before, after)
@@ -225,7 +225,7 @@ func TestTheWorkTreeIsAGitCheckoutOfTheCandidate(t *testing.T) {
 // tree.
 func TestTheWorkTreeIsMadeOnceForAsksAtTheSameMoment(t *testing.T) {
 	t.Parallel()
-	root, _, candidate := workTreeCheckout(t)
+	root, _, change := workTreeCheckout(t)
 	box := newWorkTreeBox(t, "git", "sh", "cat")
 	atOnce := func(stepContext *Context) error {
 		var asking sync.WaitGroup
@@ -239,9 +239,9 @@ func TestTheWorkTreeIsMadeOnceForAsksAtTheSameMoment(t *testing.T) {
 		shellUnderTest(t, stepContext, "cat which.txt")
 		return nil
 	}
-	ran := workTreeRun(t, root, candidate, box, t.TempDir(), atOnce, later)
+	ran := workTreeRun(t, root, change, box, t.TempDir(), atOnce, later)
 	expectScratchRun(t, ran, 0, "Started StepA", "Ended StepA Passed", "Started StepB", "Ended StepB Passed", "End Passed")
-	if gits := box.commands("git"); len(gits) != 1 || !slices.Equal(gits[0].Arguments, []string{"read-tree", candidate}) {
+	if gits := box.commands("git"); len(gits) != 1 || !slices.Equal(gits[0].Arguments, []string{"read-tree", change}) {
 		t.Errorf("git ran %d times, want once, to write the work tree's index", len(gits))
 	}
 	directories := map[string]bool{}
@@ -254,17 +254,17 @@ func TestTheWorkTreeIsMadeOnceForAsksAtTheSameMoment(t *testing.T) {
 }
 
 // TestAWorkTreeWithoutGitHoldsTheRun holds the run, NotNow (75), naming git, when the box has no git to make the work
-// tree a checkout of the candidate with, and runs no tool under test.
+// tree a checkout of the change with, and runs no tool under test.
 func TestAWorkTreeWithoutGitHoldsTheRun(t *testing.T) {
 	t.Parallel()
-	root, _, candidate := workTreeCheckout(t)
+	root, _, change := workTreeCheckout(t)
 	box := newWorkTreeBox(t, "sh", "cat")
 	asks := func(stepContext *Context) error {
 		_, failure := stepContext.RunTool(Tool{Name: "sh", UnderTest: true, Arguments: []string{"-c", "cat which.txt"}})
 		return failure
 	}
-	ran := workTreeRun(t, root, candidate, box, t.TempDir(), asks)
-	if ran.exit != 75 || !strings.Contains(ran.stderr, "git isn't on the path, and the work tree is made a git checkout of the candidate "+candidate) {
+	ran := workTreeRun(t, root, change, box, t.TempDir(), asks)
+	if ran.exit != 75 || !strings.Contains(ran.stderr, "git isn't on the path, and the work tree is made a git checkout of the change "+change) {
 		t.Errorf("a box without git exited %d, want 75 naming git:\n%s", ran.exit, ran.stderr)
 	}
 	if shells := box.commands("sh"); len(shells) != 0 {
@@ -276,7 +276,7 @@ func TestAWorkTreeWithoutGitHoldsTheRun(t *testing.T) {
 // tool run there says and out of the report and standard error, as the project's root is.
 func TestTheWorkTreesPathIsSaidNowhere(t *testing.T) {
 	t.Parallel()
-	root, _, candidate := workTreeCheckout(t)
+	root, _, change := workTreeCheckout(t)
 	box := newWorkTreeBox(t, "git", "sh", "cat")
 	temporary := t.TempDir()
 	says := func(stepContext *Context) error {
@@ -287,7 +287,7 @@ func TestTheWorkTreesPathIsSaidNowhere(t *testing.T) {
 		}
 		return stepContext.Fail(report.Failure{Message: "the tool said " + strings.TrimSpace(said), Lines: result.Lines()})
 	}
-	ran := workTreeRun(t, root, candidate, box, temporary, says)
+	ran := workTreeRun(t, root, change, box, temporary, says)
 	expectScratchRun(t, ran, 1, "Started StepA", "Failure", "Ended StepA Failed", "End Failed")
 	if len(ran.failures) != 1 || ran.failures[0] != "the tool said tools/run.sh" {
 		t.Errorf("the report's Failure says %q, want the work tree's path taken out", ran.failures)

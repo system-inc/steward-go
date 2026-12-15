@@ -10,28 +10,28 @@ import (
 	"github.com/system-inc/steward-go/source/report"
 )
 
-// candidateCheckout is a checkout whose history holds a commit of files, the candidate, and answers its root, its git
-// directory, and the candidate.
-func candidateCheckout(t *testing.T, files map[string]committedFile) (root string, gitDirectory string, candidate string) {
+// changeTreeCheckout is a checkout whose history holds a commit of files, the change, and answers its root, its git
+// directory, and the change.
+func changeTreeCheckout(t *testing.T, files map[string]committedFile) (root string, gitDirectory string, change string) {
 	t.Helper()
 	root, gitDirectory = writeCheckout(t, "")
-	candidate = (&objectWriter{t: t, gitDirectory: gitDirectory}).commit("area: a change", files)
-	return root, gitDirectory, candidate
+	change = (&objectWriter{t: t, gitDirectory: gitDirectory}).commit("area: a change", files)
+	return root, gitDirectory, change
 }
 
-// candidateSteps runs verify of a project whose steps are runs, in order, each named by its place, in the checkout at
-// root, judging candidate when it isn't empty, with the run's scratch in a temporary directory of the test's own.
-func candidateSteps(t *testing.T, root string, candidate string, runs ...func(stepContext *Context) error) scratchRun {
+// changeSteps runs verify of a project whose steps are runs, in order, each named by its place, in the checkout at
+// root, judging change when it isn't empty, with the run's scratch in a temporary directory of the test's own.
+func changeSteps(t *testing.T, root string, change string, runs ...func(stepContext *Context) error) scratchRun {
 	t.Helper()
-	return candidateStepsIn(t, root, candidate, t.TempDir(), runs...)
+	return changeStepsIn(t, root, change, t.TempDir(), runs...)
 }
 
-// candidateStepsIn is candidateSteps with the run's scratch made in temporary.
-func candidateStepsIn(t *testing.T, root string, candidate string, temporary string, runs ...func(stepContext *Context) error) scratchRun {
+// changeStepsIn is changeSteps with the run's scratch made in temporary.
+func changeStepsIn(t *testing.T, root string, change string, temporary string, runs ...func(stepContext *Context) error) scratchRun {
 	t.Helper()
 	variables := map[string]string{}
-	if candidate != "" {
-		variables[VariableCandidate] = candidate
+	if change != "" {
+		variables[VariableChangeCommit] = change
 	}
 	steps := []Step{}
 	for index, run := range runs {
@@ -53,13 +53,13 @@ func expectCopyRefusedSaying(t *testing.T, ran scratchRun, words ...string) {
 	}
 }
 
-// TestCandidateTreeIsReadOnly copies the candidate's tree with no file or directory writable, so a step that writes
+// TestChangeTreeIsReadOnly copies the change's tree with no file or directory writable, so a step that writes
 // into it is refused, and the next step reads the bytes copied.
-func TestCandidateTreeIsReadOnly(t *testing.T) {
+func TestChangeTreeIsReadOnly(t *testing.T) {
 	t.Parallel()
-	root, _, candidate := candidateCheckout(t, map[string]committedFile{"README.md": regular("hello\n"), "tools/run.sh": executable("#!/bin/sh\n")})
+	root, _, change := changeTreeCheckout(t, map[string]committedFile{"README.md": regular("hello\n"), "tools/run.sh": executable("#!/bin/sh\n")})
 	writes := func(stepContext *Context) error {
-		tree, failure := stepContext.CandidateTree()
+		tree, failure := stepContext.ChangeTree()
 		if failure != nil {
 			return failure
 		}
@@ -83,7 +83,7 @@ func TestCandidateTreeIsReadOnly(t *testing.T) {
 		return nil
 	}
 	reads := func(stepContext *Context) error {
-		tree, failure := stepContext.CandidateTree()
+		tree, failure := stepContext.ChangeTree()
 		if failure != nil {
 			return failure
 		}
@@ -93,25 +93,25 @@ func TestCandidateTreeIsReadOnly(t *testing.T) {
 		}
 		return nil
 	}
-	expectScratchRun(t, candidateSteps(t, root, candidate, writes, reads), 0, "Started StepA", "Ended StepA Passed", "Started StepB", "Ended StepB Passed", "End Passed")
+	expectScratchRun(t, changeSteps(t, root, change, writes, reads), 0, "Started StepA", "Ended StepA Passed", "Started StepB", "Ended StepB Passed", "End Passed")
 }
 
-// TestCandidateTreeReadsNothingThroughALinkOut copies links as links, and a read through the tree's handle of one that
+// TestChangeTreeReadsNothingThroughALinkOut copies links as links, and a read through the tree's handle of one that
 // leads out of the tree, by an absolute target or by climbing, reads nothing outside it, while one inside reads.
-func TestCandidateTreeReadsNothingThroughALinkOut(t *testing.T) {
+func TestChangeTreeReadsNothingThroughALinkOut(t *testing.T) {
 	t.Parallel()
 	outside := filepath.Join(t.TempDir(), "secret")
 	if failure := os.WriteFile(outside, []byte("secret\n"), 0o644); failure != nil {
 		t.Fatal(failure)
 	}
-	root, _, candidate := candidateCheckout(t, map[string]committedFile{
+	root, _, change := changeTreeCheckout(t, map[string]committedFile{
 		"README.md": regular("hello\n"),
 		"inside":    symlink("README.md"),
 		"absolute":  symlink(outside),
 		"climbing":  symlink(strings.Repeat("../", 32) + strings.TrimPrefix(filepath.ToSlash(outside), "/")),
 	})
 	reads := func(stepContext *Context) error {
-		tree, failure := stepContext.CandidateTree()
+		tree, failure := stepContext.ChangeTree()
 		if failure != nil {
 			return failure
 		}
@@ -129,29 +129,29 @@ func TestCandidateTreeReadsNothingThroughALinkOut(t *testing.T) {
 		}
 		return nil
 	}
-	expectScratchRun(t, candidateSteps(t, root, candidate, reads), 0, "Started StepA", "Ended StepA Passed", "End Passed")
+	expectScratchRun(t, changeSteps(t, root, change, reads), 0, "Started StepA", "Ended StepA Passed", "End Passed")
 }
 
-// TestCandidateTreeRefusesPathsItCantCopy refuses, exit 2 and naming it, a tree recording a `..` part or `.git`, and on
+// TestChangeTreeRefusesPathsItCantCopy refuses, exit 2 and naming it, a tree recording a `..` part or `.git`, and on
 // a disk that doesn't tell case apart two paths that differ only in case, naming both; a disk that tells them apart
 // copies both. A rooted name, one holding a slash and one that isn't UTF-8 can't reach a copy through a tree parseTree
 // reads, so checkCopiedName is held to them alone.
-func TestCandidateTreeRefusesPathsItCantCopy(t *testing.T) {
+func TestChangeTreeRefusesPathsItCantCopy(t *testing.T) {
 	t.Parallel()
 	asks := func(stepContext *Context) error {
-		tree, failure := stepContext.CandidateTree()
+		tree, failure := stepContext.ChangeTree()
 		if failure != nil {
 			return failure
 		}
 		return tree.Close()
 	}
-	root, _, candidate := candidateCheckout(t, map[string]committedFile{"README.md": regular("hello\n"), "../escape.txt": regular("out\n")})
-	expectCopyRefusedSaying(t, candidateSteps(t, root, candidate, asks), `the path ".." has a .. part, which would reach out of the tree`)
-	root, _, candidate = candidateCheckout(t, map[string]committedFile{"README.md": regular("hello\n"), "vendor/.Git/config": regular("[core]\n")})
-	expectCopyRefusedSaying(t, candidateSteps(t, root, candidate, asks), `the path "vendor/.Git" names .git, which git itself never checks out`)
+	root, _, change := changeTreeCheckout(t, map[string]committedFile{"README.md": regular("hello\n"), "../escape.txt": regular("out\n")})
+	expectCopyRefusedSaying(t, changeSteps(t, root, change, asks), `the path ".." has a .. part, which would reach out of the tree`)
+	root, _, change = changeTreeCheckout(t, map[string]committedFile{"README.md": regular("hello\n"), "vendor/.Git/config": regular("[core]\n")})
+	expectCopyRefusedSaying(t, changeSteps(t, root, change, asks), `the path "vendor/.Git" names .git, which git itself never checks out`)
 
-	root, _, candidate = candidateCheckout(t, map[string]committedFile{"README.md": regular("upper\n"), "Readme.md": regular("mixed\n")})
-	ran := candidateSteps(t, root, candidate, asks)
+	root, _, change = changeTreeCheckout(t, map[string]committedFile{"README.md": regular("upper\n"), "Readme.md": regular("mixed\n")})
+	ran := changeSteps(t, root, change, asks)
 	if foldsCase(t) {
 		expectCopyRefusedSaying(t, ran, "the tree records README.md and Readme.md, which differ only in case")
 	} else if ran.exit != 0 {
@@ -242,8 +242,8 @@ func TestCopyTreeHoldsItsBounds(t *testing.T) {
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
-			_, gitDirectory, candidate := candidateCheckout(t, files)
-			_, failure := copyTree(gitDirectory, candidate, filepath.Join(t.TempDir(), "tree"), treeCopyOptions{bounds: row.bounds})
+			_, gitDirectory, change := changeTreeCheckout(t, files)
+			_, failure := copyTree(gitDirectory, change, filepath.Join(t.TempDir(), "tree"), treeCopyOptions{bounds: row.bounds})
 			switch {
 			case row.says == "" && failure != nil:
 				t.Errorf("a copy within its bounds was refused: %v", failure)
@@ -268,16 +268,16 @@ func writeSubmoduleRepository(t *testing.T, gitDirectory string, files map[strin
 	return commit
 }
 
-// TestCandidateTreeCopiesSubmodulesFromTheHistory copies each submodule at the candidate's gitlink from objects the
+// TestChangeTreeCopiesSubmodulesFromTheHistory copies each submodule at the change's gitlink from objects the
 // history already holds: its own store, or a repository under its modules directory, a nested one under its parent's
-// own modules, found by looking, never by the names .gitmodules gives, which the candidate wrote, a linked worktree's
+// own modules, found by looking, never by the names .gitmodules gives, which the change wrote, a linked worktree's
 // under its own git directory. A gitlink whose commit no store holds is refused, exit 2 and naming the submodule and
 // the commit, and never fetched.
-func TestCandidateTreeCopiesSubmodulesFromTheHistory(t *testing.T) {
+func TestChangeTreeCopiesSubmodulesFromTheHistory(t *testing.T) {
 	t.Parallel()
 	reads := func(path string, want string) func(stepContext *Context) error {
 		return func(stepContext *Context) error {
-			tree, failure := stepContext.CandidateTree()
+			tree, failure := stepContext.ChangeTree()
 			if failure != nil {
 				return failure
 			}
@@ -293,18 +293,18 @@ func TestCandidateTreeCopiesSubmodulesFromTheHistory(t *testing.T) {
 	library := filepath.Join(gitDirectory, "modules", "kept-elsewhere")
 	nested := writeSubmoduleRepository(t, filepath.Join(library, "modules", "nested"), map[string]committedFile{"deep.txt": regular("deep\n")})
 	pinned := writeSubmoduleRepository(t, library, map[string]committedFile{"inner.txt": regular("inner\n"), "nested": {mode: gitlinkMode, content: nested}})
-	candidate := (&objectWriter{t: t, gitDirectory: gitDirectory}).commit("area: a change", map[string]committedFile{
+	change := (&objectWriter{t: t, gitDirectory: gitDirectory}).commit("area: a change", map[string]committedFile{
 		".gitmodules": regular("[submodule \"library\"]\n\tpath = vendor/library\n"), "vendor/library": {mode: gitlinkMode, content: pinned},
 	})
-	expectScratchRun(t, candidateSteps(t, root, candidate, reads("vendor/library/inner.txt", "inner\n"), reads("vendor/library/nested/deep.txt", "deep\n")), 0,
+	expectScratchRun(t, changeSteps(t, root, change, reads("vendor/library/inner.txt", "inner\n"), reads("vendor/library/nested/deep.txt", "deep\n")), 0,
 		"Started StepA", "Ended StepA Passed", "Started StepB", "Ended StepB Passed", "End Passed")
 
 	// A submodule whose commit the history's own store holds, as a runner that fetched every object into one has.
 	root, gitDirectory = writeCheckout(t, "")
 	writer := &objectWriter{t: t, gitDirectory: gitDirectory}
 	pinned = writer.commit("library: a change", map[string]committedFile{"inner.txt": regular("own\n")})
-	candidate = writer.commit("area: a change", map[string]committedFile{"vendor/library": {mode: gitlinkMode, content: pinned}})
-	expectScratchRun(t, candidateSteps(t, root, candidate, reads("vendor/library/inner.txt", "own\n")), 0, "Started StepA", "Ended StepA Passed", "End Passed")
+	change = writer.commit("area: a change", map[string]committedFile{"vendor/library": {mode: gitlinkMode, content: pinned}})
+	expectScratchRun(t, changeSteps(t, root, change, reads("vendor/library/inner.txt", "own\n")), 0, "Started StepA", "Ended StepA Passed", "End Passed")
 
 	// A linked worktree's checkout keeps its submodules under its own git directory, its objects in the common one.
 	root = t.TempDir()
@@ -322,51 +322,51 @@ func TestCandidateTreeCopiesSubmodulesFromTheHistory(t *testing.T) {
 		}
 	}
 	pinned = writeSubmoduleRepository(t, filepath.Join(worktree, "modules", "library"), map[string]committedFile{"inner.txt": regular("linked\n")})
-	candidate = (&objectWriter{t: t, gitDirectory: common}).commit("area: a change", map[string]committedFile{"vendor/library": {mode: gitlinkMode, content: pinned}})
-	expectScratchRun(t, candidateSteps(t, root, candidate, reads("vendor/library/inner.txt", "linked\n")), 0, "Started StepA", "Ended StepA Passed", "End Passed")
+	change = (&objectWriter{t: t, gitDirectory: common}).commit("area: a change", map[string]committedFile{"vendor/library": {mode: gitlinkMode, content: pinned}})
+	expectScratchRun(t, changeSteps(t, root, change, reads("vendor/library/inner.txt", "linked\n")), 0, "Started StepA", "Ended StepA Passed", "End Passed")
 
 	// Once with no repository for the submodule, and once with one that holds other commits but not the one pinned.
 	for _, fetched := range []bool{false, true} {
-		root, gitDirectory, candidate = candidateCheckout(t, map[string]committedFile{"vendor/library": {mode: gitlinkMode, content: pinnedCommit}})
+		root, gitDirectory, change = changeTreeCheckout(t, map[string]committedFile{"vendor/library": {mode: gitlinkMode, content: pinnedCommit}})
 		if fetched {
 			writeSubmoduleRepository(t, filepath.Join(gitDirectory, "modules", "library"), map[string]committedFile{"inner.txt": regular("other\n")})
 		}
-		expectCopyRefusedSaying(t, candidateSteps(t, root, candidate, reads("vendor/library/inner.txt", "")),
+		expectCopyRefusedSaying(t, changeSteps(t, root, change, reads("vendor/library/inner.txt", "")),
 			"the submodule vendor/library pins the commit "+pinnedCommit+", which the history doesn't hold, and a copy never fetches it")
 	}
 }
 
-// TestCandidateTreeRefusesACandidateTheHistoryLacks refuses, exit 2 and naming STEWARD_CANDIDATE, a candidate the
+// TestChangeTreeRefusesAChangeTheHistoryLacks refuses, exit 2 and naming STEWARD_CHANGE_COMMIT, a change the
 // history doesn't hold.
-func TestCandidateTreeRefusesACandidateTheHistoryLacks(t *testing.T) {
+func TestChangeTreeRefusesAChangeTheHistoryLacks(t *testing.T) {
 	t.Parallel()
-	root, _, _ := candidateCheckout(t, map[string]committedFile{"README.md": regular("hello\n")})
+	root, _, _ := changeTreeCheckout(t, map[string]committedFile{"README.md": regular("hello\n")})
 	asks := func(stepContext *Context) error {
-		_, failure := stepContext.CandidateTree()
+		_, failure := stepContext.ChangeTree()
 		return failure
 	}
 	absent := strings.Repeat("d4", 20)
-	expectCopyRefusedSaying(t, candidateSteps(t, root, absent, asks), "STEWARD_CANDIDATE is "+absent+", a commit the checkout's history doesn't hold")
+	expectCopyRefusedSaying(t, changeSteps(t, root, absent, asks), "STEWARD_CHANGE_COMMIT is "+absent+", a commit the checkout's history doesn't hold")
 }
 
-// TestCandidateTreeIsCopiedOnce copies the candidate's tree once though two steps ask, both reading the one tree, and
-// removes it as the run ends; with no candidate, the tree is the checkout, and Candidate says there is none.
-func TestCandidateTreeIsCopiedOnce(t *testing.T) {
+// TestChangeTreeIsCopiedOnce copies the change's tree once though two steps ask, both reading the one tree, and
+// removes it as the run ends; with no change, the tree is the checkout, and ChangeCommit says there is none.
+func TestChangeTreeIsCopiedOnce(t *testing.T) {
 	t.Parallel()
-	root, _, candidate := candidateCheckout(t, map[string]committedFile{"README.md": regular("hello\n")})
+	root, _, change := changeTreeCheckout(t, map[string]committedFile{"README.md": regular("hello\n")})
 	directories := []string{}
 	asks := func(stepContext *Context) error {
-		tree, failure := stepContext.CandidateTree()
+		tree, failure := stepContext.ChangeTree()
 		if failure != nil {
 			return failure
 		}
 		directories = append(directories, tree.Name())
-		if named, handed := stepContext.Candidate(); !handed || named != candidate {
-			t.Errorf("Candidate answered %q, %t, want %s", named, handed, candidate)
+		if named, handed := stepContext.ChangeCommit(); !handed || named != change {
+			t.Errorf("ChangeCommit answered %q, %t, want %s", named, handed, change)
 		}
 		return tree.Close()
 	}
-	expectScratchRun(t, candidateSteps(t, root, candidate, asks, asks), 0, "Started StepA", "Ended StepA Passed", "Started StepB", "Ended StepB Passed", "End Passed")
+	expectScratchRun(t, changeSteps(t, root, change, asks, asks), 0, "Started StepA", "Ended StepA Passed", "Started StepB", "Ended StepB Passed", "End Passed")
 	if len(directories) != 2 || directories[0] != directories[1] || directories[0] == root {
 		t.Fatalf("two steps were handed %q, want one copied tree", directories)
 	}
@@ -375,43 +375,43 @@ func TestCandidateTreeIsCopiedOnce(t *testing.T) {
 	}
 
 	checkout := ""
-	noCandidate := func(stepContext *Context) error {
-		if named, handed := stepContext.Candidate(); handed {
-			t.Errorf("Candidate answered %q with no STEWARD_CANDIDATE", named)
+	noChange := func(stepContext *Context) error {
+		if named, handed := stepContext.ChangeCommit(); handed {
+			t.Errorf("ChangeCommit answered %q with no STEWARD_CHANGE_COMMIT", named)
 		}
-		tree, failure := stepContext.CandidateTree()
+		tree, failure := stepContext.ChangeTree()
 		if failure != nil {
 			return failure
 		}
 		checkout = tree.Name()
 		return tree.Close()
 	}
-	expectScratchRun(t, candidateSteps(t, root, "", noCandidate), 0, "Started StepA", "Ended StepA Passed", "End Passed")
+	expectScratchRun(t, changeSteps(t, root, "", noChange), 0, "Started StepA", "Ended StepA Passed", "End Passed")
 	if checkout != root {
-		t.Errorf("with no candidate the tree is %q, want the checkout %q", checkout, root)
+		t.Errorf("with no change the tree is %q, want the checkout %q", checkout, root)
 	}
 }
 
-// TestCandidateTreeEndsTheRunItCouldntCopy ends the run refused (2) when the tree can't be copied, even when the step
+// TestChangeTreeEndsTheRunItCouldntCopy ends the run refused (2) when the tree can't be copied, even when the step
 // goes on without returning the refusal, and held (75) when the machine can't make the run's scratch; a run handed no
 // temporary directory, or one inside the checkout, is refused, since the tree is copied outside the checkout.
-func TestCandidateTreeEndsTheRunItCouldntCopy(t *testing.T) {
+func TestChangeTreeEndsTheRunItCouldntCopy(t *testing.T) {
 	t.Parallel()
 	caught := func(stepContext *Context) error {
-		if _, failure := stepContext.CandidateTree(); failure == nil {
+		if _, failure := stepContext.ChangeTree(); failure == nil {
 			t.Error("a tree that can't be copied opened")
 		}
 		return nil
 	}
-	root, _, _ := candidateCheckout(t, map[string]committedFile{"README.md": regular("hello\n")})
+	root, _, _ := changeTreeCheckout(t, map[string]committedFile{"README.md": regular("hello\n")})
 	absent := strings.Repeat("d4", 20)
-	ran := candidateSteps(t, root, absent, caught)
-	expectCopyRefusedSaying(t, ran, "refused by StepA: STEWARD_CANDIDATE is "+absent)
+	ran := changeSteps(t, root, absent, caught)
+	expectCopyRefusedSaying(t, ran, "refused by StepA: STEWARD_CHANGE_COMMIT is "+absent)
 	expectScratchRun(t, ran, 2, "Started StepA", "Ended StepA Skipped", "End Refused")
 
-	root, _, candidate := candidateCheckout(t, map[string]committedFile{"README.md": regular("hello\n")})
-	expectCopyRefusedSaying(t, candidateStepsIn(t, root, candidate, "", caught), "this steward was handed no temporary directory")
-	expectCopyRefusedSaying(t, candidateStepsIn(t, root, candidate, root, caught), "the temporary directory lies inside the project's root")
+	root, _, change := changeTreeCheckout(t, map[string]committedFile{"README.md": regular("hello\n")})
+	expectCopyRefusedSaying(t, changeStepsIn(t, root, change, "", caught), "this steward was handed no temporary directory")
+	expectCopyRefusedSaying(t, changeStepsIn(t, root, change, root, caught), "the temporary directory lies inside the project's root")
 
 	// The superuser writes a directory whatever its mode, so the scratch can't be kept from it this way.
 	if os.Geteuid() == 0 {
@@ -422,25 +422,25 @@ func TestCandidateTreeEndsTheRunItCouldntCopy(t *testing.T) {
 		t.Fatal(failure)
 	}
 	t.Cleanup(func() { _ = os.Chmod(unwritable, 0o755) })
-	ran = candidateStepsIn(t, root, candidate, unwritable, caught)
+	ran = changeStepsIn(t, root, change, unwritable, caught)
 	if ran.exit != 75 || !strings.Contains(ran.stderr, "not now, said StepA: the run's scratch can't be made") {
 		t.Errorf("a scratch the machine can't make exited %d:\n%s", ran.exit, ran.stderr)
 	}
 }
 
-// TestCandidateIsTheCheckoutsHeadWithoutOne answers the checkout's HEAD as the candidate when STEWARD_CANDIDATE is
+// TestChangeCommitIsTheCheckoutsHeadWithoutOne answers the checkout's HEAD as the change when STEWARD_CHANGE_COMMIT is
 // unset, while the tree to judge stays the checkout itself.
-func TestCandidateIsTheCheckoutsHeadWithoutOne(t *testing.T) {
+func TestChangeCommitIsTheCheckoutsHeadWithoutOne(t *testing.T) {
 	t.Parallel()
-	root, gitDirectory, candidate := candidateCheckout(t, map[string]committedFile{"README.md": regular("hello\n")})
-	if failure := os.WriteFile(filepath.Join(gitDirectory, "HEAD"), []byte(candidate+"\n"), 0o644); failure != nil {
+	root, gitDirectory, change := changeTreeCheckout(t, map[string]committedFile{"README.md": regular("hello\n")})
+	if failure := os.WriteFile(filepath.Join(gitDirectory, "HEAD"), []byte(change+"\n"), 0o644); failure != nil {
 		t.Fatal(failure)
 	}
 	asks := func(stepContext *Context) error {
-		if named, handed := stepContext.Candidate(); !handed || named != candidate {
-			t.Errorf("Candidate answered %q, %t, want the checkout's HEAD %s", named, handed, candidate)
+		if named, handed := stepContext.ChangeCommit(); !handed || named != change {
+			t.Errorf("ChangeCommit answered %q, %t, want the checkout's HEAD %s", named, handed, change)
 		}
-		tree, failure := stepContext.CandidateTree()
+		tree, failure := stepContext.ChangeTree()
 		if failure != nil {
 			return failure
 		}
@@ -449,5 +449,5 @@ func TestCandidateIsTheCheckoutsHeadWithoutOne(t *testing.T) {
 		}
 		return tree.Close()
 	}
-	expectScratchRun(t, candidateSteps(t, root, "", asks), 0, "Started StepA", "Ended StepA Passed", "End Passed")
+	expectScratchRun(t, changeSteps(t, root, "", asks), 0, "Started StepA", "Ended StepA Passed", "End Passed")
 }

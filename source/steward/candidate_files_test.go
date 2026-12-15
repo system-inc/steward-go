@@ -15,11 +15,11 @@ import (
 	"github.com/system-inc/steward-go/source/report"
 )
 
-// candidateFilesCheckout makes a checkout at directory with the machine's own git whose one commit holds nested
+// changeFilesCheckout makes a checkout at directory with the machine's own git whose one commit holds nested
 // directories, a link, an executable, names that sort one way as a tree's entries and another as paths, and a
 // submodule, lib, beside a file, lib.go, whose name sorts after the submodule's as a tree's entry and before its
 // files as a path. It answers the commit and what `git ls-files -z --recurse-submodules` lists for it.
-func candidateFilesCheckout(t *testing.T, git sealedGit, directory string) (candidate string, listed string) {
+func changeFilesCheckout(t *testing.T, git sealedGit, directory string) (change string, listed string) {
 	t.Helper()
 	write := func(root string, files map[string]string) {
 		for path, content := range files {
@@ -53,19 +53,19 @@ func candidateFilesCheckout(t *testing.T, git sealedGit, directory string) (cand
 	git.run(directory, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", library, "lib")
 	git.run(directory, "add", "--all")
 	git.run(directory, "commit", "--quiet", "--message", "area: a change")
-	candidate = strings.TrimSpace(git.run(directory, "rev-parse", "HEAD"))
-	return candidate, git.run(directory, "ls-files", "-z", "--recurse-submodules")
+	change = strings.TrimSpace(git.run(directory, "rev-parse", "HEAD"))
+	return change, git.run(directory, "ls-files", "-z", "--recurse-submodules")
 }
 
-// TestCandidateFilesListWhatGitLists lists the candidate's files in the bytes and order `git ls-files -z
+// TestChangeFilesListWhatGitLists lists the change's files in the bytes and order `git ls-files -z
 // --recurse-submodules` lists them in the test's own repository, a submodule's under its full path and after the file
 // beside it whose name sorts first as a path, and writes that list once a run, NUL after each path, into a read-only
 // file beside the copied tree and never inside it, every ask after sharing it.
-func TestCandidateFilesListWhatGitLists(t *testing.T) {
+func TestChangeFilesListWhatGitLists(t *testing.T) {
 	t.Parallel()
 	git := newSealedGit(t)
 	root := filepath.Join(t.TempDir(), "checkout")
-	candidate, listed := candidateFilesCheckout(t, git, root)
+	change, listed := changeFilesCheckout(t, git, root)
 	// git lists a submodule's files where its gitlink sorts among the superproject's paths, so a bytewise sort of the
 	// paths, which puts lib.go first, lists them otherwise.
 	if !strings.Contains(listed, "lib/z/deep.txt\x00lib.go\x00") {
@@ -73,20 +73,20 @@ func TestCandidateFilesListWhatGitLists(t *testing.T) {
 	}
 	manifests := []string{}
 	lists := func(stepContext *Context) error {
-		files, failure := stepContext.CandidateFiles()
+		files, failure := stepContext.ChangeFiles()
 		if failure != nil {
 			return failure
 		}
 		if joined := strings.Join(files, "\x00") + "\x00"; joined != listed {
-			t.Errorf("CandidateFiles listed %q, want what git lists, %q", joined, listed)
+			t.Errorf("ChangeFiles listed %q, want what git lists, %q", joined, listed)
 		}
-		tree, failure := stepContext.CandidateTree()
+		tree, failure := stepContext.ChangeTree()
 		if failure != nil {
 			return failure
 		}
 		defer tree.Close()
 		for range 2 {
-			manifest, failure := stepContext.CandidateFilesManifest()
+			manifest, failure := stepContext.ChangeFilesManifest()
 			if failure != nil {
 				return failure
 			}
@@ -110,26 +110,26 @@ func TestCandidateFilesListWhatGitLists(t *testing.T) {
 		for _, entry := range beside {
 			names = append(names, entry.Name())
 		}
-		if !slices.Equal(names, []string{candidateTreeName, candidateFilesName}) {
+		if !slices.Equal(names, []string{changeTreeName, changeFilesName}) {
 			t.Errorf("the run's scratch holds %q, want the copied tree and one manifest", names)
 		}
 		return nil
 	}
 	asksAgain := func(stepContext *Context) error {
-		manifest, failure := stepContext.CandidateFilesManifest()
+		manifest, failure := stepContext.ChangeFilesManifest()
 		manifests = append(manifests, manifest)
 		return failure
 	}
-	expectScratchRun(t, candidateSteps(t, root, candidate, lists, asksAgain), 0, "Started StepA", "Ended StepA Passed", "Started StepB", "Ended StepB Passed", "End Passed")
+	expectScratchRun(t, changeSteps(t, root, change, lists, asksAgain), 0, "Started StepA", "Ended StepA Passed", "Started StepB", "Ended StepB Passed", "End Passed")
 	if len(manifests) != 3 || manifests[1] != manifests[0] || manifests[2] != manifests[0] {
 		t.Errorf("three asks were answered %q, want one manifest", manifests)
 	}
 }
 
-// TestCandidateFilesOrderATreeWrittenOutOfOrder lists the files of a tree written with its entries out of git's order
+// TestChangeFilesOrderATreeWrittenOutOfOrder lists the files of a tree written with its entries out of git's order
 // as git's index holds a checkout of it: bytewise, with a submodule's files where its gitlink sorts, though the copy
 // walks them in the order the tree wrote them.
-func TestCandidateFilesOrderATreeWrittenOutOfOrder(t *testing.T) {
+func TestChangeFilesOrderATreeWrittenOutOfOrder(t *testing.T) {
 	t.Parallel()
 	root, gitDirectory := writeCheckout(t, "")
 	writer := &objectWriter{t: t, gitDirectory: gitDirectory}
@@ -141,25 +141,25 @@ func TestCandidateFilesOrderATreeWrittenOutOfOrder(t *testing.T) {
 		treeText(gitTreeEntry{mode: copiedFileMode, name: "lib.go", object: blob}),
 		treeText(gitTreeEntry{mode: gitlinkMode, name: "lib", object: pinned}),
 	))
-	candidate := writeLoose(t, gitDirectory, objectCommit, commitOn(tree, "area: a change"))
+	change := writeLoose(t, gitDirectory, objectCommit, commitOn(tree, "area: a change"))
 	lists := func(stepContext *Context) error {
-		files, failure := stepContext.CandidateFiles()
+		files, failure := stepContext.ChangeFiles()
 		if failure != nil {
 			return failure
 		}
 		if want := []string{"lib/inner.txt", "lib.go", "z.txt"}; !slices.Equal(files, want) {
-			t.Errorf("CandidateFiles listed %q, want %q", files, want)
+			t.Errorf("ChangeFiles listed %q, want %q", files, want)
 		}
 		return nil
 	}
-	expectScratchRun(t, candidateSteps(t, root, candidate, lists), 0, "Started StepA", "Ended StepA Passed", "End Passed")
+	expectScratchRun(t, changeSteps(t, root, change, lists), 0, "Started StepA", "Ended StepA Passed", "End Passed")
 }
 
-// TestCandidateFilesManifestIsSaidNowhere takes the manifest's path out of the report and of standard error, though a
+// TestChangeFilesManifestIsSaidNowhere takes the manifest's path out of the report and of standard error, though a
 // step names it in a Failure and a tool says it, so each reads the file's name alone.
-func TestCandidateFilesManifestIsSaidNowhere(t *testing.T) {
+func TestChangeFilesManifestIsSaidNowhere(t *testing.T) {
 	t.Parallel()
-	root, _, candidate := candidateCheckout(t, map[string]committedFile{"README.md": regular("hello\n")})
+	root, _, change := changeTreeCheckout(t, map[string]committedFile{"README.md": regular("hello\n")})
 	// echo says its arguments on standard error, as a tool reading the manifest might name it.
 	echo := ToolRunner{
 		Find: func(name string) (string, error) { return "/fake/bin/" + name, nil },
@@ -170,7 +170,7 @@ func TestCandidateFilesManifestIsSaidNowhere(t *testing.T) {
 	}
 	manifest := ""
 	names := func(stepContext *Context) error {
-		named, failure := stepContext.CandidateFilesManifest()
+		named, failure := stepContext.ChangeFilesManifest()
 		if failure != nil {
 			return failure
 		}
@@ -187,7 +187,7 @@ func TestCandidateFilesManifestIsSaidNowhere(t *testing.T) {
 	exit := Run(Project{Name: "example", Verify: &Command{Steps: []Step{{Name: "StepA", Phase: report.PhaseTest, Run: names}}}}, []string{"verify", "--report", reportFile}, Environment{
 		StandardOutput:     &standardOutput,
 		StandardError:      &standardError,
-		Variables:          map[string]string{VariableCandidate: candidate},
+		Variables:          map[string]string{VariableChangeCommit: change},
 		WorkingDirectory:   root,
 		Now:                func() time.Time { return time.Date(2026, time.December, 5, 12, 0, 0, 0, time.UTC) },
 		Tools:              echo,
@@ -207,7 +207,7 @@ func TestCandidateFilesManifestIsSaidNowhere(t *testing.T) {
 				t.Errorf("%s names the run's scratch %s:\n%s", said.where, spelling, said.text)
 			}
 		}
-		for _, want := range []string{"the list at candidate-files is short", "reading candidate-files"} {
+		for _, want := range []string{"the list at change-files is short", "reading change-files"} {
 			if !strings.Contains(said.text, want) {
 				t.Errorf("%s doesn't say %q:\n%s", said.where, want, said.text)
 			}
@@ -215,34 +215,34 @@ func TestCandidateFilesManifestIsSaidNowhere(t *testing.T) {
 	}
 }
 
-// TestCandidateFilesAnswerTheCheckoutWithoutACandidate answers ErrCandidateIsCheckout from both asks when
-// STEWARD_CANDIDATE is unset, holding nothing back, so a step that goes on passes; a candidate that can't be copied
-// answers the refusal CandidateTree would, and ends the run refused though the step goes on.
-func TestCandidateFilesAnswerTheCheckoutWithoutACandidate(t *testing.T) {
+// TestChangeFilesAnswerTheCheckoutWithoutAChange answers ErrChangeIsCheckout from both asks when
+// STEWARD_CHANGE_COMMIT is unset, holding nothing back, so a step that goes on passes; a change that can't be copied
+// answers the refusal ChangeTree would, and ends the run refused though the step goes on.
+func TestChangeFilesAnswerTheCheckoutWithoutAChange(t *testing.T) {
 	t.Parallel()
-	root, _, _ := candidateCheckout(t, map[string]committedFile{"README.md": regular("hello\n")})
+	root, _, _ := changeTreeCheckout(t, map[string]committedFile{"README.md": regular("hello\n")})
 	asks := func(stepContext *Context) error {
-		if files, failure := stepContext.CandidateFiles(); !errors.Is(failure, ErrCandidateIsCheckout) || files != nil {
-			t.Errorf("CandidateFiles answered %q, %v, want ErrCandidateIsCheckout", files, failure)
+		if files, failure := stepContext.ChangeFiles(); !errors.Is(failure, ErrChangeIsCheckout) || files != nil {
+			t.Errorf("ChangeFiles answered %q, %v, want ErrChangeIsCheckout", files, failure)
 		}
-		if manifest, failure := stepContext.CandidateFilesManifest(); !errors.Is(failure, ErrCandidateIsCheckout) || manifest != "" {
-			t.Errorf("CandidateFilesManifest answered %q, %v, want ErrCandidateIsCheckout", manifest, failure)
+		if manifest, failure := stepContext.ChangeFilesManifest(); !errors.Is(failure, ErrChangeIsCheckout) || manifest != "" {
+			t.Errorf("ChangeFilesManifest answered %q, %v, want ErrChangeIsCheckout", manifest, failure)
 		}
 		return nil
 	}
-	expectScratchRun(t, candidateSteps(t, root, "", asks), 0, "Started StepA", "Ended StepA Passed", "End Passed")
+	expectScratchRun(t, changeSteps(t, root, "", asks), 0, "Started StepA", "Ended StepA Passed", "End Passed")
 
 	caught := func(stepContext *Context) error {
-		if _, failure := stepContext.CandidateFiles(); failure == nil || errors.Is(failure, ErrCandidateIsCheckout) {
-			t.Errorf("a candidate that can't be copied listed its files: %v", failure)
+		if _, failure := stepContext.ChangeFiles(); failure == nil || errors.Is(failure, ErrChangeIsCheckout) {
+			t.Errorf("a change that can't be copied listed its files: %v", failure)
 		}
-		if _, failure := stepContext.CandidateFilesManifest(); failure == nil || errors.Is(failure, ErrCandidateIsCheckout) {
-			t.Errorf("a candidate that can't be copied wrote its manifest: %v", failure)
+		if _, failure := stepContext.ChangeFilesManifest(); failure == nil || errors.Is(failure, ErrChangeIsCheckout) {
+			t.Errorf("a change that can't be copied wrote its manifest: %v", failure)
 		}
 		return nil
 	}
 	absent := strings.Repeat("d4", 20)
-	ran := candidateSteps(t, root, absent, caught)
-	expectCopyRefusedSaying(t, ran, "refused by StepA: STEWARD_CANDIDATE is "+absent)
+	ran := changeSteps(t, root, absent, caught)
+	expectCopyRefusedSaying(t, ran, "refused by StepA: STEWARD_CHANGE_COMMIT is "+absent)
 	expectScratchRun(t, ran, 2, "Started StepA", "Ended StepA Skipped", "End Refused")
 }

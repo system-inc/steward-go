@@ -18,14 +18,14 @@ func runStarted(test *testing.T, executable string, builtFrom steward.BuiltFrom,
 	return runCommand(test, verifyProject(step(&journal{}, "Tests", report.PhaseTest, nil)), setup{
 		arguments:  command,
 		executable: executable,
-		variables:  map[string]string{steward.VariableBuiltFrom: string(builtFrom), steward.VariableBase: exampleBase},
+		variables:  map[string]string{steward.VariableBuiltFrom: string(builtFrom), steward.VariableBaseCommit: exampleBase},
 	})
 }
 
 // TestAJudgeStartedByGoRunIsRefusedWhenBuiltFromTheBase holds the run to libraries/nexus/source/steward/contract/
 // Commands.md's entry: a steward built from the base whose own program `go run` built, from go's build cache, which a
 // step's code can write, refuses before any step, explain included, exit 2, its report holding no step, its reason
-// naming go run; built from the candidate, a person's run, it runs.
+// naming go run; built from the change, a person's run, it runs.
 func TestAJudgeStartedByGoRunIsRefusedWhenBuiltFromTheBase(test *testing.T) {
 	test.Parallel()
 	for _, executable := range []string{
@@ -74,18 +74,18 @@ func TestAJudgeBuiltColdRuns(test *testing.T) {
 	}
 }
 
-// TestACutBuiltFromTheBaseRefusesAJudgeStartedByGoRun holds a Cut to the same entry: the base it judges built the
-// steward, which the entry builds cold, so a program `go run` built from go's build cache, which a step's code can
-// write, is refused before any step, exit 2, and one built cold runs.
-func TestACutBuiltFromTheBaseRefusesAJudgeStartedByGoRun(test *testing.T) {
+// TestAReleaseCandidateBuiltFromTheBaseRefusesAJudgeStartedByGoRun holds a ReleaseCandidate run to the same entry: the
+// base it judges built the steward, which the entry builds cold, so a program `go run` built from go's build cache,
+// which a step's code can write, is refused before any step, exit 2, and one built cold runs.
+func TestAReleaseCandidateBuiltFromTheBaseRefusesAJudgeStartedByGoRun(test *testing.T) {
 	test.Parallel()
-	cut := map[string]string{
-		steward.VariableEvent: string(report.RunEventCut), steward.VariableBase: exampleBase,
+	releaseCandidate := map[string]string{
+		steward.VariableRunReason: string(report.RunReasonReleaseCandidate), steward.VariableBaseCommit: exampleBase,
 		steward.VariableBuiltFrom: string(steward.BuiltFromBase),
 	}
 	project := verifyProject(step(&journal{}, "Tests", report.PhaseTest, nil))
 	byGoRun := runCommand(test, project, setup{
-		arguments: []string{"verify"}, executable: "/tmp/go-build1422259703/b001/exe/steward", variables: cut,
+		arguments: []string{"verify"}, executable: "/tmp/go-build1422259703/b001/exe/steward", variables: releaseCandidate,
 	})
 	expectExit(test, byGoRun, 2)
 	expectReport(test, readLog(test, byGoRun), "Begin Verify", "End Refused")
@@ -93,7 +93,7 @@ func TestACutBuiltFromTheBaseRefusesAJudgeStartedByGoRun(test *testing.T) {
 		test.Errorf("standard error doesn't name go run:\n%s", byGoRun.stderr)
 	}
 	cold := runCommand(test, project, setup{
-		arguments: []string{"verify"}, executable: "/tmp/steward-go-steward.Ab12Cd/steward", variables: cut,
+		arguments: []string{"verify"}, executable: "/tmp/steward-go-steward.Ab12Cd/steward", variables: releaseCandidate,
 	})
 	expectExit(test, cold, 0)
 }

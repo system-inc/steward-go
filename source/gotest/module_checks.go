@@ -54,11 +54,11 @@ var positionPattern = regexp.MustCompile(`^(?:vet: )?(?:\./)?([^\s:]+\.go):(\d+)
 // command that reruns it. Every module is vetted even after one fails, so one run says all there is to fix. It answers steward.ErrStepFailed when any module failed, so a
 // step that calls it before more work stops there, and the error that stopped it when go couldn't be run at all.
 //
-// It judges the candidate's code, so every go runs as a steward.Tool marked UnderTest: built from the base, in the
+// It judges the change's code, so every go runs as a steward.Tool marked UnderTest: built from the base, in the
 // run's work tree, never the checkout, which holds the base's, while the places go names are read against the tree
-// steward.Context.TreeUnderTest opens, the candidate's read-only copy, so a file a build added is never the
+// steward.Context.TreeUnderTest opens, the change's read-only copy, so a file a build added is never the
 // project's. Empty Modules are the modules judged there, as steward.Context.JudgedSet reads them: built from the base,
-// the base's that the candidate still holds, then the candidate's own additions, so a go.work that drops a module
+// the base's that the change still holds, then the change's own additions, so a go.work that drops a module
 // doesn't excuse it.
 //
 // A place go vet replays from its cache, naming the same file in another checkout, names this tree's file when exactly

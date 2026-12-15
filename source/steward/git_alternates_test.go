@@ -10,7 +10,7 @@ import (
 )
 
 // Holds the reading of a history's alternates to git's own (gitrepository-layout, objects/info/alternates): a
-// candidate held only through an alternate is read, through a relative path, a quoted one and an alternate's own
+// change held only through an alternate is read, through a relative path, a quoted one and an alternate's own
 // alternates, and an alternate that can't be read, loops, or nests past git's depth refuses the run, exit 2, naming
 // it, never holding it as a history behind.
 
@@ -27,7 +27,7 @@ func writeAlternates(test *testing.T, gitDirectory string, lines ...string) {
 	}
 }
 
-// historyThroughAlternates is the variables of a Land whose candidate is a merge on exampleBaseA that only the
+// historyThroughAlternates is the variables of an Integrate run whose change is a merge on exampleBaseA that only the
 // alternates written by arrange hold, the history at root's `history`, a bare repository.
 func historyThroughAlternates(test *testing.T, root string, arrange func(history string) string) map[string]string {
 	test.Helper()
@@ -36,12 +36,12 @@ func historyThroughAlternates(test *testing.T, root string, arrange func(history
 		test.Fatal(failure)
 	}
 	return map[string]string{
-		"STEWARD_EVENT": "Land", "STEWARD_BASE": exampleBaseA, "STEWARD_CANDIDATE": arrange(history),
-		"STEWARD_HISTORY": "history",
+		"STEWARD_RUN_REASON": "Integrate", "STEWARD_BASE_COMMIT": exampleBaseA, "STEWARD_CHANGE_COMMIT": arrange(history),
+		"STEWARD_GIT_REPOSITORY": "history",
 	}
 }
 
-func TestACandidateHeldThroughAnAlternateIsRead(test *testing.T) {
+func TestAChangeHeldThroughAnAlternateIsRead(test *testing.T) {
 	test.Parallel()
 	merge := commitText("Merge", exampleBaseA)
 	rows := []struct {

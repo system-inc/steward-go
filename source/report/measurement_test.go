@@ -7,17 +7,17 @@ import (
 	"testing"
 )
 
-// The rules a measurement on a verify brings to the report (nexus's Report.md, Finding, Landing and Reading): a
-// Finding may be about no file and carry the tool's lines, a Landing names each Measure step that skipped, and a
-// Landing may follow such a skip and no other.
+// The rules a measurement on a verify brings to the report (nexus's Report.md, Finding, Integration and Reading): a
+// Finding may be about no file and carry the tool's lines, an Integration names each Measure step that skipped, and an
+// Integration may follow such a skip and no other.
 
 const (
-	measureBegin   = `{"type":"Begin","format":"StewardReport","version":1,"command":"Verify","project":"example","commit":"0123456789abcdef0123456789abcdef01234567"}`
-	buildStarted   = `{"type":"StepStarted","name":"Build","phase":"Build"}`
-	buildPassed    = `{"type":"StepEnded","name":"Build","phase":"Build","outcome":"Passed","seconds":41.2}`
-	speedSkipped   = `{"type":"StepEnded","name":"Speed","phase":"Measure","outcome":"Skipped","seconds":0.4,"reason":"the machine isn't quiet enough to measure"}`
-	landingTree    = "89abcdef0123456789abcdef0123456789abcdef"
-	measureEndPass = `{"type":"End","outcome":"Passed","seconds":830.1}`
+	measureBegin    = `{"type":"Begin","format":"StewardReport","version":1,"command":"Verify","project":"example","commit":"0123456789abcdef0123456789abcdef01234567"}`
+	buildStarted    = `{"type":"StepStarted","name":"Build","phase":"Build"}`
+	buildPassed     = `{"type":"StepEnded","name":"Build","phase":"Build","outcome":"Passed","seconds":41.2}`
+	speedSkipped    = `{"type":"StepEnded","name":"Speed","phase":"Measure","outcome":"Skipped","seconds":0.4,"reason":"the machine isn't quiet enough to measure"}`
+	integrationTree = "89abcdef0123456789abcdef0123456789abcdef"
+	measureEndPass  = `{"type":"End","outcome":"Passed","seconds":830.1}`
 )
 
 // readLines reads objects' JSON text as a file holds them, one a line, handed exit.
@@ -30,9 +30,9 @@ func readLines(t *testing.T, exit int, lines ...string) Result {
 	return result
 }
 
-// landingWith is a Landing whose measureSkipped is the JSON text given.
-func landingWith(measureSkipped string) string {
-	return `{"type":"Landing","tree":"` + landingTree + `","message":"Stamp the version","measureSkipped":` + measureSkipped + `}`
+// integrationWith is an Integration whose measureSkipped is the JSON text given.
+func integrationWith(measureSkipped string) string {
+	return `{"type":"Integration","tree":"` + integrationTree + `","message":"Stamp the version","measureSkipped":` + measureSkipped + `}`
 }
 
 // TestAFindingAboutNoFileRoundTrips holds Finding's file optional and its lines bounded as a Failure's: a
@@ -72,9 +72,9 @@ func TestAFindingAboutNoFileRoundTrips(t *testing.T) {
 	}
 }
 
-// TestALandingNamesTheMeasurementsThatSkipped holds Landing's measureSkipped: written after a Measure step that
-// skipped, naming it with its reason, it reads back as written, and the report passes.
-func TestALandingNamesTheMeasurementsThatSkipped(t *testing.T) {
+// TestAnIntegrationNamesTheMeasurementsThatSkipped holds Integration's measureSkipped: written after a Measure step
+// that skipped, naming it with its reason, it reads back as written, and the report passes.
+func TestAnIntegrationNamesTheMeasurementsThatSkipped(t *testing.T) {
 	t.Parallel()
 	reason := "the machine isn't quiet enough to measure"
 	objects := []Object{
@@ -84,7 +84,7 @@ func TestALandingNamesTheMeasurementsThatSkipped(t *testing.T) {
 		StepStarted{Name: "Speed", Phase: PhaseMeasure},
 		Baseline{Value: []byte(`{"build":41.2}`)},
 		StepEnded{Name: "Speed", Phase: PhaseMeasure, Outcome: StepSkipped, Seconds: 0.4, Reason: &reason},
-		Landing{Tree: landingTree, Message: "Stamp the version", MeasureSkipped: []MeasureSkip{{Step: "Speed", Reason: reason}}},
+		Integration{Tree: integrationTree, Message: "Stamp the version", MeasureSkipped: []MeasureSkip{{Step: "Speed", Reason: reason}}},
 		End{Outcome: OutcomePassed, Seconds: 830.1},
 	}
 	for _, reportForm := range forms {
@@ -98,16 +98,16 @@ func TestALandingNamesTheMeasurementsThatSkipped(t *testing.T) {
 	}
 }
 
-// TestALandingMayFollowOnlyAMeasureSkip holds Reading's place rule for a Landing: after a step that ended Skipped
-// in the Measure phase it reads, and after one Skipped in any other phase, or Failed, it is ObjectMisplaced.
-func TestALandingMayFollowOnlyAMeasureSkip(t *testing.T) {
+// TestAnIntegrationMayFollowOnlyAMeasureSkip holds Reading's place rule for an Integration: after a step that ended
+// Skipped in the Measure phase it reads, and after one Skipped in any other phase, or Failed, it is ObjectMisplaced.
+func TestAnIntegrationMayFollowOnlyAMeasureSkip(t *testing.T) {
 	t.Parallel()
 	reads := readLines(t, 0, measureBegin, buildStarted, buildPassed, speedSkipped,
-		landingWith(`[{"step":"Speed","reason":"the machine isn't quiet enough to measure"}]`), measureEndPass)
+		integrationWith(`[{"step":"Speed","reason":"the machine isn't quiet enough to measure"}]`), measureEndPass)
 	if reads.Answer != AnswerRead || reads.Outcome != OutcomePassed {
-		t.Errorf("a Landing after a Measure skip answered %s, %s, %v", reads.Answer, reads.Outcome, reads.Refusal)
+		t.Errorf("an Integration after a Measure skip answered %s, %s, %v", reads.Answer, reads.Outcome, reads.Refusal)
 	}
-	landing := `{"type":"Landing","tree":"` + landingTree + `","message":"Stamp the version"}`
+	integration := `{"type":"Integration","tree":"` + integrationTree + `","message":"Stamp the version"}`
 	for name, ended := range map[string]string{
 		"SkippedInTest":    `{"type":"StepEnded","name":"Tests","phase":"Test","outcome":"Skipped","seconds":0,"reason":"this run's stage is build"}`,
 		"SkippedInPrepare": `{"type":"StepEnded","name":"Toolchain","phase":"Prepare","outcome":"Skipped","seconds":0}`,
@@ -119,16 +119,16 @@ func TestALandingMayFollowOnlyAMeasureSkip(t *testing.T) {
 			if name == "FailedInMeasure" {
 				lines = append(lines, `{"type":"StepStarted","name":"Speed","phase":"Measure"}`)
 			}
-			lines = append(lines, ended, landing, measureEndPass)
+			lines = append(lines, ended, integration, measureEndPass)
 			refused := readLines(t, 0, lines...)
 			if refused.Answer != AnswerRefused || refused.Refusal.Reason != ReasonObjectMisplaced || refused.Refusal.Object != len(lines)-1 {
-				t.Errorf("answered %s with %v, want ObjectMisplaced at the Landing, object %d", refused.Answer, refused.Refusal, len(lines)-1)
+				t.Errorf("answered %s with %v, want ObjectMisplaced at the Integration, object %d", refused.Answer, refused.Refusal, len(lines)-1)
 			}
 		})
 	}
 }
 
-// TestTheShapesOfAFindingAndAMeasureSkip holds each new shape rule of Finding and Landing to the reason and field
+// TestTheShapesOfAFindingAndAMeasureSkip holds each new shape rule of Finding and Integration to the reason and field
 // Reading names: a line only with a file, checked right after it, a column only with a line, a Finding's lines
 // bounded as a Failure's, and a measureSkipped present only when one skipped, each entry exactly a step and a
 // reason that is a line.
@@ -157,7 +157,7 @@ func TestTheShapesOfAFindingAndAMeasureSkip(t *testing.T) {
 			expectRefusedAt(t, result, refused.reason, 3, refused.field)
 		})
 	}
-	landingCases := []struct {
+	integrationCases := []struct {
 		name           string
 		measureSkipped string
 		reason         Reason
@@ -171,10 +171,10 @@ func TestTheShapesOfAFindingAndAMeasureSkip(t *testing.T) {
 		{name: "AnEntryHoldingMore", measureSkipped: `[{"step":"Speed","reason":"busy","seconds":0.4}]`, reason: ReasonFieldUnknown, field: "measureSkipped.0.seconds"},
 		{name: "AReasonOf401Characters", measureSkipped: `[{"step":"Speed","reason":"` + strings.Repeat("r", 401) + `"}]`, reason: ReasonFieldPastBound, field: "measureSkipped.0.reason"},
 	}
-	for _, refused := range landingCases {
+	for _, refused := range integrationCases {
 		t.Run(refused.name, func(t *testing.T) {
 			t.Parallel()
-			result := readLines(t, 0, measureBegin, buildStarted, buildPassed, speedSkipped, landingWith(refused.measureSkipped), measureEndPass)
+			result := readLines(t, 0, measureBegin, buildStarted, buildPassed, speedSkipped, integrationWith(refused.measureSkipped), measureEndPass)
 			expectRefusedAt(t, result, refused.reason, 5, refused.field)
 		})
 	}

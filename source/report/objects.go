@@ -27,8 +27,8 @@ const (
 	TypeDeclaration ObjectType = "Declaration"
 	TypeIntegration ObjectType = "Integration"
 	TypeEnd         ObjectType = "End"
-	// TypeLanding is Integration's older name, which the reader still accepts until steward-go's writers write
-	// Integration.
+	// TypeLanding is Integration's older name, which the reader still accepts from a steward older than the standard.
+	// steward-go's own writer writes Integration.
 	TypeLanding ObjectType = "Landing"
 )
 
@@ -146,12 +146,12 @@ var RunReasons = []RunReason{
 	RunReasonIntegrate, RunReasonPreview, RunReasonWarm, RunReasonReleaseCandidate, RunReasonIntegrated, RunReasonLocal,
 }
 
-// RunEvent is Begin's older `event`, which the reader still accepts until steward-go's writers write runReason. Each
+// RunEvent is Begin's older `event`, which the reader still accepts from a steward older than the standard. Each
 // event reads as the run reason it became: Land as Integrate, Proof as Preview, Fill as Warm, Cut as ReleaseCandidate,
 // Push as Integrated and Ask as Local.
 type RunEvent string
 
-// The older events, which the reader still accepts until steward-go's writers write run reasons.
+// The older events, which the reader still accepts from a steward older than the standard.
 const (
 	// RunEventLand judges a candidate before it lands.
 	RunEventLand RunEvent = "Land"
@@ -191,8 +191,8 @@ type Begin struct {
 	// Commit is what the steward judged, read from the checkout, as 40 lowercase hex digits. Nil when the
 	// steward couldn't read one.
 	Commit *string
-	// Base is STEWARD_BASE, the commit the candidate is judged against, as 40 lowercase hex digits. Nil when the runner
-	// set none.
+	// Base is STEWARD_BASE_COMMIT, the commit the change is judged against, as 40 lowercase hex digits. Nil when the
+	// runner set none.
 	Base *string
 	// BuiltFrom is the commit the steward itself was built from, as 40 lowercase hex digits: the base when
 	// STEWARD_BUILT_FROM is Base, otherwise the commit. Nil when the steward can't read it. The standard no longer
@@ -206,8 +206,8 @@ type Begin struct {
 	// for an input it couldn't read. A Preview and a ReleaseCandidate name themselves here, so no reader mistakes either
 	// for an integration's green.
 	RunReason *RunReason
-	// Event is STEWARD_EVENT, the older field RunReason took the place of, which the reader still accepts until
-	// steward-go's writers write RunReason. A Begin holds one or the other, never both.
+	// Event is the older field RunReason took the place of, as a steward older than the standard writes it, which the
+	// reader still accepts. steward-go's own writer writes RunReason. A Begin holds one or the other, never both.
 	Event *RunEvent
 }
 
@@ -513,8 +513,8 @@ type Integration struct {
 	MeasureSkipped []MeasureSkip
 }
 
-// Landing is Integration under its older type, which the reader still accepts until steward-go's writers write
-// Integration. It holds the same fields and is held to the same place.
+// Landing is Integration under its older type, which the reader still accepts from a steward older than the standard.
+// It holds the same fields and is held to the same place.
 type Landing Integration
 
 // MeasureSkip is one Measure step an Integration was printed without, and why it skipped.

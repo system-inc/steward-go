@@ -16,9 +16,9 @@ import (
 // declarationOf is what the project checks and needs, as explain's report holds it. Its inputs name every STEWARD_
 // variable, since Run reads each of them strictly before any step, then each variable the library's own helpers read
 // (libraryVariables), and then the project's own. Each command's steps hold the library's FirstParent, since any
-// command that runs steps may run on Land or Proof with a base, and a report that shows a step the declaration never
-// named would leave a person asking where it came from; its description says it is the library's and when it runs. It
-// says builtFrom Base when the project's steward must be built from the base.
+// command that runs steps may run on Integrate or Preview with a base, and a report that shows a step the declaration
+// never named would leave a person asking where it came from; its description says it is the library's and when it
+// runs. It says builtFrom Base when the project's steward must be built from the base.
 func declarationOf(project Project) report.Declaration {
 	declaration := report.Declaration{
 		Toolchains:    project.Toolchains,
@@ -236,7 +236,7 @@ func describeRead(words *strings.Builder, result report.Result) {
 	var findings []report.Finding
 	var metrics []report.Metric
 	var artifacts []report.Artifact
-	var landing *report.Landing
+	var integration *report.Integration
 	started := map[string]report.Phase{}
 	stepOrder := []string{}
 	ended := map[string]report.StepEnded{}
@@ -262,14 +262,22 @@ func describeRead(words *strings.Builder, result report.Result) {
 			metrics = append(metrics, object)
 		case report.Artifact:
 			artifacts = append(artifacts, object)
+		case report.Integration:
+			integration = &object
 		case report.Landing:
-			landing = &object
+			// A report from a steward older than the standard names its integration a Landing, which the reader still
+			// reads.
+			integration = new(report.Integration(object))
 		}
 	}
 
 	fmt.Fprintf(words, "%s of %s", begin.Command, plain(begin.Project))
-	// The event is said first, so a person never takes a proof for a land.
-	if begin.Event != nil {
+	// The run reason is said first, so a person never takes a preview for an integration. A report from a steward
+	// older than the standard names it as its event, said as that report wrote it.
+	switch {
+	case begin.RunReason != nil:
+		fmt.Fprintf(words, " on %s", *begin.RunReason)
+	case begin.Event != nil:
 		fmt.Fprintf(words, " on %s", *begin.Event)
 	}
 	if begin.Commit != nil {
@@ -367,9 +375,9 @@ func describeRead(words *strings.Builder, result report.Result) {
 		}
 		fmt.Fprintf(words, "\n")
 	}
-	if landing != nil {
-		fmt.Fprintf(words, "\nIt lands the tree %s: %s\n", landing.Tree, plain(landing.Message))
-		for _, skipped := range landing.MeasureSkipped {
+	if integration != nil {
+		fmt.Fprintf(words, "\nIt integrates the tree %s: %s\n", integration.Tree, plain(integration.Message))
+		for _, skipped := range integration.MeasureSkipped {
 			fmt.Fprintf(words, "  %s measured nothing: %s\n", plain(skipped.Step), plain(skipped.Reason))
 		}
 	}

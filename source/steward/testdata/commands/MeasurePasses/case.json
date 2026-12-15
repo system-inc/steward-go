@@ -87,7 +87,7 @@
         "measure"
     ],
     "variables": {
-        "STEWARD_BASELINE": "eyJ3YXJtIHJvb3QiOjAuNX0="
+        "STEWARD_PREVIOUS_BASELINE": "eyJ3YXJtIHJvb3QiOjAuNX0="
     },
     "terminal": false,
     "files": {}

@@ -29,16 +29,16 @@ type Generator struct {
 	// writes nothing else. A Write that answers a GeneratorFailure has its Failure carry the generator's own words. On
 	// verify it reads the sources it makes them from through Context.TreeUnderTest, and every tool it runs runs in the
 	// tree a Tool marked UnderTest runs in, since on a run built from the base the project's root holds the base's
-	// sources and the candidate's are judged.
+	// sources and the change's are judged.
 	Write func(stepContext *Context, output string) error
 	// InPlace, given in place of Write, is a tool that can write the generator's files only in the project's own
 	// tree. Generate runs it in the root, where it writes nothing outside Owns, since only Owns is read back and put
 	// back. Verify never runs it in the tree it judges: it runs the Check when there is one, and otherwise runs the
-	// tool in a scratch tree copied from the candidate, as CheckGenerators says.
+	// tool in a scratch tree copied from the change, as CheckGenerators says.
 	InPlace *Tool
 	// Check, when set, is what verify runs to judge the generator in place of making its files: a tool that writes
 	// nothing and exits other than 0 when the tree differs from what the generator makes. An InPlace generator with
-	// a cheap Check declares it, since judging one without copies the candidate's whole tree.
+	// a cheap Check declares it, since judging one without copies the change's whole tree.
 	Check *Tool
 	// Rerun is the command a person runs to see the generator fail alone, empty when it has none.
 	Rerun string
@@ -105,7 +105,7 @@ func RunGenerators(stepContext *Context, generators []Generator) error {
 }
 
 // CheckGenerators judges every generator in verify, writing nothing into the tree. It judges the tree under test,
-// Context.TreeUnderTest's: built from the base, the candidate's read-only copy, since the checkout holds the base's. A
+// Context.TreeUnderTest's: built from the base, the change's read-only copy, since the checkout holds the base's. A
 // generator with a Check runs it as a Tool marked UnderTest, in the run's work tree on a run built from the base, and
 // one that exits other than 0 is a Failure naming the generator with its last lines. A Write generator makes its files
 // into a scratch directory, every tool it runs meanwhile running where a Tool marked UnderTest runs, and they are
@@ -115,23 +115,22 @@ func RunGenerators(stepContext *Context, generators []Generator) error {
 // any runs.
 //
 // An InPlace generator with no Check is judged in a scratch tree, since running it in the tree it judges would write
-// that tree, and even a tree put back afterwards is left changed by a run stopped mid-write. The candidate's tree is
-// copied into a scratch directory from git's objects by the library's one copy, the one CandidateTree copies through,
-// held to its bounds and refusing a . or .. part and two paths a disk folding case takes for one, but left writable for
-// the tool, reading each object Tree lists once and writing each file once, with the files under Owns copied a second
-// time beside it as the candidate holds them. The tool
-// runs in that tree as its root, through the generator's RunTool when it has one, and every tool the Context runs
-// meanwhile runs there too, so a RunTool that calls the Context's RunTool never runs in the judged tree. What it leaves
-// under Owns is then compared against the candidate's, never the disk's, so a working tree that differs from the
-// candidate reads as no drift: each file that changed, appeared or vanished is a Finding with rule Generated, and the
-// generator a Failure. What it writes outside Owns is the scratch's own, and is never read. The candidate is
-// `STEWARD_CANDIDATE` or the checkout's `HEAD`, read from the run's History; neither found, or a history that doesn't
-// read whole, is a refusal. A symlink whose target leads outside the scratch tree, directly or through another link,
-// fails the generator before the tool runs, so nothing ever follows it out, and so does an owned path the candidate
-// records as anything but a file, since a generator makes only regular files. A submodule's commit is another
-// repository's, so each gitlink is copied as an empty directory, and a Failure of the generator then says so. The
-// scratch is removed whatever happens. Copying a large tree is real work, so a project whose tool has a cheap Check
-// declares it.
+// that tree, and even a tree put back afterwards is left changed by a run stopped mid-write. The change's tree is
+// copied into a scratch directory from git's objects by the library's one copy, the one ChangeTree copies through, held
+// to its bounds and refusing a . or .. part and two paths a disk folding case takes for one, but left writable for the
+// tool, reading each object Tree lists once and writing each file once, with the files under Owns copied a second time
+// beside it as the change holds them. The tool runs in that tree as its root, through the generator's RunTool when it
+// has one, and every tool the Context runs meanwhile runs there too, so a RunTool that calls the Context's RunTool
+// never runs in the judged tree. What it leaves under Owns is then compared against the change's, never the disk's, so
+// a working tree that differs from the change reads as no drift: each file that changed, appeared or vanished is a
+// Finding with rule Generated, and the generator a Failure. What it writes outside Owns is the scratch's own, and is
+// never read. The change is `STEWARD_CHANGE_COMMIT` or the checkout's `HEAD`, read from the run's History; neither
+// found, or a history that doesn't read whole, is a refusal. A symlink whose target leads outside the scratch tree,
+// directly or through another link, fails the generator before the tool runs, so nothing ever follows it out, and so
+// does an owned path the change records as anything but a file, since a generator makes only regular files. A
+// submodule's commit is another repository's, so each gitlink is copied as an empty directory, and a Failure of the
+// generator then says so. The scratch is removed whatever happens. Copying a large tree is real work, so a project
+// whose tool has a cheap Check declares it.
 func CheckGenerators(stepContext *Context, generators []Generator) error {
 	if problem := checkGeneratorsDeclared(generators); problem != nil {
 		return Refuse(problem.Error())
@@ -304,9 +303,9 @@ func generatorFailed(stepContext *Context, generator Generator, output string, w
 }
 
 // judgeWrite judges a Write generator on verify: it makes its files into a scratch directory of its own and compares
-// them against the tree under test, TreeUnderTest's. Built from the base, that is the candidate's read-only copy, since
-// the checkout holds the base's, so a candidate whose files drifted from what its generator makes never reads as the
-// base's that didn't; every tool the Context runs meanwhile runs the candidate's code, so it runs in the run's work
+// them against the tree under test, TreeUnderTest's. Built from the base, that is the change's read-only copy, since
+// the checkout holds the base's, so a change whose files drifted from what its generator makes never reads as the
+// base's that didn't; every tool the Context runs meanwhile runs the change's code, so it runs in the run's work
 // tree, the same files with room to write beside them, and what it adds there is never compared. Within InTree the
 // tools run in the tree InTree names instead, as a Tool marked UnderTest does, and no work tree is made for them.
 func judgeWrite(stepContext *Context, generator Generator) (bool, error) {
@@ -331,7 +330,7 @@ func judgeWrite(stepContext *Context, generator Generator) (bool, error) {
 
 // runGeneratorCheck runs a generator's own Check, which writes nothing, and records a Failure naming the
 // generator, with its rerun, when it exits other than 0 or its RunTool says it did no work. The Check judges the
-// candidate's files, so it runs as a Tool marked UnderTest, in the run's work tree on a run built from the base.
+// change's files, so it runs as a Tool marked UnderTest, in the run's work tree on a run built from the base.
 func runGeneratorCheck(stepContext *Context, generator Generator) (bool, error) {
 	check := *generator.Check
 	check.UnderTest = true
@@ -369,7 +368,7 @@ func runGeneratorTool(stepContext *Context, generator Generator, tool Tool) (Too
 
 // compareGenerated compares what a generator made in output against the files under its Owns in tree, writing
 // nothing: a Finding with rule Generated for each file that differs, is missing or is stale, and a Failure for the
-// generator when any did. Tree is the project's root, or for a generator judged in scratch the candidate's files
+// generator when any did. Tree is the project's root, or for a generator judged in scratch the change's files
 // under Owns as copied before its tool ran, and a note, when not empty, ends the Failure's message. The rerun is the
 // project's own steward's generate, which the library can't name, so the Failure says it in words.
 func compareGenerated(stepContext *Context, generator Generator, output string, made []string, tree string, note string) (bool, error) {
@@ -378,7 +377,7 @@ func compareGenerated(stepContext *Context, generator Generator, output string, 
 		drifted = append(drifted, file)
 		return stepContext.Finding(report.Finding{File: new(file), Rule: "Generated", Message: message})
 	}
-	// The tree is read through a handle rooted at it, so a link in the candidate's files never reads outside it.
+	// The tree is read through a handle rooted at it, so a link in the change's files never reads outside it.
 	treeRoot, failure := os.OpenRoot(tree)
 	if failure != nil {
 		return false, fmt.Errorf("steward: opening the tree to compare the generator %s's files against: %w", generator.Name, unwrapPath(failure))

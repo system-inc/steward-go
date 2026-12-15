@@ -353,7 +353,7 @@ func TestGoInstallReadsThePinsFromTheCommit(t *testing.T) {
 
 	unread := writeGoProject(t, map[string]string{".gitmodules": twoPins})
 	derived, failure := GoInstall(InstallSource{Root: unread, Commit: nil, GitDirectory: filepath.Join(unread, ".git")})
-	noCommit := "the run names no commit to read its pins from: STEWARD_CANDIDATE and STEWARD_BASE are unset"
+	noCommit := "the run names no commit to read its pins from: STEWARD_CHANGE_COMMIT and STEWARD_BASE_COMMIT are unset"
 	if failure == nil || !strings.Contains(failure.Error(), noCommit) {
 		t.Errorf("deriving with no commit answered %+v, %v", derived, failure)
 	}
@@ -686,7 +686,7 @@ func TestExplainReadsThePinsFromTheHistory(t *testing.T) {
 	t.Parallel()
 	history := writeGoProject(t, nil)
 	root := writeTreeWithNoGit(t, map[string]string{".gitmodules": twoPins})
-	ran := runExplain(t, root, map[string]string{"STEWARD_HISTORY": history, "STEWARD_CANDIDATE": *readHead(history)}, GoInstall)
+	ran := runExplain(t, root, map[string]string{"STEWARD_GIT_REPOSITORY": history, "STEWARD_CHANGE_COMMIT": *readHead(history)}, GoInstall)
 	if ran.exit != 0 {
 		t.Fatalf("explain exited %d:\n%s", ran.exit, ran.stderr)
 	}
@@ -701,14 +701,14 @@ func TestExplainReadsThePinsFromTheHistory(t *testing.T) {
 
 // TestExplainReadsThePinsFromTheHistoryInATreeWithNoGit derives, in a tree copied with no .git and no .gitmodules of
 // its own, the same install as in the checkout it was copied from, reading the pins and the .gitmodules naming them
-// from the commit in STEWARD_HISTORY.
+// from the commit in STEWARD_GIT_REPOSITORY.
 func TestExplainReadsThePinsFromTheHistoryInATreeWithNoGit(test *testing.T) {
 	test.Parallel()
 	files := map[string]string{"go.mod": singleGoMod, "go.sum": singleGoSum}
 	checkout := writeGoProject(test, files)
 	inCheckout := runExplain(test, checkout, nil, GoInstall)
 	copied := writeTreeWithNoGit(test, files)
-	inputs := map[string]string{"STEWARD_HISTORY": checkout, "STEWARD_CANDIDATE": *readHead(checkout)}
+	inputs := map[string]string{"STEWARD_GIT_REPOSITORY": checkout, "STEWARD_CHANGE_COMMIT": *readHead(checkout)}
 	inCopy := runExplain(test, copied, inputs, GoInstall)
 	if inCheckout.exit != 0 || inCopy.exit != 0 {
 		test.Fatalf("explain exited %d in the checkout and %d in the copy:\n%s%s",
@@ -720,15 +720,16 @@ func TestExplainReadsThePinsFromTheHistoryInATreeWithNoGit(test *testing.T) {
 	}
 }
 
-// TestExplainReadsThePinsOfTheCommitItExplains reads the pins from STEWARD_CANDIDATE when it is set, whatever the
-// steward was built from, and from STEWARD_BASE when only the base is named, as an Ask of one commit names it.
+// TestExplainReadsThePinsOfTheCommitItExplains reads the pins from STEWARD_CHANGE_COMMIT when it is set, whatever the
+// steward was built from, and from STEWARD_BASE_COMMIT when only the base is named, as a Local run of one commit names
+// it.
 func TestExplainReadsThePinsOfTheCommitItExplains(test *testing.T) {
 	test.Parallel()
 	history := writeGoProject(test, nil)
 	base := *readHead(history)
 	gitDirectory := filepath.Join(history, ".git")
 	structure := gitTreeEntry{mode: gitlinkMode, name: "structure", object: exampleBaseA}
-	candidate := writeCommit(test, gitDirectory, twoPins,
+	change := writeCommit(test, gitDirectory, twoPins,
 		directoryOf(test, gitDirectory, "libraries", structure),
 		gitTreeEntry{mode: gitlinkMode, name: "vendor", object: exampleGitlink},
 	)
@@ -737,17 +738,17 @@ func TestExplainReadsThePinsOfTheCommitItExplains(test *testing.T) {
 		variables map[string]string
 		vendor    string
 	}{
-		{"Candidate", map[string]string{"STEWARD_CANDIDATE": candidate, "STEWARD_BASE": base}, exampleGitlink},
-		{"CandidateBuiltFromTheBase", map[string]string{
-			"STEWARD_CANDIDATE": candidate, "STEWARD_BASE": base, "STEWARD_BUILT_FROM": "Base",
+		{"ChangeCommit", map[string]string{"STEWARD_CHANGE_COMMIT": change, "STEWARD_BASE_COMMIT": base}, exampleGitlink},
+		{"ChangeBuiltFromTheBase", map[string]string{
+			"STEWARD_CHANGE_COMMIT": change, "STEWARD_BASE_COMMIT": base, "STEWARD_BUILT_FROM": "Base",
 		}, exampleGitlink},
-		{"AskOfOneCommit", map[string]string{"STEWARD_BASE": base, "STEWARD_BUILT_FROM": "Base"}, exampleBaseB},
+		{"LocalRunOfOneCommit", map[string]string{"STEWARD_BASE_COMMIT": base, "STEWARD_BUILT_FROM": "Base"}, exampleBaseB},
 	}
 	for _, row := range cases {
 		test.Run(row.name, func(test *testing.T) {
 			test.Parallel()
 			variables := maps.Clone(row.variables)
-			variables["STEWARD_HISTORY"] = history
+			variables["STEWARD_GIT_REPOSITORY"] = history
 			ran := runExplain(test, writeTreeWithNoGit(test, nil), variables, GoInstall)
 			if ran.exit != 0 {
 				test.Fatalf("explain exited %d:\n%s", ran.exit, ran.stderr)
@@ -763,17 +764,17 @@ func TestExplainReadsThePinsOfTheCommitItExplains(test *testing.T) {
 	}
 }
 
-// TestExplainRefusesOrHoldsWhenThePinsCantBeRead refuses explain in a tree with neither a .git nor STEWARD_HISTORY to
-// read the pins from, whether or not the tree holds a .gitmodules, since only the commit says what it pins, and with a
-// STEWARD_HISTORY that is no repository, and holds it, NotNow, when STEWARD_HISTORY's repository lacks the commit,
-// since the runner's copy of the history is then behind.
+// TestExplainRefusesOrHoldsWhenThePinsCantBeRead refuses explain in a tree with neither a .git nor
+// STEWARD_GIT_REPOSITORY to read the pins from, whether or not the tree holds a .gitmodules, since only the commit says
+// what it pins, and with a STEWARD_GIT_REPOSITORY that is no repository, and holds it, NotNow, when
+// STEWARD_GIT_REPOSITORY's repository lacks the commit, since the runner's copy of the history is then behind.
 func TestExplainRefusesOrHoldsWhenThePinsCantBeRead(test *testing.T) {
 	test.Parallel()
 	history := writeGoProject(test, nil)
 	base := *readHead(history)
 	noHistory := "steward explain: refused: the install can't be derived: " +
-		"the pins are read from the commit explained, in STEWARD_HISTORY's repository " +
-		"or the checkout's own git directory, and there is neither: hand STEWARD_HISTORY"
+		"the pins are read from the commit explained, in STEWARD_GIT_REPOSITORY's repository " +
+		"or the checkout's own git directory, and there is neither: hand STEWARD_GIT_REPOSITORY"
 	cases := []struct {
 		name       string
 		gitmodules bool
@@ -783,12 +784,12 @@ func TestExplainRefusesOrHoldsWhenThePinsCantBeRead(test *testing.T) {
 	}{
 		{"NoHistory", true, nil, 2, noHistory},
 		{"NoHistoryNorGitmodules", false, nil, 2, noHistory},
-		{"HistoryNoRepository", true, map[string]string{"STEWARD_HISTORY": test.TempDir(), "STEWARD_CANDIDATE": base},
+		{"HistoryNoRepository", true, map[string]string{"STEWARD_GIT_REPOSITORY": test.TempDir(), "STEWARD_CHANGE_COMMIT": base},
 			2,
-			"the history can't be read from STEWARD_HISTORY: it holds no objects directory"},
-		{"HistoryBehind", true, map[string]string{"STEWARD_HISTORY": history, "STEWARD_CANDIDATE": exampleGitlink}, 75,
+			"the history can't be read from STEWARD_GIT_REPOSITORY: it holds no objects directory"},
+		{"HistoryBehind", true, map[string]string{"STEWARD_GIT_REPOSITORY": history, "STEWARD_CHANGE_COMMIT": exampleGitlink}, 75,
 			"steward explain: not now: the install can't be derived: " +
-				"STEWARD_HISTORY doesn't hold the explained commit " + exampleGitlink},
+				"STEWARD_GIT_REPOSITORY doesn't hold the explained commit " + exampleGitlink},
 	}
 	for _, row := range cases {
 		test.Run(row.name, func(test *testing.T) {

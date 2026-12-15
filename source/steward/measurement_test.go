@@ -12,33 +12,33 @@ import (
 )
 
 // The rule these tests hold (nexus's Commands.md, verify, A measurement never holds back a verify): on a verify, a
-// step of the Measure phase never holds back the verdict or the Landing, while the measure command is unchanged.
+// step of the Measure phase never holds back the verdict or the Integration, while the measure command is unchanged.
 
 const measureTree = "89abcdef0123456789abcdef0123456789abcdef"
 
-// landRun runs verify on a Land event.
-func landRun(t *testing.T, project steward.Project) ran {
+// integrateRun runs verify on an Integrate run.
+func integrateRun(t *testing.T, project steward.Project) ran {
 	t.Helper()
-	return runCommand(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{steward.VariableEvent: "Land"}})
+	return runCommand(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{steward.VariableRunReason: "Integrate"}})
 }
 
-// stampStep asks for a landing and passes.
+// stampStep asks for an integration and passes.
 func stampStep() steward.Step {
 	return steward.Step{Name: "Stamp", Phase: report.PhaseBuild, Run: func(stepContext *steward.Context) error {
-		return stepContext.Landing(measureTree, "Stamp the version")
+		return stepContext.Integration(measureTree, "Stamp the version")
 	}}
 }
 
-// landingOf is the report's Landing, failing when it holds none.
-func landingOf(t *testing.T, read report.Result) report.Landing {
+// integrationOf is the report's Integration, failing when it holds none.
+func integrationOf(t *testing.T, read report.Result) report.Integration {
 	t.Helper()
 	for _, object := range read.Objects {
-		if landing, isLanding := object.Object.(report.Landing); isLanding {
-			return landing
+		if integration, isIntegration := object.Object.(report.Integration); isIntegration {
+			return integration
 		}
 	}
-	t.Fatalf("the report holds no Landing: %v", describe(read))
-	return report.Landing{}
+	t.Fatalf("the report holds no Integration: %v", describe(read))
+	return report.Integration{}
 }
 
 // reasonOf is the reason the report's StepEnded for name holds, empty when it holds none.
@@ -51,10 +51,10 @@ func reasonOf(read report.Result, name string) string {
 	return ""
 }
 
-// TestAMeasureSkipLandsOnVerify holds that a Measure step that skips doesn't hold the Landing or the verdict: once
-// every judging step passed, the run passes and lands, the Landing naming the skip with its reason, and the
-// Baseline the step wrote stays the report's one.
-func TestAMeasureSkipLandsOnVerify(t *testing.T) {
+// TestAMeasureSkipIsIntegratedOnVerify holds that a Measure step that skips doesn't hold the Integration or the
+// verdict: once every judging step passed, the run passes and integrates, the Integration naming the skip with its
+// reason, and the Baseline the step wrote stays the report's one.
+func TestAMeasureSkipIsIntegratedOnVerify(t *testing.T) {
 	t.Parallel()
 	project := verifyProject(
 		stampStep(),
@@ -66,36 +66,36 @@ func TestAMeasureSkipLandsOnVerify(t *testing.T) {
 			return steward.Skip("the box is busy")
 		}),
 	)
-	result := landRun(t, project)
+	result := integrateRun(t, project)
 	expectExit(t, result, 0)
 	read := readLog(t, result)
 	expectReport(t, read,
 		"Begin Verify", "Started Stamp", "Ended Stamp Passed", "Started Tests", "Ended Tests Passed",
-		"Started Speed", `Baseline {"build":41.2}`, "Ended Speed Skipped", "Landing "+measureTree, "End Passed",
+		"Started Speed", `Baseline {"build":41.2}`, "Ended Speed Skipped", "Integration "+measureTree, "End Passed",
 	)
 	want := []report.MeasureSkip{{Step: "Speed", Reason: "the box is busy"}}
-	if got := landingOf(t, read).MeasureSkipped; !reflect.DeepEqual(got, want) {
-		t.Errorf("the Landing names %v, want %v", got, want)
+	if got := integrationOf(t, read).MeasureSkipped; !reflect.DeepEqual(got, want) {
+		t.Errorf("the Integration names %v, want %v", got, want)
 	}
 }
 
-// TestAJudgingSkipStillHoldsTheLanding holds that a skip in a judging phase holds the Landing whatever the Measure
-// steps did: the run fails, saying which step skipped, and prints no Landing.
-func TestAJudgingSkipStillHoldsTheLanding(t *testing.T) {
+// TestAJudgingSkipStillHoldsTheIntegration holds that a skip in a judging phase holds the Integration whatever the
+// Measure steps did: the run fails, saying which step skipped, and prints no Integration.
+func TestAJudgingSkipStillHoldsTheIntegration(t *testing.T) {
 	t.Parallel()
 	project := verifyProject(
 		stampStep(),
 		step(&journal{}, "Tests", report.PhaseTest, func(*steward.Context) error { return steward.Skip("this machine has no display") }),
 		step(&journal{}, "Speed", report.PhaseMeasure, func(*steward.Context) error { return steward.Skip("the box is busy") }),
 	)
-	result := landRun(t, project)
+	result := integrateRun(t, project)
 	expectExit(t, result, 1)
 	expectReport(t, readLog(t, result),
 		"Begin Verify", "Started Stamp", "Ended Stamp Passed", "Started Tests", "Ended Tests Skipped",
 		"Started Speed", "Ended Speed Skipped", "End Failed",
 	)
-	if !strings.Contains(result.stderr, "Tests was skipped, so nothing can land") {
-		t.Errorf("standard error doesn't say the Test skip held the landing:\n%s", result.stderr)
+	if !strings.Contains(result.stderr, "Tests was skipped, so nothing can be integrated") {
+		t.Errorf("standard error doesn't say the Test skip held the integration:\n%s", result.stderr)
 	}
 }
 
@@ -125,7 +125,7 @@ func TestAMeasurementNeverJudges(t *testing.T) {
 // TestAMeasurementThatFailsFailsNothing holds that on a verify a Measure step that fails, by its error, a Failure
 // it recorded through Context, or a panic, is recorded Skipped with the reason `measurement failed: <error>`, with
 // one MeasurementFailed Finding about no file holding the error and its lines, and no Failure: the run passes, and
-// on a Land event it lands, naming the skip with that same reason.
+// on an Integrate run it integrates, naming the skip with that same reason.
 func TestAMeasurementThatFailsFailsNothing(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -161,7 +161,7 @@ func TestAMeasurementThatFailsFailsNothing(t *testing.T) {
 		t.Run(failed.name, func(t *testing.T) {
 			t.Parallel()
 			project := verifyProject(stampStep(), step(&journal{}, "Tests", report.PhaseTest, nil), step(&journal{}, "Speed", report.PhaseMeasure, failed.run))
-			result := landRun(t, project)
+			result := integrateRun(t, project)
 			expectExit(t, result, 0)
 			read := readLog(t, result)
 			if read.Outcome != report.OutcomePassed || len(read.Notes) != 0 {
@@ -195,8 +195,8 @@ func TestAMeasurementThatFailsFailsNothing(t *testing.T) {
 				t.Errorf("Speed's reason is %q, want %q", got, wantReason)
 			}
 			want := []report.MeasureSkip{{Step: "Speed", Reason: wantReason}}
-			if got := landingOf(t, read).MeasureSkipped; !reflect.DeepEqual(got, want) {
-				t.Errorf("the Landing names %v, want %v", got, want)
+			if got := integrationOf(t, read).MeasureSkipped; !reflect.DeepEqual(got, want) {
+				t.Errorf("the Integration names %v, want %v", got, want)
 			}
 			if !strings.Contains(result.stderr, "the measurement Speed failed, which fails nothing") {
 				t.Errorf("standard error doesn't say the measurement failed:\n%s", result.stderr)
@@ -245,14 +245,14 @@ func TestTheMeasureCommandIsUnchanged(t *testing.T) {
 }
 
 // TestExplainSaysAMeasurementThatFailed says a Finding about no file by its rule alone, with the tool's lines, and
-// the measurements a Landing was printed without.
+// the measurements an Integration was printed without.
 func TestExplainSaysAMeasurementThatFailed(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
 	project := verifyProject(stampStep(), step(&journal{}, "Speed", report.PhaseMeasure, func(stepContext *steward.Context) error {
 		return stepContext.Fail(report.Failure{Message: "the benchmark harness exited 2", Lines: []string{"harness: exit status 2"}})
 	}))
-	variables := map[string]string{steward.VariableEvent: "Land"}
+	variables := map[string]string{steward.VariableRunReason: "Integrate"}
 	expectExit(t, runCommand(t, project, setup{arguments: []string{"verify", "--report", "run.jsonl"}, directory: directory, variables: variables}), 0)
 	explained := runCommand(t, project, setup{arguments: []string{"explain", "run.jsonl"}, directory: directory})
 	expectExit(t, explained, 0)

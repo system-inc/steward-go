@@ -76,8 +76,8 @@ func TestADescribeReportHoldsItsDeclarationSecond(t *testing.T) {
 	}
 }
 
-// TestABeginNamesOneRunReason holds a Begin to one run reason: its runReason, or its older event, which the reader still
-// accepts until steward-go's writers write runReason, and never both.
+// TestABeginNamesOneRunReason holds a Begin to one run reason: its runReason, or its older event, which the reader
+// still accepts from a steward older than the standard, and never both.
 func TestABeginNamesOneRunReason(t *testing.T) {
 	t.Parallel()
 	begin := `{"type":"Begin","format":"StewardReport","version":1,"command":"Verify","project":"example","runReason":"Integrate","event":"Land"}`

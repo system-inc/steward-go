@@ -52,7 +52,7 @@ func described(step steward.Step, description string) steward.Step {
 var firstParentDeclared = report.DeclaredStep{
 	Name:        steward.FirstParentStepName,
 	Phase:       report.PhasePreflight,
-	Description: new("the library's own step, run on Land or Proof with STEWARD_BASE set and on no other run: the candidate's first parent is that base"),
+	Description: new("the library's own step, run on Integrate or Preview with STEWARD_BASE_COMMIT set and on no other run: the change's first parent is that base"),
 }
 
 // TestHelpSaysTheSteps lists a command's steps in the order they run under --help, each with its description, as
@@ -61,7 +61,7 @@ func TestHelpSaysTheSteps(t *testing.T) {
 	t.Parallel()
 	result := runCommand(t, explainedProject(), setup{arguments: []string{"verify", "--help"}})
 	expectExit(t, result, 0)
-	for _, words := range []string{"Steps, in order:\n  Preflight  FirstParent  the library's own step, run on Land or Proof with STEWARD_BASE set and on no other run: the candidate's first parent is that base\n" +
+	for _, words := range []string{"Steps, in order:\n  Preflight  FirstParent  the library's own step, run on Integrate or Preview with STEWARD_BASE_COMMIT set and on no other run: the change's first parent is that base\n" +
 		"  Build      Compile      builds every package\n  Test       Tests\n  Test       Reader\n"} {
 		if !strings.Contains(result.stdout, words) {
 			t.Errorf("verify --help doesn't say %q:\n%s", words, result.stdout)
@@ -106,8 +106,8 @@ func TestExplainDeclaration(t *testing.T) {
 	if !reflect.DeepEqual(declaration.Commands, wantCommands) {
 		t.Errorf("declared commands %+v", declaration.Commands)
 	}
-	wantInputs := []string{"STEWARD_EVENT", "STEWARD_CANDIDATE", "STEWARD_BASE", "STEWARD_HISTORY", "STEWARD_TASK",
-		"STEWARD_BASELINE", "STEWARD_CACHE", "STEWARD_ARTIFACTS", "STEWARD_REPLAY", "STEWARD_BUILT_FROM",
+	wantInputs := []string{"STEWARD_RUN_REASON", "STEWARD_CHANGE_COMMIT", "STEWARD_BASE_COMMIT", "STEWARD_GIT_REPOSITORY", "STEWARD_TASK",
+		"STEWARD_PREVIOUS_BASELINE", "STEWARD_CACHE_DIRECTORY", "STEWARD_ARTIFACTS_DIRECTORY", "STEWARD_REPLAY", "STEWARD_BUILT_FROM",
 		"CGO_ENABLED", "GO111MODULE", "GOAMD64", "GOARCH", "GOARM64", "GOEXPERIMENT", "GOFLAGS", "GOOS", "GOTOOLCHAIN", "GOWORK", "EXAMPLE_ROOT"}
 	if !reflect.DeepEqual(declaration.Inputs, wantInputs) || declaration.Toolchains["go"] != "1.27.4" ||
 		len(declaration.Metrics) != 1 || len(declaration.Events) != 1 {
@@ -131,7 +131,7 @@ func TestExplainBuiltFromBase(t *testing.T) {
 	}{
 		{name: "Unset"},
 		{name: "Candidate", variables: map[string]string{"STEWARD_BUILT_FROM": "Candidate"}},
-		{name: "Base", variables: map[string]string{"STEWARD_BUILT_FROM": "Base", "STEWARD_BASE": exampleBase}},
+		{name: "Base", variables: map[string]string{"STEWARD_BUILT_FROM": "Base", "STEWARD_BASE_COMMIT": exampleBase}},
 	}
 	for _, build := range builds {
 		for _, needsBase := range []bool{true, false} {
@@ -214,16 +214,16 @@ func TestExplainSaysWhyAStepWasSkipped(t *testing.T) {
 	}
 }
 
-// TestExplainSaysTheEvent says the event a report's Begin names first, so a proof is never read as a land, and says
-// none for a report whose Begin names none.
-func TestExplainSaysTheEvent(t *testing.T) {
+// TestExplainSaysTheRunReason says the run reason a report's Begin names first, so a preview is never read as an
+// integration, and says none for a report whose Begin names none.
+func TestExplainSaysTheRunReason(t *testing.T) {
 	t.Parallel()
 	project := verifyProject(step(&journal{}, "Tests", report.PhaseTest, nil))
 	for _, row := range []struct {
 		variables map[string]string
 		says      string
 	}{
-		{map[string]string{"STEWARD_EVENT": "Proof"}, "Verify of example on Proof: Passed"},
+		{map[string]string{"STEWARD_RUN_REASON": "Preview"}, "Verify of example on Preview: Passed"},
 		{map[string]string{}, "Verify of example: Passed"},
 	} {
 		directory := t.TempDir()

@@ -514,8 +514,8 @@ func TestOpenHistoryFindsTheStore(t *testing.T) {
 	}
 }
 
-// TestContextHistoryReadsTheRunsHistory opens a step's history from the checkout and from STEWARD_HISTORY, as the
-// preflight kit does, and refuses a run that has neither.
+// TestContextHistoryReadsTheRunsHistory opens a step's history from the checkout and from STEWARD_GIT_REPOSITORY, as
+// the preflight kit does, and refuses a run that has neither.
 func TestContextHistoryReadsTheRunsHistory(t *testing.T) {
 	t.Parallel()
 	writeCommit := func(t *testing.T, gitDirectory string) string {
@@ -550,7 +550,7 @@ func TestContextHistoryReadsTheRunsHistory(t *testing.T) {
 		root := t.TempDir()
 		bare := filepath.Join(root, "history")
 		commit := writeCommit(t, bare)
-		expectObjects(t, runPreflight(t, root, map[string]string{"STEWARD_HISTORY": "history"}, reading(commit)), checkPassed...)
+		expectObjects(t, runPreflight(t, root, map[string]string{"STEWARD_GIT_REPOSITORY": "history"}, reading(commit)), checkPassed...)
 	})
 	t.Run("Neither", func(t *testing.T) {
 		t.Parallel()

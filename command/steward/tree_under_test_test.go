@@ -103,11 +103,11 @@ func (tools *directoryTools) runner() steward.ToolRunner {
 	}
 }
 
-// TestBuiltFromTheBaseTheStepsJudgeTheCandidate runs each of this steward's steps that judges the project's own files
-// on a run built from the base, where the checkout holds the base's tree: the dash and name checks read the candidate's
-// files, and gofmt, go test and node run in the run's work tree, a copy of the candidate's. Built from the candidate,
+// TestBuiltFromTheBaseTheStepsJudgeTheChange runs each of this steward's steps that judges the project's own files
+// on a run built from the base, where the checkout holds the base's tree: the dash and name checks read the change's
+// files, and gofmt, go test and node run in the run's work tree, a copy of the change's. Built from the change,
 // each judges the checkout.
-func TestBuiltFromTheBaseTheStepsJudgeTheCandidate(t *testing.T) {
+func TestBuiltFromTheBaseTheStepsJudgeTheChange(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	goMod := "module github.com/system-inc/steward-go\n\ngo 1.27\n"
@@ -119,15 +119,15 @@ func TestBuiltFromTheBaseTheStepsJudgeTheCandidate(t *testing.T) {
 			t.Fatal(failure)
 		}
 	}
-	// The candidate's notes hold an em-dash and a project's name, each spelled so this file holds neither.
-	candidate := commitFiles(t, root, map[string]string{
+	// The change's notes hold an em-dash and a project's name, each spelled so this file holds neither.
+	change := commitFiles(t, root, map[string]string{
 		"go.mod":   goMod,
 		"notes.md": "a " + string(rune(0x2014)) + " b, and " + projectWords[0] + "\n",
 		"code.go":  "package steward\n",
 	})
-	builtFromBase := map[string]string{steward.VariableCandidate: candidate, steward.VariableBuiltFrom: string(steward.BuiltFromBase),
-		steward.VariableBase: "1111111111111111111111111111111111111111"}
-	builtFromCandidate := map[string]string{steward.VariableCandidate: candidate}
+	builtFromBase := map[string]string{steward.VariableChangeCommit: change, steward.VariableBuiltFrom: string(steward.BuiltFromBase),
+		steward.VariableBaseCommit: "1111111111111111111111111111111111111111"}
+	builtFromCandidate := map[string]string{steward.VariableChangeCommit: change}
 	for _, step := range []struct {
 		name string
 		run  func(*steward.Context) error
@@ -148,9 +148,9 @@ func TestBuiltFromTheBaseTheStepsJudgeTheCandidate(t *testing.T) {
 				exit, stderr := runOneStep(t, root, variables, tools, temporary, step.name, step.run)
 				switch {
 				case step.tool == "" && build == "Base" && exit != 1:
-					t.Errorf("built from the base, %s exited %d, want 1 for the candidate's notes\n%s", step.name, exit, stderr)
+					t.Errorf("built from the base, %s exited %d, want 1 for the change's notes\n%s", step.name, exit, stderr)
 				case step.tool == "" && build == "Candidate" && exit != 0:
-					t.Errorf("built from the candidate, %s exited %d, want 0 for the checkout's notes\n%s", step.name, exit, stderr)
+					t.Errorf("built from the change, %s exited %d, want 0 for the checkout's notes\n%s", step.name, exit, stderr)
 				case step.tool != "":
 					ran := tools.ran
 					want := root

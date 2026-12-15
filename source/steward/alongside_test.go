@@ -315,10 +315,10 @@ func TestAStepAlongsideRunsNoToolInTheSharedWorkTree(t *testing.T) {
 			project := verifyProject(alongside(builds, step(kept, "Lint", report.PhaseCheck, nil))...)
 			project.BuiltFromBase = true
 			result := runCommand(t, project, setup{arguments: []string{"verify"}, tools: tools.runner(), variables: map[string]string{
-				"STEWARD_BUILT_FROM": "Base", "STEWARD_BASE": exampleBase, "STEWARD_CANDIDATE": exampleCommit,
+				"STEWARD_BUILT_FROM": "Base", "STEWARD_BASE_COMMIT": exampleBase, "STEWARD_CHANGE_COMMIT": exampleCommit,
 			}})
 			// Either way the run is refused: with the field said, the work tree is made next, from a checkout with no
-			// history to copy the candidate from.
+			// history to copy the change from.
 			expectExit(t, result, 2)
 			if says := strings.Contains(result.stderr, refusal); says == scratchOnly {
 				t.Errorf("standard error says %q is %t, want %t:\n%s", refusal, says, !scratchOnly, result.stderr)
@@ -419,7 +419,7 @@ func TestAStepThatEndedBeforeTheDeadlineKeepsItsOwnEnd(t *testing.T) {
 
 // TestAnArtifactRefusedAtItsTurnTakesItsFileBack keeps an artifact in a step running alongside one declared before it
 // that fills the report past its bound, so the Artifact is refused at its turn though its file was kept: the file goes
-// with it, and `STEWARD_ARTIFACTS` holds no file without its Artifact.
+// with it, and `STEWARD_ARTIFACTS_DIRECTORY` holds no file without its Artifact.
 func TestAnArtifactRefusedAtItsTurnTakesItsFileBack(t *testing.T) {
 	t.Parallel()
 	kept := &journal{}
@@ -442,10 +442,10 @@ func TestAnArtifactRefusedAtItsTurnTakesItsFileBack(t *testing.T) {
 			return stepContext.KeepArtifactBytes("archive.tar", []byte("archive"), 0o644)
 		}),
 	)}}
-	result := runCommand(t, project, setup{arguments: releaseArguments, variables: map[string]string{steward.VariableArtifacts: artifacts}})
+	result := runCommand(t, project, setup{arguments: releaseArguments, variables: map[string]string{steward.VariableArtifactsDirectory: artifacts}})
 	expectExit(t, result, 1)
 	if files := filesKept(t, artifacts); len(files) != 0 {
-		t.Errorf("STEWARD_ARTIFACTS holds %+v, whose Artifact the report refused", files)
+		t.Errorf("STEWARD_ARTIFACTS_DIRECTORY holds %+v, whose Artifact the report refused", files)
 	}
 	if rows := artifactsOf(t, result); len(rows) != 0 {
 		t.Errorf("the report holds the Artifacts %+v, refused at their turn", rows)

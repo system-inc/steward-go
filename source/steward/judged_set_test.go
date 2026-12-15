@@ -26,55 +26,55 @@ func readJudgedSet(tree string) ([]string, error) {
 	return names, nil
 }
 
-// TestJudgedSetIsTheBasesWidenedByTheCandidates holds Context.JudgedSet to
-// libraries/nexus/source/steward/contract/Commands.md's Inputs, wall 4: built from the base with a candidate, the set a
-// step judges is the base's names still in the candidate's tree, then the names the candidate adds, none twice, so a
-// candidate that drops a test from its own configuration while keeping the file is still judged on it; built from the
-// candidate, or with no candidate, it is the set read from the tree judged, as read. Its rows are nexus's
+// TestJudgedSetIsTheBasesWidenedByTheChanges holds Context.JudgedSet to
+// libraries/nexus/source/steward/contract/Commands.md's Inputs, wall 4: built from the base with a change, the set a
+// step judges is the base's names still in the change's tree, then the names the change adds, none twice, so a
+// change that drops a test from its own configuration while keeping the file is still judged on it; built from the
+// change, or with no change, it is the set read from the tree judged, as read. Its rows are nexus's
 // StewardCommandJudgedSet.test.ts's.
-func TestJudgedSetIsTheBasesWidenedByTheCandidates(test *testing.T) {
+func TestJudgedSetIsTheBasesWidenedByTheChanges(test *testing.T) {
 	test.Parallel()
 	cases := []struct {
-		name          string
-		builtFrom     BuiltFrom
-		withCandidate bool
-		baseSet       []string
-		candidateSet  []string
-		// files are the files the candidate's tree holds beside its set file.
+		name       string
+		builtFrom  BuiltFrom
+		withChange bool
+		baseSet    []string
+		changeSet  []string
+		// files are the files the change's tree holds beside its set file.
 		files  []string
 		judged []string
 	}{
 		{
-			name:      "judges a test the candidate's configuration drops while its file is still there",
-			builtFrom: BuiltFromBase, withCandidate: true,
-			baseSet: []string{"a.test.ts", "b.test.ts"}, candidateSet: []string{"a.test.ts"},
+			name:      "judges a test the change's configuration drops while its file is still there",
+			builtFrom: BuiltFromBase, withChange: true,
+			baseSet: []string{"a.test.ts", "b.test.ts"}, changeSet: []string{"a.test.ts"},
 			files: []string{"a.test.ts", "b.test.ts"}, judged: []string{"a.test.ts", "b.test.ts"},
 		},
 		{
-			name: "leaves out a test the candidate deleted", builtFrom: BuiltFromBase, withCandidate: true,
-			baseSet: []string{"a.test.ts", "b.test.ts"}, candidateSet: []string{"a.test.ts"},
+			name: "leaves out a test the change deleted", builtFrom: BuiltFromBase, withChange: true,
+			baseSet: []string{"a.test.ts", "b.test.ts"}, changeSet: []string{"a.test.ts"},
 			files: []string{"a.test.ts"}, judged: []string{"a.test.ts"},
 		},
 		{
-			name: "judges a test the candidate adds", builtFrom: BuiltFromBase, withCandidate: true,
-			baseSet: []string{"a.test.ts"}, candidateSet: []string{"a.test.ts", "c.test.ts"},
+			name: "judges a test the change adds", builtFrom: BuiltFromBase, withChange: true,
+			baseSet: []string{"a.test.ts"}, changeSet: []string{"a.test.ts", "c.test.ts"},
 			files: []string{"a.test.ts", "c.test.ts"}, judged: []string{"a.test.ts", "c.test.ts"},
 		},
 		{
-			name: "keeps the base's order, then the candidate's, and names nothing twice", builtFrom: BuiltFromBase,
-			withCandidate: true, baseSet: []string{"b.test.ts", "a.test.ts", "b.test.ts"},
-			candidateSet: []string{"d.test.ts", "a.test.ts", "c.test.ts", "d.test.ts"},
-			files:        []string{"a.test.ts", "b.test.ts", "c.test.ts", "d.test.ts"},
-			judged:       []string{"b.test.ts", "a.test.ts", "d.test.ts", "c.test.ts"},
+			name: "keeps the base's order, then the change's, and names nothing twice", builtFrom: BuiltFromBase,
+			withChange: true, baseSet: []string{"b.test.ts", "a.test.ts", "b.test.ts"},
+			changeSet: []string{"d.test.ts", "a.test.ts", "c.test.ts", "d.test.ts"},
+			files:     []string{"a.test.ts", "b.test.ts", "c.test.ts", "d.test.ts"},
+			judged:    []string{"b.test.ts", "a.test.ts", "d.test.ts", "c.test.ts"},
 		},
 		{
-			name: "built from the candidate, judges the candidate's set alone", builtFrom: BuiltFromCandidate,
-			withCandidate: true, baseSet: []string{"a.test.ts", "b.test.ts"}, candidateSet: []string{"a.test.ts"},
+			name: "built from the change, judges the change's set alone", builtFrom: BuiltFromCandidate,
+			withChange: true, baseSet: []string{"a.test.ts", "b.test.ts"}, changeSet: []string{"a.test.ts"},
 			files: []string{"a.test.ts", "b.test.ts"}, judged: []string{"a.test.ts"},
 		},
 		{
-			name: "built from the base with no candidate, judges the checkout's set as read", builtFrom: BuiltFromBase,
-			baseSet: []string{"b.test.ts", "a.test.ts", "b.test.ts"}, candidateSet: []string{"a.test.ts"},
+			name: "built from the base with no change, judges the checkout's set as read", builtFrom: BuiltFromBase,
+			baseSet: []string{"b.test.ts", "a.test.ts", "b.test.ts"}, changeSet: []string{"a.test.ts"},
 			files: []string{"a.test.ts"}, judged: []string{"b.test.ts", "a.test.ts", "b.test.ts"},
 		},
 	}
@@ -89,24 +89,24 @@ func TestJudgedSetIsTheBasesWidenedByTheCandidates(test *testing.T) {
 			if failure := os.WriteFile(filepath.Join(root, judgedSetFile), baseSet, 0o644); failure != nil {
 				test.Fatal(failure)
 			}
-			candidateSet, failure := json.Marshal(given.candidateSet)
+			changeSet, failure := json.Marshal(given.changeSet)
 			if failure != nil {
 				test.Fatal(failure)
 			}
-			files := map[string]committedFile{judgedSetFile: regular(string(candidateSet))}
+			files := map[string]committedFile{judgedSetFile: regular(string(changeSet))}
 			for _, file := range given.files {
 				files[file] = regular("// " + file + "\n")
 			}
-			// Built from the candidate, the checkout is the candidate's tree: its set file is the candidate's.
+			// Built from the change, the checkout is the change's tree: its set file is the change's.
 			if given.builtFrom == BuiltFromCandidate {
-				if failure := os.WriteFile(filepath.Join(root, judgedSetFile), candidateSet, 0o644); failure != nil {
+				if failure := os.WriteFile(filepath.Join(root, judgedSetFile), changeSet, 0o644); failure != nil {
 					test.Fatal(failure)
 				}
 			}
-			candidate := (&objectWriter{t: test, gitDirectory: gitDirectory}).commit("area: a change", files)
-			variables := map[string]string{VariableBuiltFrom: string(given.builtFrom), VariableBase: baseCommit}
-			if given.withCandidate {
-				variables[VariableCandidate] = candidate
+			change := (&objectWriter{t: test, gitDirectory: gitDirectory}).commit("area: a change", files)
+			variables := map[string]string{VariableBuiltFrom: string(given.builtFrom), VariableBaseCommit: baseCommit}
+			if given.withChange {
+				variables[VariableChangeCommit] = change
 			}
 			var judged []string
 			judges := func(stepContext *Context) error {

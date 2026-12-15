@@ -366,10 +366,11 @@ func packTarball(stepContext *steward.Context, npm Npm, staged StagedPackage) (s
 	return tarball, nil
 }
 
-// writeArtifact writes an Artifact for a file to the report, the file relative to the project's root, with where it
-// was published when it was. A file the release made and hasn't published is kept through steward.Context.KeepArtifact,
-// so with `STEWARD_ARTIFACTS` handed its bytes are written there by its name beside its Artifact. A file published is
-// one kept already by an earlier step under the same name, which names one file, so its Artifact alone is recorded.
+// writeArtifact writes an Artifact for a file to the report, the file relative to the project's root, with where it was
+// published when it was. A file the release made and hasn't published is kept through steward.Context.KeepArtifact, so
+// with `STEWARD_ARTIFACTS_DIRECTORY` handed its bytes are written there by its name beside its Artifact. A file
+// published is one kept already by an earlier step under the same name, which names one file, so its Artifact alone is
+// recorded.
 func writeArtifact(stepContext *steward.Context, file string, where *string) error {
 	path := filepath.Join(stepContext.WorkingDirectory, filepath.FromSlash(file))
 	if where == nil {

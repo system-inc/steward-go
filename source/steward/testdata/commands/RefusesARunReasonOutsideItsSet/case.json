@@ -1,0 +1,30 @@
+{
+    "description": "STEWARD_RUN_REASON set to a word outside Integrate, Preview, Warm, ReleaseCandidate, Integrated and Local is refused, never read as unset, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {
+        "STEWARD_RUN_REASON": "Merge"
+    },
+    "terminal": false,
+    "files": {}
+}

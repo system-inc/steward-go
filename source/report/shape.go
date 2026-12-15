@@ -210,8 +210,8 @@ var (
 		},
 	}
 
-	// integrationKind is an Integration's fields, and a Landing's, the older type the reader still accepts until
-	// steward-go's writers write Integration.
+	// integrationKind is an Integration's fields, and a Landing's, the older type the reader still accepts from a
+	// steward older than the standard.
 	integrationKind = shapeKind(
 		field{name: "tree", kind: commitKind},
 		field{name: "message", kind: messageText},
@@ -273,8 +273,8 @@ var objectShapes = map[ObjectType]*kind{
 		field{name: "project", kind: plainText},
 		field{name: "commit", kind: commitKind, presence: optional},
 		field{name: "base", kind: commitKind, presence: optional},
-		// builtFrom and event are the older fields the reader still accepts until steward-go's writers move to the
-		// standard, which holds neither.
+		// builtFrom and event are older fields the standard holds neither of. The reader still accepts event from a
+		// steward older than the standard, and builtFrom until steward-go's writer stops writing it.
 		field{name: "builtFrom", kind: commitKind, presence: optional},
 		field{name: "steps", kind: stepsAskedKind, presence: optional},
 		field{name: "runReason", kind: runReasonKind, presence: optional},
@@ -848,7 +848,7 @@ func breaksLine(character rune) bool {
 
 // isArtifactName holds an Artifact's name to one file that never starts with a dot: no slash or backslash, and no
 // leading `.`, so neither `.` nor `..`. A dot-name is hidden where it lands, and a runner keeping what a release wrote
-// in STEWARD_ARTIFACTS passes it over, as a temporary file a killed write left behind is.
+// in STEWARD_ARTIFACTS_DIRECTORY passes it over, as a temporary file a killed write left behind is.
 func isArtifactName(name string) bool {
 	return !strings.ContainsAny(name, "/\\") && !strings.HasPrefix(name, ".")
 }

@@ -1,5 +1,5 @@
 {
-    "description": "STEWARD_BUILT_FROM Base with no STEWARD_BASE is refused, since no input names the commit the steward was built from, exit 2. Inputs that don't read name no commit, so Begin names none.",
+    "description": "STEWARD_BUILT_FROM Base with no STEWARD_BASE_COMMIT is refused, since no input names the commit the steward was built from, exit 2. Inputs that don't read name no commit, so Begin names none.",
     "project": {
         "name": "example",
         "toolchains": {},
@@ -24,7 +24,7 @@
     ],
     "variables": {
         "STEWARD_BUILT_FROM": "Base",
-        "STEWARD_CANDIDATE": "0123456789abcdef0123456789abcdef01234567"
+        "STEWARD_CHANGE_COMMIT": "0123456789abcdef0123456789abcdef01234567"
     },
     "terminal": false,
     "files": {}

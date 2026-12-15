@@ -95,22 +95,22 @@ type Tool struct {
 	// Directory is where it runs, relative to the project's root with forward slashes, to the tree under test when
 	// UnderTest is set, or to the tree InTree names while its work runs. Empty is the root.
 	Directory string
-	// UnderTest says the tool runs the candidate's own code as the thing under test, such as a build or a test run of
-	// it (libraries/nexus/source/steward/contract/Commands.md, Where a candidate is copied, walls 1 and 4). Built from
-	// the base, with STEWARD_CANDIDATE naming the candidate, it runs in the run's work tree, since the checkout holds
-	// the base's: a second copy of the candidate's tree, made on the first ask and shared by every ask after it, whose
-	// files are read-only and whose directories are writable, so a tool adds what it makes, a build's output or a
-	// cache, but can't change by writing a file a later step judges. The work tree is a git checkout of the candidate,
-	// so a tool that asks git about its own repository is answered about the candidate: a .git of its own whose `HEAD`
-	// names the candidate, whose objects are borrowed from the history the tree was copied from with nothing written
-	// there, and whose index git itself writes, which makes git a tool the box must hold. On any other run the tool
-	// runs in the project's root, as without it. A work tree that can't be made answers its refusal or hold, as
-	// CandidateTree's does, and the tool isn't run. Every judging read stays on the read-only copy Context.TreeUnderTest
-	// opens, so what a tool adds to the work tree is never judged as the candidate's. A tool that only reads the
-	// steward's own settings leaves it unset, so on a run built from the base it reads the checkout's, which are landed
-	// code. Within InTree it runs in the tree InTree names on any run, since the caller named that tree, and no work
-	// tree is made for it. A go marked UnderTest is handed -trimpath on every run, in the checkout as in the work tree,
-	// as trimmedGoArguments says why.
+	// UnderTest says the tool runs the change's own code as the thing under test, such as a build or a test run of it
+	// (libraries/nexus/source/steward/contract/Commands.md, Where a change is copied, walls 1 and 4). Built from the
+	// base, with STEWARD_CHANGE_COMMIT naming the change, it runs in the run's work tree, since the checkout holds the
+	// base's: a second copy of the change's tree, made on the first ask and shared by every ask after it, whose files
+	// are read-only and whose directories are writable, so a tool adds what it makes, a build's output or a cache, but
+	// can't change by writing a file a later step judges. The work tree is a git checkout of the change, so a tool that
+	// asks git about its own repository is answered about the change: a .git of its own whose `HEAD` names the change,
+	// whose objects are borrowed from the history the tree was copied from with nothing written there, and whose index
+	// git itself writes, which makes git a tool the box must hold. On any other run the tool runs in the project's
+	// root, as without it. A work tree that can't be made answers its refusal or hold, as ChangeTree's does, and the
+	// tool isn't run. Every judging read stays on the read-only copy Context.TreeUnderTest opens, so what a tool adds
+	// to the work tree is never judged as the change's. A tool that only reads the steward's own settings leaves it
+	// unset, so on a run built from the base it reads the checkout's, which are integrated code. Within InTree it runs
+	// in the tree InTree names on any run, since the caller named that tree, and no work tree is made for it. A go
+	// marked UnderTest is handed -trimpath on every run, in the checkout as in the work tree, as trimmedGoArguments
+	// says why.
 	UnderTest bool
 	// StandardOutput, when set, takes what the tool writes on standard output, whole and as written, for a step
 	// that reads it, such as one that parses a tool's report. The result's Output then keeps standard error
@@ -204,7 +204,7 @@ func (result ToolResult) Lines() []string {
 
 // RunTool runs an outside program in a directory under the project's root, and answers how it ended and what
 // it said. What it says is passed on to the step's standard error as it comes, line by line with the project's
-// root taken out, and the candidate's copied trees and the run's scratch once a step has asked for them, so a person
+// root taken out, and the change's copied trees and the run's scratch once a step has asked for them, so a person
 // reading the log sees why, and its end is kept in the result for a Failure's lines. The program is stopped when the
 // standard command's deadline passes.
 //
@@ -219,10 +219,10 @@ func (result ToolResult) Lines() []string {
 // was said, and the result's HeldOutput says so. It never signals what the program left running: the runner
 // stops only the program it started, and only when the deadline passes.
 //
-// While InTree's work runs, or a generator with no Check is judged in a scratch tree copied from the candidate, the tool
+// While InTree's work runs, or a generator with no Check is judged in a scratch tree copied from the change, the tool
 // runs under that tree in place of the project's root, whoever asks, the generator's own RunTool among them, and the
 // tree's path is taken out of what it says as the root's is, so its words name paths relative to the tree it ran in. A
-// Tool marked UnderTest runs the same way in the run's work tree on a run built from the base with a candidate
+// Tool marked UnderTest runs the same way in the run's work tree on a run built from the base with a change
 // (Tool.UnderTest), unless InTree's tree holds it, and in the project's root on any other. Every go marked UnderTest
 // builds with -trimpath, wherever it runs, so the code under test reads its own paths the same way on every run and a
 // second run of the same code reads go's caches (trimmedGoArguments).
@@ -258,14 +258,14 @@ func (stepContext *Context) RunTool(tool Tool) (ToolResult, error) {
 	}
 	switch {
 	case root != "":
-		// InTree's tree, or a generator's scratch tree copied from the candidate already, holds every tool, one marked
+		// InTree's tree, or a generator's scratch tree copied from the change already, holds every tool, one marked
 		// UnderTest among them, since the tree was named for the tools to run in.
 		directory = root
 		roots = append(rootsOf(root), roots...)
 	case tool.UnderTest && stepContext.runsInWorkTree():
 		// The work tree is made only once the tool is known to run here, so a tool refused makes none.
 		if problem := workFileOutsideTree(variables); problem != "" {
-			return ToolResult{}, Refuse(fmt.Sprintf("%s can't run in the candidate's tree: %s", tool.Name, problem))
+			return ToolResult{}, Refuse(fmt.Sprintf("%s can't run in the change's tree: %s", tool.Name, problem))
 		}
 		tree, failure := stepContext.workTreeDirectory()
 		if failure != nil {
@@ -598,15 +598,15 @@ func sameWriter(first io.Writer, second io.Writer) (same bool) {
 	return first == second
 }
 
-// workFileOutsideTree says why a tool's variables can't run it in the candidate's copied tree, empty when they can: a
+// workFileOutsideTree says why a tool's variables can't run it in the change's copied tree, empty when they can: a
 // `GOWORK` naming a go.work by its path names one outside that tree, which is copied fresh, and go would build the
-// modules that file uses, the checkout's, in place of the candidate's, so the run would judge the base. `GOWORK` unset,
+// modules that file uses, the checkout's, in place of the change's, so the run would judge the base. `GOWORK` unset,
 // empty or off leaves go to find the tree's own go.work, or none.
 func workFileOutsideTree(variables []string) string {
 	for _, variable := range variables {
 		value, isWork := strings.CutPrefix(variable, "GOWORK=")
 		if isWork && value != "" && value != "off" {
-			return "`GOWORK` names a go.work by its path, which go would build in place of the candidate's own; leave it unset, or set it to off"
+			return "`GOWORK` names a go.work by its path, which go would build in place of the change's own; leave it unset, or set it to off"
 		}
 	}
 	return ""

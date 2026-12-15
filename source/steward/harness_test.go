@@ -19,7 +19,7 @@ import (
 	"github.com/system-inc/steward-go/source/steward"
 )
 
-// exampleCommit is a commit a runner might hand as its candidate, and exampleBase one it might hand as its base.
+// exampleCommit is a commit a runner might hand as its change, and exampleBase one it might hand as its base.
 const (
 	exampleCommit = "0123456789abcdef0123456789abcdef01234567"
 	exampleBase   = "fedcba9876543210fedcba9876543210fedcba98"
@@ -222,8 +222,8 @@ func describe(result report.Result) []string {
 			lines = append(lines, "Artifact "+object.Step+" "+object.Name)
 		case report.Baseline:
 			lines = append(lines, "Baseline "+string(object.Value))
-		case report.Landing:
-			lines = append(lines, "Landing "+object.Tree)
+		case report.Integration:
+			lines = append(lines, "Integration "+object.Tree)
 		case report.End:
 			lines = append(lines, "End "+string(object.Outcome))
 		default:

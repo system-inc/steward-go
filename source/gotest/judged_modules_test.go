@@ -11,29 +11,29 @@ import (
 	"github.com/system-inc/steward-go/source/steward"
 )
 
-// TestBuiltFromTheBaseTheModulesJudgedAreTheBasesWidenedByTheCandidates holds the modules a step judges, built from the
+// TestBuiltFromTheBaseTheModulesJudgedAreTheBasesWidenedByTheChanges holds the modules a step judges, built from the
 // base, to libraries/nexus/source/steward/contract/Commands.md's wall 4: every module the base names, through its
-// go.work or as the root's own with none, that still holds its go.mod in the candidate's tree, then each module the
-// candidate's go.work adds. A candidate whose go.work uses only a decoy is still judged on the root's own module, and
+// go.work or as the root's own with none, that still holds its go.mod in the change's tree, then each module the
+// change's go.work adds. A change whose go.work uses only a decoy is still judged on the root's own module, and
 // go there fails, as go does in a directory its go.work uses no module of. A go.mod that is a link within the tree
 // still holds its module, as go follows it, and one that leads out of the tree is refused, naming it. A module the
-// candidate deletes is left out, and built from the candidate the candidate's tree is read as it is.
-func TestBuiltFromTheBaseTheModulesJudgedAreTheBasesWidenedByTheCandidates(test *testing.T) {
+// change deletes is left out, and built from the change the change's tree is read as it is.
+func TestBuiltFromTheBaseTheModulesJudgedAreTheBasesWidenedByTheChanges(test *testing.T) {
 	test.Parallel()
 	const goMod = "module example.com/fixture\n\ngo 1.27\n"
 	decoyFiles := map[string]string{
 		"go.mod":          goMod,
 		"go.work":         "go 1.27\n\nuse ./decoy\n",
-		"which.txt":       "candidate\n",
+		"which.txt":       "change\n",
 		"decoy/go.mod":    "module example.com/fixture/decoy\n\ngo 1.27\n",
 		"decoy/which.txt": "decoy\n",
 	}
 	cases := []struct {
 		name string
-		// base is the checkout's files, the base's tree; candidate the candidate commit's.
-		base      map[string]string
-		candidate map[string]string
-		// links are the candidate's symlinks, each path with its target.
+		// base is the checkout's files, the base's tree; change the change commit's.
+		base   map[string]string
+		change map[string]string
+		// links are the change's symlinks, each path with its target.
 		links     map[string]string
 		builtFrom steward.BuiltFrom
 		judged    []string
@@ -46,63 +46,63 @@ func TestBuiltFromTheBaseTheModulesJudgedAreTheBasesWidenedByTheCandidates(test 
 		{
 			name:      "a decoy go.work drops the root's module the base's go.work uses",
 			base:      map[string]string{"go.mod": goMod, "go.work": "go 1.27\n\nuse .\n", "which.txt": "base\n"},
-			candidate: decoyFiles,
+			change:    decoyFiles,
 			builtFrom: steward.BuiltFromBase,
 			judged:    []string{RootModule, "decoy"},
-			ran:       []string{"build read candidate", "build read decoy"},
+			ran:       []string{"build read change", "build read decoy"},
 			failed:    true,
 		},
 		{
 			name:      "a decoy go.work drops the root's module the base judges with no go.work",
 			base:      map[string]string{"go.mod": goMod, "which.txt": "base\n"},
-			candidate: decoyFiles,
+			change:    decoyFiles,
 			builtFrom: steward.BuiltFromBase,
 			judged:    []string{RootModule, "decoy"},
-			ran:       []string{"build read candidate", "build read decoy"},
+			ran:       []string{"build read change", "build read decoy"},
 			failed:    true,
 		},
 		{
 			name:      "a decoy go.work drops the root's module whose go.mod is a link within the tree",
 			base:      map[string]string{"go.mod": goMod, "which.txt": "base\n"},
-			candidate: withoutGoMod(decoyFiles, map[string]string{"go.mod.real": goMod}),
+			change:    withoutGoMod(decoyFiles, map[string]string{"go.mod.real": goMod}),
 			links:     map[string]string{"go.mod": "go.mod.real"},
 			builtFrom: steward.BuiltFromBase,
 			judged:    []string{RootModule, "decoy"},
-			ran:       []string{"build read candidate", "build read decoy"},
+			ran:       []string{"build read change", "build read decoy"},
 			failed:    true,
 		},
 		{
 			name: "a module whose go.mod is a link within the tree is still judged",
 			base: map[string]string{"go.mod": goMod, "go.work": "go 1.27\n\nuse (\n\t.\n\t./sub\n)\n",
 				"sub/go.mod": "module example.com/fixture/sub\n\ngo 1.27\n", "which.txt": "base\n"},
-			candidate: map[string]string{"go.mod": goMod, "go.work": "go 1.27\n\nuse .\n", "which.txt": "candidate\n",
+			change: map[string]string{"go.mod": goMod, "go.work": "go 1.27\n\nuse .\n", "which.txt": "change\n",
 				"sub/go.mod.real": "module example.com/fixture/sub\n\ngo 1.27\n", "sub/which.txt": "sub\n"},
 			links:     map[string]string{"sub/go.mod": "go.mod.real"},
 			builtFrom: steward.BuiltFromBase,
 			judged:    []string{RootModule, "sub"},
-			ran:       []string{"build read candidate", "build read sub"},
+			ran:       []string{"build read change", "build read sub"},
 		},
 		{
 			name:      "a go.mod that is a link out of the tree is refused",
 			base:      map[string]string{"go.mod": goMod, "which.txt": "base\n"},
-			candidate: withoutGoMod(decoyFiles, nil),
+			change:    withoutGoMod(decoyFiles, nil),
 			links:     map[string]string{"go.mod": "../outside/go.mod"},
 			builtFrom: steward.BuiltFromBase,
-			refused:   "the candidate's go.mod, the module . names, leads out of its tree",
+			refused:   "the change's go.mod, the module . names, leads out of its tree",
 		},
 		{
-			name: "a module the candidate deletes is left out",
+			name: "a module the change deletes is left out",
 			base: map[string]string{"go.mod": goMod, "go.work": "go 1.27\n\nuse (\n\t.\n\t./gone\n)\n",
 				"gone/go.mod": "module example.com/fixture/gone\n\ngo 1.27\n", "which.txt": "base\n"},
-			candidate: map[string]string{"go.mod": goMod, "go.work": "go 1.27\n\nuse .\n", "which.txt": "candidate\n"},
+			change:    map[string]string{"go.mod": goMod, "go.work": "go 1.27\n\nuse .\n", "which.txt": "change\n"},
 			builtFrom: steward.BuiltFromBase,
 			judged:    []string{RootModule},
-			ran:       []string{"build read candidate"},
+			ran:       []string{"build read change"},
 		},
 		{
-			name:      "built from the candidate, the tree under test is read as it is",
+			name:      "built from the change, the tree under test is read as it is",
 			base:      map[string]string{"go.mod": goMod, "go.work": "go 1.27\n\nuse ./decoy\n", "which.txt": "base\n"},
-			candidate: decoyFiles,
+			change:    decoyFiles,
 			builtFrom: steward.BuiltFromCandidate,
 			judged:    []string{"decoy"},
 			ran:       []string{"build read "},
@@ -116,17 +116,17 @@ func TestBuiltFromTheBaseTheModulesJudgedAreTheBasesWidenedByTheCandidates(test 
 				writeFixture(test, root, name, content)
 			}
 			if given.builtFrom == steward.BuiltFromCandidate {
-				// Built from the candidate the checkout is the candidate's tree, with its decoy.
+				// Built from the change the checkout is the change's tree, with its decoy.
 				writeFixture(test, root, "decoy/go.mod", "module example.com/fixture/decoy\n\ngo 1.27\n")
 			}
 			objects := looseObjects{t: test, gitDirectory: filepath.Join(root, ".git"), links: given.links}
-			candidate := objects.commit(given.candidate)
+			change := objects.commit(given.change)
 			variables := map[string]string{
-				steward.VariableCandidate: candidate,
-				steward.VariableBuiltFrom: string(given.builtFrom),
+				steward.VariableChangeCommit: change,
+				steward.VariableBuiltFrom:    string(given.builtFrom),
 			}
 			if given.builtFrom == steward.BuiltFromBase {
-				variables[steward.VariableBase] = "1111111111111111111111111111111111111111"
+				variables[steward.VariableBaseCommit] = "1111111111111111111111111111111111111111"
 			}
 			var judged []string
 			var refused, built error

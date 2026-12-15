@@ -1,0 +1,31 @@
+{
+    "description": "FirstParent runs only on Integrate with a base: on Integrated with STEWARD_BASE_COMMIT set there is no such step, though the change couldn't be read.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {
+        "STEWARD_BASE_COMMIT": "fedcba9876543210fedcba9876543210fedcba98",
+        "STEWARD_RUN_REASON": "Integrated"
+    },
+    "terminal": false,
+    "files": {}
+}

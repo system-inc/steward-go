@@ -60,11 +60,11 @@ type Declaration struct {
 	// whose subject is the title. Nil leaves the subjects unchecked, and the preflight's verdict says so.
 	Subjects steward.SubjectRule
 	// Preflight are the project's own steps of the merge's preflight, its own scans of the merge such as of its
-	// messages or a go vet of its tree, run in the kit's Land of the merge after the kit's steps. They read the merge
-	// as the candidate (Inputs.Candidate) and what it was merged onto as the base (Inputs.Base), with the worktree's
-	// root as the project's root, and run their programs through RunTool; the run declares no inputs of the project's
-	// own, so a step reads no variable through Context.Variable. A step named as one of the kit's steps or FirstParent
-	// is refused.
+	// messages or a go vet of its tree, run in the kit's Integrate run of the merge after the kit's steps. They read
+	// the merge as the change (Inputs.ChangeCommit) and what it was merged onto as the base (Inputs.BaseCommit), with
+	// the worktree's root as the project's root, and run their programs through RunTool; the run declares no inputs of
+	// the project's own, so a step reads no variable through Context.Variable. A step named as one of the kit's steps
+	// or FirstParent is refused.
 	Preflight []steward.Step
 	// Squash makes every submit a squash unless --no-squash is given: the head's commits are landed as one commit on
 	// the base, and the branch they were made on is kept on origin under KeptBranchPrefix. False squashes only when

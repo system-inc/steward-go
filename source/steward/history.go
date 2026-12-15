@@ -14,12 +14,12 @@ import (
 // paths that differ between two commits. A step opens it with Context.History, and a tool outside a step with
 // OpenHistory. It reads through the same store as FirstParent and the preflight kit, loose objects and packs alike.
 //
-// A commit is named by its full name, 40 lowercase hex digits. A revision name, such as a branch, HEAD or HEAD^, is
-// not resolved here: the runner hands its commits by name, in STEWARD_CANDIDATE and STEWARD_BASE, and what a name
-// points at is its to say. Each method answers an error for anything it can't read whole: an object that isn't
-// there, one of another kind than its place says, content that isn't what its name says. The runner handed the
-// history, so a step returns that error as a refusal, through Refuse, never as a pass and never as a failure of the
-// change. What a commit itself records, such as a path that names nothing, is an answer and not an error.
+// A commit is named by its full name, 40 lowercase hex digits. A revision name, such as a branch, HEAD or HEAD^, is not
+// resolved here: the runner hands its commits by name, in STEWARD_CHANGE_COMMIT and STEWARD_BASE_COMMIT, and what a
+// name points at is its to say. Each method answers an error for anything it can't read whole: an object that isn't
+// there, one of another kind than its place says, content that isn't what its name says. The runner handed the history,
+// so a step returns that error as a refusal, through Refuse, never as a pass and never as a failure of the change. What
+// a commit itself records, such as a path that names nothing, is an answer and not an error.
 //
 // To copy a commit's tree into a directory, as scratch to build or judge from, list Tree(commit, "") and take its
 // entries in order, which puts each directory before what it holds. Make a directory for each ModeDirectory entry;
@@ -43,13 +43,13 @@ func OpenHistory(directory string) (*History, error) {
 	return openGitDirectory(gitDirectory)
 }
 
-// History opens the history the run was handed, as FirstParent and the preflight kit read it: STEWARD_HISTORY's
+// History opens the history the run was handed, as FirstParent and the preflight kit read it: STEWARD_GIT_REPOSITORY's
 // repository, or the checkout's when that is unset. With neither, or one that holds no objects, it answers a refusal
 // for the step to return, since a step that judges a commit judges nothing without its history.
 func (stepContext *Context) History() (*History, error) {
 	gitDirectory, source, found := stepGitDirectory(stepContext)
 	if !found {
-		return nil, Refuse(fmt.Sprintf("the checkout holds no git directory and %s is unset, so there is no history to read", VariableHistory))
+		return nil, Refuse(fmt.Sprintf("the checkout holds no git directory and %s is unset, so there is no history to read", VariableGitRepository))
 	}
 	opened, failure := openGitDirectory(gitDirectory)
 	if failure != nil {

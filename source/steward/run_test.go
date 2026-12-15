@@ -162,26 +162,26 @@ func TestRefusals(t *testing.T) {
 		{name: "FlagTwice", arguments: []string{"verify", "--shard", "1", "--shard=2"}, says: "--shard was given twice", report: true},
 		{name: "ReportWithoutItsValue", arguments: []string{"verify", "--report"}, says: "--report needs a value", report: true},
 		{name: "ReleaseWithoutVersion", arguments: []string{"release"}, says: "release needs --version", report: true},
-		{name: "EventOutsideItsSet", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_EVENT": "Merge"}, says: "STEWARD_EVENT", report: true},
-		{name: "EventEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_EVENT": ""}, says: "STEWARD_EVENT", report: true},
-		{name: "CandidateNotACommit", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_CANDIDATE": "HEAD"}, says: "STEWARD_CANDIDATE", report: true},
-		{name: "CandidateInCapitals", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_CANDIDATE": strings.ToUpper(exampleCommit)}, says: "STEWARD_CANDIDATE", report: true},
-		{name: "BaselineNotBase64", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BASELINE": "not base64!"}, says: "STEWARD_BASELINE", report: true},
-		{name: "BaselineNotJson", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BASELINE": base64.StdEncoding.EncodeToString([]byte("{nope"))}, says: "STEWARD_BASELINE", report: true},
-		{name: "BaseNotACommit", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BASE": "HEAD^"}, says: "STEWARD_BASE", report: true},
-		{name: "BaseEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BASE": ""}, says: "STEWARD_BASE", report: true},
+		{name: "EventOutsideItsSet", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_RUN_REASON": "Merge"}, says: "STEWARD_RUN_REASON", report: true},
+		{name: "EventEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_RUN_REASON": ""}, says: "STEWARD_RUN_REASON", report: true},
+		{name: "ChangeNotACommit", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_CHANGE_COMMIT": "HEAD"}, says: "STEWARD_CHANGE_COMMIT", report: true},
+		{name: "ChangeInCapitals", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_CHANGE_COMMIT": strings.ToUpper(exampleCommit)}, says: "STEWARD_CHANGE_COMMIT", report: true},
+		{name: "BaselineNotBase64", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_PREVIOUS_BASELINE": "not base64!"}, says: "STEWARD_PREVIOUS_BASELINE", report: true},
+		{name: "BaselineNotJson", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_PREVIOUS_BASELINE": base64.StdEncoding.EncodeToString([]byte("{nope"))}, says: "STEWARD_PREVIOUS_BASELINE", report: true},
+		{name: "BaseNotACommit", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BASE_COMMIT": "HEAD^"}, says: "STEWARD_BASE_COMMIT", report: true},
+		{name: "BaseEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BASE_COMMIT": ""}, says: "STEWARD_BASE_COMMIT", report: true},
 		{name: "ReplayOutsideItsSet", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_REPLAY": "Sometimes"}, says: "STEWARD_REPLAY", report: true},
 		{name: "ReplayEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_REPLAY": ""}, says: "STEWARD_REPLAY", report: true},
-		{name: "CacheMissing", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_CACHE": "kept"}, says: "STEWARD_CACHE", report: true},
+		{name: "CacheMissing", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_CACHE_DIRECTORY": "kept"}, says: "STEWARD_CACHE_DIRECTORY", report: true},
 		{name: "ArtifactsMissing", arguments: []string{"verify"},
-			variables: map[string]string{"STEWARD_ARTIFACTS": "missing"},
-			says:      "STEWARD_ARTIFACTS names no directory that can be read", report: true},
-		{name: "ArtifactsEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_ARTIFACTS": ""},
-			says: "STEWARD_ARTIFACTS is set but empty", report: true},
+			variables: map[string]string{"STEWARD_ARTIFACTS_DIRECTORY": "missing"},
+			says:      "STEWARD_ARTIFACTS_DIRECTORY names no directory that can be read", report: true},
+		{name: "ArtifactsEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_ARTIFACTS_DIRECTORY": ""},
+			says: "STEWARD_ARTIFACTS_DIRECTORY is set but empty", report: true},
 		{
 			name: "ArtifactsAFile", arguments: []string{"verify"},
-			variables: map[string]string{"STEWARD_ARTIFACTS": "kept"},
-			says:      "STEWARD_ARTIFACTS names a file, and it must name a directory", report: true,
+			variables: map[string]string{"STEWARD_ARTIFACTS_DIRECTORY": "kept"},
+			says:      "STEWARD_ARTIFACTS_DIRECTORY names a file, and it must name a directory", report: true,
 			prepare: func(test *testing.T, directory string) {
 				if failure := os.WriteFile(filepath.Join(directory, "kept"), []byte("a file"), 0o644); failure != nil {
 					test.Fatal(failure)
@@ -195,12 +195,12 @@ func TestRefusals(t *testing.T) {
 		{name: "StepEmpty", arguments: []string{"verify", "--step="}, says: "--step was given an empty value", report: true},
 		{name: "StepOutsideVerify", arguments: []string{"release", "--version", "1.0.0", "--step", "Package"}, says: `release doesn't take the argument "--step"`, report: true},
 		{name: "StepTwiceBesideHelp", arguments: []string{"verify", "--step", "Tests", "--step", "Tests", "--help"}, says: `--step "Tests" was given twice`, report: true},
-		{name: "FirstParentStepOffLand", arguments: []string{"verify", "--step", "FirstParent"}, variables: map[string]string{"STEWARD_EVENT": "Land"}, says: "--step FirstParent names the library's own step, which runs only on Land or Proof with STEWARD_BASE set", report: true},
+		{name: "FirstParentStepOffLand", arguments: []string{"verify", "--step", "FirstParent"}, variables: map[string]string{"STEWARD_RUN_REASON": "Integrate"}, says: "--step FirstParent names the library's own step, which runs only on Integrate or Preview with STEWARD_BASE_COMMIT set", report: true},
 		{name: "BuiltFromOutsideItsSet", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BUILT_FROM": "Head"}, says: `STEWARD_BUILT_FROM is "Head", and a build is Candidate or Base`, report: true},
 		{name: "BuiltFromEmpty", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BUILT_FROM": ""}, says: "STEWARD_BUILT_FROM", report: true},
-		{name: "BuiltFromBaseWithoutABase", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BUILT_FROM": "Base", "STEWARD_CANDIDATE": exampleCommit}, says: "STEWARD_BUILT_FROM is Base and STEWARD_BASE is unset", report: true},
+		{name: "BuiltFromBaseWithoutABase", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BUILT_FROM": "Base", "STEWARD_CHANGE_COMMIT": exampleCommit}, says: "STEWARD_BUILT_FROM is Base and STEWARD_BASE_COMMIT is unset", report: true},
 		{
-			name: "HistoryAFile", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_HISTORY": "history"}, says: "STEWARD_HISTORY", report: true,
+			name: "HistoryAFile", arguments: []string{"verify"}, variables: map[string]string{"STEWARD_GIT_REPOSITORY": "history"}, says: "STEWARD_GIT_REPOSITORY", report: true,
 			prepare: func(t *testing.T, directory string) {
 				if failure := os.WriteFile(filepath.Join(directory, "history"), []byte("a file"), 0o644); failure != nil {
 					t.Fatal(failure)
@@ -305,9 +305,9 @@ func TestBuiltFromBase(t *testing.T) {
 		exit      int
 		builtFrom string
 	}{
-		{name: "Unset", variables: map[string]string{"STEWARD_BASE": exampleBase, "STEWARD_CANDIDATE": exampleCommit}, exit: 2, builtFrom: exampleCommit},
-		{name: "Candidate", variables: map[string]string{"STEWARD_BUILT_FROM": "Candidate", "STEWARD_BASE": exampleBase, "STEWARD_CANDIDATE": exampleCommit}, exit: 2, builtFrom: exampleCommit},
-		{name: "Base", variables: map[string]string{"STEWARD_BUILT_FROM": "Base", "STEWARD_BASE": exampleBase, "STEWARD_CANDIDATE": exampleCommit}, exit: 0, builtFrom: exampleBase},
+		{name: "Unset", variables: map[string]string{"STEWARD_BASE_COMMIT": exampleBase, "STEWARD_CHANGE_COMMIT": exampleCommit}, exit: 2, builtFrom: exampleCommit},
+		{name: "Candidate", variables: map[string]string{"STEWARD_BUILT_FROM": "Candidate", "STEWARD_BASE_COMMIT": exampleBase, "STEWARD_CHANGE_COMMIT": exampleCommit}, exit: 2, builtFrom: exampleCommit},
+		{name: "Base", variables: map[string]string{"STEWARD_BUILT_FROM": "Base", "STEWARD_BASE_COMMIT": exampleBase, "STEWARD_CHANGE_COMMIT": exampleCommit}, exit: 0, builtFrom: exampleBase},
 	}
 	for _, arguments := range commands {
 		for _, build := range builds {
@@ -526,7 +526,7 @@ func TestStepSkips(t *testing.T) {
 
 // TestNothingJudgedIsRefused ends a run in which no step of the project's own passed or replayed Refused, exit 2,
 // with a reason, never Passed: every step skipped itself, the command holds no step, or a skip of the run's own (a
-// fill's Measure) left the rest. A step that recorded a Failure and then skips is Failed, as a Failure always is.
+// Warm run's Measure) left the rest. A step that recorded a Failure and then skips is Failed, as a Failure always is.
 func TestNothingJudgedIsRefused(t *testing.T) {
 	t.Parallel()
 	skipping := func(*steward.Context) error { return steward.Skip("this run's stage is build") }
@@ -550,9 +550,9 @@ func TestNothingJudgedIsRefused(t *testing.T) {
 			want:    []string{"Begin Verify", "End Refused"},
 		},
 		{
-			name:      "SkippedAndAFillsMeasure",
+			name:      "SkippedAndAWarmRunsMeasure",
 			project:   verifyProject(step(&journal{}, "Tests", report.PhaseTest, skipping), step(&journal{}, "Speed", report.PhaseMeasure, nil)),
-			variables: map[string]string{steward.VariableEvent: "Fill"},
+			variables: map[string]string{steward.VariableRunReason: "Warm"},
 			exit:      2,
 			want:      []string{"Begin Verify", "Started Tests", "Ended Tests Skipped", "Ended Speed Skipped", "End Refused"},
 		},
@@ -581,25 +581,25 @@ func TestNothingJudgedIsRefused(t *testing.T) {
 	}
 }
 
-// TestLandingNeedsEveryStepPassed fails a Land run that asked for a landing in which a later step skipped itself:
-// the report holds no Landing, and standard error says which step was skipped.
-func TestLandingNeedsEveryStepPassed(t *testing.T) {
+// TestIntegrationNeedsEveryStepPassed fails an Integrate run that asked for an integration in which a later step
+// skipped itself: the report holds no Integration, and standard error says which step was skipped.
+func TestIntegrationNeedsEveryStepPassed(t *testing.T) {
 	t.Parallel()
 	project := verifyProject(
 		steward.Step{Name: "Stamp", Phase: report.PhaseBuild, Run: func(stepContext *steward.Context) error {
-			return stepContext.Landing(strings.Repeat("ab", 20), "Stamp the version")
+			return stepContext.Integration(strings.Repeat("ab", 20), "Stamp the version")
 		}},
 		steward.Step{Name: "Tests", Phase: report.PhaseTest, Run: func(*steward.Context) error {
 			return steward.Skip("this machine has no display")
 		}},
 	)
-	result := runCommand(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{steward.VariableEvent: "Land"}})
+	result := runCommand(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{steward.VariableRunReason: "Integrate"}})
 	expectExit(t, result, 1)
 	expectReport(t, readLog(t, result),
 		"Begin Verify", "Started Stamp", "Ended Stamp Passed", "Started Tests", "Ended Tests Skipped", "End Failed",
 	)
-	if !strings.Contains(result.stderr, "Tests was skipped, so nothing can land") {
-		t.Errorf("standard error doesn't say why nothing landed:\n%s", result.stderr)
+	if !strings.Contains(result.stderr, "Tests was skipped, so nothing can be integrated") {
+		t.Errorf("standard error doesn't say why nothing integrated:\n%s", result.stderr)
 	}
 }
 
@@ -617,7 +617,7 @@ func TestDeadline(t *testing.T) {
 		},
 		"Ignores": func(stepContext *steward.Context) error {
 			<-never
-			// Cut off by the deadline, the step's Context writes nothing more.
+			// ReleaseCandidate off by the deadline, the step's Context writes nothing more.
 			if failure := stepContext.Count("late", 1); !errors.Is(failure, steward.ErrStepEnded) {
 				return fmt.Errorf("a late write answered %v", failure)
 			}
@@ -862,28 +862,28 @@ func TestHalfALineDoesNotHideAFrame(t *testing.T) {
 	}
 }
 
-// TestFillSkipsMeasure measures nothing on a Fill event: every Measure step is Skipped, unrun.
-func TestFillSkipsMeasure(t *testing.T) {
+// TestWarmSkipsMeasure measures nothing on a Warm run: every Measure step is Skipped, unrun.
+func TestWarmSkipsMeasure(t *testing.T) {
 	t.Parallel()
 	kept := &journal{}
 	project := verifyProject(step(kept, "Tests", report.PhaseTest, nil), step(kept, "Speed", report.PhaseMeasure, nil))
-	result := runCommand(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_EVENT": "Fill"}})
+	result := runCommand(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_RUN_REASON": "Warm"}})
 	expectExit(t, result, 0)
 	expectReport(t, readLog(t, result), "Begin Verify", "Started Tests", "Ended Tests Passed", "Ended Speed Skipped", "End Passed")
 	if got := kept.list(); !slices.Equal(got, []string{"Tests"}) {
-		t.Errorf("ran %v on a fill", got)
+		t.Errorf("ran %v on a Warm run", got)
 	}
 }
 
-// TestLanding writes a landing only on a Land event, after the last step, once every step passed. On any other event,
-// a Proof and a Cut among them, the step that asks for one is answered an error.
-func TestLanding(t *testing.T) {
+// TestIntegration writes an integration only on an Integrate run, after the last step, once every step passed. On any
+// other run reason, Preview and ReleaseCandidate among them, the step that asks for one is answered an error.
+func TestIntegration(t *testing.T) {
 	t.Parallel()
 	tree := strings.Repeat("ab", 20)
-	landingProject := func(answers chan<- error, laterFails bool) steward.Project {
+	integrationProject := func(answers chan<- error, laterFails bool) steward.Project {
 		return verifyProject(
 			step(&journal{}, "Stamp", report.PhaseBuild, func(stepContext *steward.Context) error {
-				answers <- stepContext.Landing(tree, "Stamp the version")
+				answers <- stepContext.Integration(tree, "Stamp the version")
 				return nil
 			}),
 			step(&journal{}, "Tests", report.PhaseTest, func(*steward.Context) error {
@@ -894,50 +894,50 @@ func TestLanding(t *testing.T) {
 			}),
 		)
 	}
-	t.Run("OnLand", func(t *testing.T) {
+	t.Run("OnIntegrate", func(t *testing.T) {
 		t.Parallel()
 		answers := make(chan error, 1)
-		result := runCommand(t, landingProject(answers, false), setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_EVENT": "Land"}})
+		result := runCommand(t, integrationProject(answers, false), setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_RUN_REASON": "Integrate"}})
 		expectExit(t, result, 0)
 		if failure := answered(t, answers, result); failure != nil {
-			t.Fatalf("a landing on Land answered %v", failure)
+			t.Fatalf("an integration on Integrate answered %v", failure)
 		}
 		expectReport(t, readLog(t, result),
-			"Begin Verify", "Started Stamp", "Ended Stamp Passed", "Started Tests", "Ended Tests Passed", "Landing "+tree, "End Passed",
+			"Begin Verify", "Started Stamp", "Ended Stamp Passed", "Started Tests", "Ended Tests Passed", "Integration "+tree, "End Passed",
 		)
 	})
-	t.Run("OnLandWithALaterFailure", func(t *testing.T) {
+	t.Run("OnIntegrateWithALaterFailure", func(t *testing.T) {
 		t.Parallel()
 		answers := make(chan error, 1)
-		result := runCommand(t, landingProject(answers, true), setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_EVENT": "Land"}})
+		result := runCommand(t, integrationProject(answers, true), setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_RUN_REASON": "Integrate"}})
 		expectExit(t, result, 1)
 		answered(t, answers, result)
 		for _, line := range describe(readLog(t, result)) {
-			if strings.HasPrefix(line, "Landing") {
-				t.Errorf("a failed run landed: %v", describe(readLog(t, result)))
+			if strings.HasPrefix(line, "Integration") {
+				t.Errorf("a failed run integrated: %v", describe(readLog(t, result)))
 			}
 		}
 	})
-	for _, event := range []string{"Ask", "Push", "Fill", "Cut", "Proof"} {
-		t.Run("On"+event, func(t *testing.T) {
+	for _, runReason := range []string{"Local", "Integrated", "Warm", "ReleaseCandidate", "Preview"} {
+		t.Run("On"+runReason, func(t *testing.T) {
 			t.Parallel()
 			answers := make(chan error, 1)
-			result := runCommand(t, landingProject(answers, false), setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_EVENT": event}})
+			result := runCommand(t, integrationProject(answers, false), setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_RUN_REASON": runReason}})
 			expectExit(t, result, 0)
-			if failure := answered(t, answers, result); failure == nil || !strings.Contains(failure.Error(), "only a Land event lands") {
-				t.Errorf("a landing on %s answered %v", event, failure)
+			if failure := answered(t, answers, result); failure == nil || !strings.Contains(failure.Error(), "only an Integrate run integrates") {
+				t.Errorf("an integration on %s answered %v", runReason, failure)
 			}
 			expectReport(t, readLog(t, result), "Begin Verify", "Started Stamp", "Ended Stamp Passed", "Started Tests", "Ended Tests Passed", "End Passed")
 		})
 	}
 }
 
-// TestProofShipsNothing refuses a Proof, exit 2 and naming the step, before any step runs, when the run would run a
+// TestPreviewShipsNothing refuses a Preview, exit 2 and naming the step, before any step runs, when the run would run a
 // step of the Publish or Deploy phase, and refuses nothing for such a step the run won't run: one a verify of named
-// steps didn't ask, or a dry run's Publish. Another event with the same steps is no refusal.
-func TestProofShipsNothing(t *testing.T) {
+// steps didn't ask, or a dry run's Publish. Another run reason with the same steps is no refusal.
+func TestPreviewShipsNothing(t *testing.T) {
 	t.Parallel()
-	proof := map[string]string{"STEWARD_EVENT": "Proof"}
+	preview := map[string]string{"STEWARD_RUN_REASON": "Preview"}
 	shippingProject := func(kept *journal) steward.Project {
 		project := releaseProject(kept)
 		project.Verify = &steward.Command{Steps: []steward.Step{step(kept, "Tests", report.PhaseTest, nil), step(kept, "Ship", report.PhaseDeploy, nil)}}
@@ -948,13 +948,13 @@ func TestProofShipsNothing(t *testing.T) {
 		arguments []string
 		says      string
 	}{
-		{"Deploy", []string{"verify"}, "STEWARD_EVENT is Proof, which never pushes or releases, and Ship is a step of the Deploy phase, which ships"},
-		{"Publish", []string{"release", "--version", "1.0.0"}, "STEWARD_EVENT is Proof, which never pushes or releases, and Publish is a step of the Publish phase, which ships"},
+		{"Deploy", []string{"verify"}, "STEWARD_RUN_REASON is Preview, which never pushes or releases, and Ship is a step of the Deploy phase, which ships"},
+		{"Publish", []string{"release", "--version", "1.0.0"}, "STEWARD_RUN_REASON is Preview, which never pushes or releases, and Publish is a step of the Publish phase, which ships"},
 	} {
 		t.Run(refused.name, func(t *testing.T) {
 			t.Parallel()
 			kept := &journal{}
-			result := runCommand(t, shippingProject(kept), setup{arguments: refused.arguments, variables: proof})
+			result := runCommand(t, shippingProject(kept), setup{arguments: refused.arguments, variables: preview})
 			expectExit(t, result, 2)
 			if !strings.Contains(result.stderr, refused.says) {
 				t.Errorf("standard error doesn't say %q:\n%s", refused.says, result.stderr)
@@ -970,9 +970,9 @@ func TestProofShipsNothing(t *testing.T) {
 		variables map[string]string
 		ran       []string
 	}{
-		{"DeployNotAsked", []string{"verify", "--step", "Tests"}, proof, []string{"Tests"}},
-		{"PublishOfADryRun", []string{"release", "--version", "1.0.0", "--dry-run"}, proof, []string{"Compile", "Package"}},
-		{"DeployOnLand", []string{"verify"}, map[string]string{"STEWARD_EVENT": "Land"}, []string{"Tests", "Ship"}},
+		{"DeployNotAsked", []string{"verify", "--step", "Tests"}, preview, []string{"Tests"}},
+		{"PublishOfADryRun", []string{"release", "--version", "1.0.0", "--dry-run"}, preview, []string{"Compile", "Package"}},
+		{"DeployOnLand", []string{"verify"}, map[string]string{"STEWARD_RUN_REASON": "Integrate"}, []string{"Tests", "Ship"}},
 	} {
 		t.Run(accepted.name, func(t *testing.T) {
 			t.Parallel()
@@ -1225,7 +1225,7 @@ func TestFlagsAndVariables(t *testing.T) {
 	)
 }
 
-// TestInputsReachTheStep hands a step the runner's inputs, read by their grammar, and names the candidate
+// TestInputsReachTheStep hands a step the runner's inputs, read by their grammar, and names the change
 // as the commit judged.
 func TestInputsReachTheStep(t *testing.T) {
 	t.Parallel()
@@ -1241,21 +1241,21 @@ func TestInputsReachTheStep(t *testing.T) {
 		return stepContext.Baseline(map[string]float64{"build": 40.5})
 	}))
 	result := runCommand(t, project, setup{arguments: []string{"verify"}, directory: directory, variables: map[string]string{
-		"STEWARD_EVENT":     "Push",
-		"STEWARD_CANDIDATE": exampleCommit,
-		"STEWARD_TASK":      "finish the reader",
-		"STEWARD_BASELINE":  base64.StdEncoding.EncodeToString([]byte(`{"build":41.2}`)),
-		"STEWARD_CACHE":     "cache",
-		"STEWARD_ARTIFACTS": "artifacts",
-		"STEWARD_BASE":      exampleBase,
-		"STEWARD_REPLAY":    "None",
+		"STEWARD_RUN_REASON":          "Integrated",
+		"STEWARD_CHANGE_COMMIT":       exampleCommit,
+		"STEWARD_TASK":                "finish the reader",
+		"STEWARD_PREVIOUS_BASELINE":   base64.StdEncoding.EncodeToString([]byte(`{"build":41.2}`)),
+		"STEWARD_CACHE_DIRECTORY":     "cache",
+		"STEWARD_ARTIFACTS_DIRECTORY": "artifacts",
+		"STEWARD_BASE_COMMIT":         exampleBase,
+		"STEWARD_REPLAY":              "None",
 	}})
 	expectExit(t, result, 0)
 	inputs := <-seen
-	if inputs.Event != report.RunEventPush || *inputs.Candidate != exampleCommit || *inputs.Task != "finish the reader" ||
-		string(inputs.Baseline) != `{"build":41.2}` || *inputs.Cache != "cache" || inputs.History != nil ||
-		inputs.Artifacts == nil || *inputs.Artifacts != "artifacts" ||
-		inputs.Base == nil || *inputs.Base != exampleBase || inputs.Replay != steward.ReplayNone {
+	if inputs.RunReason != report.RunReasonIntegrated || *inputs.ChangeCommit != exampleCommit || *inputs.Task != "finish the reader" ||
+		string(inputs.PreviousBaseline) != `{"build":41.2}` || *inputs.CacheDirectory != "cache" || inputs.GitRepository != nil ||
+		inputs.ArtifactsDirectory == nil || *inputs.ArtifactsDirectory != "artifacts" ||
+		inputs.BaseCommit == nil || *inputs.BaseCommit != exampleBase || inputs.Replay != steward.ReplayNone {
 		t.Errorf("the step saw %+v", inputs)
 	}
 	read := readLog(t, result)
@@ -1264,14 +1264,14 @@ func TestInputsReachTheStep(t *testing.T) {
 		t.Errorf("Begin names the commit %v", begin.Commit)
 	}
 
-	// With no event given, the event is Ask; an empty baseline is none.
+	// With no run reason given, the run reason is Local; an empty baseline is none.
 	project = verifyProject(step(&journal{}, "Tests", report.PhaseTest, func(stepContext *steward.Context) error {
 		seen <- stepContext.Inputs
 		return nil
 	}))
-	expectExit(t, runCommand(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_BASELINE": ""}}), 0)
-	if inputs := <-seen; inputs.Event != report.RunEventAsk || inputs.Baseline != nil || inputs.Candidate != nil ||
-		inputs.Base != nil || inputs.Replay != steward.ReplayKept {
+	expectExit(t, runCommand(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_PREVIOUS_BASELINE": ""}}), 0)
+	if inputs := <-seen; inputs.RunReason != report.RunReasonLocal || inputs.PreviousBaseline != nil || inputs.ChangeCommit != nil ||
+		inputs.BaseCommit != nil || inputs.Replay != steward.ReplayKept {
 		t.Errorf("with nothing given the step saw %+v", inputs)
 	}
 }
@@ -1281,12 +1281,12 @@ func TestInputsReachTheStep(t *testing.T) {
 func TestInputsAreReadOnce(t *testing.T) {
 	t.Parallel()
 	seen := make(chan steward.Inputs, 1)
-	variables := map[string]string{"STEWARD_BASE": exampleBase}
+	variables := map[string]string{"STEWARD_BASE_COMMIT": exampleBase}
 	project := verifyProject(
 		step(&journal{}, "Toolchain", report.PhasePrepare, func(*steward.Context) error {
-			variables["STEWARD_BASE"] = "HEAD^"
+			variables["STEWARD_BASE_COMMIT"] = "HEAD^"
 			variables["STEWARD_REPLAY"] = "None"
-			variables["STEWARD_EVENT"] = "Land"
+			variables["STEWARD_RUN_REASON"] = "Integrate"
 			return nil
 		}),
 		step(&journal{}, "Tests", report.PhaseTest, func(stepContext *steward.Context) error {
@@ -1296,8 +1296,8 @@ func TestInputsAreReadOnce(t *testing.T) {
 	)
 	result := runCommand(t, project, setup{arguments: []string{"verify"}, variables: variables})
 	expectExit(t, result, 0)
-	if inputs := <-seen; inputs.Base == nil || *inputs.Base != exampleBase || inputs.Replay != steward.ReplayKept || inputs.Event != report.RunEventAsk {
-		t.Errorf("a later step saw %+v, want the base, the replay and the event as the run began", inputs)
+	if inputs := <-seen; inputs.BaseCommit == nil || *inputs.BaseCommit != exampleBase || inputs.Replay != steward.ReplayKept || inputs.RunReason != report.RunReasonLocal {
+		t.Errorf("a later step saw %+v, want the base, the replay and the run reason as the run began", inputs)
 	}
 }
 
@@ -1385,7 +1385,7 @@ func TestBaselineMustBeJSON(t *testing.T) {
 	readLog(t, result)
 }
 
-// TestBeginNamesTheCommit names the runner's candidate as the commit judged when it sets one, and otherwise
+// TestBeginNamesTheCommit names the runner's change as the commit judged when it sets one, and otherwise
 // the checkout's HEAD, read from git's own files, written here by hand; absent when neither can be read.
 func TestBeginNamesTheCommit(t *testing.T) {
 	t.Parallel()
@@ -1410,7 +1410,7 @@ func TestBeginNamesTheCommit(t *testing.T) {
 		}, want: new(headCommit)},
 		{name: "BranchWithoutACommit", files: map[string]string{".git/HEAD": "ref: refs/heads/main\n"}},
 		{name: "NotACheckout"},
-		{name: "CandidateOverHead", files: map[string]string{".git/HEAD": headCommit + "\n"}, variables: map[string]string{"STEWARD_CANDIDATE": exampleCommit}, want: new(exampleCommit)},
+		{name: "ChangeOverHead", files: map[string]string{".git/HEAD": headCommit + "\n"}, variables: map[string]string{"STEWARD_CHANGE_COMMIT": exampleCommit}, want: new(exampleCommit)},
 	}
 	for _, given := range cases {
 		t.Run(given.name, func(t *testing.T) {
@@ -1440,7 +1440,7 @@ func TestBeginNamesTheCommit(t *testing.T) {
 // a project reads them through the library.
 func TestAProjectDeclaresNoVariableTheLibraryReads(t *testing.T) {
 	t.Parallel()
-	for _, input := range []string{"GOFLAGS", "STEWARD_EVENT"} {
+	for _, input := range []string{"GOFLAGS", "STEWARD_RUN_REASON"} {
 		project := verifyProject(step(&journal{}, "Tests", report.PhaseTest, nil))
 		project.Inputs = []string{"EXAMPLE_ROOT", input}
 		result := runCommand(t, project, setup{arguments: []string{"verify"}})

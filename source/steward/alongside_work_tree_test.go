@@ -19,7 +19,7 @@ func TestAWriteGeneratorAlongsideRunsNoToolInTheSharedWorkTree(t *testing.T) {
 	for _, scratchOnly := range []bool{false, true} {
 		t.Run(map[bool]string{false: "Refused", true: "WritesOnlyItsScratch"}[scratchOnly], func(t *testing.T) {
 			t.Parallel()
-			root, _, candidate := workTreeCheckout(t)
+			root, _, change := workTreeCheckout(t)
 			box := newWorkTreeBox(t, "git", "sh")
 			generates := Step{Name: "Generated", Phase: report.PhaseCheck, Alongside: true, WritesOnlyItsScratch: scratchOnly,
 				Run: func(stepContext *Context) error {
@@ -28,12 +28,12 @@ func TestAWriteGeneratorAlongsideRunsNoToolInTheSharedWorkTree(t *testing.T) {
 							if _, failure := stepContext.RunTool(Tool{Name: "sh", Arguments: []string{"-c", "true"}}); failure != nil {
 								return failure
 							}
-							return os.WriteFile(filepath.Join(output, "which.txt"), []byte("candidate\n"), 0o644)
+							return os.WriteFile(filepath.Join(output, "which.txt"), []byte("change\n"), 0o644)
 						}}})
 				}}
 			lints := Step{Name: "Lint", Phase: report.PhaseCheck, Alongside: true, Run: func(*Context) error { return nil }}
 			variables := map[string]string{
-				VariableCandidate: candidate, VariableBuiltFrom: string(BuiltFromBase), VariableBase: baseCommit,
+				VariableChangeCommit: change, VariableBuiltFrom: string(BuiltFromBase), VariableBaseCommit: baseCommit,
 				"PATH": box.bin, "HOME": t.TempDir(), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.DevNull,
 				"GIT_DIR": filepath.Join(root, ".git"),
 			}

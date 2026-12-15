@@ -160,21 +160,21 @@ func (fake *directoryGo) commands() []string {
 	return slices.Clone(fake.ran)
 }
 
-// TestBuiltFromTheBaseGoRunsInTheCandidatesTree builds, vets, lists and tests the candidate's tree, and checks a go
+// TestBuiltFromTheBaseGoRunsInTheChangesTree builds, vets, lists and tests the change's tree, and checks a go
 // test generator's golden files in it, when the steward was
-// built from the base, since the checkout holds the base's: every go runs in the candidate's copied tree, and the
-// modules are the candidate's own, so a module it adds is judged. Built from the candidate, every go runs in the
+// built from the base, since the checkout holds the base's: every go runs in the change's copied tree, and the
+// modules are the change's own, so a module it adds is judged. Built from the change, every go runs in the
 // checkout.
-func TestBuiltFromTheBaseGoRunsInTheCandidatesTree(t *testing.T) {
+func TestBuiltFromTheBaseGoRunsInTheChangesTree(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	writeFixture(t, root, "go.mod", "module example.com/fixture\n\ngo 1.27\n")
 	writeFixture(t, root, "go.work", "go 1.27\n\nuse .\n")
 	writeFixture(t, root, "which.txt", "base\n")
-	candidate := looseObjects{t: t, gitDirectory: filepath.Join(root, ".git")}.commit(map[string]string{
+	change := looseObjects{t: t, gitDirectory: filepath.Join(root, ".git")}.commit(map[string]string{
 		"go.mod":          "module example.com/fixture\n\ngo 1.27\n",
 		"go.work":         "go 1.27\n\nuse (\n\t.\n\t./added\n)\n",
-		"which.txt":       "candidate\n",
+		"which.txt":       "change\n",
 		"added/go.mod":    "module example.com/fixture/added\n\ngo 1.27\n",
 		"added/which.txt": "added\n",
 	})
@@ -193,7 +193,7 @@ func TestBuiltFromTheBaseGoRunsInTheCandidatesTree(t *testing.T) {
 		// The fake's go test reports nothing, so the run is red; the directory it ran in is what's held here.
 		_, _ = RunTests(stepContext, Plan{Packages: []string{"example.com/fixture"},
 			Shards: []ShardRow{{Package: "example.com/fixture", Shards: 1}}})
-		// A generator's check judges the candidate's golden files with the candidate's test.
+		// A generator's check judges the change's golden files with the change's test.
 		_ = steward.CheckGenerators(stepContext, []steward.Generator{
 			GoTestGenerator("goldens", "./parser", "TestGolden", "update", []string{"parser/testdata"})})
 		return nil
@@ -203,13 +203,13 @@ func TestBuiltFromTheBaseGoRunsInTheCandidatesTree(t *testing.T) {
 		ran       []string
 	}{
 		"built from the base": {
-			variables: map[string]string{steward.VariableCandidate: candidate, steward.VariableBuiltFrom: string(steward.BuiltFromBase),
-				steward.VariableBase: "1111111111111111111111111111111111111111"},
-			ran: []string{"build read candidate", "build read added", "vet read candidate", "vet read added", "list read candidate", "list read added", "env read added", "test -list read candidate",
-				"test read candidate", "test -run read candidate"},
+			variables: map[string]string{steward.VariableChangeCommit: change, steward.VariableBuiltFrom: string(steward.BuiltFromBase),
+				steward.VariableBaseCommit: "1111111111111111111111111111111111111111"},
+			ran: []string{"build read change", "build read added", "vet read change", "vet read added", "list read change", "list read added", "env read added", "test -list read change",
+				"test read change", "test -run read change"},
 		},
-		"built from the candidate": {
-			variables: map[string]string{steward.VariableCandidate: candidate},
+		"built from the change": {
+			variables: map[string]string{steward.VariableChangeCommit: change},
 			ran:       []string{"build read base", "vet read base", "list read base", "list read ", "test -list read base", "test read base", "test -run read base"},
 		},
 	} {

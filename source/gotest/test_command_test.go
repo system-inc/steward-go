@@ -430,7 +430,7 @@ func TestACommandThatCantBeUsedRefusesTheStepBeforeAnyTest(t *testing.T) {
 // uncarried package that names none, a package told twice, or an empty test. So does a plan naming tests the command
 // can't carry that can't be told apart from the rest: of a package with no shard row, whose listing names nothing,
 // or of one a race token's own run or a pass selects tests of. And a steward built from the base, which judges a
-// candidate it lays apart from the work the runner copies, refuses the step.
+// change it lays apart from the work the runner copies, refuses the step.
 func TestAPlanTheCommandCantCarryRunsNothing(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
@@ -443,8 +443,8 @@ func TestAPlanTheCommandCantCarryRunsNothing(t *testing.T) {
 	uncarrying := func(uncarried ...UncarriedTests) *TestCommand {
 		return &TestCommand{Program: command.Program, Descriptor: command.Descriptor, Uncarried: uncarried}
 	}
-	builtFromBase := map[string]string{steward.VariableCandidate: strings.Repeat("c", 40),
-		steward.VariableBuiltFrom: string(steward.BuiltFromBase), steward.VariableBase: strings.Repeat("b", 40)}
+	builtFromBase := map[string]string{steward.VariableChangeCommit: strings.Repeat("c", 40),
+		steward.VariableBuiltFrom: string(steward.BuiltFromBase), steward.VariableBaseCommit: strings.Repeat("b", 40)}
 	for _, row := range []struct {
 		name      string
 		change    func(plan *Plan)
@@ -499,7 +499,7 @@ func TestAPlanTheCommandCantCarryRunsNothing(t *testing.T) {
 			plan.Jobs = []TestJob{{Name: "again", Packages: []string{manyPackage}, Race: true}}
 			plan.TestCommand = uncarrying(UncarriedTests{Package: manyPackage, Tests: []string{"TestDelta"}})
 		}, nil, 1, `the test job "again" runs tests of ` + manyPackage},
-		{"a candidate laid apart", func(*Plan) {}, builtFromBase, 2, "the command's verdicts would be another tree's"},
+		{"a change laid apart", func(*Plan) {}, builtFromBase, 2, "the command's verdicts would be another tree's"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()

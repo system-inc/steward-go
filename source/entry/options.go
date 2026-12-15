@@ -23,7 +23,7 @@ type Options struct {
 	Environment []string
 	// Inputs are `STEWARD_` variables each run is handed after Environment's are left out, as os.Environ spells them,
 	// for a tree a runner copied with no `.git` of its own, whose explain reads the history and the commit it explains
-	// from them alone: `STEWARD_HISTORY` and `STEWARD_CANDIDATE`, as the run that copied the tree was handed them. Nil
-	// hands none, and each run asks as a person would by hand.
+	// from them alone: `STEWARD_GIT_REPOSITORY` and `STEWARD_CHANGE_COMMIT`, as the run that copied the tree was handed
+	// them. Nil hands none, and each run asks as a person would by hand.
 	Inputs []string
 }

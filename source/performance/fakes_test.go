@@ -195,7 +195,7 @@ func runMeasure(t *testing.T, declaration Declaration, measurement Measurement, 
 			}
 			text = string(encoded)
 		}
-		variables[steward.VariableBaseline] = base64.StdEncoding.EncodeToString([]byte(text))
+		variables[steward.VariablePreviousBaseline] = base64.StdEncoding.EncodeToString([]byte(text))
 	}
 	project := steward.Project{
 		Name:    "fixture",

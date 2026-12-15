@@ -18,7 +18,8 @@ var requirementFiles = []string{"go.mod", "go.sum", "go.work", "go.work.sum"}
 // Changed reads the paths the run changes, as steward.Context.ChangedPaths reads them, for a step that judges Go
 // packages: a change it reads that touches a go.mod, a go.sum, a go.work or a go.work.sum, at any depth, is answered
 // whole, naming the file, since what a module requires reaches every package without a line of its imports changing.
-// Every change ChangedPaths can't read is answered whole as it says, on any event but Proof and Ask among them.
+// Every change ChangedPaths can't read is answered whole as it says, on any run reason but Preview and Local among
+// them.
 func Changed(stepContext *steward.Context) steward.ChangedPaths {
 	changed := stepContext.ChangedPaths()
 	if !changed.Known {

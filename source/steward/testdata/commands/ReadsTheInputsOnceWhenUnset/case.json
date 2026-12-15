@@ -15,7 +15,7 @@
                         "does": [
                             {
                                 "SetVariable": {
-                                    "name": "STEWARD_BASE",
+                                    "name": "STEWARD_BASE_COMMIT",
                                     "value": "fedcba9876543210fedcba9876543210fedcba98"
                                 }
                             },

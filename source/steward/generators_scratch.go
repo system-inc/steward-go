@@ -17,11 +17,11 @@ import (
 const linkHopsMost = 40
 
 // judgeInScratch judges an InPlace generator with no Check in a scratch directory of its own, never touching the
-// tree it judges, as CheckGenerators says: the candidate's tree is copied there, the tool runs in it, and what it
-// leaves under Owns is compared against the candidate's files under Owns, copied beside it before the tool ran. It
+// tree it judges, as CheckGenerators says: the change's tree is copied there, the tool runs in it, and what it
+// leaves under Owns is compared against the change's files under Owns, copied beside it before the tool ran. It
 // answers whether the generator failed, with its Failure recorded, and an error only for what stops the step.
 func judgeInScratch(stepContext *Context, generator Generator) (bool, error) {
-	judged, failure := readCandidateHistory(stepContext)
+	judged, failure := readChangeHistory(stepContext)
 	if failure != nil {
 		return false, failure
 	}
@@ -36,8 +36,8 @@ func judgeInScratch(stepContext *Context, generator Generator) (bool, error) {
 	// The scratch directory is this call's own, made above, so removing it removes nothing else.
 	defer os.RemoveAll(scratch)
 
-	tree, candidate := filepath.Join(scratch, "tree"), filepath.Join(scratch, "candidate")
-	copied, failure := copyCandidate(judged.gitDirectory, judged.candidate, tree, candidate, generator)
+	tree, change := filepath.Join(scratch, "tree"), filepath.Join(scratch, "change")
+	copied, failure := copyChange(judged.gitDirectory, judged.change, tree, change, generator)
 	var unread *unreadHistory
 	switch {
 	case errors.As(failure, &unread):
@@ -51,27 +51,27 @@ func judgeInScratch(stepContext *Context, generator Generator) (bool, error) {
 		// The tree the tool ran in is the scratch a person would name, so its path is the one said in words.
 		return generatorFailed(stepContext, generator, tree, failure, note)
 	}
-	return compareGenerated(stepContext, generator, tree, made, candidate, note)
+	return compareGenerated(stepContext, generator, tree, made, change, note)
 }
 
-// candidateCopy is what copying a candidate's tree found worth saying of it.
-type candidateCopy struct {
+// changeCopy is what copying a change's tree found worth saying of it.
+type changeCopy struct {
 	// submodules are the gitlinks copied as empty directories, in the tree's order.
 	submodules []string
 }
 
 // note is the clause a Failure of the generator ends with when the tree it ran in held a submodule, which was copied
 // with nothing in it, empty when there was none.
-func (copied candidateCopy) note() string {
+func (copied changeCopy) note() string {
 	switch count := len(copied.submodules); {
 	case count == 0:
 		return ""
 	case count == 1:
-		return fmt.Sprintf("the tree it ran in was copied from the candidate without submodule content, so %s was an empty directory", copied.submodules[0])
+		return fmt.Sprintf("the tree it ran in was copied from the change without submodule content, so %s was an empty directory", copied.submodules[0])
 	case count <= 3:
-		return fmt.Sprintf("the tree it ran in was copied from the candidate without submodule content, so %s were empty directories", strings.Join(copied.submodules, ", "))
+		return fmt.Sprintf("the tree it ran in was copied from the change without submodule content, so %s were empty directories", strings.Join(copied.submodules, ", "))
 	default:
-		return fmt.Sprintf("the tree it ran in was copied from the candidate without submodule content, so its %d submodules, %s among them, were empty directories", count, copied.submodules[0])
+		return fmt.Sprintf("the tree it ran in was copied from the change without submodule content, so its %d submodules, %s among them, were empty directories", count, copied.submodules[0])
 	}
 }
 
@@ -83,43 +83,43 @@ func noted(note string) string {
 	return "; " + note
 }
 
-// copyCandidate copies the tree commit records into tree through copyTree, the library's one copy, with the files it
-// records under the generator's Owns copied into candidate too, for the comparison once the tool has run. The tree
+// copyChange copies the tree commit records into tree through copyTree, the library's one copy, with the files it
+// records under the generator's Owns copied into change too, for the comparison once the tool has run. The tree
 // stays writable, since the tool writes in it, and each gitlink is an empty directory. Each link copied is then
 // followed through the copied tree as the system would, and one that leads outside it is an error, so the tool, which
 // runs only once this answers and reads the tree through no handle rooted at it, never meets one. An owned path the
-// candidate records as anything but a file is an error too, since a generator makes only regular files. A read of the
+// change records as anything but a file is an error too, since a generator makes only regular files. A read of the
 // history that fails answers an unreadHistory.
-func copyCandidate(gitDirectory string, commit string, tree string, candidate string, generator Generator) (candidateCopy, error) {
-	var copied candidateCopy
-	if failure := os.Mkdir(candidate, 0o755); failure != nil {
+func copyChange(gitDirectory string, commit string, tree string, change string, generator Generator) (changeCopy, error) {
+	var copied changeCopy
+	if failure := os.Mkdir(change, 0o755); failure != nil {
 		return copied, fmt.Errorf("making the scratch tree: %w", unwrapPath(failure))
 	}
-	candidateRoot, failure := os.OpenRoot(candidate)
+	changeRoot, failure := os.OpenRoot(change)
 	if failure != nil {
 		return copied, fmt.Errorf("opening the scratch tree: %w", unwrapPath(failure))
 	}
-	defer candidateRoot.Close()
+	defer changeRoot.Close()
 	besideOwned := func(entry TreeEntry, content []byte) error {
 		if !slices.ContainsFunc(generator.Owns, func(owned string) bool { return isUnder(entry.Path, owned) }) {
 			return nil
 		}
 		switch entry.Mode {
 		case ModeGitlink, ModeSymlink:
-			return fmt.Errorf("the candidate records %s, under what the generator owns, as a %s, and a generator makes only regular files", entry.Path, strings.ToLower(string(entry.Mode)))
+			return fmt.Errorf("the change records %s, under what the generator owns, as a %s, and a generator makes only regular files", entry.Path, strings.ToLower(string(entry.Mode)))
 		case ModeRegular, ModeExecutable:
-			// The candidate's side holds no link, only these files and the directories they need, so making those
+			// The change's side holds no link, only these files and the directories they need, so making those
 			// directories follows nothing.
 			beside := filepath.FromSlash(entry.Path)
-			if failure := candidateRoot.MkdirAll(filepath.Dir(beside), 0o755); failure != nil {
-				return fmt.Errorf("copying the candidate's %s: %w", entry.Path, unwrapPath(failure))
+			if failure := changeRoot.MkdirAll(filepath.Dir(beside), 0o755); failure != nil {
+				return fmt.Errorf("copying the change's %s: %w", entry.Path, unwrapPath(failure))
 			}
 			mode := fs.FileMode(0o644)
 			if entry.Mode == ModeExecutable {
 				mode = 0o755
 			}
-			if failure := writeNewFile(candidateRoot, beside, content, mode); failure != nil {
-				return fmt.Errorf("copying the candidate's %s: %w", entry.Path, unwrapPath(failure))
+			if failure := writeNewFile(changeRoot, beside, content, mode); failure != nil {
+				return fmt.Errorf("copying the change's %s: %w", entry.Path, unwrapPath(failure))
 			}
 		}
 		return nil
@@ -131,7 +131,7 @@ func copyCandidate(gitDirectory string, commit string, tree string, candidate st
 	copied.submodules = copiedFromCommit.emptySubmodules
 	for _, link := range copiedFromCommit.links {
 		if linkLeavesTree(tree, link.path) {
-			return copied, fmt.Errorf("the candidate's symlink %s leads outside its tree, to %q, so no tree was copied for %s to run in", link.path, link.target, generator.InPlace.Name)
+			return copied, fmt.Errorf("the change's symlink %s leads outside its tree, to %q, so no tree was copied for %s to run in", link.path, link.target, generator.InPlace.Name)
 		}
 	}
 	return copied, nil

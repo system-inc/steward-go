@@ -40,7 +40,7 @@ project.Measure = &steward.Command{Steps: []steward.Step{{Name: "Measure", Phase
 | Carry | a group not taken this run keeps its last numbers in the Baseline, with the commit, machine, keys and rounds they were taken with, marked `carried` NotQuiet or Unchanged, and the next run compares against them. The report never says a carried number is as this run's: its `Metric` says NotQuiet or Unchanged, with no value |
 | Quiet | before anything is taken the run waits, three minutes at most, for the machine's busy cores to settle at or under a quarter of its cores, and it samples them across the runs. A machine that never settles, or whose other processes kept more than the share busy while the runs ran (the busy core-seconds sampled less the runs' own), is NotQuiet: nothing taken is kept, and the run ends NotNow, exit 75. A machine nothing was read of is never quiet, since holding it is a claim and not a reading. A read that fails waits five seconds before the next |
 | Reference | a declaration that names its machine refuses a run on any other, exit 2 |
-| Storage | the Baseline alone, JSON, kept by the runner and handed back in `STEWARD_BASELINE`. No file is written to the tree, and no comment is read: a Baseline is JSON as Report.md holds it |
+| Storage | the Baseline alone, JSON, kept by the runner and handed back in `STEWARD_PREVIOUS_BASELINE`. No file is written to the tree, and no comment is read: a Baseline is JSON as Report.md holds it |
 
 The note, how the run compared, is printed on the step's output and kept in the Baseline beside the numbers.
 
@@ -91,12 +91,12 @@ A Baseline of an older schema reads as none, so the first schema 5 run of either
 
 ### A project on schema 4
 
-- The record moves from the project's own handed-back variable to the `Baseline` object and `STEWARD_BASELINE`. The runner keeps it, so the project's own keeping, its base64 variable and its printed lines go.
+- The record moves from the project's own handed-back variable to the `Baseline` object and `STEWARD_PREVIOUS_BASELINE`. The runner keeps it, so the project's own keeping, its base64 variable and its printed lines go.
 - Each row becomes a group: cold at the root, cold at the reference, warm at the root, and the timeline's areas, with rounds 1. Each row's wall, user and system times become metrics in milliseconds, `Lower` better.
 - The keys move into each group's `With`: how the binary was built, the Go that built it, the reference's tag and commit, and what the row checked (its files walked and findings), so a row that checked otherwise is measured and not compared, as schema 4 said of it.
 - The binary's digest becomes each group's `Subject`. A build whose digest matches the baseline's names every group `Unchanged`, in place of the skipped record.
 - `machine.cpu` becomes `machine.chip`. `loadBefore`, `loadAfter`, `othersCores`, `unsampled`, `unsettled` and `heldQuiet` go: the project hands its CPU sample as the `Sampler` and its runs' user and system time as `OwnCoreSeconds`, and the package judges. A run with no sample read is no longer judged by its load: it is NotQuiet.
-- A busy machine's run keeps no numbers, as before, and now carries the last real ones, so the next landing compares against them rather than against nothing.
+- A busy machine's run keeps no numbers, as before, and now carries the last real ones, so the next integration compares against them rather than against nothing.
 - `parent`, `measuredAt`, `measured`, `skipped`, `against` and the timing phases leave the Baseline. What a person reads of a run's phases stays on its own output.
 - Ranges alone decided a move in schema 4. To keep that, declare `Floor: &performance.Floor{}`; to take the default, leave it out.
 

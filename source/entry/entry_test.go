@@ -167,26 +167,26 @@ func TestAWholeEntryHoldsAndTheCheckLeavesNoScratchBehind(test *testing.T) {
 func TestARunnersVariablesNeverReachTheEntry(test *testing.T) {
 	test.Parallel()
 	repository := writeFakeRepository(test, &wholeEntry, 0o755)
-	environment := append(slices.Clone(repository.environment), "STEWARD_EVENT=Land", "TMPDIR=/nowhere")
+	environment := append(slices.Clone(repository.environment), "STEWARD_RUN_REASON=Integrate", "TMPDIR=/nowhere")
 	if problems := repository.check(test, Options{Environment: environment}); len(problems) > 0 {
 		test.Errorf("an entry run with a runner's variables has problems: %+v", problems)
 	}
 }
 
 // The inputs the check is handed reach every run, and the runner's own variables still don't: the entry exits 3 unless
-// it is handed STEWARD_HISTORY, then runs the fake steward, which fails a run holding any `STEWARD_` variable, without
-// it.
+// it is handed STEWARD_GIT_REPOSITORY, then runs the fake steward, which fails a run holding any `STEWARD_` variable,
+// without it.
 func TestTheInputsHandedReachTheEntry(test *testing.T) {
 	test.Parallel()
-	body := "[ \"${STEWARD_HISTORY-}\" = /history ] || exit 3\nunset STEWARD_HISTORY\n" + wholeEntry
+	body := "[ \"${STEWARD_GIT_REPOSITORY-}\" = /history ] || exit 3\nunset STEWARD_GIT_REPOSITORY\n" + wholeEntry
 	repository := writeFakeRepository(test, &body, 0o755)
-	environment := append(slices.Clone(repository.environment), "STEWARD_EVENT=Land")
-	options := Options{Environment: environment, Inputs: []string{"STEWARD_HISTORY=/history"}}
+	environment := append(slices.Clone(repository.environment), "STEWARD_RUN_REASON=Integrate")
+	options := Options{Environment: environment, Inputs: []string{"STEWARD_GIT_REPOSITORY=/history"}}
 	if problems := repository.check(test, options); len(problems) > 0 {
 		test.Errorf("an entry run with the inputs handed has problems: %+v", problems)
 	}
 	if problems := repository.check(test, Options{Environment: environment}); len(problems) == 0 {
-		test.Error("an entry run with no inputs, and so no STEWARD_HISTORY, has no problems")
+		test.Error("an entry run with no inputs, and so no STEWARD_GIT_REPOSITORY, has no problems")
 	}
 }
 
