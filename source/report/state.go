@@ -90,18 +90,19 @@ func (state *reportState) checkPlace(object *jsonValue, objectType ObjectType) *
 	if (number == 1) != (objectType == TypeBegin) {
 		return &finding{reason: ReasonFirstNotBegin}
 	}
-	// A Declaration is a Describe report's second object, and an Explain report's, which the reader still accepts until
-	// steward-go's writers write describe.
-	isDeclarationSecond := number == 2 &&
-		(state.command == string(CommandDescribe) || state.command == string(CommandExplain))
+	// A Declaration is a Describe report's second object. An Explain report holds Begin and End alone, and the reader
+	// still accepts a Declaration second there from a steward older than the standard, which wrote one in every Explain
+	// report.
+	isDescribeSecond := number == 2 && state.command == string(CommandDescribe)
+	isExplainSecond := number == 2 && state.command == string(CommandExplain)
 	// A Landing is an Integration under its older type, held to the same place.
 	isIntegration := objectType == TypeIntegration || objectType == TypeLanding
 	misplaced := state.endOutcome != nil ||
 		(state.seenIntegration && objectType != TypeEnd) ||
 		(objectType == TypeMachine && (state.seenMachine || state.anyStep)) ||
 		(objectType == TypeBaseline && state.seenBaseline) ||
-		(isDeclarationSecond && objectType != TypeDeclaration) ||
-		(objectType == TypeDeclaration && !isDeclarationSecond) ||
+		(isDescribeSecond && objectType != TypeDeclaration) ||
+		(objectType == TypeDeclaration && !isDescribeSecond && !isExplainSecond) ||
 		(isIntegration && (state.seenIntegration || state.command != string(CommandVerify) ||
 			(state.runReason != "" && state.runReason != string(RunReasonIntegrate)) ||
 			state.openStep != nil || state.integrationHeld))

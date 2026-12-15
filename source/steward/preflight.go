@@ -20,7 +20,7 @@ import (
 // breaks fails.
 
 // notHeldDescription, pinnedDescription and subjectsDescription say what each step of the kit checks, for --help and
-// explain's declaration.
+// describe's declaration.
 const (
 	notHeldDescription  = "the library's preflight check that the base doesn't already hold the change: it is neither the base nor one of its ancestors, and its tree isn't the base's, so integrating it changes something"
 	pinnedDescription   = "the library's preflight check that every submodule the change's .gitmodules names is recorded in its tree as a gitlink, pinned to a commit"

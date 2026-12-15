@@ -1337,7 +1337,7 @@ func TestHelp(t *testing.T) {
 
 	general := runCommand(t, project, setup{arguments: []string{"--help"}})
 	expectExit(t, general, 0)
-	for _, word := range []string{"verify", "release", "explain"} {
+	for _, word := range []string{"verify", "release", "describe", "explain"} {
 		if !strings.Contains(general.stdout, word) {
 			t.Errorf("--help doesn't list %s:\n%s", word, general.stdout)
 		}

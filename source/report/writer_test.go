@@ -127,9 +127,9 @@ func redReleaseReport() []Object {
 	}
 }
 
-func explainReport() []Object {
+func describeReport() []Object {
 	return []Object{
-		Begin{Command: CommandExplain, Project: "example", Commit: new(exampleCommit)},
+		Begin{Command: CommandDescribe, Project: "example", Commit: new(exampleCommit)},
 		Declaration{
 			Commands: []DeclaredCommand{
 				{Command: CommandVerify, Steps: []DeclaredStep{
@@ -151,6 +151,14 @@ func explainReport() []Object {
 	}
 }
 
+// explainReport is explain's own report: Begin and End, with nothing between.
+func explainReport() []Object {
+	return []Object{
+		Begin{Command: CommandExplain, Project: "example", Commit: new(exampleCommit)},
+		End{Outcome: OutcomePassed, Seconds: 0.2},
+	}
+}
+
 // TestRoundTrip holds the writer to its promise: what it writes reads back as Read, with the same
 // objects, on a log and in a file.
 func TestRoundTrip(t *testing.T) {
@@ -164,6 +172,7 @@ func TestRoundTrip(t *testing.T) {
 	}{
 		{name: "GreenVerify", objects: greenVerifyReport(), exit: 0, outcome: OutcomePassed, notes: []Note{}},
 		{name: "RedRelease", objects: redReleaseReport(), exit: 1, outcome: OutcomeFailed, notes: []Note{}},
+		{name: "Describe", objects: describeReport(), exit: 0, outcome: OutcomePassed, notes: []Note{}},
 		{name: "Explain", objects: explainReport(), exit: 0, outcome: OutcomePassed, notes: []Note{}},
 	}
 	for _, report := range reports {
@@ -509,7 +518,7 @@ func TestWriterRefusesAnObjectPastItsPieces(t *testing.T) {
 		inputs[index] = strings.Repeat("i", 400)
 	}
 	objects := []Object{
-		Begin{Command: CommandExplain, Project: "example"},
+		Begin{Command: CommandDescribe, Project: "example"},
 		Declaration{Inputs: inputs},
 	}
 	var output bytes.Buffer
@@ -625,7 +634,7 @@ func TestWriterRefusesWhatAReaderWould(t *testing.T) {
 			before: []Object{Begin{Command: CommandVerify, Project: "example", RunReason: new(RunReasonReleaseCandidate)}},
 			object: Integration{Tree: exampleCommit, Message: "m"}, reason: ReasonObjectMisplaced},
 		{name: "RunReasonOutsideItsSet", object: Begin{Command: CommandVerify, Project: "example", RunReason: new(RunReason("Merge"))}, reason: ReasonValueNotInSet, field: "runReason"},
-		{name: "DeclarationOutsideExplain", before: []Object{begin}, object: Declaration{}, reason: ReasonObjectMisplaced},
+		{name: "DeclarationOutsideDescribe", before: []Object{begin}, object: Declaration{}, reason: ReasonObjectMisplaced},
 		{name: "ObjectAfterEnd", before: []Object{begin, End{Outcome: OutcomePassed, Seconds: 1}}, object: Count{Name: "c"}, reason: ReasonObjectMisplaced},
 	}
 	for _, refused := range cases {

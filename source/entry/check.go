@@ -13,8 +13,8 @@ const (
 	CheckHelp Check = "Help"
 	// CheckUnknownCommand is a command the steward doesn't hold refused with 2 and named on standard error.
 	CheckUnknownCommand Check = "UnknownCommand"
-	// CheckExplain is `./steward explain --report Log` exiting 0 with a framed report that reads as Passed.
-	CheckExplain Check = "Explain"
+	// CheckDescribe is `./steward describe --report Log` exiting 0 with a framed report that reads as Passed.
+	CheckDescribe Check = "Describe"
 	// CheckArguments is a flag holding spaces and quotes reaching the steward whole.
 	CheckArguments Check = "Arguments"
 	// CheckTree is the runs writing nothing in the tree.

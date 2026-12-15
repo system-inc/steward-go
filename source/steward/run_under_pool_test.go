@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -325,8 +326,14 @@ func TestRunAnswers(t *testing.T) {
 			return steward.ToolExit{Code: -1, Signal: 15}, nil
 		}}, exit: 143},
 		{name: "TheDeadline", arguments: []string{"--deadline", "90s", "--", "sleep", "600"}, tools: &commandTools{does: func(cancel context.Context, _ steward.ToolCommand) (steward.ToolExit, error) {
-			<-cancel.Done()
-			return steward.ToolExit{Code: -1, Signal: 9}, nil
+			timer := time.NewTimer(poolWaitLongest)
+			defer timer.Stop()
+			select {
+			case <-cancel.Done():
+				return steward.ToolExit{Code: -1, Signal: 9}, nil
+			case <-timer.C:
+				return steward.ToolExit{Code: -1}, fmt.Errorf("the command waited %s for its deadline to pass, and it never did", poolWaitLongest)
+			}
 		}}, passes: true, exit: 124, says: "the deadline of 1m30s passed, so the command was stopped"},
 	}
 	for _, row := range rows {
@@ -334,8 +341,9 @@ func TestRunAnswers(t *testing.T) {
 			t.Parallel()
 			deadline := &testDeadline{}
 			if row.passes {
+				// Passes the deadline once the run starts it, and stops looking as the case ends, started or not.
 				go func() {
-					for deadline.pass() == 0 {
+					for deadline.pass() == 0 && t.Context().Err() == nil {
 						time.Sleep(time.Millisecond)
 					}
 				}()
@@ -375,15 +383,17 @@ func TestRunRunsRealPrograms(t *testing.T) {
 		{name: "StoppedBySignal", arguments: []string{"--", "/bin/sh", "-c", "kill -TERM $$"}, exit: 143},
 		{name: "NoProgram", arguments: []string{"--", filepath.Join(t.TempDir(), "missing")}, exit: 127},
 		{name: "CantBeRun", arguments: []string{"--", notExecutable}, exit: 126},
-		{name: "TheDeadline", arguments: []string{"--deadline", "1s", "--", "/bin/sleep", "600"}, passes: true, exit: 124},
+		// The program sleeps poolWaitLongest at most, so a deadline that never stops it fails the case, exit 0, in seconds.
+		{name: "TheDeadline", arguments: []string{"--deadline", "1s", "--", "/bin/sleep", strconv.Itoa(int(poolWaitLongest / time.Second))}, passes: true, exit: 124},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
 			deadline := &testDeadline{}
 			if row.passes {
+				// Passes the deadline once the run starts it, and stops looking as the case ends, started or not.
 				go func() {
-					for deadline.pass() == 0 {
+					for deadline.pass() == 0 && t.Context().Err() == nil {
 						time.Sleep(time.Millisecond)
 					}
 				}()
@@ -471,8 +481,14 @@ func TestMeasureHoldsThePoolAlone(t *testing.T) {
 	fake := &commandTools{}
 	result := runCommandWith(t, measuringProject(shared.onDisk(2), seen), []string{"measure"}, map[string]string{pool.VariableTokens: "2", pool.VariablePriority: "Want"}, fake.runner(), shared.host)
 	expectExit(t, result, 0)
-	if got := <-seen; got != "free 0, Held, cores 4" {
-		t.Errorf("the step saw %s, want free 0, Held, cores 4", got)
+	// The run has ended, so the step told seen before then or never ran.
+	select {
+	case got := <-seen:
+		if got != "free 0, Held, cores 4" {
+			t.Errorf("the step saw %s, want free 0, Held, cores 4", got)
+		}
+	default:
+		t.Errorf("the step never ran; the run said:\n%s", result.stderr)
 	}
 	commands := fake.commands()
 	if len(commands) != 1 || !slices.Equal(commands[0].Arguments, []string{"test", "-p=2", "-bench", "."}) || !slices.Contains(commands[0].Variables, "GOMAXPROCS=2") {

@@ -13,7 +13,7 @@ import (
 // project's own step may not take it, since a report holds each step name once.
 const FirstParentStepName = "FirstParent"
 
-// firstParentDescription says what the FirstParent step checks, for --help and explain's declaration, and that
+// firstParentDescription says what the FirstParent step checks, for --help and describe's declaration, and that
 // it is the library's own rather than the project's.
 const firstParentDescription = "the library's own step, run on Integrate or Preview with STEWARD_BASE_COMMIT set and on no other run: the change's first parent is that base"
 

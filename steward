@@ -4,7 +4,7 @@
 # (nexus, source/steward/contract/Commands.md, The entry):
 #
 #	STEWARD_BUILT_FROM=Base STEWARD_BASE_COMMIT=<sha> ./steward verify --report Log
-#	./steward explain --report Log
+#	./steward describe --report Log
 #
 # It builds command/steward from this tree, offline with the go on PATH alone, and runs what it built. steward-go is a
 # workspace: the go.work at the root uses the library at the root and command/steward, so the steward is built on the

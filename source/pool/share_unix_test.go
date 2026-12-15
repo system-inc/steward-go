@@ -33,8 +33,28 @@ func (locked *lockedBuffer) String() string {
 	return locked.buffer.String()
 }
 
+// waitLongest is how long a test waits on the pool for anything, a token, a ticket, a child's line or a run's share,
+// before it fails naming what it waited for: far past what a pool that moves takes, and far short of go test's own
+// timeout, which names nothing.
+const waitLongest = 5 * time.Second
+
+// within waits for one value from values, failing the test past waitLongest, naming what it waited for.
+func within[Value any](t *testing.T, what string, values <-chan Value) Value {
+	t.Helper()
+	timer := time.NewTimer(waitLongest)
+	defer timer.Stop()
+	select {
+	case value := <-values:
+		return value
+	case <-timer.C:
+		t.Fatalf("waited %s for %s, which never came", waitLongest, what)
+	}
+	var none Value
+	return none
+}
+
 // testHost is a host that reads nothing of the machine: sixteen cores, no home, and each niceness it is asked for kept
-// in niceness rather than set, looking at the line every few milliseconds.
+// in niceness rather than set, looking at the line every few milliseconds and waiting in it at most waitLongest.
 func testHost(niceness *[]int, mutex *sync.Mutex) Host {
 	return Host{
 		System:            "darwin",
@@ -49,6 +69,7 @@ func testHost(niceness *[]int, mutex *sync.Mutex) Host {
 		},
 		Now:          time.Now,
 		LookInterval: 5 * time.Millisecond,
+		WaitLongest:  waitLongest,
 	}
 }
 
@@ -62,13 +83,13 @@ func freeTokens(t *testing.T, pool *Pool) int {
 	return look.Free
 }
 
-// waitUntil waits for holds to hold, failing the test past a minute, which only a pool that never moves takes.
+// waitUntil waits for holds to hold, failing the test past waitLongest, which only a pool that never moves takes.
 func waitUntil(t *testing.T, what string, holds func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(time.Minute)
+	deadline := time.Now().Add(waitLongest)
 	for !holds() {
 		if time.Now().After(deadline) {
-			t.Fatalf("%s never happened", what)
+			t.Fatalf("waited %s for %s, which never happened", waitLongest, what)
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
@@ -169,7 +190,7 @@ func TestAloneWaitsForEveryToken(t *testing.T) {
 	default:
 	}
 	other.Release()
-	share := <-taken
+	share := within(t, "the run alone's share once the other run gave its token back", taken)
 	if share == nil {
 		t.FailNow()
 	}
@@ -216,7 +237,12 @@ func TestTheLineIsServedByRungThenArrival(t *testing.T) {
 		lineHolds(t, pool, index+1)
 	}
 	first.Release()
-	running.Wait()
+	served := make(chan struct{})
+	go func() {
+		running.Wait()
+		close(served)
+	}()
+	within(t, "every run in line to be served", served)
 	if want := []string{"Now d", "Must e", "Should c", "Should f", "Want b", "Idea a"}; !slices.Equal(order, want) {
 		t.Errorf("the line was served %v, want %v", order, want)
 	}
@@ -251,7 +277,7 @@ func TestAShareWaitsForATokenAnotherProcessHolds(t *testing.T) {
 	default:
 	}
 	other.stop()
-	share := <-taken
+	share := within(t, "the share once the other process ended", taken)
 	if share == nil {
 		t.FailNow()
 	}
@@ -317,7 +343,7 @@ func TestWaitingEnds(t *testing.T) {
 	}()
 	lineHolds(t, pool, 1)
 	stop()
-	if failure := <-ended; failure == nil {
+	if failure := within(t, "the wait to end once its context ended", ended); failure == nil {
 		t.Error("a wait whose context ended took a share")
 	}
 	lineHolds(t, pool, 0)

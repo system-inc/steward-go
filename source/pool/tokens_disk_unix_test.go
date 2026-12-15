@@ -27,7 +27,7 @@ func startSqlite(t *testing.T, sqlite string, path string, script string, hold b
 	t.Helper()
 	command := exec.Command(sqlite, "-init", os.DevNull, "-batch", "-bail", path)
 	command.Env = []string{}
-	started := startProcess(t, command)
+	started := startProcess(t, "sqlite3", command)
 	if _, failure := started.input.Write([]byte(script)); failure != nil {
 		t.Fatal(failure)
 	}

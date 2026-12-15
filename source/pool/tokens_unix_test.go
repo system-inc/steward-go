@@ -20,9 +20,12 @@ import (
 // gets, so no helper reads the machine's configuration.
 const helperVariable = "STEWARD_POOL_TEST_HELPER"
 
-// helper is a process of the test binary a case started, acting as helperProcess says, and stopped by ending its input
-// as the case ends, never by a signal.
+// helper is a process a case started, the test binary acting as helperProcess says or the machine's sqlite3, and
+// stopped by ending its input as the case ends; only one that doesn't end then is stopped by a signal, its own.
 type helper struct {
+	t *testing.T
+	// name says the process in a failure, as the helper's action or the program's.
+	name    string
 	command *exec.Cmd
 	input   io.WriteCloser
 	lines   *bufio.Scanner
@@ -35,12 +38,12 @@ func startHelper(t *testing.T, action string, arguments ...string) *helper {
 	command := exec.Command(os.Args[0], append([]string{"-test.run=^TestHelperProcess$", "--", action}, arguments...)...)
 	command.Env = []string{helperVariable + "=1"}
 	command.Stderr = os.Stderr
-	return startProcess(t, command)
+	return startProcess(t, "the helper "+action, command)
 }
 
-// startProcess starts command with its input a pipe and its output read line by line, and stops it as the case ends by
-// closing its input and waiting for it.
-func startProcess(t *testing.T, command *exec.Cmd) *helper {
+// startProcess starts command, named name, with its input a pipe and its output read line by line, and stops it as the
+// case ends by closing its input and waiting for it.
+func startProcess(t *testing.T, name string, command *exec.Cmd) *helper {
 	t.Helper()
 	input, failure := command.StdinPipe()
 	if failure != nil {
@@ -53,25 +56,48 @@ func startProcess(t *testing.T, command *exec.Cmd) *helper {
 	if failure := command.Start(); failure != nil {
 		t.Fatal(failure)
 	}
-	started := &helper{command: command, input: input, lines: bufio.NewScanner(output)}
+	started := &helper{t: t, name: name, command: command, input: input, lines: bufio.NewScanner(output)}
 	t.Cleanup(started.stop)
 	return started
 }
 
-// line is the next line the helper said, empty once it has said all it will.
+// line is the next line the helper said, empty once it has said all it will, failing the case past waitLongest. A read
+// still waiting then ends as the case's cleanup stops the helper.
 func (started *helper) line() string {
-	if !started.lines.Scan() {
-		return ""
-	}
-	return started.lines.Text()
+	started.t.Helper()
+	said := make(chan string, 1)
+	go func() {
+		if !started.lines.Scan() {
+			said <- ""
+			return
+		}
+		said <- started.lines.Text()
+	}()
+	return within(started.t, "a line from "+started.name, said)
 }
 
-// stop ends the helper's input and waits for it to end, which it does once its input ends, whatever it holds.
+// stop ends the helper's input and waits for it to end, which it does once its input ends, whatever it holds. One that
+// hasn't ended past waitLongest fails the case and is killed, by the process its own start returned, so no case leaves
+// a child running.
 func (started *helper) stop() {
 	// Ignored: an input closed already, by an earlier stop, has nothing left to close.
 	_ = started.input.Close()
-	// Ignored: a helper's exit is what it said, read already.
-	_ = started.command.Wait()
+	ended := make(chan struct{})
+	go func() {
+		// Ignored: a helper's exit is what it said, read already, and a second stop's Wait answers only that it waited.
+		_ = started.command.Wait()
+		close(ended)
+	}()
+	timer := time.NewTimer(waitLongest)
+	defer timer.Stop()
+	select {
+	case <-ended:
+	case <-timer.C:
+		started.t.Errorf("waited %s for %s to end once its input ended, and killed it", waitLongest, started.name)
+		// Ignored: a process that ended between the timer and the kill has nothing left to kill.
+		_ = started.command.Process.Kill()
+		<-ended
+	}
 }
 
 // TestHelperProcess is a helper process when helperVariable is set, and passes at once otherwise. Its action and

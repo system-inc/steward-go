@@ -37,6 +37,10 @@ type Host struct {
 	Now func() time.Time
 	// LookInterval is how long a waiting run waits between its looks. Zero is DefaultLookInterval.
 	LookInterval time.Duration
+	// WaitLongest is how long a run waits in line before it stops waiting, as its waiting context ending would stop it.
+	// Zero waits as long as the line takes, as a real run does. A test's host sets a few seconds, so a pool that never
+	// serves a run fails the test in seconds, saying so, rather than at go test's own timeout.
+	WaitLongest time.Duration
 	// Directory is the pool's directory when STEWARD_POOL_DIRECTORY names none, in place of the account's: a test's own.
 	// Empty is the account's default (DefaultDirectory).
 	Directory string
@@ -143,6 +147,11 @@ func TakeShare(waiting context.Context, host Host, request Request, said io.Writ
 	pool := &Pool{Directory: directory, Tokens: tokens}
 	if failure := pool.Open(); failure != nil {
 		return nil, failure
+	}
+	if host.WaitLongest > 0 {
+		var stopWaiting context.CancelFunc
+		waiting, stopWaiting = context.WithTimeoutCause(waiting, host.WaitLongest, fmt.Errorf("its host lets a run wait at most %s, and the line never served it", host.WaitLongest))
+		defer stopWaiting()
 	}
 	ticket, failure := pool.JoinLine(request.Priority, request.Alone, host.ProcessIdentifier, host.Now())
 	if failure != nil {

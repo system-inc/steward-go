@@ -123,17 +123,17 @@ func checkUnknownCommand(entry string, ran entryRun) []Problem {
 	return problems
 }
 
-// checkExplain holds `./steward explain --report Log` to exiting 0 with a framed report on standard output that reads
+// checkDescribe holds `./steward describe --report Log` to exiting 0 with a framed report on standard output that reads
 // as Passed.
-func checkExplain(entry string, ran entryRun) []Problem {
-	line := commandLine(entry, []string{"explain", "--report", "Log"})
+func checkDescribe(entry string, ran entryRun) []Problem {
+	line := commandLine(entry, []string{"describe", "--report", "Log"})
 	if !ran.ended {
-		return []Problem{{Check: CheckExplain, Message: ran.saying}}
+		return []Problem{{Check: CheckDescribe, Message: ran.saying}}
 	}
 	problems := []Problem{}
 	if ran.exitCode != 0 {
-		problems = append(problems, Problem{Check: CheckExplain, Message: fmt.Sprintf(
-			"%s %s, where explain exits 0; standard error said %s", line, ran.exitSaid(), quoted(ran.standardError))})
+		problems = append(problems, Problem{Check: CheckDescribe, Message: fmt.Sprintf(
+			"%s %s, where describe exits 0; standard error said %s", line, ran.exitSaid(), quoted(ran.standardError))})
 	}
 	options := report.ReadOptions{}
 	if ran.exitCode >= 0 {
@@ -142,13 +142,13 @@ func checkExplain(entry string, ran entryRun) []Problem {
 	read, failure := report.ReadLog(bytes.NewReader(ran.standardOutput), options)
 	switch {
 	case failure != nil:
-		problems = append(problems, Problem{Check: CheckExplain, Message: fmt.Sprintf(
+		problems = append(problems, Problem{Check: CheckDescribe, Message: fmt.Sprintf(
 			"%s printed no report that reads on standard output: %v", line, failure)})
 	case read.Answer == report.AnswerRefused:
-		problems = append(problems, Problem{Check: CheckExplain, Message: fmt.Sprintf(
+		problems = append(problems, Problem{Check: CheckDescribe, Message: fmt.Sprintf(
 			"%s printed no report that reads on standard output: %v", line, read.Refusal)})
 	case read.Outcome != report.OutcomePassed:
-		problems = append(problems, Problem{Check: CheckExplain, Message: fmt.Sprintf(
+		problems = append(problems, Problem{Check: CheckDescribe, Message: fmt.Sprintf(
 			"%s printed a report that reads as %s, not Passed", line, read.Outcome)})
 	}
 	return problems
@@ -157,7 +157,7 @@ func checkExplain(entry string, ran entryRun) []Problem {
 // checkArguments holds a flag holding spaces and quotes to reaching the steward whole: it is refused with 2, and
 // standard error names all of it, as given or quoted.
 func checkArguments(entry string, ran entryRun) []Problem {
-	line := commandLine(entry, []string{"explain", "--report", "Log", quotedFlag})
+	line := commandLine(entry, []string{"describe", "--report", "Log", quotedFlag})
 	if !ran.ended {
 		return []Problem{{Check: CheckArguments, Message: ran.saying}}
 	}
@@ -233,8 +233,8 @@ func Problems(root string, options Options) (problems []Problem, failure error) 
 	problems = []Problem{}
 	problems = append(problems, checkHelp(entry, run("--help"))...)
 	problems = append(problems, checkUnknownCommand(entry, run(unknownWord, "--report", "Log"))...)
-	problems = append(problems, checkExplain(entry, run("explain", "--report", "Log"))...)
-	problems = append(problems, checkArguments(entry, run("explain", "--report", "Log", quotedFlag))...)
+	problems = append(problems, checkDescribe(entry, run("describe", "--report", "Log"))...)
+	problems = append(problems, checkArguments(entry, run("describe", "--report", "Log", quotedFlag))...)
 	if changes := snapshotTree(treeRoot, options.SkipPaths).changesSince(before); len(changes) > 0 {
 		named := changes[:min(len(changes), namedPathsBound)]
 		more := ""

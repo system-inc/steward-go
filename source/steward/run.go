@@ -104,10 +104,10 @@ type commandRun struct {
 	stopMachineRead context.CancelFunc
 	// machine is the Machine written, nil while none is: set once before any step starts, and only read after.
 	machine *report.Machine
-	// declared is the Declaration an explain run wrote, so the words it says hold the same install as its report.
+	// declared is the Declaration a describe run wrote, so the words it says hold the same install as its report.
 	declared *report.Declaration
 	// unreadBeneath are the submodules the declared install holds at their pin whose own submodules weren't read, for
-	// explain to name.
+	// describe to name.
 	unreadBeneath []report.InstallModule
 	// changeTree is the change's tree, copied read-only on the first step that asks for it, and workTree its
 	// writable copy that a Tool marked UnderTest runs in, made on the first such tool. Each is removed as the run ends.
@@ -319,8 +319,8 @@ func openReport(destination *string, environment Environment, output *lineGuard)
 func (run *commandRun) execute() report.Outcome {
 	// The machine is read as the run begins, beside reading the inputs and the checkout, and waited for just
 	// before the first step (runSteps), since the report holds it before any step's object. A run refused
-	// before any step stops the reads and writes no Machine, and explain, which runs no step, reads none.
-	if run.held != nil && run.command != report.CommandExplain {
+	// before any step stops the reads and writes no Machine, and describe and explain, which hold no step, read none.
+	if run.held != nil {
 		var machineContext context.Context
 		machineContext, run.stopMachineRead = context.WithCancel(context.Background())
 		defer run.stopMachineRead()
@@ -371,15 +371,15 @@ func (run *commandRun) execute() report.Outcome {
 		}
 	}
 	run.write(report.Begin{Command: run.command, Project: run.project.Name, Commit: commit, Base: inputs.BaseCommit, BuiltFrom: builtFrom, Steps: asked, RunReason: runReason})
-	// Explain reads the install's pins from the commit it explains (Commands.md, describe, The install):
+	// Describe reads the install's pins from the commit it describes (Commands.md, describe, The install):
 	// STEWARD_CHANGE_COMMIT, else STEWARD_BASE_COMMIT, which a Local run of one commit names, else the checkout's
 	// `HEAD`.
-	if run.command == report.CommandExplain {
-		explained := commit
+	if run.command == report.CommandDescribe {
+		described := commit
 		if inputs.ChangeCommit == nil && inputs.BaseCommit != nil {
-			explained = inputs.BaseCommit
+			described = inputs.BaseCommit
 		}
-		problems = append(problems, run.writeDeclaration(errors.Join(problems...) == nil, explained))
+		problems = append(problems, run.writeDeclaration(errors.Join(problems...) == nil, described))
 	}
 	for _, problem := range problems {
 		var held *notNow
@@ -397,7 +397,10 @@ func (run *commandRun) execute() report.Outcome {
 			return report.OutcomeRefused
 		}
 	}
-	if run.command == report.CommandExplain {
+	switch run.command {
+	case report.CommandDescribe:
+		return run.describe()
+	case report.CommandExplain:
 		return run.explain()
 	}
 	return run.runSteps(steps)
@@ -405,9 +408,10 @@ func (run *commandRun) execute() report.Outcome {
 
 // builtFromProblem refuses a run of a command with steps for a project whose steward must be built from the base when
 // the runner didn't build it from the base, so a change can't exempt itself by building the steward that judges it.
-// Explain judges nothing and is how a runner learns the project needs a base build, so it is never refused for this.
+// Describe and explain judge nothing, and describe is how a runner learns the project needs a base build, so neither is
+// ever refused for this.
 func (run *commandRun) builtFromProblem() error {
-	if run.command == report.CommandExplain || !run.project.BuiltFromBase || run.inputs.BuiltFrom == BuiltFromBase {
+	if run.held == nil || !run.project.BuiltFromBase || run.inputs.BuiltFrom == BuiltFromBase {
 		return nil
 	}
 	return fmt.Errorf("this project's steward must be built from the base, and %s isn't Base", VariableBuiltFrom)

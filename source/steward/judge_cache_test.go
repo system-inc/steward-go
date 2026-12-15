@@ -24,7 +24,7 @@ func runStarted(test *testing.T, executable string, builtFrom steward.BuiltFrom,
 
 // TestAJudgeStartedByGoRunIsRefusedWhenBuiltFromTheBase holds the run to libraries/nexus/source/steward/contract/
 // Commands.md's entry: a steward built from the base whose own program `go run` built, from go's build cache, which a
-// step's code can write, refuses before any step, explain included, exit 2, its report holding no step, its reason
+// step's code can write, refuses before any step, describe included, exit 2, its report holding no step, its reason
 // naming go run; built from the change, a person's run, it runs.
 func TestAJudgeStartedByGoRunIsRefusedWhenBuiltFromTheBase(test *testing.T) {
 	test.Parallel()
@@ -32,14 +32,14 @@ func TestAJudgeStartedByGoRunIsRefusedWhenBuiltFromTheBase(test *testing.T) {
 		"/tmp/go-build1422259703/b001/exe/steward",
 		"/private/var/folders/xy/T/go-build640813726/b001/exe/steward",
 	} {
-		for _, arguments := range [][]string{{"verify"}, {"explain"}} {
+		for _, arguments := range [][]string{{"verify"}, {"describe"}} {
 			fromBase := runStarted(test, executable, steward.BuiltFromBase, arguments...)
 			expectExit(test, fromBase, 2)
 			read := readLog(test, fromBase)
-			// Explain says its declaration before the refusal, as on every refused explain, and judges nothing.
+			// Describe says its declaration before the refusal, as on every refused describe, and judges nothing.
 			want := map[string]string{
-				"verify":  "Begin Verify End Refused",
-				"explain": "Begin Explain Declaration End Refused",
+				"verify":   "Begin Verify End Refused",
+				"describe": "Begin Describe Declaration End Refused",
 			}
 			if said := strings.Join(describe(read), " "); said != want[arguments[0]] {
 				test.Errorf("%s started at %s wrote %s, want %s", arguments[0], executable, said, want[arguments[0]])

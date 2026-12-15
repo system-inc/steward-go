@@ -19,7 +19,7 @@ import (
 // found and named by the check it breaks.
 
 // fakeStewardSource is a fake steward as a shell script: it says its help, refuses a command it doesn't hold or an
-// argument explain doesn't take with 2, naming it as a real steward does, and answers explain with the framed report
+// argument describe doesn't take with 2, naming it as a real steward does, and answers describe with the framed report
 // in reportFile. It fails every run whose variables hold a runner's own or whose `TMPDIR` isn't a directory in
 // scratchParent, so a check that let either through finds every run broken.
 func fakeStewardSource(reportFile string, scratchParent string) string {
@@ -33,7 +33,7 @@ case "${1-}" in
 	echo 'steward <command> [flags]'
 	exit 0
 	;;
-explain) ;;
+describe) ;;
 *)
 	echo "steward: refused: \"${1-}\" is no command" >&2
 	exit 2
@@ -45,22 +45,22 @@ while [ "$#" -gt 0 ]; do
 		shift 2
 		continue
 	fi
-	echo "steward: refused: steward explain doesn't take the argument \"$1\"" >&2
+	echo "steward: refused: steward describe doesn't take the argument \"$1\"" >&2
 	exit 2
 done
 cat '` + reportFile + `'
 `
 }
 
-// explainReport is the framed report a steward's explain prints on the log, from the library's own steward.
-func explainReport(test *testing.T) []byte {
+// describeReport is the framed report a steward's describe prints on the log, from the library's own steward.
+func describeReport(test *testing.T) []byte {
 	test.Helper()
 	var standardOutput bytes.Buffer
 	var standardError bytes.Buffer
 	project := steward.Project{Name: "example", Verify: &steward.Command{Steps: []steward.Step{
 		{Name: "Tests", Phase: report.PhaseTest, Run: func(*steward.Context) error { return nil }},
 	}}}
-	exit := steward.Run(project, []string{"explain", "--report", "Log"}, steward.Environment{
+	exit := steward.Run(project, []string{"describe", "--report", "Log"}, steward.Environment{
 		StandardOutput:   &standardOutput,
 		StandardError:    &standardError,
 		Variables:        map[string]string{},
@@ -68,7 +68,7 @@ func explainReport(test *testing.T) []byte {
 		Now:              func() time.Time { return time.Date(2026, time.December, 6, 12, 0, 0, 0, time.UTC) },
 	})
 	if exit != 0 {
-		test.Fatalf("the library's explain exits %d:\n%s", exit, standardError.String())
+		test.Fatalf("the library's describe exits %d:\n%s", exit, standardError.String())
 	}
 	return standardOutput.Bytes()
 }
@@ -92,7 +92,7 @@ func writeFakeRepository(test *testing.T, body *string, permissions os.FileMode)
 		scratchParent: filepath.Join(directory, "scratch"),
 	}
 	stewardDirectory, tools := filepath.Join(directory, "steward"), filepath.Join(directory, "tools")
-	reportFile := filepath.Join(directory, "explain.log")
+	reportFile := filepath.Join(directory, "describe.log")
 	for _, made := range []string{repository.root, repository.scratchParent, stewardDirectory, tools} {
 		if failure := os.Mkdir(made, 0o755); failure != nil {
 			test.Fatal(failure)
@@ -107,7 +107,7 @@ func writeFakeRepository(test *testing.T, body *string, permissions os.FileMode)
 			test.Fatal(failure)
 		}
 	}
-	if failure := os.WriteFile(reportFile, explainReport(test), 0o644); failure != nil {
+	if failure := os.WriteFile(reportFile, describeReport(test), 0o644); failure != nil {
 		test.Fatal(failure)
 	}
 	source := fakeStewardSource(reportFile, repository.scratchParent)
@@ -227,7 +227,7 @@ var faultRows = []faultRow{
 	},
 	{
 		name: "StandardOutputSwallowed", body: new(`exec fake-steward "$@" > /dev/null`), permissions: 0o755,
-		checks: []Check{CheckHelp, CheckExplain}, part: "printed no report that reads on standard output",
+		checks: []Check{CheckHelp, CheckDescribe}, part: "printed no report that reads on standard output",
 	},
 	{
 		name: "StandardErrorSwallowed", body: new(`exec fake-steward "$@" 2> /dev/null`), permissions: 0o755,
@@ -240,7 +240,7 @@ var faultRows = []faultRow{
 	},
 	{
 		name: "AnExitOfItsOwn", body: new("fake-steward \"$@\"\nexit 3"), permissions: 0o755,
-		checks: []Check{CheckHelp, CheckUnknownCommand, CheckExplain, CheckExplain, CheckArguments},
+		checks: []Check{CheckHelp, CheckUnknownCommand, CheckDescribe, CheckDescribe, CheckArguments},
 		part:   "./steward --help exited 3, where help exits 0; standard error said nothing",
 	},
 	{
@@ -276,7 +276,7 @@ func TestAnEntryThatNeverEndsIsStoppedAtTheBound(test *testing.T) {
 	for _, problem := range problems {
 		checks = append(checks, problem.Check)
 	}
-	want := []Check{CheckHelp, CheckUnknownCommand, CheckExplain, CheckArguments}
+	want := []Check{CheckHelp, CheckUnknownCommand, CheckDescribe, CheckArguments}
 	if !slices.Equal(checks, want) {
 		test.Errorf("found %v, want %v: %+v", checks, want, problems)
 	}

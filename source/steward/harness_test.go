@@ -130,7 +130,8 @@ func runCommand(t *testing.T, project steward.Project, given setup) ran {
 }
 
 // testPool is a pool host that reads nothing of the machine: four cores, a pool directory of the test's own in place
-// of the account's, and each niceness it is asked for kept in niceness, when not nil, rather than set.
+// of the account's, each niceness it is asked for kept in niceness, when not nil, rather than set, and a wait in its line
+// of at most poolWaitLongest.
 func testPool(t *testing.T, niceness *nicenessKept) pool.Host {
 	t.Helper()
 	return pool.Host{
@@ -145,9 +146,15 @@ func testPool(t *testing.T, niceness *nicenessKept) pool.Host {
 		},
 		Now:          time.Now,
 		LookInterval: 5 * time.Millisecond,
+		WaitLongest:  poolWaitLongest,
 		Directory:    filepath.Join(t.TempDir(), "pool"),
 	}
 }
+
+// poolWaitLongest is how long a test waits on the pool for anything, a run's share, its command or the deadline it
+// passes, before it fails naming what it waited for: far past what a pool that moves takes, and far short of go test's
+// own timeout, which names nothing.
+const poolWaitLongest = 5 * time.Second
 
 // nicenessKept is every niceness a test's pool host was asked for, in order.
 type nicenessKept struct {

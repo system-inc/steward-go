@@ -397,8 +397,8 @@ type EventNumber float64
 type EventBoolean bool
 
 // Declaration is what the project checks and needs, for people and for runners. It is the second object of a Describe
-// report and appears in no other, except an Explain report's second object, which the reader still accepts until
-// steward-go's writers write describe.
+// report and appears in no other, except an Explain report's second object from a steward older than the standard,
+// which the reader still accepts.
 type Declaration struct {
 	// Commands are the standard commands the project holds, each with its steps in order. A command it doesn't
 	// hold is absent.
@@ -465,7 +465,7 @@ type DeclaredCommand struct {
 type DeclaredStep struct {
 	Name  string
 	Phase Phase
-	// Description says in words what the step checks or does, for --help and explain. Nil when the project
+	// Description says in words what the step checks or does, for --help and describe. Nil when the project
 	// gives none.
 	Description *string
 }

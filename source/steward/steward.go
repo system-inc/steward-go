@@ -22,20 +22,21 @@ import (
 )
 
 // Project is everything a project declares about its steward: who it is, what it needs, what it reads,
-// what it measures and prints, and the steps of each standard command it holds. Explain is always held and built in.
+// what it measures and prints, and the steps of each standard command it holds. Describe and explain are always held
+// and built in.
 type Project struct {
 	// Name is the project's own name for itself, as Begin carries it.
 	Name string
-	// Toolchains maps each toolchain the project needs to its version, for explain's declaration.
+	// Toolchains maps each toolchain the project needs to its version, for describe's declaration.
 	Toolchains map[string]string
 	// ToolchainVersions says how to ask a declared toolchain which version it is, for the report's Machine.
 	// Go, declared and not named here, is asked by `go env GOVERSION`; any other toolchain not named here
 	// isn't asked, and the Machine leaves it out.
 	ToolchainVersions map[string]VersionCommand
 	// Install derives what a box holds before the job starts (libraries/nexus/source/steward/contract/Commands.md,
-	// explain, The install) from the project's own pins, through a function such as GoInstall. Explain calls it as it
+	// describe, The install) from the project's own pins, through a function such as GoInstall. Describe calls it as it
 	// runs, so no other command reads the pins, and an install it can't derive, or one the declaration can't hold,
-	// refuses explain, naming why. Nil declares none, as does a derived install whose Install is nil.
+	// refuses describe, naming why. Nil declares none, as does a derived install whose Install is nil.
 	Install func(InstallSource) (DerivedInstall, error)
 	// Inputs are the variables the project reads beyond the STEWARD_ ones and those the library's own helpers read,
 	// such as a toolchain's root. A step reads one through Context.Variable, which reads no variable this list doesn't
@@ -48,7 +49,7 @@ type Project struct {
 	// declaration would require.
 	Events []report.DeclaredEvent
 	// BuiltFromBase says the project's steward must be built from the base, so a change can't exempt itself: a run of
-	// a command with steps whose STEWARD_BUILT_FROM isn't Base is refused before any step, and explain, which judges
+	// a command with steps whose STEWARD_BUILT_FROM isn't Base is refused before any step, and describe, which judges
 	// nothing, runs and says so. False when either build will do.
 	BuiltFromBase bool
 
@@ -76,7 +77,7 @@ type Step struct {
 	// Name is unique within the command, since a report holds each step name once.
 	Name  string
 	Phase report.Phase
-	// Description says in a line what the step checks or does, for --help and explain's declaration. Empty
+	// Description says in a line what the step checks or does, for --help and describe's declaration. Empty
 	// says nothing, and the declaration leaves it out.
 	Description string
 	// Run does the step's work. Nil is Passed; Replayed(), Refuse(reason) and NotNow(reason) say the rest;

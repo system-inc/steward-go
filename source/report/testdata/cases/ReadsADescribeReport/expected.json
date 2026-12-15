@@ -7,7 +7,7 @@
             "type": "Begin",
             "format": "StewardReport",
             "version": 1,
-            "command": "Explain",
+            "command": "Describe",
             "project": "example"
         },
         {
@@ -30,8 +30,8 @@
                 "go": "1.27.4"
             },
             "inputs": [
-                "STEWARD_EVENT",
-                "STEWARD_CACHE"
+                "STEWARD_RUN_REASON",
+                "STEWARD_CACHE_DIRECTORY"
             ],
             "metrics": [
                 {

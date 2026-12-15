@@ -34,7 +34,8 @@ var commandWords = []struct {
 	{word: "measure", command: report.CommandMeasure, description: "how fast is it, on the project's named reference?"},
 	{word: "release", command: report.CommandRelease, description: "build, sign, package, publish"},
 	{word: "generate", command: report.CommandGenerate, description: "rebuild everything derived, then fail on drift"},
-	{word: "explain", command: report.CommandExplain, description: "what this project checks and needs; a report in plain words"},
+	{word: "describe", command: report.CommandDescribe, description: "what this project checks and needs"},
+	{word: "explain", command: report.CommandExplain, description: "a report in plain words"},
 }
 
 // flagNamePattern is a flag's name: small letters and digits, words joined by single dashes.
@@ -46,7 +47,7 @@ type invocation struct {
 	// command is empty when the arguments name no command this package knows.
 	command report.Command
 	word    string
-	// held is the project's command, nil for explain and for a command the project doesn't hold.
+	// held is the project's command, nil for describe, explain and a command the project doesn't hold.
 	held *Command
 	help bool
 	// reportDestination is nil when no --report was given.
@@ -120,7 +121,7 @@ func parseArguments(project Project, arguments []string) invocation {
 		parsed.commandProblem = fmt.Errorf("%q is no command; name one of %s", arguments[0], commandList())
 		return parsed
 	}
-	if parsed.command != report.CommandExplain {
+	if parsed.command != report.CommandDescribe && parsed.command != report.CommandExplain {
 		parsed.held = heldCommand(project, parsed.command)
 		if parsed.held == nil {
 			parsed.commandProblem = fmt.Errorf("this project doesn't hold %s", parsed.word)
@@ -207,6 +208,11 @@ func parseArguments(project Project, arguments []string) invocation {
 		}
 		parsed.flags[name] = value
 	}
+	// Explain reads a report, so one given none is refused, pointing at describe, which prints the project's declaration.
+	// Asking for help reads no report, and needs none.
+	if parsed.command == report.CommandExplain && !parsed.help && parsed.path == "" {
+		refuse(errors.New("explain reads a report and was given none; steward describe prints this project's declaration"))
+	}
 	// Publishing can't be taken back, so release names the version it publishes before any step runs. Asking
 	// for help runs no step, and needs no version.
 	if parsed.command == report.CommandRelease && parsed.held != nil && !parsed.help {
@@ -287,7 +293,7 @@ func writeHelp(destination io.Writer, project Project, parsed invocation) {
 	if parsed.command == "" {
 		fmt.Fprintf(destination, "steward <command> [flags]\n\n")
 		for _, known := range commandWords {
-			if known.command == report.CommandExplain || heldCommand(project, known.command) != nil {
+			if known.command == report.CommandDescribe || known.command == report.CommandExplain || heldCommand(project, known.command) != nil {
 				fmt.Fprintf(destination, "  %-10s %s\n", known.word, known.description)
 			}
 		}
@@ -302,14 +308,14 @@ func writeHelp(destination io.Writer, project Project, parsed invocation) {
 		}
 		usage := "steward " + known.word + " [flags]"
 		if known.command == report.CommandExplain {
-			usage = "steward explain [<report>] [flags]"
+			usage = "steward explain <report> [flags]"
 		}
 		fmt.Fprintf(destination, "%s\n\n%s\n", usage, capitalized(known.description))
 		if known.command == report.CommandExplain {
-			fmt.Fprintf(destination, "\nWith no report, says what this project checks and needs. With a report, a file or a log holding\nframes, says in plain words what ran, what failed and why, and what was measured.\n")
+			fmt.Fprintf(destination, "\nReads a report, a file or a log holding frames, and says in plain words what ran, what failed and\nwhy, and what was measured.\n")
 		}
 	}
-	// The steps are said as explain's declaration holds them, in the order they run, so help and explain
+	// The steps are said as describe's declaration holds them, in the order they run, so help and describe
 	// never tell a person two different things.
 	for _, declared := range declarationOf(project).Commands {
 		if declared.Command != parsed.command {

@@ -76,6 +76,25 @@ func TestADescribeReportHoldsItsDeclarationSecond(t *testing.T) {
 	}
 }
 
+// TestAnExplainReportHoldsBeginAndEnd reads an Explain report of Begin and End alone, as explain writes its own, and
+// one holding a Declaration second, as a steward older than the standard wrote every Explain report, which the reader
+// still accepts. A Declaration anywhere else in an Explain report is refused.
+func TestAnExplainReportHoldsBeginAndEnd(t *testing.T) {
+	t.Parallel()
+	explainBegin := `{"type":"Begin","format":"StewardReport","version":1,"command":"Explain","project":"example"}`
+	declaration := `{"type":"Declaration","commands":{},` + declarationEnd
+	for name, lines := range map[string][]string{
+		"BeginAndEnd":              {explainBegin, describeEnd},
+		"AnOlderDeclarationSecond": {explainBegin, declaration, describeEnd},
+	} {
+		if result := readLines(t, 0, lines...); result.Answer != AnswerRead || result.Outcome != OutcomePassed {
+			t.Errorf("%s answered %s, %s, %v", name, result.Answer, result.Outcome, result.Refusal)
+		}
+	}
+	misplaced := readLines(t, 0, explainBegin, `{"type":"Count","name":"c","value":1}`, declaration, describeEnd)
+	expectRefusedAt(t, misplaced, ReasonObjectMisplaced, 3, "")
+}
+
 // TestABeginNamesOneRunReason holds a Begin to one run reason: its runReason, or its older event, which the reader
 // still accepts from a steward older than the standard, and never both.
 func TestABeginNamesOneRunReason(t *testing.T) {

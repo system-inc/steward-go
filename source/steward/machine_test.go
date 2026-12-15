@@ -332,7 +332,7 @@ func TestMachineBeforeASkippedFirstStep(t *testing.T) {
 	}
 }
 
-// TestMachineNotReadWhenNothingRuns writes no Machine for a run refused before any step, nor for explain, which
+// TestMachineNotReadWhenNothingRuns writes no Machine for a run refused before any step, nor for describe, which
 // runs no step.
 func TestMachineNotReadWhenNothingRuns(t *testing.T) {
 	t.Parallel()
@@ -343,22 +343,22 @@ func TestMachineNotReadWhenNothingRuns(t *testing.T) {
 	}
 
 	var stdout bytes.Buffer
-	explained := &fakeMachine{system: "darwin", commands: macCommands()}
-	steward.Run(passingProject(nil, nil), []string{"explain", "--report", "Log"}, steward.Environment{
+	described := &fakeMachine{system: "darwin", commands: macCommands()}
+	steward.Run(passingProject(nil, nil), []string{"describe", "--report", "Log"}, steward.Environment{
 		StandardOutput:   &stdout,
 		WorkingDirectory: t.TempDir(),
 		Now:              fakeClock(),
-		Machine:          explained.reader(t),
+		Machine:          described.reader(t),
 	})
 	for _, object := range describe(readLog(t, ran{exit: 0, stdout: stdout.String()})) {
 		if object == "Machine" {
-			t.Errorf("explain wrote a Machine")
+			t.Errorf("describe wrote a Machine")
 		}
 	}
-	explained.mutex.Lock()
-	defer explained.mutex.Unlock()
-	if len(explained.asked) != 0 {
-		t.Errorf("explain read the machine: %v", explained.asked)
+	described.mutex.Lock()
+	defer described.mutex.Unlock()
+	if len(described.asked) != 0 {
+		t.Errorf("describe read the machine: %v", described.asked)
 	}
 }
 

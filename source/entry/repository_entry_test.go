@@ -16,8 +16,8 @@ import (
 // builds nothing.
 //
 // A tree with no `.git`, as a change's tree copied for a run built from the base is, holds no commit of its own,
-// and explain reads the submodule pins `.gitmodules` names from the commit it explains in a history. The entry is then
-// checked with the history and the change the run that copied the tree was handed, so explain reads there the pins
+// and describe reads the submodule pins `.gitmodules` names from the commit it describes in a history. The entry is then
+// checked with the history and the change the run that copied the tree was handed, so describe reads there the pins
 // it reads in the checkout. A copied tree whose run named no history to read them from can't be checked whole, and the
 // test says so and stops.
 func TestThisRepositorysOwnEntryHolds(test *testing.T) {
@@ -38,7 +38,7 @@ func TestThisRepositorysOwnEntryHolds(test *testing.T) {
 	}
 }
 
-// copiedTreeInputs are the inputs explain reads the submodule pins by in a tree copied with no `.git`: the history and
+// copiedTreeInputs are the inputs describe reads the submodule pins by in a tree copied with no `.git`: the history and
 // the change this test's own run was handed, since the tree is the change's. A history named relative to the
 // checkout's root, which this tree isn't, or none at all, names nothing here, so the test is skipped, saying why.
 func copiedTreeInputs(test *testing.T) []string {
@@ -46,7 +46,7 @@ func copiedTreeInputs(test *testing.T) []string {
 	history, change := os.Getenv("STEWARD_GIT_REPOSITORY"), os.Getenv("STEWARD_CHANGE_COMMIT")
 	if !filepath.IsAbs(history) || change == "" {
 		test.Skip("the tree holds no .git, and this run names no absolute STEWARD_GIT_REPOSITORY and no STEWARD_CHANGE_COMMIT, " +
-			"so explain has no history to read the submodule pins from")
+			"so describe has no history to read the submodule pins from")
 	}
 	return []string{"STEWARD_GIT_REPOSITORY=" + history, "STEWARD_CHANGE_COMMIT=" + change}
 }
