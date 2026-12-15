@@ -121,6 +121,10 @@ type commandRun struct {
 	// that wide (sharedGoTool): a measure's own share once it holds it, or else the share the steward was started
 	// inside, as STEWARD_POOL_CORES says it, read once as the run begins. 0 is no share.
 	poolCores int
+	// poolHoldsEveryToken says the run's own share holds every token, as a measure's does, so a go its tools start
+	// takes no -p or `GOMAXPROCS` from poolCores (sharedGoTool). False inside a parent's share, whose tokens it can't
+	// see.
+	poolHoldsEveryToken bool
 }
 
 // countedObjects counts the objects of one type a report holds a bounded number of: those written, and those left out
@@ -188,6 +192,12 @@ func Run(project Project, arguments []string, environment Environment) int {
 		return exitCodes[report.OutcomeRefused]
 	}
 
+	// A retired name refuses the steward before anything runs, whatever it was asked (retiredVariableProblem). Help and
+	// a command line naming no command the project holds write no report, so they say it on standard error alone; a
+	// command that writes one says it in its End too (execute).
+	if retired := retiredVariableProblem(environment); retired != nil && (parsed.help || parsed.command == "") {
+		return refuse(retired)
+	}
 	// Help beside a command the project doesn't hold, or an argument it doesn't know, isn't help: the run is
 	// refused, and where a command is named its report says so below.
 	if parsed.help && parsed.commandProblem == nil && parsed.argumentProblem == nil {
@@ -343,8 +353,11 @@ func (run *commandRun) execute() report.Outcome {
 	if run.held != nil {
 		steps = orderedSteps(run.held, (run.inputs.RunReason == report.RunReasonIntegrate || run.inputs.RunReason == report.RunReasonPreview) && run.inputs.BaseCommit != nil)
 	}
+	// A retired name comes first, before any other refusal, since a runner that set one learns from it to set the new
+	// names whatever else it asked.
 	problems := []error{
-		run.invocation.commandProblem, run.invocation.argumentProblem, validateProject(run.project), inputProblem,
+		retiredVariableProblem(run.environment), run.invocation.commandProblem, run.invocation.argumentProblem,
+		validateProject(run.project), inputProblem,
 		run.askedProblem(steps), run.previewProblem(steps), run.measurePoolProblem(),
 	}
 	// Every problem a run is refused for before any step is known before Begin is written, so Begin names the steps

@@ -62,8 +62,8 @@ const (
 // would move the cached result of every test that reads it whenever its run held another token.
 const TokenHeldValue = "Held"
 
-// VariableGoThreads is the variable a Go command takes its threads from, which a share sets for a go it starts, beside
-// the -p on its line (GoShare).
+// VariableGoThreads is the variable a Go command takes its threads from, which a share that doesn't hold every token
+// sets for a go it starts, beside the -p on its line (GoShare).
 const VariableGoThreads = "GOMAXPROCS"
 
 // TokensMost is the most tokens a pool may hold, far past any machine's cores divided by four.
@@ -204,15 +204,20 @@ func CoresWorth(cores int, tokens int, held int) int {
 // largest whole number whose square is at most cores and which divides them, and packages, its -p, how many packages
 // it builds or tests at once, is cores divided by that. `GOMAXPROCS` alone is no budget, since go's -p defaults to it:
 // eight meant up to eight test binaries at eight threads each, and the load stayed at 107 to 140 on sixteen cores. So a
-// share costs about -p times `GOMAXPROCS` threads, and a lone long test binary gains threads as a run widens.
-func GoShare(cores int) (packages int, threads int) {
+// share costs about -p times `GOMAXPROCS` threads, and a lone long test binary gains threads as a run widens. A run
+// holding every token, as measure and `run --alone` do, shares the machine with nothing, so it sets neither, sets
+// false, and Go takes the whole machine as it would unheld.
+func GoShare(cores int, holdsEveryToken bool) (packages int, threads int, sets bool) {
+	if holdsEveryToken {
+		return 0, 0, false
+	}
 	threads = 1
 	for candidate := 1; candidate*candidate <= cores; candidate++ {
 		if cores%candidate == 0 {
 			threads = candidate
 		}
 	}
-	return max(1, cores/threads), threads
+	return max(1, cores/threads), threads, true
 }
 
 // DefaultDirectory is the pool's directory when STEWARD_POOL_DIRECTORY names none: steward/pool in the user cache

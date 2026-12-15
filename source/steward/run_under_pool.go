@@ -197,6 +197,10 @@ func runUnderPool(arguments []string, environment Environment) int {
 		fmt.Fprintf(environment.StandardError, "steward run: refused: %s\n", problem)
 		return exitCodes[report.OutcomeRefused]
 	}
+	// A retired name refuses run before anything else, its help among it (retiredVariableProblem).
+	if retired := retiredVariableProblem(environment); retired != nil {
+		return refuse(retired)
+	}
 	parsed, failure := parseRunArguments(arguments)
 	if failure != nil {
 		return refuse(failure)
@@ -259,7 +263,7 @@ func runCommandHeld(environment Environment, share *pool.Share, program string, 
 		cores = parentCores(environment)
 	}
 	// A go named by its path runs at the share's width as one named by its word does.
-	tool := sharedGoTool(Tool{Name: filepath.Base(name), Arguments: parsed.command[1:], Variables: share.Variables()}, cores)
+	tool := sharedGoTool(Tool{Name: filepath.Base(name), Arguments: parsed.command[1:], Variables: share.Variables()}, cores, share.HoldsEveryToken)
 	variables, failure := toolVariables(environment.Variables, tool)
 	if failure != nil {
 		fmt.Fprintf(environment.StandardError, "steward run: %s can't be started: %s\n", plain(strconv.Quote(name)), plain(failure.Error()))
@@ -357,5 +361,6 @@ func (run *commandRun) takeMeasureShare() (*pool.Share, report.Outcome) {
 	maps.Copy(variables, share.Variables())
 	run.environment.Variables = variables
 	run.poolCores = share.Cores
+	run.poolHoldsEveryToken = share.HoldsEveryToken
 	return share, report.OutcomePassed
 }

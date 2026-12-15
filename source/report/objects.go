@@ -369,6 +369,9 @@ type Declaration struct {
 	// ProjectCommands are the project's own commands, in the project's order, at least one and at most 64. Nil when it
 	// holds none.
 	ProjectCommands []DeclaredProjectCommand
+	// Generators are the project's generators, in the order generate runs them, at least one and at most 64. Nil when
+	// it holds none.
+	Generators []DeclaredGenerator
 	// Toolchains maps each toolchain it needs to the version.
 	Toolchains map[string]string
 	// Inputs are the variables it reads, the STEWARD_ ones and its own.
@@ -436,6 +439,16 @@ type DeclaredProjectCommand struct {
 	// each word small letters and digits joined by single dashes, the first never a standard command's word.
 	Name string
 	// Description says in words what the command does.
+	Description string
+}
+
+// DeclaredGenerator is one generator, which generate runs and verify's Generated step holds the tree to
+// (libraries/nexus/source/steward/contract/Commands.md, generate).
+type DeclaredGenerator struct {
+	// Name is its full words as a person types them after steward generate, joined by single spaces, as
+	// `graphql schema`, held to the grammar a project command's name keeps.
+	Name string
+	// Description says in words what the generator derives.
 	Description string
 }
 

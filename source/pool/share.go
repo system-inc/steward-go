@@ -95,6 +95,10 @@ type Share struct {
 	held []*HeldToken
 	// Cores are the cores the share's tokens are worth, 0 for a share inside its parent's, which holds none of its own.
 	Cores int
+	// HoldsEveryToken says the share holds every token of the pool, borrowed ones included, as a run alone does: it
+	// shares the machine with nothing, so a go it starts takes no -p or `GOMAXPROCS` from it (GoShare). False for a
+	// share inside its parent's, which holds none.
+	HoldsEveryToken bool
 }
 
 // Variables are the variables every command the share starts runs with beside its own: the held mark and the cores
@@ -189,6 +193,7 @@ func TakeShare(waiting context.Context, host Host, request Request, said io.Writ
 		fmt.Fprintf(said, "%s: its niceness couldn't be set to %d: %v\n", request.Subject, Niceness(request.Priority), failure)
 	}
 	share.Cores = CoresWorth(host.Cores(), pool.Tokens, len(share.held))
+	share.HoldsEveryToken = len(share.held) == pool.Tokens
 	taken = true
 	return share, nil
 }

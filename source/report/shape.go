@@ -35,6 +35,9 @@ const (
 	// ProjectCommandsBound is how many of the project's own commands a declaration names, so a steward declaring them
 	// holds them to the bound a reader does.
 	ProjectCommandsBound = 64
+	// GeneratorsBound is how many generators a declaration names, so a steward declaring them holds them to the bound a
+	// reader does.
+	GeneratorsBound = 64
 	// installPathBytes and installPathParts bound an install path's grammar, the one a runner copies a path by.
 	installPathBytes = 128
 	installPathParts = 12
@@ -165,9 +168,9 @@ var (
 	// projectCommandWordPattern is one word of a project's own command's name, the one word a person types for a
 	// command or a group: small letters and digits, joined by single dashes, as a flag's name is spelled.
 	projectCommandWordPattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
-	// standardCommandWords are the standard commands as a person types them, run among them though it judges nothing.
-	// A project's own command never takes one's word first, so it can't stand where a runner expects a verdict or the
-	// machine's pool.
+	// standardCommandWords are the standard commands as a person types them, generate and run among them though they
+	// judge nothing. A project's own command or group, and a generator, never takes one's word first, so none can stand
+	// where a runner expects a verdict, the machine's pool or the tree's writer.
 	standardCommandWords = []string{"verify", "measure", "release", "generate", "describe", "explain", "run"}
 
 	plainText        = textKind(TextBound)
@@ -189,26 +192,9 @@ var (
 	installPathKind  = grammarKind(IsInstallPath)
 	// runReasonKind is Begin's runReason, the run reasons in the order Commands.md lists them.
 	runReasonKind = enumerationKind("Integrate", "Preview", "Warm", "ReleaseCandidate", "Integrated", "Local")
-	// projectCommandNameKind is a declared project command's name: its full words as a person types them after
-	// steward, joined by single spaces, the first never a standard command's word.
+	// projectCommandNameKind is a declared project command's or generator's name: its full words as a person types
+	// them after steward or steward generate, joined by single spaces, the first never a standard command's word.
 	projectCommandNameKind = grammarKind(isProjectCommandName)
-
-	// projectCommandsKind is a declaration's own commands of the project: at least one, since a project holding none
-	// names none, and no name twice.
-	projectCommandsKind = &kind{
-		form: formArray,
-		item: shapeKind(
-			field{name: "name", kind: projectCommandNameKind},
-			field{name: "description", kind: plainText},
-		),
-		bound: ProjectCommandsBound,
-		least: 1,
-		follows: func(items []*jsonValue, index int) bool {
-			return !slices.ContainsFunc(items[:index], func(earlier *jsonValue) bool {
-				return earlier.member("name").text == items[index].member("name").text
-			})
-		},
-	}
 
 	// integrationKind is an Integration's fields.
 	integrationKind = shapeKind(
@@ -367,7 +353,8 @@ var objectShapes = map[ObjectType]*kind{
 			), 0)}),
 			0,
 		)},
-		field{name: "projectCommands", kind: projectCommandsKind, presence: optional},
+		field{name: "projectCommands", kind: namedByWordsKind(ProjectCommandsBound), presence: optional},
+		field{name: "generators", kind: namedByWordsKind(GeneratorsBound), presence: optional},
 		field{name: "toolchains", kind: textToText},
 		field{name: "inputs", kind: arrayKind(plainText, 0)},
 		field{name: "metrics", kind: arrayKind(shapeKind(
@@ -837,6 +824,26 @@ func isProjectCommandName(name string) bool {
 	words := strings.Split(name, " ")
 	return !slices.ContainsFunc(words, func(word string) bool { return !projectCommandWordPattern.MatchString(word) }) &&
 		!slices.Contains(standardCommandWords, words[0])
+}
+
+// namedByWordsKind is a declaration's list of things a person reaches by words, its own commands of the project or its
+// generators, each with what it does, at most bound: at least one, since a project holding none names none, and no
+// name twice.
+func namedByWordsKind(bound int) *kind {
+	return &kind{
+		form: formArray,
+		item: shapeKind(
+			field{name: "name", kind: projectCommandNameKind},
+			field{name: "description", kind: plainText},
+		),
+		bound: bound,
+		least: 1,
+		follows: func(items []*jsonValue, index int) bool {
+			return !slices.ContainsFunc(items[:index], func(earlier *jsonValue) bool {
+				return earlier.member("name").text == items[index].member("name").text
+			})
+		},
+	}
 }
 
 func isLowercaseHex(text string, length int) bool {

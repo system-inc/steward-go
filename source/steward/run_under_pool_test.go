@@ -275,31 +275,46 @@ func TestRunInsideAShareTakesNothing(t *testing.T) {
 
 // TestRunGivesGoItsWidth hands a go that builds or tests its share's width: `GOMAXPROCS` and -p from the cores, -p on
 // the command's own line after its subcommand, and never in `GOFLAGS`. Inside a parent's share it takes the width from
-// the cores the parent's share is worth. A go that builds nothing is run as given.
+// the cores the parent's share is worth. A go that builds nothing is run as given. A run holding every token, alone or
+// on a pool of one token, shares the machine with nothing, so its go takes neither and runs as it would unheld.
 func TestRunGivesGoItsWidth(t *testing.T) {
 	t.Parallel()
+	// Two tokens on four cores, so a run that borrows none holds one, worth two cores: -p 2 on one thread.
+	twoTokens := map[string]string{pool.VariableTokens: "2"}
 	rows := []struct {
 		name      string
+		flags     []string
 		command   []string
 		variables map[string]string
 		arguments []string
-		threads   string
+		// threads is the `GOMAXPROCS` the go runs with, empty when it runs with none.
+		threads string
 	}{
-		{name: "OwnShare", command: []string{"go", "test", "./..."}, arguments: []string{"test", "-p=2", "./..."}, threads: "GOMAXPROCS=2"},
-		{name: "ByItsPath", command: []string{"/usr/local/go/bin/go", "-C", "module", "build", "./..."}, arguments: []string{"-C", "module", "build", "-p=2", "./..."}, threads: "GOMAXPROCS=2"},
+		{name: "OwnShare", command: []string{"go", "test", "./..."}, variables: twoTokens, arguments: []string{"test", "-p=2", "./..."}, threads: "GOMAXPROCS=1"},
+		{name: "ByItsPath", command: []string{"/usr/local/go/bin/go", "-C", "module", "build", "./..."}, variables: twoTokens, arguments: []string{"-C", "module", "build", "-p=2", "./..."}, threads: "GOMAXPROCS=1"},
 		{name: "InsideAParentsShare", command: []string{"go", "vet", "-p=1", "./..."}, variables: map[string]string{pool.VariableTokenHeld: pool.TokenHeldValue, pool.VariableCores: "16"}, arguments: []string{"vet", "-p=4", "-p=1", "./..."}, threads: "GOMAXPROCS=4"},
-		{name: "NothingBuilt", command: []string{"go", "env", "GOOS"}, arguments: []string{"env", "GOOS"}, threads: "GOMAXPROCS=2"},
+		{name: "NothingBuilt", command: []string{"go", "env", "GOOS"}, variables: twoTokens, arguments: []string{"env", "GOOS"}, threads: "GOMAXPROCS=1"},
+		{name: "Alone", flags: []string{"--alone"}, command: []string{"go", "test", "./..."}, variables: twoTokens, arguments: []string{"test", "./..."}},
+		{name: "ThePoolsOneToken", command: []string{"go", "test", "./..."}, arguments: []string{"test", "./..."}},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
 			shared := newPoolRun(t)
 			fake := &commandTools{}
-			result := runOnPool(t, append([]string{"--"}, row.command...), row.variables, fake.runner(), shared.host, nil)
+			arguments := append(append(slices.Clone(row.flags), "--"), row.command...)
+			result := runOnPool(t, arguments, row.variables, fake.runner(), shared.host, nil)
 			expectExit(t, result, 0)
 			commands := fake.commands()
-			if len(commands) != 1 || !slices.Equal(commands[0].Arguments, row.arguments) || !slices.Contains(commands[0].Variables, row.threads) {
-				t.Errorf("ran %+v, want the arguments %v with %s", commands, row.arguments, row.threads)
+			if len(commands) != 1 || !slices.Equal(commands[0].Arguments, row.arguments) {
+				t.Fatalf("ran %+v, want the arguments %v", commands, row.arguments)
+			}
+			threads := slices.IndexFunc(commands[0].Variables, func(variable string) bool { return strings.HasPrefix(variable, "GOMAXPROCS=") })
+			switch {
+			case row.threads == "" && threads >= 0:
+				t.Errorf("ran with %s, want no GOMAXPROCS", commands[0].Variables[threads])
+			case row.threads != "" && !slices.Contains(commands[0].Variables, row.threads):
+				t.Errorf("ran with %v, want %s", commands[0].Variables, row.threads)
 			}
 		})
 	}
@@ -473,7 +488,8 @@ func measuringProject(onDisk *pool.Pool, seen chan<- string) steward.Project {
 }
 
 // TestMeasureHoldsThePoolAlone holds every token of the pool while its steps run, at STEWARD_PRIORITY's rung, each step
-// inside the share, its go at the pool's whole width, and gives the tokens back as it ends.
+// inside the share, its go with no -p or `GOMAXPROCS`, since it shares the machine with nothing, and gives the tokens
+// back as it ends.
 func TestMeasureHoldsThePoolAlone(t *testing.T) {
 	t.Parallel()
 	shared := newPoolRun(t)
@@ -491,8 +507,9 @@ func TestMeasureHoldsThePoolAlone(t *testing.T) {
 		t.Errorf("the step never ran; the run said:\n%s", result.stderr)
 	}
 	commands := fake.commands()
-	if len(commands) != 1 || !slices.Equal(commands[0].Arguments, []string{"test", "-p=2", "-bench", "."}) || !slices.Contains(commands[0].Variables, "GOMAXPROCS=2") {
-		t.Errorf("the step ran %+v", commands)
+	if len(commands) != 1 || !slices.Equal(commands[0].Arguments, []string{"test", "-bench", "."}) ||
+		slices.ContainsFunc(commands[0].Variables, func(variable string) bool { return strings.HasPrefix(variable, "GOMAXPROCS=") }) {
+		t.Errorf("the step ran %+v, want go test -bench . with no -p or GOMAXPROCS", commands)
 	}
 	if got := shared.niceness.list(); !slices.Equal(got, []int{15}) {
 		t.Errorf("its niceness was asked for as %v, want [15]", got)

@@ -6,9 +6,9 @@ import (
 	"testing"
 )
 
-// The rules of nexus's Report.md the golden reports don't hold alone: a Declaration's projectCommands, refused twice,
-// empty or past 64, and named by words in their grammar, the first never a standard command's, as nexus's
-// source/steward/report/StewardReportShape.test.ts holds them; a Describe report's second object, which is its
+// The rules of nexus's Report.md the golden reports don't hold alone: a Declaration's projectCommands and generators,
+// refused twice, empty or past 64, and named by words in their grammar, the first never a standard command's, as
+// nexus's source/steward/report/StewardReportShape.test.ts holds them; a Describe report's second object, which is its
 // Declaration; and an Explain report, which holds none.
 
 const (
@@ -61,6 +61,46 @@ func TestADeclarationsProjectCommands(t *testing.T) {
 		t.Run(refused.name, func(t *testing.T) {
 			t.Parallel()
 			result := readLines(t, 0, describeBegin, declarationWith(refused.projectCommands), describeEnd)
+			expectRefusedAt(t, result, refused.reason, 2, refused.field)
+		})
+	}
+}
+
+// TestADeclarationsGenerators holds generators to the shape projectCommands keeps: a name is words in the grammar, the
+// first never a standard command's word, generate's among them, none twice, at least one and at most 64.
+func TestADeclarationsGenerators(t *testing.T) {
+	t.Parallel()
+	generatorsOf := func(count int) string {
+		generators := make([]string, count)
+		for index := range generators {
+			generators[index] = fmt.Sprintf(`{"name":"schema%d","description":"x"}`, index)
+		}
+		return "[" + strings.Join(generators, ",") + "]"
+	}
+	declaration := func(generators string) string {
+		return `{"type":"Declaration","commands":{},"generators":` + generators + `,` + declarationEnd
+	}
+	reads := readLines(t, 0, describeBegin, declaration(generatorsOf(GeneratorsBound)), describeEnd)
+	if reads.Answer != AnswerRead || reads.Outcome != OutcomePassed {
+		t.Errorf("64 generators answered %s, %s, %v", reads.Answer, reads.Outcome, reads.Refusal)
+	}
+	cases := []struct {
+		name       string
+		generators string
+		reason     Reason
+		field      string
+	}{
+		{name: "GenerateFirst", generators: `[{"name":"generate schema","description":"x"}]`, reason: ReasonValueNotInSet, field: "generators.0.name"},
+		{name: "AWordOutsideTheGrammar", generators: `[{"name":"graphql Schema","description":"x"}]`, reason: ReasonValueNotInSet, field: "generators.0.name"},
+		{name: "ANameGivenTwice", generators: `[{"name":"sources","description":"x"},{"name":"sources","description":"y"}]`, reason: ReasonValueNotInSet, field: "generators.1"},
+		{name: "None", generators: `[]`, reason: ReasonValueNotInSet, field: "generators"},
+		{name: "SixtyFive", generators: generatorsOf(GeneratorsBound + 1), reason: ReasonFieldPastBound, field: "generators"},
+		{name: "NoDescription", generators: `[{"name":"sources"}]`, reason: ReasonFieldMissing, field: "generators.0.description"},
+	}
+	for _, refused := range cases {
+		t.Run(refused.name, func(t *testing.T) {
+			t.Parallel()
+			result := readLines(t, 0, describeBegin, declaration(refused.generators), describeEnd)
 			expectRefusedAt(t, result, refused.reason, 2, refused.field)
 		})
 	}

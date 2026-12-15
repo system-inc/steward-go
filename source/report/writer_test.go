@@ -138,6 +138,10 @@ func describeReport() []Object {
 				}},
 				{Command: CommandMeasure, Steps: []DeclaredStep{{Name: "Speed", Phase: PhaseMeasure}}},
 			},
+			Generators: []DeclaredGenerator{
+				{Name: "graphql schema", Description: "the GraphQL schema each worker serves"},
+				{Name: "sources", Description: "steward/Sources.jsonc, the files a runner copies to build the steward"},
+			},
 			Toolchains: map[string]string{"go": "1.27.4"},
 			Inputs:     []string{"STEWARD_RUN_REASON", "STEWARD_CACHE_DIRECTORY", "EXAMPLE_ROOT"},
 			Metrics:    []DeclaredMetric{{Name: "build", Unit: "s", Better: BetterLower}},

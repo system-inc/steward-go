@@ -433,6 +433,14 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 				command.text("description", value.ProjectCommands[index].Description, TextBound)
 			})
 		}
+		if value.Generators != nil {
+			// A generator's name is what a person types, held to its grammar where it is declared, so it is written as
+			// given.
+			builder.objects("generators", len(value.Generators), func(index int, generator *objectBuilder) {
+				generator.exact("name", value.Generators[index].Name)
+				generator.text("description", value.Generators[index].Description, TextBound)
+			})
+		}
 		builder.textMap("toolchains", value.Toolchains)
 		builder.texts("inputs", value.Inputs, TextBound)
 		builder.objects("metrics", len(value.Metrics), func(index int, metric *objectBuilder) {

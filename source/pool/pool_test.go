@@ -44,10 +44,12 @@ type poolCases struct {
 		Held   int `json:"held"`
 		Worth  int `json:"worth"`
 	} `json:"coresWorth"`
+	// GoShares are null in packages and threads for a run holding every token, which sets neither.
 	GoShares []struct {
-		Cores    int `json:"cores"`
-		Packages int `json:"packages"`
-		Threads  int `json:"threads"`
+		Cores           int  `json:"cores"`
+		HoldsEveryToken bool `json:"holdsEveryToken"`
+		Packages        *int `json:"packages"`
+		Threads         *int `json:"threads"`
 	} `json:"goShares"`
 	DefaultTokens []struct {
 		Cores  int `json:"cores"`
@@ -184,13 +186,19 @@ func TestTheHeldShare(t *testing.T) {
 	}
 }
 
-// TestGoShares splits a Go command's cores between -p and `GOMAXPROCS` as the file does.
+// TestGoShares splits a Go command's cores between -p and `GOMAXPROCS` as the file does, and sets neither for a run
+// holding every token.
 func TestGoShares(t *testing.T) {
 	t.Parallel()
 	for _, entry := range readPoolCases(t).GoShares {
-		packages, threads := GoShare(entry.Cores)
-		if packages != entry.Packages || threads != entry.Threads {
-			t.Errorf("%d cores are -p %d on %d threads, want -p %d on %d", entry.Cores, packages, threads, entry.Packages, entry.Threads)
+		packages, threads, sets := GoShare(entry.Cores, entry.HoldsEveryToken)
+		switch {
+		case entry.Packages == nil || entry.Threads == nil:
+			if sets {
+				t.Errorf("%d cores holding every token %t are -p %d on %d threads, want neither set", entry.Cores, entry.HoldsEveryToken, packages, threads)
+			}
+		case !sets || packages != *entry.Packages || threads != *entry.Threads:
+			t.Errorf("%d cores holding every token %t are -p %d on %d threads, set %t, want -p %d on %d", entry.Cores, entry.HoldsEveryToken, packages, threads, sets, *entry.Packages, *entry.Threads)
 		}
 	}
 }

@@ -220,7 +220,7 @@ func (stepContext *Context) RunTool(tool Tool) (ToolResult, error) {
 	if tool.Directory != "" && !isRelativePath(tool.Directory) {
 		return ToolResult{}, fmt.Errorf("steward: a tool runs in a directory relative to the project's root, with no empty, . or .. segment, and was given %q", tool.Directory)
 	}
-	tool = sharedGoTool(tool, run.poolCores)
+	tool = sharedGoTool(tool, run.poolCores, run.poolHoldsEveryToken)
 	variables, failure := toolVariables(run.environment.Variables, tool)
 	if failure != nil {
 		return ToolResult{}, failure
@@ -601,12 +601,16 @@ func trimmedGoArguments(name string, arguments []string) []string {
 // sharedGoTool is tool run inside a share of the machine's pool worth cores (pool.GoShare): a go that builds or tests
 // takes its -p from them, and its `GOMAXPROCS`, the threads each of its processes uses, unless the step set or unset
 // that itself. No test reads `GOMAXPROCS`, since the runtime's own read is no read go keys a test's result on, so a run
-// that widens moves no cached result. Any other tool, and any tool outside a share, cores 0, is tool as it is.
-func sharedGoTool(tool Tool, cores int) Tool {
+// that widens moves no cached result. A share holding every token shares the machine with nothing, so its go takes
+// neither and runs as it would unheld. Any other tool, and any tool outside a share, cores 0, is tool as it is.
+func sharedGoTool(tool Tool, cores int, holdsEveryToken bool) Tool {
 	if cores < 1 || tool.Name != "go" {
 		return tool
 	}
-	packages, threads := pool.GoShare(cores)
+	packages, threads, sets := pool.GoShare(cores, holdsEveryToken)
+	if !sets {
+		return tool
+	}
 	tool.Arguments = goShareArguments(tool.Arguments, packages)
 	if _, set := tool.Variables[pool.VariableGoThreads]; !set && !slices.Contains(tool.Unset, pool.VariableGoThreads) {
 		tool.Variables = maps.Clone(tool.Variables)

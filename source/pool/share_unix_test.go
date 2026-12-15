@@ -104,17 +104,19 @@ func lineHolds(t *testing.T, pool *Pool, count int) {
 	})
 }
 
-// TestBorrowingByRung borrows by rung from the tokens free as a share is taken, and says the cores they are worth.
+// TestBorrowingByRung borrows by rung from the tokens free as a share is taken, and says the cores they are worth and
+// whether it holds every token.
 func TestBorrowingByRung(t *testing.T) {
 	t.Parallel()
 	rows := []struct {
-		name     string
-		priority Priority
-		waiting  bool
-		free     int
-		cores    int
+		name       string
+		priority   Priority
+		waiting    bool
+		free       int
+		cores      int
+		holdsEvery bool
 	}{
-		{name: "NowEveryFreeToken", priority: PriorityNow, free: 0, cores: 16},
+		{name: "NowEveryFreeToken", priority: PriorityNow, free: 0, cores: 16, holdsEvery: true},
 		{name: "MustAllButOne", priority: PriorityMust, free: 1, cores: 12},
 		{name: "ShouldAllButOne", priority: PriorityShould, free: 1, cores: 12},
 		{name: "ShouldNoneWhileAnyoneWaits", priority: PriorityShould, waiting: true, free: 3, cores: 4},
@@ -146,6 +148,9 @@ func TestBorrowingByRung(t *testing.T) {
 			}
 			if share.Cores != row.cores {
 				t.Errorf("the share is worth %d cores, want %d", share.Cores, row.cores)
+			}
+			if share.HoldsEveryToken != row.holdsEvery {
+				t.Errorf("the share holds every token %t, want %t", share.HoldsEveryToken, row.holdsEvery)
 			}
 			if !slices.Equal(niceness, []int{Niceness(row.priority)}) {
 				t.Errorf("the niceness asked for was %v, want [%d]", niceness, Niceness(row.priority))
@@ -195,8 +200,8 @@ func TestAloneWaitsForEveryToken(t *testing.T) {
 		t.FailNow()
 	}
 	defer share.Release()
-	if share.Cores != 16 || freeTokens(t, pool) != 0 {
-		t.Errorf("the share is worth %d cores with %d tokens free, want 16 and none", share.Cores, freeTokens(t, pool))
+	if share.Cores != 16 || !share.HoldsEveryToken || freeTokens(t, pool) != 0 {
+		t.Errorf("the share is worth %d cores holding every token %t with %d tokens free, want 16, every token and none free", share.Cores, share.HoldsEveryToken, freeTokens(t, pool))
 	}
 	for _, want := range []string{"steward measure: waiting for every token as Should; the pool holds 2", "token 1: another run", "took every token after waiting"} {
 		if !strings.Contains(said.String(), want) {

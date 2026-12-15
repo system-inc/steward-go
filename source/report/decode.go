@@ -185,6 +185,15 @@ func decodeDeclaration(object *jsonValue) Declaration {
 			})
 		}
 	}
+	if generators := object.member("generators"); generators != nil {
+		declaration.Generators = make([]DeclaredGenerator, 0, len(generators.items))
+		for _, generator := range generators.items {
+			declaration.Generators = append(declaration.Generators, DeclaredGenerator{
+				Name:        generator.member("name").text,
+				Description: generator.member("description").text,
+			})
+		}
+	}
 	metrics := object.member("metrics")
 	declaration.Metrics = make([]DeclaredMetric, 0, len(metrics.items))
 	for _, metric := range metrics.items {
