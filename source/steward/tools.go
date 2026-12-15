@@ -11,10 +11,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/system-inc/steward-go/source/pool"
 	"github.com/system-inc/steward-go/source/report"
 )
 
@@ -48,6 +50,8 @@ type ToolRunner struct {
 type ToolExit struct {
 	// Code is the code it exited with: 0, another code, or -1 when a signal stopped it.
 	Code int
+	// Signal is the number of the signal that stopped it, 0 when none did or the system names none.
+	Signal int
 	// OutputEnded is closed once nothing more of the program's output will be written to the command's
 	// writers. Nil means it has ended already, as it has for a runner that answers only once all of it is read.
 	OutputEnded <-chan struct{}
@@ -74,7 +78,8 @@ type ToolCommand struct {
 	// hands an empty reader, so a program never reads the steward's own standard input.
 	StandardInput io.Reader
 	// StandardOutput and StandardError take what the program writes on each. They may be the same writer, and
-	// then it is written to from one goroutine at a time.
+	// then it is written to from one goroutine at a time. One that is an *os.File, a terminal among them, the process's
+	// runner hands the program as it is, so the program writes there itself.
 	StandardOutput io.Writer
 	StandardError  io.Writer
 	// Files are the Tool's Files, handed to the program beyond its standard streams, each at descriptor 3 and on by
@@ -229,6 +234,7 @@ func (stepContext *Context) RunTool(tool Tool) (ToolResult, error) {
 	if tool.Directory != "" && !isRelativePath(tool.Directory) {
 		return ToolResult{}, fmt.Errorf("steward: a tool runs in a directory relative to the project's root, with no empty, . or .. segment, and was given %q", tool.Directory)
 	}
+	tool = sharedGoTool(tool, run.poolCores)
 	variables, failure := toolVariables(run.environment.Variables, tool)
 	if failure != nil {
 		return ToolResult{}, failure
@@ -460,8 +466,9 @@ func (lines *rootLines) pass(line []byte) {
 // answers once it exits. When cancel ends, exec.CommandContext kills the process its own start returned, and
 // nothing else: what the program started is never signalled.
 //
-// The program's streams are pipes the steward opens itself, handed to it as files, so os/exec copies nothing
-// and its Wait answers as the program exits; the wait for the output's end is RunTool's, bounded. exec's own
+// The program's streams are pipes the steward opens itself, handed to it as files, but an output whose writer is a
+// file already, which the program is handed as it is, so os/exec copies nothing and its Wait answers as the program
+// exits; the wait for the output's end is RunTool's, bounded. exec's own
 // WaitDelay closes held pipes too, but says so only for a program that exited 0, and a tool that failed and
 // left something holding its output must be named all the same.
 func runToolCommand(cancel context.Context, tool ToolCommand) (ToolExit, error) {
@@ -475,10 +482,24 @@ func runToolCommand(cancel context.Context, tool ToolCommand) (ToolExit, error) 
 	// os/exec hands each at 3 and on by its place, and a nil one as a closed descriptor.
 	command.ExtraFiles = slices.Clone(tool.Files)
 
-	// One writer for both streams is one pipe, so the program's words reach it in the order it wrote them.
-	writers := []io.Writer{tool.StandardOutput}
-	if !sameWriter(tool.StandardOutput, tool.StandardError) {
-		writers = append(writers, tool.StandardError)
+	// A stream whose writer is a file, a terminal among them, is handed to the program as that file, so the program
+	// writes there itself and a program that asks whether it writes to a terminal is told the truth, as run's command
+	// is (runCommandHeld). Every other writer is read through a pipe of the steward's own, and one writer for both
+	// streams is one pipe, so the program's words reach it in the order it wrote them. pipeAt is each stream's place
+	// among writers, standard output's then standard error's, -1 for one handed as its file.
+	outputs := []io.Writer{tool.StandardOutput, tool.StandardError}
+	var writers []io.Writer
+	pipeAt := []int{-1, -1}
+	for place, output := range outputs {
+		if _, isFile := output.(*os.File); isFile {
+			continue
+		}
+		if place == 1 && pipeAt[0] >= 0 && sameWriter(outputs[0], output) {
+			pipeAt[1] = pipeAt[0]
+			continue
+		}
+		pipeAt[place] = len(writers)
+		writers = append(writers, output)
 	}
 	var readingEnds, writingEnds []*os.File
 	for range len(writers) + 1 {
@@ -495,8 +516,14 @@ func runToolCommand(cancel context.Context, tool ToolCommand) (ToolExit, error) 
 	inputReading, inputWriting := readingEnds[len(writers)], writingEnds[len(writers)]
 	outputReading, outputWriting := readingEnds[:len(writers)], writingEnds[:len(writers)]
 	command.Stdin = inputReading
-	command.Stdout = outputWriting[0]
-	command.Stderr = outputWriting[len(outputWriting)-1]
+	streams := make([]io.Writer, len(outputs))
+	for place, output := range outputs {
+		streams[place] = output
+		if pipeAt[place] >= 0 {
+			streams[place] = outputWriting[pipeAt[place]]
+		}
+	}
+	command.Stdout, command.Stderr = streams[0], streams[1]
 
 	startFailure := command.Start()
 	// The program holds its own copies of the ends it was handed. The steward's are closed, so each output
@@ -545,7 +572,7 @@ func runToolCommand(cancel context.Context, tool ToolCommand) (ToolExit, error) 
 	var exitError *exec.ExitError
 	switch {
 	case errors.As(waitFailure, &exitError):
-		exit.Code = exitError.ExitCode()
+		exit.Code, exit.Signal = exitError.ExitCode(), exitSignal(exitError)
 	case waitFailure != nil:
 		exit.Code = -1
 		return exit, waitFailure
@@ -613,6 +640,50 @@ func trimmedGoArguments(name string, arguments []string) []string {
 	if name != "go" {
 		return arguments
 	}
+	index, builds := goBuildFlagsAt(arguments)
+	if !builds {
+		return arguments
+	}
+	return slices.Insert(slices.Clone(arguments), index, "-trimpath")
+}
+
+// sharedGoTool is tool run inside a share of the machine's pool worth cores (pool.GoShare): a go that builds or tests
+// takes its -p from them, and its `GOMAXPROCS`, the threads each of its processes uses, unless the step set or unset
+// that itself. No test reads `GOMAXPROCS`, since the runtime's own read is no read go keys a test's result on, so a run
+// that widens moves no cached result. Any other tool, and any tool outside a share, cores 0, is tool as it is.
+func sharedGoTool(tool Tool, cores int) Tool {
+	if cores < 1 || tool.Name != "go" {
+		return tool
+	}
+	packages, threads := pool.GoShare(cores)
+	tool.Arguments = goShareArguments(tool.Arguments, packages)
+	if _, set := tool.Variables[pool.VariableGoThreads]; !set && !slices.Contains(tool.Unset, pool.VariableGoThreads) {
+		tool.Variables = maps.Clone(tool.Variables)
+		if tool.Variables == nil {
+			tool.Variables = map[string]string{}
+		}
+		tool.Variables[pool.VariableGoThreads] = strconv.Itoa(threads)
+	}
+	return tool
+}
+
+// goShareArguments are a go command's arguments, its subcommand first, with -p, how many packages it builds or tests at
+// once, set to packages, a share's (pool.GoShare). -p goes on the command's own line, never in `GOFLAGS`, since every
+// test that records what it builds reads `GOFLAGS` and go keys a test's cached result on it, so a -p there would rerun
+// those tests whenever a run's width moved. It goes right after the subcommand, as -trimpath does, so a -p of the
+// caller's own, later on the line, stands, as go takes a flag's last value. A go command that builds nothing is handed
+// on as it is.
+func goShareArguments(arguments []string, packages int) []string {
+	index, builds := goBuildFlagsAt(arguments)
+	if !builds {
+		return arguments
+	}
+	return slices.Insert(slices.Clone(arguments), index, "-p="+strconv.Itoa(packages))
+}
+
+// goBuildFlagsAt is where a go command's build flags begin, right after its subcommand and a `-C` after it, answering
+// false for a subcommand that takes no build flags, or one with no directory after its `-C`.
+func goBuildFlagsAt(arguments []string) (int, bool) {
 	index := 0
 	skipDirectory := func() {
 		switch {
@@ -624,13 +695,13 @@ func trimmedGoArguments(name string, arguments []string) []string {
 	}
 	skipDirectory()
 	if index >= len(arguments) || !slices.Contains(trimmedSubcommands, arguments[index]) {
-		return arguments
+		return 0, false
 	}
 	index++
 	skipDirectory()
 	if index > len(arguments) {
 		// A `-C` with no directory after it is go's own refusal to make, so the arguments go to it as they are.
-		return arguments
+		return 0, false
 	}
-	return slices.Insert(slices.Clone(arguments), index, "-trimpath")
+	return index, true
 }

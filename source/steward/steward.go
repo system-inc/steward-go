@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/system-inc/steward-go/source/pool"
 	"github.com/system-inc/steward-go/source/report"
 )
 
@@ -144,6 +145,10 @@ type Environment struct {
 	// cause is then context.DeadlineExceeded. Nil is context.WithTimeout's clock, as a real run's is. A test hands
 	// one it ends itself, so the deadline passes when the test says, never when a busy machine's clock does.
 	Deadline func(parent context.Context, length time.Duration) (context.Context, context.CancelFunc)
+	// Pool is what run and measure read of the machine and the process to take a share of the machine's pool
+	// (source/pool). Its zero value is no pool, and a run that needs one is NotNow, so a test's Environment never sets
+	// its own process's niceness or reads the account's home unless it hands a host of its own.
+	Pool pool.Host
 }
 
 // variable reads one variable of the environment by its name, the one way the library reads a variable it names, so
@@ -190,6 +195,7 @@ func FromProcess() Environment {
 		},
 		Tools:      ToolRunner{Find: exec.LookPath, Run: runToolCommand},
 		Executable: executable,
+		Pool:       pool.FromProcess(),
 	}
 }
 

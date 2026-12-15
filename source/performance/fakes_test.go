@@ -6,12 +6,15 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/system-inc/steward-go/source/pool"
 	"github.com/system-inc/steward-go/source/report"
 	"github.com/system-inc/steward-go/source/steward"
 )
@@ -209,6 +212,16 @@ func runMeasure(t *testing.T, declaration Declaration, measurement Measurement, 
 		Variables:        variables,
 		WorkingDirectory: t.TempDir(),
 		Now:              func() time.Time { return start.Add(time.Duration(ticks.Add(1)) * time.Millisecond) },
+		// A measure holds every token of the machine's pool, so it is handed one of the test's own, on four cores,
+		// that sets no niceness and reads no home.
+		Pool: pool.Host{
+			ProcessIdentifier: os.Getpid(),
+			Cores:             func() int { return 4 },
+			SetNiceness:       func(int) error { return nil },
+			Now:               time.Now,
+			LookInterval:      5 * time.Millisecond,
+			Directory:         filepath.Join(t.TempDir(), "pool"),
+		},
 	})
 	read, failure := report.ReadLog(strings.NewReader(output.String()), report.ReadOptions{Exit: new(exit)})
 	if failure != nil || read.Answer != report.AnswerRead {

@@ -222,6 +222,7 @@ func commandList() string {
 	for _, known := range commandWords {
 		words = append(words, known.word)
 	}
+	words = append(words, runWord)
 	return strings.Join(words, ", ")
 }
 
@@ -290,6 +291,8 @@ func writeHelp(destination io.Writer, project Project, parsed invocation) {
 				fmt.Fprintf(destination, "  %-10s %s\n", known.word, known.description)
 			}
 		}
+		// Every steward gives run, and a project declares nothing for it.
+		fmt.Fprintf(destination, "\nThe standard command that judges nothing:\n  %-10s %s\n", runWord, runDescription)
 		fmt.Fprintf(destination, "\nsteward <command> --help says what a command takes.\n")
 		return
 	}

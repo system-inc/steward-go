@@ -170,6 +170,7 @@ func commandCaseAgrees(t *testing.T, caseDirectory string) bool {
 		WorkingDirectory:         workingDirectory,
 		StandardOutputIsTerminal: given.Terminal,
 		Now:                      fakeClock(),
+		Pool:                     testPool(t, nil),
 	})
 	output := standardOutput.String()
 

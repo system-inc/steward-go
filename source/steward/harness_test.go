@@ -4,12 +4,17 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/system-inc/steward-go/source/pool"
 	"github.com/system-inc/steward-go/source/report"
 	"github.com/system-inc/steward-go/source/steward"
 )
@@ -119,8 +124,47 @@ func runCommand(t *testing.T, project steward.Project, given setup) ran {
 		Tools:                    given.tools,
 		Deadline:                 deadlineOf(given.deadline),
 		Executable:               given.executable,
+		Pool:                     testPool(t, nil),
 	})
 	return ran{exit: exit, stdout: stdout.String(), stderr: stderr.String(), directory: given.directory}
+}
+
+// testPool is a pool host that reads nothing of the machine: four cores, a pool directory of the test's own in place
+// of the account's, and each niceness it is asked for kept in niceness, when not nil, rather than set.
+func testPool(t *testing.T, niceness *nicenessKept) pool.Host {
+	t.Helper()
+	return pool.Host{
+		System:            runtime.GOOS,
+		ProcessIdentifier: os.Getpid(),
+		Cores:             func() int { return 4 },
+		SetNiceness: func(value int) error {
+			if niceness != nil {
+				niceness.add(value)
+			}
+			return nil
+		},
+		Now:          time.Now,
+		LookInterval: 5 * time.Millisecond,
+		Directory:    filepath.Join(t.TempDir(), "pool"),
+	}
+}
+
+// nicenessKept is every niceness a test's pool host was asked for, in order.
+type nicenessKept struct {
+	mutex  sync.Mutex
+	values []int
+}
+
+func (kept *nicenessKept) add(value int) {
+	kept.mutex.Lock()
+	defer kept.mutex.Unlock()
+	kept.values = append(kept.values, value)
+}
+
+func (kept *nicenessKept) list() []int {
+	kept.mutex.Lock()
+	defer kept.mutex.Unlock()
+	return slices.Clone(kept.values)
 }
 
 // deadlineOf is the Environment's Deadline for a test's deadline, nil for none, so the clock keeps it.

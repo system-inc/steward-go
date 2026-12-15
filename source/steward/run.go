@@ -118,6 +118,10 @@ type commandRun struct {
 	countedMutex sync.Mutex
 	findings     countedObjects
 	failures     countedObjects
+	// poolCores are the cores the share of the machine's pool the run's tools run in is worth, so a go they start runs
+	// that wide (sharedGoTool): a measure's own share once it holds it, or else the share the steward was started
+	// inside, as STEWARD_POOL_CORES says it, read once as the run begins. 0 is no share.
+	poolCores int
 }
 
 // countedObjects counts the objects of one type a report holds a bounded number of: those written, and those left out
@@ -161,13 +165,19 @@ func (run *commandRun) because(reason string) {
 }
 
 // Run runs the command its arguments name, writes its report, and answers the exit code: 0 Passed, 1 Failed,
-// 2 Refused, 75 NotNow, 124 TimedOut. It reads nothing of the process but what environment holds.
+// 2 Refused, 75 NotNow, 124 TimedOut. run, which judges nothing, writes no report and answers its command's own exit
+// code (runUnderPool). It reads nothing of the process but what environment holds.
 func Run(project Project, arguments []string, environment Environment) int {
 	if environment.StandardOutput == nil {
 		environment.StandardOutput = io.Discard
 	}
 	if environment.StandardError == nil {
 		environment.StandardError = io.Discard
+	}
+	// Run reads nothing of the project, and writes no frame for a half line to hide, so its command's output passes
+	// through unguarded.
+	if len(arguments) > 0 && arguments[0] == runWord {
+		return runUnderPool(arguments[1:], environment)
 	}
 	output := newLineGuard(environment.StandardOutput, environment.StandardError)
 	// Everything the run writes to standard error, its own words and the programs its steps run, goes through the
@@ -318,6 +328,7 @@ func (run *commandRun) execute() report.Outcome {
 	}
 	inputs, inputProblem := readInputs(run.environment)
 	run.inputs = inputs
+	run.poolCores = parentCores(run.environment)
 	// The commit judged is the runner's candidate when it names one, and otherwise the checkout's own HEAD,
 	// absent when it can't be read rather than guessed. A candidate set but unreadable is refused below, and
 	// the checkout's HEAD was never what the runner asked to judge, so Begin names neither.
@@ -346,7 +357,7 @@ func (run *commandRun) execute() report.Outcome {
 	problems := []error{
 		run.invocation.commandProblem, run.invocation.argumentProblem, validateProject(run.project), inputProblem,
 		judgeCacheProblem(run.inputs.BuiltFrom, run.environment.Executable), run.builtFromProblem(),
-		run.askedProblem(steps), run.proofProblem(steps),
+		run.askedProblem(steps), run.proofProblem(steps), run.measurePoolProblem(),
 	}
 	// Every problem a run is refused for before any step is known before Begin is written, so Begin names the steps
 	// asked, in the order they run, only on a run that goes on to run them: what a refused run was asked may not be a
@@ -447,6 +458,15 @@ func (run *commandRun) publishesNothing(step Step) bool {
 // phase order, failing fast among themselves, and every other is Skipped, not asked, wherever it falls, since it was
 // never asked whatever the steps before it did.
 func (run *commandRun) runSteps(steps []Step) report.Outcome {
+	// A measure's steps run alone on the machine's pool, since a number taken beside other work is noise: it waits until
+	// it holds every token before its first step, and its deadline counts from then, since waiting is not running.
+	if run.command == report.CommandMeasure {
+		share, outcome := run.takeMeasureShare()
+		if share == nil {
+			return outcome
+		}
+		defer share.Release()
+	}
 	commandContext, cancel := run.startDeadline()
 	defer cancel()
 	run.writeMachine(commandContext)
