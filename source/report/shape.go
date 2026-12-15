@@ -210,8 +210,7 @@ var (
 		},
 	}
 
-	// integrationKind is an Integration's fields, and a Landing's, the older type the reader still accepts from a
-	// steward older than the standard.
+	// integrationKind is an Integration's fields.
 	integrationKind = shapeKind(
 		field{name: "tree", kind: commitKind},
 		field{name: "message", kind: messageText},
@@ -273,17 +272,8 @@ var objectShapes = map[ObjectType]*kind{
 		field{name: "project", kind: plainText},
 		field{name: "commit", kind: commitKind, presence: optional},
 		field{name: "base", kind: commitKind, presence: optional},
-		// builtFrom and event are older fields the standard holds neither of, which the reader still accepts from a
-		// steward older than the standard. steward-go's own writer writes neither.
-		field{name: "builtFrom", kind: commitKind, presence: optional},
 		field{name: "steps", kind: stepsAskedKind, presence: optional},
 		field{name: "runReason", kind: runReasonKind, presence: optional},
-		field{
-			name:     "event",
-			kind:     enumerationKind("Land", "Proof", "Fill", "Cut", "Push", "Ask"),
-			presence: optional,
-			after:    eventBesideRunReason,
-		},
 	),
 	TypeMachine: shapeKind(
 		field{name: "model", kind: plainText, presence: optional},
@@ -390,16 +380,12 @@ var objectShapes = map[ObjectType]*kind{
 			mapKind(eventFieldKind, enumerationKind("String", "Number", "Boolean"), eventFieldsBound),
 			declaredEventsBound,
 		)},
-		// The older field the reader still accepts from a steward older than the standard. steward-go's own writer
-		// writes none.
-		field{name: "builtFrom", kind: enumerationKind("Base"), presence: optional},
 		field{name: "install", presence: optional, kind: shapeKind(
 			field{name: "paths", kind: installPathsKind},
 			field{name: "modules", kind: installModulesKind},
 		)},
 	),
 	TypeIntegration: integrationKind,
-	TypeLanding:     integrationKind,
 	TypeEnd: shapeKind(
 		field{name: "outcome", kind: enumerationKind("Passed", "Failed", "Refused", "NotNow", "TimedOut"), after: endReasonAsOutcome},
 		field{name: "seconds", kind: secondsKind},
@@ -723,9 +709,9 @@ func stepReasonAsOutcome(object *jsonValue, path string) *finding {
 }
 
 // stepReasonAndScopeAsOutcome checks a StepEnded's reason and then its scope right after `outcome`, which decides
-// whether each may be there, the scope by the event Begin names too: a step says what part of the tree it judged only
-// when it judged less than the whole, which only a Proof or an Ask may, and a Skipped step judged nothing. scopeAllowed
-// says whether the report's Begin names Proof or Ask, or no event.
+// whether each may be there, the scope by the run reason Begin names too: a step says what part of the tree it judged
+// only when it judged less than the whole, which only a Preview or a Local may, and a Skipped step judged nothing.
+// scopeAllowed says whether the report's Begin names Preview or Local, or no run reason.
 func stepReasonAndScopeAsOutcome(scopeAllowed bool) func(object *jsonValue, path string) *finding {
 	return func(object *jsonValue, path string) *finding {
 		if failed := stepReasonAsOutcome(object, path); failed != nil {
@@ -741,15 +727,6 @@ func stepReasonAndScopeAsOutcome(scopeAllowed bool) func(object *jsonValue, path
 		}
 		return checkValue(lineKind, scope, scopePath)
 	}
-}
-
-// eventBesideRunReason refuses a Begin's older event beside its runReason, right after `event`, since a report has one
-// run reason and a Begin naming two could be read as either.
-func eventBesideRunReason(object *jsonValue, path string) *finding {
-	if object.member("event") != nil && object.member("runReason") != nil {
-		return fieldFinding(ReasonFieldUnknown, joinPath(path, "event"))
-	}
-	return nil
 }
 
 // moduleNameAndVersionAsSystem checks an install module's name and then its version right after `system`, which decides

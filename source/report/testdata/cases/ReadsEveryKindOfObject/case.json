@@ -1,5 +1,5 @@
 {
-    "description": "A replayed step standing alone, units, counts, a finding, a declared event, metrics measured and not, a baseline and a landing after every step passed.",
+    "description": "A replayed step standing alone, units, counts, a finding, a declared event, metrics measured and not, a baseline and an integration after every step passed.",
     "form": "Log",
     "exit": 0,
     "declaration": {

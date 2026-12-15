@@ -27,9 +27,6 @@ const (
 	TypeDeclaration ObjectType = "Declaration"
 	TypeIntegration ObjectType = "Integration"
 	TypeEnd         ObjectType = "End"
-	// TypeLanding is Integration's older name, which the reader still accepts from a steward older than the standard.
-	// steward-go's own writer writes Integration.
-	TypeLanding ObjectType = "Landing"
 )
 
 // Object is one object of a report. The set is closed to this package's types, so a steward can only
@@ -146,32 +143,6 @@ var RunReasons = []RunReason{
 	RunReasonIntegrate, RunReasonPreview, RunReasonWarm, RunReasonReleaseCandidate, RunReasonIntegrated, RunReasonLocal,
 }
 
-// RunEvent is Begin's older `event`, which the reader still accepts from a steward older than the standard. Each
-// event reads as the run reason it became: Land as Integrate, Proof as Preview, Fill as Warm, Cut as ReleaseCandidate,
-// Push as Integrated and Ask as Local.
-type RunEvent string
-
-// The older events, which the reader still accepts from a steward older than the standard.
-const (
-	// RunEventLand judges a candidate before it lands.
-	RunEventLand RunEvent = "Land"
-	// RunEventProof judges a candidate for a merge that may never land: it keeps only the verdicts, and lands, pushes
-	// and ships nothing.
-	RunEventProof RunEvent = "Proof"
-	// RunEventFill judges the base itself, to warm what's kept. It measures nothing and lands nothing.
-	RunEventFill RunEvent = "Fill"
-	// RunEventCut judges the base itself as the commit a release will be cut from, named as the base with no
-	// candidate. It lands nothing, and a project's steward may run only some of verify's steps on it.
-	RunEventCut RunEvent = "Cut"
-	// RunEventPush runs after a change landed.
-	RunEventPush RunEvent = "Push"
-	// RunEventAsk is a run asked for by hand, and the event when none is given.
-	RunEventAsk RunEvent = "Ask"
-)
-
-// RunEvents are every older event, in the order RunReasons lists what each became.
-var RunEvents = []RunEvent{RunEventLand, RunEventProof, RunEventFill, RunEventCut, RunEventPush, RunEventAsk}
-
 // FieldType is the type a declaration says one of an event's fields holds.
 type FieldType string
 
@@ -194,10 +165,6 @@ type Begin struct {
 	// Base is STEWARD_BASE_COMMIT, the commit the change is judged against, as 40 lowercase hex digits. Nil when the
 	// runner set none.
 	Base *string
-	// BuiltFrom is the commit the steward itself was built from, as 40 lowercase hex digits: the base when
-	// STEWARD_BUILT_FROM is Base, otherwise the commit, as a steward older than the standard writes it, which the reader
-	// still accepts. The standard no longer holds it, and steward-go's own writer leaves it nil.
-	BuiltFrom *string
 	// Steps are, on a Verify run of named steps, the steps asked in the order they ran: at least one, at most 256, none
 	// twice. Nil on a run of every step, so a report of some steps never reads as a whole verify. The reader and the
 	// writer hold them to their shape; a steward's run doesn't name steps yet.
@@ -206,9 +173,6 @@ type Begin struct {
 	// for an input it couldn't read. A Preview and a ReleaseCandidate name themselves here, so no reader mistakes either
 	// for an integration's green.
 	RunReason *RunReason
-	// Event is the older field RunReason took the place of, as a steward older than the standard writes it, which the
-	// reader still accepts. steward-go's own writer writes RunReason. A Begin holds one or the other, never both.
-	Event *RunEvent
 }
 
 // Machine is what the steward read from the machine it ran on, never what it was told. A fact it
@@ -397,8 +361,7 @@ type EventNumber float64
 type EventBoolean bool
 
 // Declaration is what the project checks and needs, for people and for runners. It is the second object of a Describe
-// report and appears in no other, except an Explain report's second object from a steward older than the standard,
-// which the reader still accepts.
+// report and appears in no other.
 type Declaration struct {
 	// Commands are the standard commands the project holds, each with its steps in order. A command it doesn't
 	// hold is absent.
@@ -413,10 +376,6 @@ type Declaration struct {
 	Metrics []DeclaredMetric
 	// Events are the project's own events, at most 32.
 	Events []DeclaredEvent
-	// BuiltFromBase says the project's steward must be built from the base, so a change can't exempt itself, written
-	// as `builtFrom` `Base`, as a steward older than the standard writes it, which the reader still accepts. False when
-	// either build will do. The standard no longer holds it, and steward-go's own writer leaves it false.
-	BuiltFromBase bool
 	// Install is what a box holds before the job starts, so the steward builds and runs offline. Nil when the project
 	// declares none.
 	Install *Install
@@ -513,10 +472,6 @@ type Integration struct {
 	MeasureSkipped []MeasureSkip
 }
 
-// Landing is Integration under its older type, which the reader still accepts from a steward older than the standard.
-// It holds the same fields and is held to the same place.
-type Landing Integration
-
 // MeasureSkip is one Measure step an Integration was printed without, and why it skipped.
 type MeasureSkip struct {
 	Step string
@@ -577,9 +532,6 @@ func (Declaration) Type() ObjectType { return TypeDeclaration }
 // Type is Integration's object type.
 func (Integration) Type() ObjectType { return TypeIntegration }
 
-// Type is Landing's object type.
-func (Landing) Type() ObjectType { return TypeLanding }
-
 // Type is End's object type.
 func (End) Type() ObjectType { return TypeEnd }
 
@@ -597,7 +549,6 @@ func (Baseline) reportObject()    {}
 func (Event) reportObject()       {}
 func (Declaration) reportObject() {}
 func (Integration) reportObject() {}
-func (Landing) reportObject()     {}
 func (End) reportObject()         {}
 
 // FieldType is String, for an event's text field.

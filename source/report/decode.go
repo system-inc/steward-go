@@ -9,20 +9,16 @@ func decodeObject(objectType ObjectType, object *jsonValue, text []byte) Object 
 	switch objectType {
 	case TypeBegin:
 		begin := Begin{
-			Command:   Command(object.member("command").text),
-			Project:   object.member("project").text,
-			Commit:    optionalText(object.member("commit")),
-			Base:      optionalText(object.member("base")),
-			BuiltFrom: optionalText(object.member("builtFrom")),
+			Command: Command(object.member("command").text),
+			Project: object.member("project").text,
+			Commit:  optionalText(object.member("commit")),
+			Base:    optionalText(object.member("base")),
 		}
 		if steps := object.member("steps"); steps != nil {
 			begin.Steps = texts(steps)
 		}
 		if runReason := object.member("runReason"); runReason != nil {
 			begin.RunReason = new(RunReason(runReason.text))
-		}
-		if event := object.member("event"); event != nil {
-			begin.Event = new(RunEvent(event.text))
 		}
 		return begin
 	case TypeMachine:
@@ -136,8 +132,6 @@ func decodeObject(objectType ObjectType, object *jsonValue, text []byte) Object 
 		return decodeDeclaration(object)
 	case TypeIntegration:
 		return decodeIntegration(object)
-	case TypeLanding:
-		return Landing(decodeIntegration(object))
 	case TypeEnd:
 		end := End{Outcome: Outcome(object.member("outcome").text), Seconds: object.member("seconds").float()}
 		if reason := object.member("reason"); reason != nil {
@@ -149,7 +143,6 @@ func decodeObject(objectType ObjectType, object *jsonValue, text []byte) Object 
 	return nil
 }
 
-// decodeIntegration builds an Integration, or the fields of a Landing, its older type.
 func decodeIntegration(object *jsonValue) Integration {
 	integration := Integration{Tree: object.member("tree").text, Message: object.member("message").text}
 	if measureSkipped := object.member("measureSkipped"); measureSkipped != nil {
@@ -210,7 +203,6 @@ func decodeDeclaration(object *jsonValue) Declaration {
 		}
 		declaration.Events = append(declaration.Events, declared)
 	}
-	declaration.BuiltFromBase = object.member("builtFrom") != nil
 	if install := object.member("install"); install != nil {
 		modules := install.member("modules")
 		declaration.Install = &Install{Paths: texts(install.member("paths")), Modules: make([]InstallModule, 0, len(modules.items))}

@@ -136,14 +136,11 @@ func TestAReleaseCandidateJudgesTheBase(test *testing.T) {
 	expectReleaseCandidate(test, ran, 0,
 		"Started Tests", "Ended Tests Passed", "Started Speed", "Ended Speed Passed", "End Passed")
 	begin := ran.begin
-	if begin.RunReason == nil || *begin.RunReason != report.RunReasonReleaseCandidate || begin.Event != nil {
-		test.Errorf("Begin names the run reason %v and the event %v, want ReleaseCandidate and no event",
-			begin.RunReason, begin.Event)
+	if begin.RunReason == nil || *begin.RunReason != report.RunReasonReleaseCandidate {
+		test.Errorf("Begin names the run reason %v, want ReleaseCandidate", begin.RunReason)
 	}
-	if begin.Commit == nil || *begin.Commit != baseCommit || begin.Base == nil || *begin.Base != baseCommit ||
-		begin.BuiltFrom != nil {
-		test.Errorf("Begin names the commit %v, the base %v and the build %v, want %s for the first two and no build",
-			begin.Commit, begin.Base, begin.BuiltFrom, baseCommit)
+	if begin.Commit == nil || *begin.Commit != baseCommit || begin.Base == nil || *begin.Base != baseCommit {
+		test.Errorf("Begin names the commit %v and the base %v, want %s for both", begin.Commit, begin.Base, baseCommit)
 	}
 	want := []string{"change " + baseCommit + " found", "tree is the checkout yes"}
 	if !slices.Equal(seen, want) {
@@ -168,9 +165,8 @@ func TestAReleaseCandidateWithAChangeCommitIsRefused(test *testing.T) {
 	if ranSteps {
 		test.Error("a step ran on a release candidate that named a change commit")
 	}
-	if ran.begin.RunReason != nil || ran.begin.Event != nil {
-		test.Errorf("Begin names the run reason %v and the event %v on a refused input, want neither",
-			ran.begin.RunReason, ran.begin.Event)
+	if ran.begin.RunReason != nil {
+		test.Errorf("Begin names the run reason %v on a refused input, want none", ran.begin.RunReason)
 	}
 	says := "STEWARD_RUN_REASON is ReleaseCandidate and STEWARD_CHANGE_COMMIT is set, and a release candidate is " +
 		"judged only at the commit STEWARD_BASE_COMMIT names, never a change"

@@ -144,7 +144,7 @@
             "seconds": 202.6
         },
         {
-            "type": "Landing",
+            "type": "Integration",
             "tree": "89abcdef0123456789abcdef0123456789abcdef",
             "message": "Integrate the reader's frames\n\nTask: #example"
         },

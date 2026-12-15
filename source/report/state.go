@@ -12,9 +12,9 @@ type reportState struct {
 	declaration *EventDeclaration
 	objectCount int
 	command     string
-	// runReason is the run reason Begin names, empty when it names none: its runReason, or the run reason its older
-	// event became. An Integration follows only an Integrate's Begin, or one naming none, and a StepEnded says its scope
-	// only after a Preview's, a Local's, or one naming none, which means Local.
+	// runReason is the run reason Begin names, empty when it names none. An Integration follows only an Integrate's
+	// Begin, or one naming none, and a StepEnded says its scope only after a Preview's, a Local's, or one naming none,
+	// which means Local.
 	runReason     string
 	typeCounts    map[ObjectType]int
 	openStep      *stepKey
@@ -28,23 +28,11 @@ type reportState struct {
 	integrationHeld bool
 	seenMachine     bool
 	seenBaseline    bool
-	// seenIntegration is true once an Integration, or a Landing, its older type, was read.
 	seenIntegration bool
 	endOutcome      *Outcome
 	failureSteps    map[string]bool
 	// reportHash is the sha256 of every object's text, each followed by a newline, as the end line checks.
 	reportHash hash.Hash
-}
-
-// runReasonOfEvent is the run reason each of Begin's older events became, so a report naming an event is read under
-// the same rules as one naming its run reason.
-var runReasonOfEvent = map[RunEvent]RunReason{
-	RunEventLand:  RunReasonIntegrate,
-	RunEventProof: RunReasonPreview,
-	RunEventFill:  RunReasonWarm,
-	RunEventCut:   RunReasonReleaseCandidate,
-	RunEventPush:  RunReasonIntegrated,
-	RunEventAsk:   RunReasonLocal,
 }
 
 type stepKey struct {
@@ -90,20 +78,15 @@ func (state *reportState) checkPlace(object *jsonValue, objectType ObjectType) *
 	if (number == 1) != (objectType == TypeBegin) {
 		return &finding{reason: ReasonFirstNotBegin}
 	}
-	// A Declaration is a Describe report's second object. An Explain report holds Begin and End alone, and the reader
-	// still accepts a Declaration second there from a steward older than the standard, which wrote one in every Explain
-	// report.
+	// A Declaration is a Describe report's second object, and appears in no other.
 	isDescribeSecond := number == 2 && state.command == string(CommandDescribe)
-	isExplainSecond := number == 2 && state.command == string(CommandExplain)
-	// A Landing is an Integration under its older type, held to the same place.
-	isIntegration := objectType == TypeIntegration || objectType == TypeLanding
 	misplaced := state.endOutcome != nil ||
 		(state.seenIntegration && objectType != TypeEnd) ||
 		(objectType == TypeMachine && (state.seenMachine || state.anyStep)) ||
 		(objectType == TypeBaseline && state.seenBaseline) ||
 		(isDescribeSecond && objectType != TypeDeclaration) ||
-		(objectType == TypeDeclaration && !isDescribeSecond && !isExplainSecond) ||
-		(isIntegration && (state.seenIntegration || state.command != string(CommandVerify) ||
+		(objectType == TypeDeclaration && !isDescribeSecond) ||
+		(objectType == TypeIntegration && (state.seenIntegration || state.command != string(CommandVerify) ||
 			(state.runReason != "" && state.runReason != string(RunReasonIntegrate)) ||
 			state.openStep != nil || state.integrationHeld))
 	if misplaced {
@@ -216,14 +199,11 @@ func (state *reportState) accept(object *jsonValue, objectType ObjectType, text 
 		if runReason := object.member("runReason"); runReason != nil {
 			state.runReason = runReason.text
 		}
-		if event := object.member("event"); event != nil {
-			state.runReason = string(runReasonOfEvent[RunEvent(event.text)])
-		}
 	case TypeMachine:
 		state.seenMachine = true
 	case TypeBaseline:
 		state.seenBaseline = true
-	case TypeIntegration, TypeLanding:
+	case TypeIntegration:
 		state.seenIntegration = true
 	case TypeEnd:
 		outcome := Outcome(object.member("outcome").text)

@@ -293,16 +293,12 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 		builder.text("project", value.Project, TextBound)
 		builder.optionalExact("commit", value.Commit)
 		builder.optionalExact("base", value.Base)
-		builder.optionalExact("builtFrom", value.BuiltFrom)
 		if value.Steps != nil {
 			// Each name is written as a StepStarted writes it, so a step asked reads the same as the step that ran.
 			builder.texts("steps", value.Steps, TextBound)
 		}
 		if value.RunReason != nil {
 			builder.exact("runReason", string(*value.RunReason))
-		}
-		if value.Event != nil {
-			builder.exact("event", string(*value.Event))
 		}
 	case Machine:
 		builder.optionalText("model", value.Model, TextBound)
@@ -453,9 +449,6 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 			events.nested(declared.Name, fields)
 		}
 		builder.nested("events", events)
-		if value.BuiltFromBase {
-			builder.exact("builtFrom", "Base")
-		}
 		if value.Install != nil {
 			// An install names files and modules a runner installs exactly, so its text is written as given, never cut:
 			// a module cut short would name another, and the reader's check refuses one past its bound instead.
@@ -469,9 +462,15 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 			builder.nested("install", install)
 		}
 	case Integration:
-		builder.integrationFields(value)
-	case Landing:
-		builder.integrationFields(Integration(value))
+		builder.exact("tree", value.Tree)
+		builder.text("message", value.Message, messageBound)
+		if value.MeasureSkipped != nil {
+			builder.objects("measureSkipped", len(value.MeasureSkipped), func(index int, skipped *objectBuilder) {
+				skipped.text("step", value.MeasureSkipped[index].Step, TextBound)
+				// Written as a StepEnded's reason is, so the same reason reads the same in both.
+				skipped.optionalLine("reason", &value.MeasureSkipped[index].Reason)
+			})
+		}
 	case End:
 		builder.exact("outcome", string(value.Outcome))
 		builder.number("seconds", value.Seconds)
@@ -481,19 +480,6 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 		return nil, encoder.failed
 	}
 	return builder.close(), nil
-}
-
-// integrationFields writes an Integration's fields, or a Landing's, its older type.
-func (builder *objectBuilder) integrationFields(integration Integration) {
-	builder.exact("tree", integration.Tree)
-	builder.text("message", integration.Message, messageBound)
-	if integration.MeasureSkipped != nil {
-		builder.objects("measureSkipped", len(integration.MeasureSkipped), func(index int, skipped *objectBuilder) {
-			skipped.text("step", integration.MeasureSkipped[index].Step, TextBound)
-			// Written as a StepEnded's reason is, so the same reason reads the same in both.
-			skipped.optionalLine("reason", &integration.MeasureSkipped[index].Reason)
-		})
-	}
 }
 
 // objectValue reads a pointer to an object as the object it points to, since a pointer to one of this

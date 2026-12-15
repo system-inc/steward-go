@@ -9,7 +9,7 @@ import (
 // The rules of nexus's Report.md the golden reports don't hold alone: a Declaration's projectCommands, refused twice,
 // empty or past 64, and named by words in their grammar, the first never a standard command's, as nexus's
 // source/steward/report/StewardReportShape.test.ts holds them; a Describe report's second object, which is its
-// Declaration; and a Begin naming one run reason, its runReason or the older event, never both.
+// Declaration; and an Explain report, which holds none.
 
 const (
 	describeBegin  = `{"type":"Begin","format":"StewardReport","version":1,"command":"Describe","project":"example"}`
@@ -76,30 +76,14 @@ func TestADescribeReportHoldsItsDeclarationSecond(t *testing.T) {
 	}
 }
 
-// TestAnExplainReportHoldsBeginAndEnd reads an Explain report of Begin and End alone, as explain writes its own, and
-// one holding a Declaration second, as a steward older than the standard wrote every Explain report, which the reader
-// still accepts. A Declaration anywhere else in an Explain report is refused.
-func TestAnExplainReportHoldsBeginAndEnd(t *testing.T) {
+// TestAnExplainReportHoldsNoDeclaration refuses a Declaration in an Explain report, second or anywhere else, since an
+// Explain report holds Begin and End alone and the Declaration belongs to Describe.
+func TestAnExplainReportHoldsNoDeclaration(t *testing.T) {
 	t.Parallel()
 	explainBegin := `{"type":"Begin","format":"StewardReport","version":1,"command":"Explain","project":"example"}`
 	declaration := `{"type":"Declaration","commands":{},` + declarationEnd
-	for name, lines := range map[string][]string{
-		"BeginAndEnd":              {explainBegin, describeEnd},
-		"AnOlderDeclarationSecond": {explainBegin, declaration, describeEnd},
-	} {
-		if result := readLines(t, 0, lines...); result.Answer != AnswerRead || result.Outcome != OutcomePassed {
-			t.Errorf("%s answered %s, %s, %v", name, result.Answer, result.Outcome, result.Refusal)
-		}
-	}
-	misplaced := readLines(t, 0, explainBegin, `{"type":"Count","name":"c","value":1}`, declaration, describeEnd)
-	expectRefusedAt(t, misplaced, ReasonObjectMisplaced, 3, "")
-}
-
-// TestABeginNamesOneRunReason holds a Begin to one run reason: its runReason, or its older event, which the reader
-// still accepts from a steward older than the standard, and never both.
-func TestABeginNamesOneRunReason(t *testing.T) {
-	t.Parallel()
-	begin := `{"type":"Begin","format":"StewardReport","version":1,"command":"Verify","project":"example","runReason":"Integrate","event":"Land"}`
-	result := readLines(t, 0, begin, measureEndPass)
-	expectRefusedAt(t, result, ReasonFieldUnknown, 1, "event")
+	second := readLines(t, 0, explainBegin, declaration, describeEnd)
+	expectRefusedAt(t, second, ReasonObjectMisplaced, 2, "")
+	third := readLines(t, 0, explainBegin, `{"type":"Count","name":"c","value":1}`, declaration, describeEnd)
+	expectRefusedAt(t, third, ReasonObjectMisplaced, 3, "")
 }

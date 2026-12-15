@@ -1,0 +1,5 @@
+{
+    "description": "An Integration in a verify report whose Begin names the run reason ReleaseCandidate: only an Integrate integrates, and a release candidate judges the commit a release is cut from.",
+    "form": "File",
+    "exit": 0
+}

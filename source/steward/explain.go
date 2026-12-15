@@ -151,21 +151,13 @@ func describeRead(words *strings.Builder, result report.Result) {
 			artifacts = append(artifacts, object)
 		case report.Integration:
 			integration = &object
-		case report.Landing:
-			// A report from a steward older than the standard names its integration a Landing, which the reader still
-			// reads.
-			integration = new(report.Integration(object))
 		}
 	}
 
 	fmt.Fprintf(words, "%s of %s", begin.Command, plain(begin.Project))
-	// The run reason is said first, so a person never takes a preview for an integration. A report from a steward
-	// older than the standard names it as its event, said as that report wrote it.
-	switch {
-	case begin.RunReason != nil:
+	// The run reason is said first, so a person never takes a preview for an integration.
+	if begin.RunReason != nil {
 		fmt.Fprintf(words, " on %s", *begin.RunReason)
-	case begin.Event != nil:
-		fmt.Fprintf(words, " on %s", *begin.Event)
 	}
 	if begin.Commit != nil {
 		fmt.Fprintf(words, " at %s", *begin.Commit)
