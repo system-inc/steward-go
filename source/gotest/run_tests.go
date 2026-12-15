@@ -38,11 +38,12 @@ type TestsRan struct {
 	Units []TestUnit
 	// Red is why the run stopped at its first red, empty when nothing went red.
 	Red string
-	// Passed, Failed and Skipped are the tests the run ran, by how each ended, as RunTests wrote them under the
-	// standard count names.
-	Passed  uint64
-	Failed  uint64
-	Skipped uint64
+	// Passed, Failed and Skipped are the tests the run ran, by how each ended, and Replayed the tests Go's test cache
+	// replayed that its kept run passed, as RunTests wrote them under the standard count names.
+	Passed   uint64
+	Failed   uint64
+	Skipped  uint64
+	Replayed uint64
 
 	// written is set by the first WriteUnits, shared by every copy of the TestsRan, so a unit is never written twice.
 	written *atomic.Bool
@@ -108,6 +109,13 @@ func (ran TestsRan) WriteUnits(stepContext *steward.Context, rerunReport *RerunR
 	return unwritten
 }
 
+// RunsEveryTest says whether a run judges everything whole, as Warm and ReleaseCandidate do: they run every step and
+// replay nothing (libraries/nexus/source/steward/contract/Commands.md, verify, Verdicts kept step by step), so every go
+// test they run is given -count=1 and Go's test cache replays no result, though their STEWARD_REPLAY is Kept.
+func RunsEveryTest(inputs steward.Inputs) bool {
+	return inputs.RunReason == report.RunReasonWarm || inputs.RunReason == report.RunReasonReleaseCandidate
+}
+
 // stoppedAtRed is the cause a red hands the run's shared stop, so every go test it stops answers it.
 type stoppedAtRed struct {
 	reason string
@@ -171,7 +179,9 @@ func (red stoppedAtRed) Error() string {
 //
 // A run whose STEWARD_REPLAY is None reads nothing kept, and Go's test cache is a kept verdict, so every go test of
 // it, a sharded package's listing among them, runs -count=1 with an empty `GOCACHEPROG`, whatever the plan says, as
-// Plan.replaysNothing says why. A run whose replay is Kept hands go the plan's environment over the run's as given.
+// Plan.replaysNothing says why. A run whose replay is Kept hands go the plan's environment over the run's as given, and
+// on Warm and ReleaseCandidate, which judge everything whole (RunsEveryTest), runs every go test -count=1 too, so Go's
+// test cache replays nothing, while the cache program still reaches go, since those runs keep what they warm.
 //
 // A plan handed a runner's go-test command (Plan.TestCommand) runs every go test through it, one after another, but
 // those of its uncarried packages and tests and a sharded package's listing, which run on the account's own go, and
@@ -184,13 +194,16 @@ func (red stoppedAtRed) Error() string {
 // Every go test on the account's own go runs as a steward.Tool marked UnderTest, with the plan's Directory relative to
 // the tree it runs in: the checkout, or the tree steward.Context.InTree names while its work runs.
 //
-// As it ends, however it ends, RunTests writes the step's tests under the three standard counts
+// As it ends, however it ends, RunTests writes the step's tests under the four standard counts
 // (steward.Context.CountTests), so a runner reads how many ran knowing nothing of the project: every test whose pass,
 // fail or skip go test's events say, a subtest and the test holding it each one, as nexus's node:test kit counts, of
 // every package that reported having run, Passed or Failed. A package replayed from Go's test cache ran none of its
-// tests, so none is counted, and neither is one of a package the red's stop kept from reporting. A race run's tests
-// are counted beside the plain run's, since the step ran them again; a project that wants each run read apart runs
-// them as two steps. A step that ran no test writes three zeros, and so does a plan that doesn't read.
+// tests, and go's stream replays each test's end as its kept run said it, so each test that passed there counts as
+// TestsReplayed, one a test, and none as passed or skipped, since Go's test cache is a content-keyed cache that holds
+// what each test read, as a kept verdict does. A test of a package the red's stop kept from reporting is counted
+// nowhere. A race run's tests are counted beside the plain run's, since the step ran them again; a project that wants
+// each run read apart runs them as two steps. A step that ran no test writes four zeros, and so does a plan that
+// doesn't read.
 //
 // The step's own Context bounds everything: at its deadline every go test is stopped, and RunTests answers the
 // deadline's error. A red answers an error saying it, beside its Failures. A plan that doesn't read answers an error
@@ -198,6 +211,9 @@ func (red stoppedAtRed) Error() string {
 func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 	if stepContext.Inputs.Replay == steward.ReplayNone {
 		plan = plan.replaysNothing()
+	}
+	if RunsEveryTest(stepContext.Inputs) {
+		plan.CountOnce = true
 	}
 	passes, planError := testPasses(plan)
 	if planError == nil {
@@ -208,7 +224,7 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 	}
 	if planError != nil {
 		// The plan's error is the answer; a count the report refused beside it would only hide it.
-		_ = stepContext.CountTests(0, 0, 0)
+		_ = stepContext.CountTests(0, 0, 0, 0)
 		return TestsRan{Runs: []TestRun{}, Units: []TestUnit{}, written: &atomic.Bool{}, logBound: plan.TestLogBound,
 			logsJudged: &atomic.Bool{}}, planError
 	}
@@ -271,9 +287,9 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 	}
 	runs, runIndexes := runner.runs(passes)
 	ran := TestsRan{Runs: runs, Units: []TestUnit{}, Red: runner.red, Passed: runner.tests.passed,
-		Failed: runner.tests.failed, Skipped: runner.tests.skipped, written: &atomic.Bool{}, logBound: plan.TestLogBound,
-		logsJudged: &atomic.Bool{}}
-	runner.keepUnwritten(stepContext.CountTests(ran.Passed, ran.Failed, ran.Skipped))
+		Failed: runner.tests.failed, Skipped: runner.tests.skipped, Replayed: runner.testsReplayed,
+		written: &atomic.Bool{}, logBound: plan.TestLogBound, logsJudged: &atomic.Bool{}}
+	runner.keepUnwritten(stepContext.CountTests(ran.Passed, ran.Failed, ran.Skipped, ran.Replayed))
 	for _, held := range runner.units {
 		run, started := runIndexes[held.invocation]
 		if !started {
@@ -320,8 +336,10 @@ type testsRunner struct {
 	redFailures     int
 	redFailuresPast int
 	redUnitsPast    []string
-	// tests are the tests of every package that reported having run, counted as each reported.
-	tests testsEnded
+	// tests are the tests of every package that reported having run, counted as each reported, and testsReplayed
+	// the tests that passed in every package Go's test cache replayed.
+	tests         testsEnded
+	testsReplayed uint64
 	// budgets are the plan's budgets by what each holds, nil when none is judged, and timed every budgeted unit or
 	// test that ran and passed, with its time.
 	budgets map[budgetKey]float64
@@ -684,10 +702,13 @@ func (stream *invocationStream) readLine(line []byte) {
 	}
 }
 
-// countTests counts a package's tests among the run's as it reports, unless its result was replayed from Go's test
-// cache, which ran none of them. The runner's mutex is held.
+// countTests counts a package's tests among the run's as it reports. A package whose result Go's test cache replayed
+// ran none of its tests: go's stream says each test's end as its kept run said it, and each that passed there is
+// counted replayed, one a test, a subtest and the test holding it each one, while its skips are counted nowhere, since
+// a replayed test counts only as one a kept green run passed. The runner's mutex is held.
 func (stream *invocationStream) countTests(account *packageAccount) {
 	if account.replayed {
+		stream.runner.testsReplayed += account.ended.passed
 		return
 	}
 	stream.runner.tests.add(account.ended)

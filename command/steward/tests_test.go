@@ -20,14 +20,15 @@ import (
 // moduleTools is a ToolRunner that starts nothing: go list answers the packages of the module whose directory it runs
 // in, and go test answers the events of that module's packages, a test failing where failing names one and a
 // package's result replayed from go's test cache where replayed names it. It notes each go test's directory, relative
-// to the root.
+// to the root, and the arguments it was handed.
 type moduleTools struct {
-	root     string
-	packages map[string][]string
-	failing  map[string]string
-	replayed map[string]bool
-	mutex    sync.Mutex
-	tested   []string
+	root      string
+	packages  map[string][]string
+	failing   map[string]string
+	replayed  map[string]bool
+	mutex     sync.Mutex
+	tested    []string
+	arguments [][]string
 }
 
 func (tools *moduleTools) runner() steward.ToolRunner {
@@ -48,6 +49,7 @@ func (tools *moduleTools) runner() steward.ToolRunner {
 			case "test":
 				tools.mutex.Lock()
 				tools.tested = append(tools.tested, module)
+				tools.arguments = append(tools.arguments, slices.Clone(command.Arguments))
 				tools.mutex.Unlock()
 				return tools.test(module, command.StandardOutput), nil
 			}
@@ -87,8 +89,9 @@ func (tools *moduleTools) test(module string, output io.Writer) steward.ToolExit
 // TestTheTestsOfEveryModuleRun runs the Tests step over a workspace of two modules, the library's at the root and the
 // steward's own under command/steward, where a test of the steward's fails: go test runs in both modules' directories,
 // and the steward's failing test fails the step, named by its package and rerun from the root in its own module. The
-// step counts every test of the packages that ran under the three standard counts, a subtest and the test holding it
-// each one, and none of source/report, whose result go's test cache replayed.
+// step counts every test of the packages that ran under the standard counts, a subtest and the test holding it each
+// one, and of source/report, whose result go's test cache replayed, each test its kept run passed as replayed and
+// none as passed or skipped.
 func TestTheTestsOfEveryModuleRun(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -149,9 +152,52 @@ func TestTheTestsOfEveryModuleRun(t *testing.T) {
 		`{"type":"Count","name":"TestsPassed","value":2,"step":"Tests"}`,
 		`{"type":"Count","name":"TestsFailed","value":1,"step":"Tests"}`,
 		`{"type":"Count","name":"TestsSkipped","value":2,"step":"Tests"}`,
+		`{"type":"Count","name":"TestsReplayed","value":2,"step":"Tests"}`,
 	} {
 		if !slices.Contains(objects, want) {
 			t.Errorf("the report doesn't hold %s\n%s", want, strings.Join(objects, "\n"))
 		}
+	}
+}
+
+// TestAWholeRunReplaysNoTest runs the Tests step of a module under each run reason with STEWARD_REPLAY Kept: Warm and
+// ReleaseCandidate judge everything whole, so their go test is given -count=1 and go's test cache replays nothing,
+// while Local and Integrate leave go its cache.
+func TestAWholeRunReplaysNoTest(t *testing.T) {
+	t.Parallel()
+	for _, given := range []struct {
+		runReason report.RunReason
+		countOnce bool
+	}{
+		{report.RunReasonWarm, true},
+		{report.RunReasonReleaseCandidate, true},
+		{report.RunReasonLocal, false},
+		{report.RunReasonIntegrate, false},
+	} {
+		t.Run(string(given.runReason), func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			if failure := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module github.com/system-inc/steward-go\n\ngo 1.27\n"), 0o644); failure != nil {
+				t.Fatal(failure)
+			}
+			tools := &moduleTools{root: root, packages: map[string][]string{".": {"github.com/system-inc/steward-go/source/report"}}}
+			single := steward.Project{Name: "steward-go", Verify: &steward.Command{Steps: []steward.Step{{Name: "Tests", Phase: report.PhaseTest, Run: runTests}}}}
+			var standardOutput, standardError bytes.Buffer
+			exit := steward.Run(single, []string{"verify", "--report", "Log"}, steward.Environment{
+				StandardOutput:     &standardOutput,
+				StandardError:      &standardError,
+				Variables:          map[string]string{"STEWARD_RUN_REASON": string(given.runReason), "STEWARD_REPLAY": "Kept"},
+				WorkingDirectory:   root,
+				Now:                func() time.Time { return time.Date(2026, time.December, 6, 12, 0, 0, 0, time.UTC) },
+				Tools:              tools.runner(),
+				TemporaryDirectory: t.TempDir(),
+			})
+			if exit != 0 || len(tools.arguments) != 1 {
+				t.Fatalf("exited %d after %d go tests, want 0 after 1\n%s", exit, len(tools.arguments), standardError.String())
+			}
+			if counted := slices.Contains(tools.arguments[0], "-count=1"); counted != given.countOnce {
+				t.Errorf("go test ran with -count=1 %t, want %t: %q", counted, given.countOnce, tools.arguments[0])
+			}
+		})
 	}
 }

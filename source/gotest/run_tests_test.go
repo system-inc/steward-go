@@ -356,12 +356,13 @@ func (result planRan) counts() []string {
 	return counts
 }
 
-// testCounts are the three standard counts the Tests step writes, as counts says them.
-func testCounts(passed uint64, failed uint64, skipped uint64) []string {
+// testCounts are the four standard counts the Tests step writes, as counts says them.
+func testCounts(passed uint64, failed uint64, skipped uint64, replayed uint64) []string {
 	return []string{
 		fmt.Sprintf("Tests TestsPassed %d", passed),
 		fmt.Sprintf("Tests TestsFailed %d", failed),
 		fmt.Sprintf("Tests TestsSkipped %d", skipped),
+		fmt.Sprintf("Tests TestsReplayed %d", replayed),
 	}
 }
 
@@ -453,7 +454,7 @@ func TestARedStopsASlowSiblingAndAloneFailsTheStep(t *testing.T) {
 		t.Errorf("the red reads %q, want %q", result.ran.Red, want)
 	}
 	// Only beta's tests are counted: alpha's ended in the stream after the red, and the race run never reported.
-	expectEqual(t, "the counts", result.counts(), testCounts(2, 3, 0))
+	expectEqual(t, "the counts", result.counts(), testCounts(2, 3, 0, 0))
 	var red stoppedAtRed
 	if !errors.As(result.err, &red) {
 		t.Errorf("RunTests answered %v, not the red", result.err)
@@ -541,8 +542,9 @@ func (cache *fakeTestCache) answer(t *testing.T, command steward.ToolCommand) fa
 }
 
 // TestReplayNoneRunsCold runs alpha twice through one Go test cache, the runner handing every job its cache program.
-// Under STEWARD_REPLAY Kept the second run replays the first's verdict, and go is handed the environment as given: the
-// runner's program, or the plan's own over it. Under None every unit runs both times, though the runner's program
+// Under STEWARD_REPLAY Kept the second run replays the first's verdict, counting the two tests its kept run passed as
+// replayed and none as passed, and go is handed the environment as given: the runner's program, or the plan's own over
+// it. Under None every unit runs both times, its tests counted as they ran, though the runner's program
 // already holds alpha's verdict from an integrated run: every go test is given -count=1 and an empty `GOCACHEPROG`,
 // over the runner's program and the plan's, and in place of the plan's unset, which steward.Tool would refuse beside a
 // set. The plan RunTests was handed is left as it was.
@@ -585,6 +587,11 @@ func TestReplayNoneRunsCold(t *testing.T) {
 				}
 				expectEqual(t, fmt.Sprintf("run %d's units", run+1), result.units(),
 					[]string{alphaPackage + " " + wantOutcome})
+				wantCounts := testCounts(2, 0, 1, 0)
+				if wantOutcome == "Replayed" {
+					wantCounts = testCounts(0, 0, 0, 2)
+				}
+				expectEqual(t, fmt.Sprintf("run %d's counts", run+1), result.counts(), wantCounts)
 				command := fake.commands[0]
 				if counted := slices.Contains(command.Arguments, "-count=1"); counted != given.wantCount {
 					t.Errorf("run %d's go test ran with -count=1 %t, want %t: %q", run+1, counted, given.wantCount,
@@ -620,6 +627,51 @@ func TestReplayNoneRunsShardsCold(t *testing.T) {
 			t.Errorf("%q ran with `GOCACHEPROG` %q (set %t), want -count=1 and it set empty", command.Arguments,
 				program, set)
 		}
+	}
+}
+
+// TestAWholeRunReplaysNoTest runs alpha, whose verdict the runner's Go test cache already holds, under each run reason
+// with STEWARD_REPLAY Kept. Warm and ReleaseCandidate judge everything whole, so their go test is given -count=1 and
+// runs alpha, its tests counted as they ran, while the runner's program still reaches go, since the run keeps what it
+// warms. Local and Integrate replay alpha from the cache, its tests counted as replayed.
+func TestAWholeRunReplaysNoTest(t *testing.T) {
+	t.Parallel()
+	for _, given := range []struct {
+		runReason report.RunReason
+		countOnce bool
+	}{
+		{report.RunReasonWarm, true},
+		{report.RunReasonReleaseCandidate, true},
+		{report.RunReasonLocal, false},
+		{report.RunReasonIntegrate, false},
+	} {
+		t.Run(string(given.runReason), func(t *testing.T) {
+			t.Parallel()
+			cache := &fakeTestCache{kept: map[string]map[string]bool{runnerCacheProgram: {alphaPackage: true}}}
+			fake := &fakeTestGo{answerCommand: func(command steward.ToolCommand) fakeAnswer {
+				return cache.answer(t, command)
+			}}
+			result := runPlanWith(t, Plan{Packages: []string{alphaPackage}}, fake, planOptions{variables: map[string]string{
+				"STEWARD_RUN_REASON": string(given.runReason), "STEWARD_REPLAY": "Kept",
+				"GOCACHEPROG": runnerCacheProgram}})
+			if result.exit != 0 || len(fake.commands) != 1 {
+				t.Fatalf("the run exited %d after %d go tests, want 0 after 1:\n%s", result.exit, len(fake.commands),
+					result.stderr)
+			}
+			command := fake.commands[0]
+			if counted := slices.Contains(command.Arguments, "-count=1"); counted != given.countOnce {
+				t.Errorf("the go test ran with -count=1 %t, want %t: %q", counted, given.countOnce, command.Arguments)
+			}
+			if program, set := cacheProgramOf(command); !set || program != runnerCacheProgram {
+				t.Errorf("the go test was handed `GOCACHEPROG` %q (set %t), want the runner's", program, set)
+			}
+			wantUnit, wantCounts := alphaPackage+" Replayed", testCounts(0, 0, 0, 2)
+			if given.countOnce {
+				wantUnit, wantCounts = alphaPackage+" Passed", testCounts(2, 0, 1, 0)
+			}
+			expectEqual(t, "the units", result.units(), []string{wantUnit})
+			expectEqual(t, "the counts", result.counts(), wantCounts)
+		})
 	}
 }
 
@@ -757,10 +809,11 @@ func TestEachWayAPackageEndsIsSaid(t *testing.T) {
 	}
 }
 
-// TestTheStepCountsItsTests reads the three standard counts each run writes, once, as RunTests ends: every test that
-// passed, failed or was skipped, a subtest and the test holding it each one; none of a package replayed from Go's test
-// cache, which ran none; a race run's beside the plain run's, since the step ran them again; every shard's of a
-// sharded package, examples among them; and three zeros for a run of no test and for a plan that doesn't read.
+// TestTheStepCountsItsTests reads the four standard counts each run writes, once, as RunTests ends: every test that
+// passed, failed or was skipped, a subtest and the test holding it each one; of a package replayed from Go's test
+// cache, which ran none, each test its kept run passed as replayed, a subtest and the test holding it each one, and its
+// skip as nothing; a race run's beside the plain run's, since the step ran them again; every shard's of a sharded
+// package, examples among them; and four zeros for a run of no test and for a plan that doesn't read.
 func TestTheStepCountsItsTests(t *testing.T) {
 	t.Parallel()
 	for _, row := range []struct {
@@ -770,14 +823,15 @@ func TestTheStepCountsItsTests(t *testing.T) {
 		counts []string
 	}{
 		{"a pass, a subtest and a skip", Plan{Packages: []string{alphaPackage, emptyPackage}}, "plain.jsonl",
-			testCounts(2, 0, 1)},
-		{"failures in a test and a subtest", Plan{Packages: []string{betaPackage}}, "plain.jsonl", testCounts(2, 3, 0)},
-		{"a replay", Plan{Packages: []string{alphaPackage}}, "cached.jsonl", testCounts(0, 0, 0)},
+			testCounts(2, 0, 1, 0)},
+		{"failures in a test and a subtest", Plan{Packages: []string{betaPackage}}, "plain.jsonl",
+			testCounts(2, 3, 0, 0)},
+		{"a replay", Plan{Packages: []string{alphaPackage}}, "cached.jsonl", testCounts(0, 0, 0, 2)},
 		{"a race run beside the plain run", Plan{Packages: []string{alphaPackage},
-			Races: []RaceToken{{Package: alphaPackage}}}, "plain.jsonl", testCounts(4, 0, 2)},
-		{"no test files", Plan{Packages: []string{emptyPackage}}, "plain.jsonl", testCounts(0, 0, 0)},
+			Races: []RaceToken{{Package: alphaPackage}}}, "plain.jsonl", testCounts(4, 0, 2, 0)},
+		{"no test files", Plan{Packages: []string{emptyPackage}}, "plain.jsonl", testCounts(0, 0, 0, 0)},
 		{"a plan that doesn't read", Plan{Races: []RaceToken{ParseRaceToken("@run")}}, "plain.jsonl",
-			testCounts(0, 0, 0)},
+			testCounts(0, 0, 0, 0)},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
@@ -796,7 +850,8 @@ func TestTheStepCountsItsTests(t *testing.T) {
 			}}
 			result := runPlan(t, row.plan, fake)
 			expectEqual(t, "the counts", result.counts(), row.counts)
-			if got := testCounts(result.ran.Passed, result.ran.Failed, result.ran.Skipped); !slices.Equal(got, row.counts) {
+			got := testCounts(result.ran.Passed, result.ran.Failed, result.ran.Skipped, result.ran.Replayed)
+			if !slices.Equal(got, row.counts) {
 				t.Errorf("RunTests answered the counts %q, want %q", got, row.counts)
 			}
 		})
@@ -807,7 +862,7 @@ func TestTheStepCountsItsTests(t *testing.T) {
 			thirdRun: "third.jsonl"}, nil)
 		result := runPlan(t, Plan{Module: fixtureModule, Packages: []string{manyPackage}, Shards: []ShardRow{manyRow}},
 			fake)
-		expectEqual(t, "the counts", result.counts(), testCounts(7, 0, 0))
+		expectEqual(t, "the counts", result.counts(), testCounts(7, 0, 0, 0))
 	})
 }
 

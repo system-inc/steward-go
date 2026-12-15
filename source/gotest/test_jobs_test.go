@@ -359,7 +359,7 @@ func TestEveryRedPackageWritesItsFailures(t *testing.T) {
 	if want := betaPackage + " failed: TestHalf, TestHalfOfNothing/two"; result.ran.Red != want {
 		t.Errorf("the red reads %q, want the first's, %q", result.ran.Red, want)
 	}
-	expectEqual(t, "the counts", result.counts(), testCounts(2, 4, 0))
+	expectEqual(t, "the counts", result.counts(), testCounts(2, 4, 0, 0))
 }
 
 // floodStream is a go test's stream of packages, each failing tests failing top-level tests and then its package.

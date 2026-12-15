@@ -287,15 +287,20 @@ func (stepContext *Context) Count(name string, value uint64) error {
 	return stepContext.write(report.Count{Name: name, Value: value, Step: new(stepContext.step.Name)})
 }
 
-// CountTests records the step's tests under the three standard names, TestsPassed, TestsFailed and TestsSkipped, one
-// of each, so a runner reads how many ran knowing nothing of the project. A step that runs tests calls it once, as it
-// ends, zeros and all when no test ran. Each count is written though one is refused, and the first refusal is answered.
-func (stepContext *Context) CountTests(passed uint64, failed uint64, skipped uint64) error {
+// CountTests records the step's tests under the four standard names, one of each, so a runner reads how many ran
+// knowing nothing of the project: TestsPassed, TestsFailed and TestsSkipped, the tests the step ran by how each ended,
+// and TestsReplayed, the tests a kept green run passed that the step replayed rather than ran, which none of the first
+// three counts (Report.md, Count). A step that runs tests calls it once, as it ends, zeros and all when no test ran or
+// none replayed. Each count is written though one is refused, and the first refusal is answered.
+func (stepContext *Context) CountTests(passed uint64, failed uint64, skipped uint64, replayed uint64) error {
 	var unwritten error
 	for _, count := range []struct {
 		name  string
 		value uint64
-	}{{report.CountTestsPassed, passed}, {report.CountTestsFailed, failed}, {report.CountTestsSkipped, skipped}} {
+	}{
+		{report.CountTestsPassed, passed}, {report.CountTestsFailed, failed}, {report.CountTestsSkipped, skipped},
+		{report.CountTestsReplayed, replayed},
+	} {
 		if written := stepContext.Count(count.name, count.value); written != nil && unwritten == nil {
 			unwritten = written
 		}
