@@ -18,6 +18,9 @@ func decodeObject(objectType ObjectType, object *jsonValue, text []byte) Object 
 		if steps := object.member("steps"); steps != nil {
 			begin.Steps = texts(steps)
 		}
+		if runReason := object.member("runReason"); runReason != nil {
+			begin.RunReason = new(RunReason(runReason.text))
+		}
 		if event := object.member("event"); event != nil {
 			begin.Event = new(RunEvent(event.text))
 		}
@@ -131,18 +134,10 @@ func decodeObject(objectType ObjectType, object *jsonValue, text []byte) Object 
 		return event
 	case TypeDeclaration:
 		return decodeDeclaration(object)
+	case TypeIntegration:
+		return decodeIntegration(object)
 	case TypeLanding:
-		landing := Landing{Tree: object.member("tree").text, Message: object.member("message").text}
-		if measureSkipped := object.member("measureSkipped"); measureSkipped != nil {
-			landing.MeasureSkipped = make([]MeasureSkip, 0, len(measureSkipped.items))
-			for _, skipped := range measureSkipped.items {
-				landing.MeasureSkipped = append(landing.MeasureSkipped, MeasureSkip{
-					Step:   skipped.member("step").text,
-					Reason: skipped.member("reason").text,
-				})
-			}
-		}
-		return landing
+		return Landing(decodeIntegration(object))
 	case TypeEnd:
 		end := End{Outcome: Outcome(object.member("outcome").text), Seconds: object.member("seconds").float()}
 		if reason := object.member("reason"); reason != nil {
@@ -152,6 +147,21 @@ func decodeObject(objectType ObjectType, object *jsonValue, text []byte) Object 
 	}
 	// Unreachable: checkObjectShape admits only the types above.
 	return nil
+}
+
+// decodeIntegration builds an Integration, or the fields of a Landing, its older type.
+func decodeIntegration(object *jsonValue) Integration {
+	integration := Integration{Tree: object.member("tree").text, Message: object.member("message").text}
+	if measureSkipped := object.member("measureSkipped"); measureSkipped != nil {
+		integration.MeasureSkipped = make([]MeasureSkip, 0, len(measureSkipped.items))
+		for _, skipped := range measureSkipped.items {
+			integration.MeasureSkipped = append(integration.MeasureSkipped, MeasureSkip{
+				Step:   skipped.member("step").text,
+				Reason: skipped.member("reason").text,
+			})
+		}
+	}
+	return integration
 }
 
 func decodeDeclaration(object *jsonValue) Declaration {
@@ -172,6 +182,15 @@ func decodeDeclaration(object *jsonValue) Declaration {
 			})
 		}
 		declaration.Commands = append(declaration.Commands, declared)
+	}
+	if projectCommands := object.member("projectCommands"); projectCommands != nil {
+		declaration.ProjectCommands = make([]DeclaredProjectCommand, 0, len(projectCommands.items))
+		for _, command := range projectCommands.items {
+			declaration.ProjectCommands = append(declaration.ProjectCommands, DeclaredProjectCommand{
+				Name:        command.member("name").text,
+				Description: command.member("description").text,
+			})
+		}
 	}
 	metrics := object.member("metrics")
 	declaration.Metrics = make([]DeclaredMetric, 0, len(metrics.items))

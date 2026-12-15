@@ -32,6 +32,9 @@ const (
 	// one holds it to the bounds a reader does.
 	InstallPathsBound   = 512
 	InstallModulesBound = 8192
+	// ProjectCommandsBound is how many of the project's own commands a declaration names, so a steward declaring them
+	// holds them to the bound a reader does.
+	ProjectCommandsBound = 64
 	// installPathBytes and installPathParts bound an install path's grammar, the one a runner copies a path by.
 	installPathBytes = 128
 	installPathParts = 12
@@ -159,6 +162,13 @@ var (
 	eventFieldNamePattern = regexp.MustCompile(`^[a-z][A-Za-z0-9]{0,63}$`)
 	// installPathPartPattern is one part of an install path: 1 to 64 bytes of letters, digits, `.`, `_` and `-`.
 	installPathPartPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	// projectCommandWordPattern is one word of a project's own command's name, the one word a person types for a
+	// command or a group: small letters and digits, joined by single dashes, as a flag's name is spelled.
+	projectCommandWordPattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+	// standardCommandWords are the standard commands as a person types them, run among them though it judges nothing.
+	// A project's own command never takes one's word first, so it can't stand where a runner expects a verdict or the
+	// machine's pool.
+	standardCommandWords = []string{"verify", "measure", "release", "generate", "describe", "explain", "run"}
 
 	plainText        = textKind(TextBound)
 	messageText      = textKind(messageBound)
@@ -177,6 +187,44 @@ var (
 	betterKind       = enumerationKind("Lower", "Higher")
 	textToText       = mapKind(plainText, plainText, 0)
 	installPathKind  = grammarKind(IsInstallPath)
+	// runReasonKind is Begin's runReason, the run reasons in the order Commands.md lists them.
+	runReasonKind = enumerationKind("Integrate", "Preview", "Warm", "ReleaseCandidate", "Integrated", "Local")
+	// projectCommandNameKind is a declared project command's name: its full words as a person types them after
+	// steward, joined by single spaces, the first never a standard command's word.
+	projectCommandNameKind = grammarKind(isProjectCommandName)
+
+	// projectCommandsKind is a declaration's own commands of the project: at least one, since a project holding none
+	// names none, and no name twice.
+	projectCommandsKind = &kind{
+		form: formArray,
+		item: shapeKind(
+			field{name: "name", kind: projectCommandNameKind},
+			field{name: "description", kind: plainText},
+		),
+		bound: ProjectCommandsBound,
+		least: 1,
+		follows: func(items []*jsonValue, index int) bool {
+			return !slices.ContainsFunc(items[:index], func(earlier *jsonValue) bool {
+				return earlier.member("name").text == items[index].member("name").text
+			})
+		},
+	}
+
+	// integrationKind is an Integration's fields, and a Landing's, the older type the reader still accepts until
+	// steward-go's writers write Integration.
+	integrationKind = shapeKind(
+		field{name: "tree", kind: commitKind},
+		field{name: "message", kind: messageText},
+		// Present only when a Measure step skipped, so an empty list is outside its set.
+		field{name: "measureSkipped", presence: optional, kind: &kind{
+			form: formArray,
+			item: shapeKind(
+				field{name: "step", kind: plainText},
+				field{name: "reason", kind: lineKind},
+			),
+			least: 1,
+		}},
+	)
 
 	// stepsAskedKind is Begin's steps: the steps a run of named steps was asked, at least one and none twice.
 	stepsAskedKind = &kind{
@@ -221,13 +269,21 @@ var objectShapes = map[ObjectType]*kind{
 	TypeBegin: shapeKind(
 		field{name: "format", kind: &kind{form: formFormat}},
 		field{name: "version", kind: &kind{form: formVersion}},
-		field{name: "command", kind: enumerationKind("Verify", "Measure", "Release", "Generate", "Explain")},
+		field{name: "command", kind: enumerationKind("Verify", "Measure", "Release", "Generate", "Describe", "Explain")},
 		field{name: "project", kind: plainText},
 		field{name: "commit", kind: commitKind, presence: optional},
 		field{name: "base", kind: commitKind, presence: optional},
+		// builtFrom and event are the older fields the reader still accepts until steward-go's writers move to the
+		// standard, which holds neither.
 		field{name: "builtFrom", kind: commitKind, presence: optional},
 		field{name: "steps", kind: stepsAskedKind, presence: optional},
-		field{name: "event", kind: enumerationKind("Land", "Proof", "Fill", "Cut", "Push", "Ask"), presence: optional},
+		field{name: "runReason", kind: runReasonKind, presence: optional},
+		field{
+			name:     "event",
+			kind:     enumerationKind("Land", "Proof", "Fill", "Cut", "Push", "Ask"),
+			presence: optional,
+			after:    eventBesideRunReason,
+		},
 	),
 	TypeMachine: shapeKind(
 		field{name: "model", kind: plainText, presence: optional},
@@ -243,7 +299,7 @@ var objectShapes = map[ObjectType]*kind{
 		field{name: "name", kind: plainText},
 		field{name: "phase", kind: phaseKind},
 	),
-	// StepEnded in a report whose Begin names an event other than Proof or Ask, where no step says its scope.
+	// StepEnded in a report whose Begin names a run reason other than Preview or Local, where no step says its scope.
 	// checkObjectShape takes stepEndedScopedShape in its place in any other.
 	TypeStepEnded: stepEndedShape(false),
 	TypeUnitEnded: shapeKind(
@@ -321,6 +377,7 @@ var objectShapes = map[ObjectType]*kind{
 			), 0)}),
 			0,
 		)},
+		field{name: "projectCommands", kind: projectCommandsKind, presence: optional},
 		field{name: "toolchains", kind: textToText},
 		field{name: "inputs", kind: arrayKind(plainText, 0)},
 		field{name: "metrics", kind: arrayKind(shapeKind(
@@ -333,25 +390,15 @@ var objectShapes = map[ObjectType]*kind{
 			mapKind(eventFieldKind, enumerationKind("String", "Number", "Boolean"), eventFieldsBound),
 			declaredEventsBound,
 		)},
+		// The older field the reader still accepts until steward-go's writers stop writing it.
 		field{name: "builtFrom", kind: enumerationKind("Base"), presence: optional},
 		field{name: "install", presence: optional, kind: shapeKind(
 			field{name: "paths", kind: installPathsKind},
 			field{name: "modules", kind: installModulesKind},
 		)},
 	),
-	TypeLanding: shapeKind(
-		field{name: "tree", kind: commitKind},
-		field{name: "message", kind: messageText},
-		// Present only when a Measure step skipped, so an empty list is outside its set.
-		field{name: "measureSkipped", presence: optional, kind: &kind{
-			form: formArray,
-			item: shapeKind(
-				field{name: "step", kind: plainText},
-				field{name: "reason", kind: lineKind},
-			),
-			least: 1,
-		}},
-	),
+	TypeIntegration: integrationKind,
+	TypeLanding:     integrationKind,
 	TypeEnd: shapeKind(
 		field{name: "outcome", kind: enumerationKind("Passed", "Failed", "Refused", "NotNow", "TimedOut"), after: endReasonAsOutcome},
 		field{name: "seconds", kind: secondsKind},
@@ -359,7 +406,8 @@ var objectShapes = map[ObjectType]*kind{
 	),
 }
 
-// stepEndedShape is StepEnded's fields, in its table's order, with its scope allowed or not by the event Begin names.
+// stepEndedShape is StepEnded's fields, in its table's order, with its scope allowed or not by the run reason Begin
+// names.
 func stepEndedShape(scopeAllowed bool) *kind {
 	return shapeKind(
 		field{name: "name", kind: plainText},
@@ -376,17 +424,17 @@ func stepEndedShape(scopeAllowed bool) *kind {
 	)
 }
 
-// stepEndedScopedShape is StepEnded's shape in a report whose Begin names Proof or Ask, or no event, where a step may
-// say its scope.
+// stepEndedScopedShape is StepEnded's shape in a report whose Begin names Preview or Local, or no run reason, where a
+// step may say its scope.
 var stepEndedScopedShape = stepEndedShape(true)
 
-// scopedEvents are the events whose steps may say their scope: Proof, Ask, and none, which means Ask.
-var scopedEvents = []string{string(RunEventProof), string(RunEventAsk), ""}
+// scopedRunReasons are the run reasons whose steps may say their scope: Preview, Local, and none, which means Local.
+var scopedRunReasons = []string{string(RunReasonPreview), string(RunReasonLocal), ""}
 
-// checkObjectShape checks one object's type and fields, answering the first reason it meets. event is the event the
-// report's Begin names, empty when it names none, which means Ask, or no Begin has been read, since a StepEnded may say
-// its scope only in a Proof or an Ask.
-func checkObjectShape(object *jsonValue, textLength int, event string) (ObjectType, *finding) {
+// checkObjectShape checks one object's type and fields, answering the first reason it meets. runReason is the run
+// reason the report's Begin names, empty when it names none, which means Local, or no Begin has been read, since a
+// StepEnded may say its scope only in a Preview or a Local run.
+func checkObjectShape(object *jsonValue, textLength int, runReason string) (ObjectType, *finding) {
 	typeValue := object.member("type")
 	if typeValue == nil || typeValue.kind != jsonString {
 		return "", fieldFinding(ReasonTypeUnknown, "type")
@@ -396,7 +444,7 @@ func checkObjectShape(object *jsonValue, textLength int, event string) (ObjectTy
 	if !known {
 		return "", fieldFinding(ReasonTypeUnknown, "type")
 	}
-	if objectType == TypeStepEnded && slices.Contains(scopedEvents, event) {
+	if objectType == TypeStepEnded && slices.Contains(scopedRunReasons, runReason) {
 		shape = stepEndedScopedShape
 	}
 	if objectType == TypeBaseline && object.member("value") != nil && textLength > baselineBound {
@@ -694,6 +742,15 @@ func stepReasonAndScopeAsOutcome(scopeAllowed bool) func(object *jsonValue, path
 	}
 }
 
+// eventBesideRunReason refuses a Begin's older event beside its runReason, right after `event`, since a report has one
+// run reason and a Begin naming two could be read as either.
+func eventBesideRunReason(object *jsonValue, path string) *finding {
+	if object.member("event") != nil && object.member("runReason") != nil {
+		return fieldFinding(ReasonFieldUnknown, joinPath(path, "event"))
+	}
+	return nil
+}
+
 // moduleNameAndVersionAsSystem checks an install module's name and then its version right after `system`, which decides
 // their grammar: a Git module's name is its path in the tree, in an install path's grammar, and its version the commit
 // it is pinned at, and any other module's are text.
@@ -794,6 +851,14 @@ func breaksLine(character rune) bool {
 // in STEWARD_ARTIFACTS passes it over, as a temporary file a killed write left behind is.
 func isArtifactName(name string) bool {
 	return !strings.ContainsAny(name, "/\\") && !strings.HasPrefix(name, ".")
+}
+
+// isProjectCommandName holds a declared project command's name to its grammar: words joined by single spaces, each a
+// command's or a group's word, the first never a standard command's.
+func isProjectCommandName(name string) bool {
+	words := strings.Split(name, " ")
+	return !slices.ContainsFunc(words, func(word string) bool { return !projectCommandWordPattern.MatchString(word) }) &&
+		!slices.Contains(standardCommandWords, words[0])
 }
 
 func isLowercaseHex(text string, length int) bool {
