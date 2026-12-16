@@ -1,0 +1,71 @@
+{
+    "exit": 2,
+    "report": {
+        "answer": "Read",
+        "outcome": "Refused",
+        "notes": [],
+        "objects": [
+            {
+                "type": "Begin",
+                "format": "StewardReport",
+                "version": 1,
+                "command": "Describe",
+                "project": "example",
+                "commit": "8f5d9edafe0c8c65cb21c5fee94cb2a74dc2b29b"
+            },
+            {
+                "type": "Declaration",
+                "commands": {
+                    "Verify": {
+                        "steps": [
+                            {
+                                "name": "FirstParent",
+                                "phase": "Preflight",
+                                "description": "<any>"
+                            },
+                            {
+                                "name": "Tests",
+                                "phase": "Test"
+                            }
+                        ]
+                    }
+                },
+                "toolchains": {},
+                "inputs": [
+                    "STEWARD_RUN_REASON",
+                    "STEWARD_CHANGE_COMMIT",
+                    "STEWARD_BASE_COMMIT",
+                    "STEWARD_GIT_REPOSITORY",
+                    "STEWARD_TASK",
+                    "STEWARD_PREVIOUS_BASELINE",
+                    "STEWARD_CACHE_DIRECTORY",
+                    "STEWARD_VERDICTS_DIRECTORY",
+                    "STEWARD_ARTIFACTS_DIRECTORY",
+                    "STEWARD_REPLAY",
+                    "CGO_ENABLED",
+                    "GO111MODULE",
+                    "GOAMD64",
+                    "GOARCH",
+                    "GOARM64",
+                    "GOEXPERIMENT",
+                    "GOFLAGS",
+                    "GOOS",
+                    "GOTOOLCHAIN",
+                    "GOWORK"
+                ],
+                "metrics": [],
+                "events": {},
+                "caches": [
+                    ".cache",
+                    "build"
+                ]
+            },
+            {
+                "type": "End",
+                "outcome": "Refused",
+                "reason": "the cache build is tracked by git at the commit 8f5d9edafe0c8c65cb21c5fee94cb2a74dc2b29b, and a cache holds only what git ignores"
+            }
+        ]
+    },
+    "framesOnStandardOutput": true
+}

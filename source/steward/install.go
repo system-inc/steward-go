@@ -43,14 +43,19 @@ type DerivedInstall struct {
 }
 
 // writeDeclaration writes describe's Declaration, with the install the project derives from commit when the run was
-// accepted, and answers why the run is refused, or held when the install says NotNow, when the install can't be
-// derived or the declaration can't hold it. A refused run
+// accepted, and answers why the run is refused, or held when the install or the history says NotNow, when commit
+// tracks a cache the project declares, or the install can't be derived or the declaration can't hold it. A refused run
 // reads nothing it needn't, so its Declaration holds no install. An install the report can't hold is left out rather
 // than cut, since a cut install would name modules other than the project's.
 func (run *commandRun) writeDeclaration(accepted bool, commit *string) error {
 	declaration := declarationOf(run.project)
 	var problem error
-	if accepted && run.project.Install != nil {
+	// A cache the commit described tracks refuses the run before the install is derived, so the refused run's
+	// Declaration holds no install, and still names the caches the project declares, as it names its other lists.
+	if accepted && len(run.project.Caches) > 0 {
+		problem = trackedCachesProblem(run.project.Caches, run.installSource(commit))
+	}
+	if accepted && problem == nil && run.project.Install != nil {
 		derived, failure := run.project.Install(run.installSource(commit))
 		switch {
 		case failure != nil:

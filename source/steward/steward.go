@@ -48,9 +48,23 @@ type Project struct {
 	// Events are the project's own events. A step's Event must match one, as a runner holding this
 	// declaration would require.
 	Events []report.DeclaredEvent
+	// Caches are the directories git ignores that hold only what the project's tools derive and can rebuild, such as a
+	// linter's, each relative to the root in the install's path grammar (report.IsInstallPath;
+	// libraries/nexus/source/steward/contract/Commands.md, describe, Caches). A runner may carry one into another
+	// working copy of the same repository, and a run is as correct with each empty as with each warm. Describe names
+	// them sorted, and refuses one the commit it describes tracks. One named twice, outside the grammar, `.git` or inside
+	// it, or more than report.CachesBound refuse every run. Nil declares none.
+	Caches []string
+	// Secrets are patterns naming the files that hold the project's secrets, such as `.env` or `**/*.pem`: install paths
+	// whose parts may also hold `*`, any run of characters within the part, or be `**` alone, any number of whole parts
+	// (report.IsSecretPattern; Commands.md, describe, Secrets). A runner never copies, reports or commits a matching
+	// file, and verify holds the library's Secrets step, which fails on each one the tree tracks. Describe names them
+	// sorted. One named twice, outside the grammar, or more than report.SecretsBound refuse every run. Nil declares none.
+	Secrets []string
 
 	// Each standard command the project holds. A nil one isn't held, and running it is refused, naming it. Verify holds
-	// the library's Generated step beside its own when the project holds a generator.
+	// the library's Generated step beside its own when the project holds a generator, and its Secrets step when the
+	// project declares a secret pattern.
 	Verify  *Command
 	Measure *Command
 	Release *Command

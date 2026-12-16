@@ -15,15 +15,23 @@ import (
 // (libraryVariables), and then the project's own. Each command's steps hold the library's FirstParent, since any
 // command that runs steps may run on Integrate or Preview with a base, and a report that shows a step the declaration
 // never named would leave a person asking where it came from; its description says it is the library's and when it
-// runs. Verify's hold the library's Generated too, when the project holds a generator, and the generators are named
-// by their full words, in the order generate runs them, when they read, since a declaration names none that don't. The
-// project's own commands are named the same way, by their full words, in the order --help says them.
+// runs. Verify's hold the library's Generated too, when the project holds a generator, and its Secrets, when the
+// project declares a secret pattern, and the generators are named by their full words, in the order generate runs
+// them, when they read, since a declaration names none that don't. The project's own commands are named the same way,
+// by their full words, in the order --help says them, and its caches and secret patterns sorted by code points, as a
+// reader holds them, when they read.
 func declarationOf(project Project) report.Declaration {
 	declaration := report.Declaration{
 		Toolchains: project.Toolchains,
 		Inputs:     slices.Concat(stewardVariables, libraryVariables, project.Inputs),
 		Metrics:    project.Metrics,
 		Events:     project.Events,
+	}
+	if len(project.Caches) > 0 && cachesProblem(project.Caches) == nil {
+		declaration.Caches = sortedDeclaredPaths(project.Caches)
+	}
+	if len(project.Secrets) > 0 && secretsProblem(project.Secrets) == nil {
+		declaration.Secrets = sortedDeclaredPaths(project.Secrets)
 	}
 	if len(project.Generators) > 0 && generatorsProblem(project.Generators) == nil {
 		for _, listed := range generatorGrammar.listed(project.Generators, nil) {
@@ -41,10 +49,11 @@ func declarationOf(project Project) report.Declaration {
 			continue
 		}
 		var generators []Generator
+		var secrets []string
 		if known.command == report.CommandVerify {
-			generators = project.Generators
+			generators, secrets = project.Generators, project.Secrets
 		}
-		steps := orderedSteps(held, true, generators)
+		steps := orderedSteps(held, true, generators, secrets)
 		declared := report.DeclaredCommand{Command: known.command, Steps: []report.DeclaredStep{}}
 		for _, step := range steps {
 			declaredStep := report.DeclaredStep{Name: step.Name, Phase: step.Phase}
@@ -139,6 +148,18 @@ func describeDeclaration(words *strings.Builder, project string, declaration rep
 		fmt.Fprintf(words, "  %s: %s\n", plain(event.Name), strings.Join(fields, ", "))
 	}
 	describeInstall(words, declaration.Install)
+	if len(declaration.Caches) > 0 {
+		fmt.Fprintf(words, "\nCaches a runner may carry into another working copy of this repository:\n")
+		for _, cache := range declaration.Caches {
+			fmt.Fprintf(words, "  %s\n", plain(cache))
+		}
+	}
+	if len(declaration.Secrets) > 0 {
+		fmt.Fprintf(words, "\nFiles that hold secrets, which a runner never copies, reports or commits:\n")
+		for _, pattern := range declaration.Secrets {
+			fmt.Fprintf(words, "  %s\n", plain(pattern))
+		}
+	}
 }
 
 // describeSteps says each step in the order it runs, its phase, its name and, where the project gives one,

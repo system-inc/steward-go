@@ -1,0 +1,49 @@
+{
+    "description": "verify of a project declaring secret patterns runs the library's Secrets step first in Preflight, ahead of the project's own: each file the checkout's index holds, a staged one among them, that a pattern names is a Secrets Finding naming the file and the pattern and never its content, one Failure counts them, and the run ends Failed, exit 1. A file git ignores is tracked by nothing and named by no Finding, and `.env` names only the root's.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    },
+                    {
+                        "name": "Format",
+                        "phase": "Preflight",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        },
+        "secrets": [
+            ".env",
+            "**/*.pem"
+        ]
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {
+        ".env": "TOKEN=committed\n",
+        ".gitignore": "local.pem\n",
+        "README.md": "hello\n",
+        "keys/server.pem": "staged\n",
+        "local.pem": "ignored\n",
+        "notes/.env": "not the root's\n"
+    },
+    "git": {
+        "staged": [
+            "keys/server.pem"
+        ]
+    }
+}

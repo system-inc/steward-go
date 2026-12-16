@@ -1,0 +1,96 @@
+{
+    "exit": 0,
+    "report": {
+        "answer": "Read",
+        "outcome": "Passed",
+        "notes": [],
+        "objects": [
+            {
+                "type": "Begin",
+                "format": "StewardReport",
+                "version": 1,
+                "command": "Describe",
+                "project": "example",
+                "commit": "<any>"
+            },
+            {
+                "type": "Declaration",
+                "commands": {
+                    "Verify": {
+                        "steps": [
+                            {
+                                "name": "FirstParent",
+                                "phase": "Preflight",
+                                "description": "<any>"
+                            },
+                            {
+                                "name": "Secrets",
+                                "phase": "Preflight",
+                                "description": "the library's own step: the tree tracks no file a declared secret pattern matches"
+                            },
+                            {
+                                "name": "Format",
+                                "phase": "Preflight"
+                            },
+                            {
+                                "name": "Tests",
+                                "phase": "Test"
+                            }
+                        ]
+                    },
+                    "Measure": {
+                        "steps": [
+                            {
+                                "name": "FirstParent",
+                                "phase": "Preflight",
+                                "description": "<any>"
+                            },
+                            {
+                                "name": "Speed",
+                                "phase": "Measure"
+                            }
+                        ]
+                    }
+                },
+                "toolchains": {},
+                "inputs": [
+                    "STEWARD_RUN_REASON",
+                    "STEWARD_CHANGE_COMMIT",
+                    "STEWARD_BASE_COMMIT",
+                    "STEWARD_GIT_REPOSITORY",
+                    "STEWARD_TASK",
+                    "STEWARD_PREVIOUS_BASELINE",
+                    "STEWARD_CACHE_DIRECTORY",
+                    "STEWARD_VERDICTS_DIRECTORY",
+                    "STEWARD_ARTIFACTS_DIRECTORY",
+                    "STEWARD_REPLAY",
+                    "CGO_ENABLED",
+                    "GO111MODULE",
+                    "GOAMD64",
+                    "GOARCH",
+                    "GOARM64",
+                    "GOEXPERIMENT",
+                    "GOFLAGS",
+                    "GOOS",
+                    "GOTOOLCHAIN",
+                    "GOWORK"
+                ],
+                "metrics": [],
+                "events": {},
+                "caches": [
+                    ".cache",
+                    "build"
+                ],
+                "secrets": [
+                    ".env",
+                    "secrets/**"
+                ]
+            },
+            {
+                "type": "End",
+                "outcome": "Passed"
+            }
+        ]
+    },
+    "framesOnStandardOutput": true
+}

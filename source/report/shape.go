@@ -40,9 +40,10 @@ const (
 	GeneratorsBound = 64
 	// installCommandBound is how many arguments an install's command holds, its program among them.
 	installCommandBound = 64
-	// cachesBound and secretsBound are how many caches and secret patterns a declaration names.
-	cachesBound  = 64
-	secretsBound = 64
+	// CachesBound and SecretsBound are how many caches and secret patterns a declaration names, so a steward declaring
+	// them holds them to the bound a reader does.
+	CachesBound  = 64
+	SecretsBound = 64
 	// installPathBytes and installPathParts bound an install path's grammar, the one a runner copies a path by.
 	installPathBytes = 128
 	installPathParts = 12
@@ -171,7 +172,7 @@ var (
 	// installPathPartPattern is one part of an install path: 1 to 64 bytes of letters, digits, `.`, `_` and `-`.
 	installPathPartPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 	// secretPatternPartPattern is one part of a secret pattern other than `**`: an install path's part that may also
-	// hold `*`, which isSecretPattern holds to never two in a row.
+	// hold `*`, which IsSecretPattern holds to never two in a row.
 	secretPatternPartPattern = regexp.MustCompile(`^[A-Za-z0-9._*-]{1,64}$`)
 	// projectCommandWordPattern is one word of a project's own command's name, the one word a person types for a
 	// command or a group: small letters and digits, joined by single dashes, as a flag's name is spelled.
@@ -257,7 +258,7 @@ var (
 	cachesKind = &kind{
 		form:    formArray,
 		item:    installPathKind,
-		bound:   cachesBound,
+		bound:   CachesBound,
 		least:   1,
 		follows: greaterThanTheOneBefore,
 	}
@@ -265,8 +266,8 @@ var (
 	// secretsKind is a declaration's secret patterns, in their grammar, sorted with none repeated, and at least one.
 	secretsKind = &kind{
 		form:    formArray,
-		item:    grammarKind(isSecretPattern),
-		bound:   secretsBound,
+		item:    grammarKind(IsSecretPattern),
+		bound:   SecretsBound,
 		least:   1,
 		follows: greaterThanTheOneBefore,
 	}
@@ -950,11 +951,11 @@ func IsInstallPath(path string) bool {
 	return true
 }
 
-// isSecretPattern holds a secret pattern to its grammar: an install path's, at most 128 bytes in at most 12 parts split
+// IsSecretPattern holds a secret pattern to its grammar: an install path's, at most 128 bytes in at most 12 parts split
 // on `/`, never `.` or `..`, where a part may also hold `*`, standing for any run of characters within that part, never
 // two in a row, or be `**` alone, standing for any number of whole parts. Every character it allows is one byte, as an
 // install path's are.
-func isSecretPattern(pattern string) bool {
+func IsSecretPattern(pattern string) bool {
 	if len(pattern) > installPathBytes {
 		return false
 	}

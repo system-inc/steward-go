@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -93,6 +94,73 @@ type commandCaseFile struct {
 	Variables   map[string]string `json:"variables"`
 	Terminal    bool              `json:"terminal"`
 	Files       map[string]string `json:"files"`
+	Git         *scriptedGit      `json:"git"`
+}
+
+// scriptedGit, when a case gives it, makes the working directory a repository of the machine's own git, sealed from
+// the machine's configuration: every file of the case but those Staged names is committed, then those are written and
+// staged alone. The steward is handed the process's own tools and the variables that seal git beside the case's, so a
+// step it runs git in reads the case's repository and nothing of the machine's.
+type scriptedGit struct {
+	Staged []string `json:"staged"`
+}
+
+// sealedGitVariables are the variables a case's git runs with, beside the path, so it reads none of the machine's
+// configuration and every commit it makes is the same.
+func sealedGitVariables(home string) map[string]string {
+	return map[string]string{
+		"HOME":                home,
+		"GIT_CONFIG_NOSYSTEM": "1",
+		"GIT_CONFIG_GLOBAL":   os.DevNull,
+		"GIT_TERMINAL_PROMPT": "0",
+		"GIT_AUTHOR_NAME":     "Example", "GIT_AUTHOR_EMAIL": "example@example.com", "GIT_AUTHOR_DATE": "1764763200 +0000",
+		"GIT_COMMITTER_NAME": "Example", "GIT_COMMITTER_EMAIL": "example@example.com", "GIT_COMMITTER_DATE": "1764763200 +0000",
+	}
+}
+
+// makeCaseRepository makes directory, holding the case's files already, a repository as given says: every file but
+// those it stages committed, then those written and staged. variables seal git from the machine's configuration.
+func makeCaseRepository(t *testing.T, directory string, given scriptedGit, staged map[string]string, variables map[string]string) {
+	t.Helper()
+	program, failure := exec.LookPath("git")
+	if failure != nil {
+		t.Skipf("a case holding a repository runs the machine's own git, and it has none: %v", failure)
+	}
+	git := func(arguments ...string) {
+		t.Helper()
+		command := exec.Command(program, arguments...)
+		command.Dir = directory
+		command.Env = []string{"PATH=" + os.Getenv("PATH")}
+		for name, value := range variables {
+			command.Env = append(command.Env, name+"="+value)
+		}
+		var standardError bytes.Buffer
+		command.Stderr = &standardError
+		if failure := command.Run(); failure != nil {
+			t.Fatalf("git %s: %v\n%s", strings.Join(arguments, " "), failure, standardError.String())
+		}
+	}
+	git("init", "--quiet", "--initial-branch=main")
+	git("add", "--all")
+	git("commit", "--quiet", "--allow-empty", "--message", "example")
+	writeCaseFiles(t, directory, staged)
+	if len(given.Staged) > 0 {
+		git(append([]string{"add", "--"}, given.Staged...)...)
+	}
+}
+
+// writeCaseFiles writes each file below directory by its path, making its directories.
+func writeCaseFiles(t *testing.T, directory string, files map[string]string) {
+	t.Helper()
+	for path, content := range files {
+		full := filepath.Join(directory, filepath.FromSlash(path))
+		if failure := os.MkdirAll(filepath.Dir(full), 0o755); failure != nil {
+			t.Fatal(failure)
+		}
+		if failure := os.WriteFile(full, []byte(content), 0o644); failure != nil {
+			t.Fatal(failure)
+		}
+	}
 }
 
 // scriptedProject is a case's project.
@@ -104,6 +172,8 @@ type scriptedProject struct {
 	Events     map[string]map[string]string `json:"events"`
 	Commands   map[string]scriptedCommand   `json:"commands"`
 	Generators []scriptedGenerator          `json:"generators"`
+	Caches     []string                     `json:"caches"`
+	Secrets    []string                     `json:"secrets"`
 }
 
 // scriptedGenerator is one of a case's generators, or a group of them when it holds generators: what it answers, the
@@ -192,14 +262,24 @@ func commandCaseAgrees(t *testing.T, caseDirectory string) bool {
 	}
 
 	workingDirectory := t.TempDir()
-	for path, content := range given.Files {
-		full := filepath.Join(workingDirectory, filepath.FromSlash(path))
-		if failure := os.MkdirAll(filepath.Dir(full), 0o755); failure != nil {
-			t.Fatal(failure)
+	var tools steward.ToolRunner
+	if given.Git == nil {
+		writeCaseFiles(t, workingDirectory, given.Files)
+	} else {
+		committed, staged := maps.Clone(given.Files), map[string]string{}
+		for _, path := range given.Git.Staged {
+			content, held := given.Files[path]
+			if !held {
+				t.Errorf("the case stages %s, which isn't among its files", path)
+				return false
+			}
+			staged[path] = content
+			delete(committed, path)
 		}
-		if failure := os.WriteFile(full, []byte(content), 0o644); failure != nil {
-			t.Fatal(failure)
-		}
+		writeCaseFiles(t, workingDirectory, committed)
+		maps.Copy(variables, sealedGitVariables(t.TempDir()))
+		makeCaseRepository(t, workingDirectory, *given.Git, staged, variables)
+		tools = steward.FromProcess().Tools
 	}
 	standardOutput, standardError := &lockedBuffer{}, &lockedBuffer{}
 	exit := steward.Run(project, given.Arguments, steward.Environment{
@@ -210,6 +290,7 @@ func commandCaseAgrees(t *testing.T, caseDirectory string) bool {
 		StandardOutputIsTerminal: given.Terminal,
 		Now:                      fakeClock(),
 		Pool:                     testPool(t, nil),
+		Tools:                    tools,
 	})
 	output := standardOutput.String()
 
@@ -270,6 +351,8 @@ func buildProject(script scriptedProject, variables map[string]string) (steward.
 		Inputs:     script.Inputs,
 		Metrics:    script.Metrics,
 		Generators: buildGenerators(script.Generators),
+		Caches:     script.Caches,
+		Secrets:    script.Secrets,
 	}
 	// A declaration's events are kept in order, so the script's map is read in its names' order.
 	for _, name := range slices.Sorted(maps.Keys(script.Events)) {

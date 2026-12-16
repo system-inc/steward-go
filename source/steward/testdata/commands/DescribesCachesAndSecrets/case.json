@@ -1,0 +1,59 @@
+{
+    "description": "describe names the project's caches and secret patterns, each sorted by code points, and names the library's Secrets step in verify's declaration, after FirstParent and ahead of the project's own Preflight steps; a cache the commit described doesn't track, since git ignores it, passes.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    },
+                    {
+                        "name": "Format",
+                        "phase": "Preflight",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            },
+            "measure": {
+                "steps": [
+                    {
+                        "name": "Speed",
+                        "phase": "Measure",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        },
+        "caches": [
+            "build",
+            ".cache"
+        ],
+        "secrets": [
+            "secrets/**",
+            ".env"
+        ]
+    },
+    "arguments": [
+        "describe"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {
+        ".gitignore": "/.cache/\n/build/\n",
+        ".cache/kept.txt": "ignored\n",
+        "README.md": "hello\n",
+        "build/output.txt": "ignored\n"
+    },
+    "git": {
+        "staged": []
+    }
+}

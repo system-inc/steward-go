@@ -239,8 +239,9 @@ func commandList(project Project) string {
 // validateProject refuses a project whose declaration a report couldn't hold or a person couldn't call: an input the
 // library reads itself, a step with no name, a name used twice or one of the library's own steps', a phase outside the
 // contract's set, a step with nothing to run, a step whose declared reads stepReadsProblem refuses, a flag whose name is
-// malformed, repeated or already taken, generators
-// generatorsProblem refuses, or the project's own commands projectCommandsProblem refuses.
+// malformed, repeated or already taken, generators generatorsProblem refuses, the project's own commands
+// projectCommandsProblem refuses, or caches or secret patterns a declaration couldn't hold (cachesProblem,
+// secretsProblem).
 func validateProject(project Project) error {
 	for _, input := range project.Inputs {
 		if slices.Contains(stewardVariables, input) || slices.Contains(libraryVariables, input) {
@@ -257,7 +258,7 @@ func validateProject(project Project) error {
 			switch {
 			case step.Name == "":
 				return fmt.Errorf("the project's %s step %d has no name", known.word, index+1)
-			case step.Name == FirstParentStepName, step.Name == GeneratedStepName:
+			case step.Name == FirstParentStepName, step.Name == GeneratedStepName, step.Name == SecretsStepName:
 				return fmt.Errorf("the project's %s names a step %s, which is the library's own step's name", known.word, step.Name)
 			case names[step.Name]:
 				return fmt.Errorf("the project's %s names two steps %q, and a report holds each name once", known.word, step.Name)
@@ -294,6 +295,12 @@ func validateProject(project Project) error {
 		return problem
 	}
 	if problem := projectCommandsProblem(project.Commands); problem != nil {
+		return problem
+	}
+	if problem := cachesProblem(project.Caches); problem != nil {
+		return problem
+	}
+	if problem := secretsProblem(project.Secrets); problem != nil {
 		return problem
 	}
 	return checkToolchainVersions(project)

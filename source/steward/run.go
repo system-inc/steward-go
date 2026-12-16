@@ -380,10 +380,11 @@ func (run *commandRun) execute() report.Outcome {
 		runReason = &inputs.RunReason
 	}
 	// The FirstParent step exists only on Integrate or Preview with a base: on any other run there is no merge to hold
-	// the change to. The Generated step is verify's alone, whenever the project holds a generator.
+	// the change to. The Generated step is verify's alone, whenever the project holds a generator, and so is the Secrets
+	// step, whenever it declares a secret pattern.
 	var steps []Step
 	if run.held != nil {
-		steps = orderedSteps(run.held, (run.inputs.RunReason == report.RunReasonIntegrate || run.inputs.RunReason == report.RunReasonPreview) && run.inputs.BaseCommit != nil, run.generatorsJudged())
+		steps = orderedSteps(run.held, (run.inputs.RunReason == report.RunReasonIntegrate || run.inputs.RunReason == report.RunReasonPreview) && run.inputs.BaseCommit != nil, run.generatorsJudged(), run.secretsJudged())
 	}
 	// A retired name comes first, before any other refusal, since a runner that set one learns from it to set the new
 	// names whatever else it asked.
@@ -446,6 +447,15 @@ func (run *commandRun) generatorsJudged() []Generator {
 		return nil
 	}
 	return run.project.Generators
+}
+
+// secretsJudged are the secret patterns the run's command holds the tree to in the library's Secrets step: the
+// project's on verify, and none on any other command.
+func (run *commandRun) secretsJudged() []string {
+	if run.command != report.CommandVerify {
+		return nil
+	}
+	return run.project.Secrets
 }
 
 // askedProblem refuses a --step naming a step this run doesn't hold: the library's own FirstParent holds only on

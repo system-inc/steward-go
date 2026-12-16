@@ -1,0 +1,32 @@
+{
+    "description": "a project declaring a cache inside .git doesn't read, since a runner carrying it would carry one working copy's history into another's: every run of its steward is refused before any step runs, exit 2, naming the cache.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        },
+        "caches": [
+            ".cache",
+            ".git/steward"
+        ]
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}
