@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -28,12 +29,14 @@ import (
 // machine's own setup.
 
 // stepVerdictTree is one test's project: its root, holding a detached HEAD at exampleCommit, a go.mod, steward/main.go
-// and source/, and the store root whose .cache keeps its step verdicts, which git ignores unless ignored is false.
+// and source/, the store root whose .cache keeps its step verdicts, which git ignores unless ignored is false, and what
+// its keeper says the tree holds beside its commits, Committed unless tree says otherwise.
 type stepVerdictTree struct {
 	t         *testing.T
 	root      string
 	storeRoot string
 	ignored   bool
+	tree      steward.StepVerdictTree
 	// runs counts the verifies run in the tree, each starting a minute after the one before unless it names its moment,
 	// so a verdict is never read before the moment it was kept.
 	runs int
@@ -41,7 +44,7 @@ type stepVerdictTree struct {
 
 func newStepVerdictTree(t *testing.T) *stepVerdictTree {
 	t.Helper()
-	tree := &stepVerdictTree{t: t, root: t.TempDir(), storeRoot: t.TempDir(), ignored: true}
+	tree := &stepVerdictTree{t: t, root: t.TempDir(), storeRoot: t.TempDir(), ignored: true, tree: steward.StepVerdictTreeCommitted}
 	tree.write(".git/HEAD", exampleCommit+"\n")
 	tree.write("go.mod", "module example.com/example\n\ngo 1.27\n")
 	tree.write("steward/main.go", "package main\n\nfunc main() {}\n")
@@ -63,9 +66,9 @@ func (tree *stepVerdictTree) write(path string, content string) {
 	}
 }
 
-// keeper reads the tree as a checkout's would: every file under the root but .git's and .cache's, go's facts for a
-// darwin arm64 machine with cgo off and no workspace, steward/main.go's package as its build, and git found on the path
-// at a fixed digest.
+// keeper reads the tree as a checkout's would: every file under the root but .git's and .cache's, the tree beside its
+// commits as tree.tree says, go's facts for a darwin arm64 machine with cgo off and no workspace, steward/main.go's
+// package as its build, and git found on the path at a fixed digest.
 func (tree *stepVerdictTree) keeper() steward.StepVerdictKeeper {
 	return steward.StepVerdictKeeper{Read: func(_ context.Context, root string, _ map[string]string) (steward.StepVerdictSources, error) {
 		var files []string
@@ -85,7 +88,7 @@ func (tree *stepVerdictTree) keeper() steward.StepVerdictKeeper {
 		slices.Sort(files)
 		module := "."
 		return steward.StepVerdictSources{
-			Files: files, StoreRoot: tree.storeRoot, StoreIgnored: tree.ignored, Roots: []string{root}, Release: "25.2.0",
+			Files: files, StoreRoot: tree.storeRoot, StoreIgnored: tree.ignored, Tree: tree.tree, Roots: []string{root}, Release: "25.2.0",
 			GoEnvironment: map[string]string{
 				"GOVERSION": "go1.27.4", "GOOS": "darwin", "GOARCH": "arm64", "CGO_ENABLED": "0", "GOARM64": "v8.0",
 			},
@@ -131,6 +134,7 @@ type keptStepVerdict struct {
 	Run                      struct {
 		Commit    string `json:"commit"`
 		RunReason string `json:"runReason"`
+		Tree      string `json:"tree"`
 	} `json:"run"`
 	Reads []struct {
 		Name  string  `json:"name"`
@@ -140,6 +144,7 @@ type keptStepVerdict struct {
 }
 
 // kept are the step verdicts directory holds, each by its key, every file's first line held to the sha256 of the rest.
+// The prune's stamp is passed over by its name, as every reader of the store passes over it.
 func keptStepVerdicts(t *testing.T, directory string) map[string]keptStepVerdict {
 	t.Helper()
 	entries, failure := os.ReadDir(directory)
@@ -151,6 +156,9 @@ func keptStepVerdicts(t *testing.T, directory string) map[string]keptStepVerdict
 	}
 	verdicts := map[string]keptStepVerdict{}
 	for _, entry := range entries {
+		if entry.Name() == "pruned" {
+			continue
+		}
 		text, failure := os.ReadFile(filepath.Join(directory, entry.Name()))
 		if failure != nil {
 			t.Fatal(failure)
@@ -224,7 +232,7 @@ func TestAGreenStepIsKeptAndTheNextVerifyReplaysIt(t *testing.T) {
 		}
 		digest := sha256.Sum256([]byte(strings.Join(want, "\n") + "\n"))
 		if key != hex.EncodeToString(digest[:]) || verdict.Key != key || verdict.Subject != "example verify Lint" ||
-			verdict.RecordedBy != "steward verify" || verdict.Run.Commit != exampleCommit || verdict.Run.RunReason != "Local" ||
+			verdict.RecordedBy != "steward verify" || verdict.Run.Commit != exampleCommit || verdict.Run.RunReason != "Local" || verdict.Run.Tree != "Committed" ||
 			verdict.Reads == nil || len(verdict.Reads) != 0 || verdict.RecordedAtInMilliseconds <= fakeClockStart.UnixMilli() {
 			t.Errorf("the verdict at %s says %+v", key, verdict)
 		}
@@ -472,10 +480,16 @@ func TestAVerdictAnswersForAWeekAndIsPrunedPastIt(t *testing.T) {
 	for each := range keptStepVerdicts(t, tree.store()) {
 		first = each
 	}
-	// A verdict of other inputs kept the same day is past its week too, eight days on.
+	// A verdict of other inputs kept the same day is past its week too, eight days on. The prune judges each by its
+	// file's modification time, so each file is given the moment its run kept it at on the run's clock.
 	tree.write("source/lint.go", "package source // other\n")
 	expectExit(t, tree.verify(lintProject(kept, nil), nil, time.Time{}), 0)
 	tree.write("source/lint.go", "package source\n")
+	for key := range keptStepVerdicts(t, tree.store()) {
+		if failure := os.Chtimes(filepath.Join(tree.store(), key+".json"), fakeClockStart, fakeClockStart); failure != nil {
+			t.Fatal(failure)
+		}
+	}
 	within := tree.verify(lintProject(kept, nil), nil, fakeClockStart.Add(6*24*time.Hour))
 	expectExit(t, within, 0)
 	if from := replayedFrom(t, within, "Lint"); from == nil {
@@ -489,6 +503,15 @@ func TestAVerdictAnswersForAWeekAndIsPrunedPastIt(t *testing.T) {
 	verdicts := keptStepVerdicts(t, tree.store())
 	if len(verdicts) != 1 || verdicts[first].RecordedAtInMilliseconds < fakeClockStart.Add(8*24*time.Hour).UnixMilli() {
 		t.Errorf("the store past the week holds %v, want only the fresh verdict at %s", verdicts, first)
+	}
+	// The prune stamped the store with the moment it went through it, in milliseconds since 1970, and a line feed.
+	stamp, failure := os.ReadFile(filepath.Join(tree.store(), "pruned"))
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	if milliseconds, failure := strconv.ParseInt(strings.TrimSuffix(string(stamp), "\n"), 10, 64); failure != nil ||
+		!strings.HasSuffix(string(stamp), "\n") || milliseconds < fakeClockStart.Add(8*24*time.Hour).UnixMilli() {
+		t.Errorf("the prune's stamp is %q", stamp)
 	}
 }
 
@@ -518,6 +541,168 @@ func TestTheStoreIsTheVerdictsDirectoryOrAnIgnoredCache(t *testing.T) {
 	}
 	if verdicts := keptStepVerdicts(t, unignored.store()); len(verdicts) != 0 {
 		t.Errorf("a store git doesn't ignore holds %v", verdicts)
+	}
+}
+
+// rewriteKeptRun rewrites the run of the one verdict the store holds through change, its digest line made again over
+// the new body, as a verdict kept by another steward would read, and answers its key.
+func rewriteKeptRun(t *testing.T, store string, change func(run map[string]any)) string {
+	t.Helper()
+	var key string
+	for each := range keptStepVerdicts(t, store) {
+		key = each
+	}
+	path := filepath.Join(store, key+".json")
+	text, failure := os.ReadFile(path)
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	_, body, _ := bytes.Cut(text, []byte("\n"))
+	var verdict map[string]any
+	if failure := json.Unmarshal(body, &verdict); failure != nil {
+		t.Fatal(failure)
+	}
+	run, isObject := verdict["run"].(map[string]any)
+	if !isObject {
+		t.Fatalf("the verdict's run is %v", verdict["run"])
+	}
+	change(run)
+	rewritten, failure := json.Marshal(verdict)
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	if failure := os.WriteFile(path, append([]byte("sha256 "+digestOf(string(rewritten))+"\n"), rewritten...), 0o644); failure != nil {
+		t.Fatal(failure)
+	}
+	return key
+}
+
+// TestAReplayedStepNamesWhetherTheKeptRunsTreeHeldUncommittedChanges keeps Lint's verdict with each tree its keeper
+// can say, and the replay names the run it came from with what that run's tree held: nothing more for a Committed
+// tree, "with uncommitted changes" for an Uncommitted one, and "which may have held uncommitted changes" for one the
+// keeper couldn't say and for a verdict kept with no tree, which reads as Unknown, never as Committed. A tree outside
+// the contract's makes the verdict none.
+func TestAReplayedStepNamesWhetherTheKeptRunsTreeHeldUncommittedChanges(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		name   string
+		said   steward.StepVerdictTree
+		kept   string
+		drops  bool
+		ending string
+	}{
+		{"Committed", steward.StepVerdictTreeCommitted, "Committed", false, ""},
+		{"Uncommitted", steward.StepVerdictTreeUncommitted, "Uncommitted", false, " with uncommitted changes"},
+		{"UnsaidIsUnknown", "", "Unknown", false, ", which may have held uncommitted changes"},
+		{"KeptWithNoTree", steward.StepVerdictTreeCommitted, "Committed", true, ", which may have held uncommitted changes"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			tree := newStepVerdictTree(t)
+			tree.tree = row.said
+			kept := &journal{}
+			expectExit(t, tree.verify(lintProject(kept, nil), nil, time.Time{}), 0)
+			for _, verdict := range keptStepVerdicts(t, tree.store()) {
+				if verdict.Run.Tree != row.kept {
+					t.Errorf("the verdict keeps the tree %q, want %q", verdict.Run.Tree, row.kept)
+				}
+			}
+			if row.drops {
+				rewriteKeptRun(t, tree.store(), func(run map[string]any) { delete(run, "tree") })
+			}
+			again := tree.verify(lintProject(kept, nil), nil, time.Time{})
+			expectExit(t, again, 0)
+			if got := kept.list(); !slices.Equal(got, []string{"Lint", "Tests", "Tests"}) {
+				t.Errorf("the steps ran %v", got)
+			}
+			if !strings.Contains(again.stdout, "s, from the Local run of "+exampleCommit[:12]+row.ending+"\n") {
+				t.Errorf("the replayed Lint doesn't end %q:\n%s", row.ending, again.stdout)
+			}
+		})
+	}
+
+	tree := newStepVerdictTree(t)
+	kept := &journal{}
+	expectExit(t, tree.verify(lintProject(kept, nil), nil, time.Time{}), 0)
+	key := rewriteKeptRun(t, tree.store(), func(run map[string]any) { run["tree"] = "Clean" })
+	again := tree.verify(lintProject(kept, nil), nil, time.Time{})
+	expectExit(t, again, 0)
+	if !strings.Contains(again.stdout, "Lint runs: the kept verdict "+key[:12]+" is no verdict: its run names a tree that isn't one of the contract's") {
+		t.Errorf("a verdict naming a tree outside the contract's isn't said as none:\n%s", again.stdout)
+	}
+}
+
+// TestAVerdictsDirectoryInsideTheTreeIsRefused refuses, exit 2 and naming the variable, a STEWARD_VERDICTS_DIRECTORY
+// that is the project's root or a folder under it, named relative or absolute, through the root's real path, or
+// through a link outside the tree that leads into it; and takes one outside the tree, a link inside the tree that
+// leads out of it among them, since links are resolved and a write through that one changes nothing in the tree.
+func TestAVerdictsDirectoryInsideTheTreeIsRefused(t *testing.T) {
+	t.Parallel()
+	refusedSays := "STEWARD_VERDICTS_DIRECTORY names a directory inside the tree"
+	for _, row := range []struct {
+		name    string
+		refused bool
+		// directory makes the directory to name, given the root and a folder outside it.
+		directory func(t *testing.T, root string, outside string) string
+	}{
+		{"TheRoot", true, func(*testing.T, string, string) string { return "." }},
+		{"AFolderRelative", true, func(t *testing.T, root string, _ string) string {
+			makeDirectory(t, filepath.Join(root, "kept", "verdicts"))
+			return "kept/verdicts"
+		}},
+		{"AFolderAbsolute", true, func(t *testing.T, root string, _ string) string {
+			makeDirectory(t, filepath.Join(root, "kept"))
+			return filepath.Join(root, "kept")
+		}},
+		{"AFolderThroughTheRootsRealPath", true, func(t *testing.T, root string, _ string) string {
+			makeDirectory(t, filepath.Join(root, "kept"))
+			real, failure := filepath.EvalSymlinks(root)
+			if failure != nil {
+				t.Fatal(failure)
+			}
+			return filepath.Join(real, "kept")
+		}},
+		{"ALinkOutsideLeadingIn", true, func(t *testing.T, root string, outside string) string {
+			makeDirectory(t, filepath.Join(root, "kept"))
+			link := filepath.Join(outside, "verdicts")
+			if failure := os.Symlink(filepath.Join(root, "kept"), link); failure != nil {
+				t.Fatal(failure)
+			}
+			return link
+		}},
+		{"AFolderOutside", false, func(_ *testing.T, _ string, outside string) string { return outside }},
+		{"ALinkInsideLeadingOut", false, func(t *testing.T, root string, outside string) string {
+			if failure := os.Symlink(outside, filepath.Join(root, "verdicts")); failure != nil {
+				t.Fatal(failure)
+			}
+			return "verdicts"
+		}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			root, outside := t.TempDir(), t.TempDir()
+			kept := &journal{}
+			result := runCommand(t, verifyProject(step(kept, "Tests", report.PhaseTest, nil)), setup{
+				arguments: []string{"verify"}, directory: root,
+				variables: map[string]string{"STEWARD_VERDICTS_DIRECTORY": row.directory(t, root, outside)},
+			})
+			if !row.refused {
+				expectExit(t, result, 0)
+				return
+			}
+			expectExit(t, result, 2)
+			if !strings.Contains(result.stderr, refusedSays) || len(kept.list()) > 0 {
+				t.Errorf("ran %v, and standard error doesn't say %q:\n%s", kept.list(), refusedSays, result.stderr)
+			}
+		})
+	}
+}
+
+// makeDirectory makes directory and every directory above it.
+func makeDirectory(t *testing.T, directory string) {
+	t.Helper()
+	if failure := os.MkdirAll(directory, 0o755); failure != nil {
+		t.Fatal(failure)
 	}
 }
 
@@ -620,7 +805,8 @@ func TestNoToolIsHandedTheVerdictsDirectory(t *testing.T) {
 
 // TestAStepVerdictIsSharedByEveryWorktree keys and keeps a step's verdict through the machine's own git and go, sealed
 // from the machine's setup: a verify in a linked worktree keeps it in the main checkout's .cache, which the tree
-// ignores, keyed by the steward's build as go list names it from steward/main.go; a verify of the same tree in the main
+// ignores, keyed by the steward's build as go list names it from steward/main.go, its tree Committed since the
+// worktree holds what its HEAD commits; a verify of the same tree in the main
 // checkout replays it; and once the whole-verify verdict a Local run keeps answers too, every step replays from that,
 // naming no run, and no step verdict is read.
 func TestAStepVerdictIsSharedByEveryWorktree(t *testing.T) {
@@ -657,6 +843,9 @@ func TestAStepVerdictIsSharedByEveryWorktree(t *testing.T) {
 		t.Fatalf("the main checkout's store holds %d step verdicts, want 1\n%s", len(verdicts), first.stdout)
 	}
 	for _, verdict := range verdicts {
+		if verdict.Run.Tree != "Committed" {
+			t.Errorf("a worktree at its HEAD keeps the tree %q, want Committed", verdict.Run.Tree)
+		}
 		for _, want := range []string{
 			`build "go.mod" ` + digestOf("module example.com/example\n\ngo 1.27\n"),
 			`build "go.sum" missing`,

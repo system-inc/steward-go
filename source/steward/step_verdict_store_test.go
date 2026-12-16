@@ -1,0 +1,329 @@
+package steward
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Holds the store of step verdicts to libraries/nexus/source/steward/contract/Commands.md, verify, Verdicts kept step
+// by step, Where they are kept, as Nexus's source/steward/verdicts/StewardStepVerdicts.test.ts holds its own: a prune,
+// at most once a day as its stamp says, removes a verdict by its file's modification time alone; a tree is Committed
+// only while every repository under the root holds what its HEAD commits; and the store's root is the main checkout of
+// the project's repository, a submodule's own among them, and the project's own root wherever none is found. The trees
+// are repositories the machine's own git makes in the test's temporary directory, sealed from its own setup
+// (sealedGit).
+
+// storeNow is a moment the prune cases keep and prune at, so no case reads the clock.
+var storeNow = time.UnixMilli(1_765_000_000_000)
+
+// storeVerdictOf is a green verdict of inputs, kept at recordedAt by a Local run.
+func storeVerdictOf(inputs []string, recordedAt time.Time) stepVerdict {
+	return stepVerdict{
+		Key: verdictKey(inputs), Subject: "example verify Lint", RecordedAtInMilliseconds: recordedAt.UnixMilli(),
+		RecordedBy: "steward verify", Run: keptRun{Commit: strings.Repeat("0a", 20), RunReason: "Local", Tree: StepVerdictTreeCommitted},
+		Reads: []verdictRead{}, Inputs: inputs,
+	}
+}
+
+// modifiedAt sets a file's modification time, which is all a prune reads of a verdict.
+func modifiedAt(t *testing.T, path string, moment time.Time) {
+	t.Helper()
+	if failure := os.Chtimes(path, moment, moment); failure != nil {
+		t.Fatal(failure)
+	}
+}
+
+// writeStoreFile writes content to name in directory, modified at moment, and answers its path.
+func writeStoreFile(t *testing.T, directory string, name string, content string, moment time.Time) string {
+	t.Helper()
+	path := filepath.Join(directory, name)
+	if failure := os.WriteFile(path, []byte(content), 0o644); failure != nil {
+		t.Fatal(failure)
+	}
+	modifiedAt(t, path, moment)
+	return path
+}
+
+// exists says whether path is there.
+func exists(t *testing.T, path string) bool {
+	t.Helper()
+	_, failure := os.Lstat(path)
+	if failure != nil && !errors.Is(failure, os.ErrNotExist) {
+		t.Fatal(failure)
+	}
+	return failure == nil
+}
+
+// TestAPruneRemovesEveryFilePastItsWeekByItsModificationTime prunes a store holding a verdict of each age by its
+// file and by what it says, a damaged verdict of each age, and a file whose name is no key's: only a file past its
+// week by its modification time goes, whatever the verdict inside says, so the prune never reads one.
+func TestAPruneRemovesEveryFilePastItsWeekByItsModificationTime(t *testing.T) {
+	t.Parallel()
+	directory := t.TempDir()
+	pastWeek := storeNow.Add(-stepVerdictLifetime - time.Millisecond)
+	record := func(name string, recordedAt time.Time, modified time.Time) string {
+		kept := storeVerdictOf([]string{"contract 1", name}, recordedAt)
+		if failure := recordStepVerdict(directory, kept); failure != nil {
+			t.Fatal(failure)
+		}
+		path := filepath.Join(directory, kept.Key+".json")
+		modifiedAt(t, path, modified)
+		return path
+	}
+	fresh := record("fresh", storeNow, storeNow)
+	stale := record("stale", pastWeek, pastWeek)
+	// A verdict whose file is newer than what it says, as a copy makes it, stays until its file's week passes.
+	copied := record("copied", pastWeek, storeNow)
+	// One whose file is older than what it says goes by its file.
+	aged := record("aged", storeNow, pastWeek)
+	// A damaged verdict is a miss at every lookup, and stays until its file's week passes.
+	damagedFresh := writeStoreFile(t, directory, strings.Repeat("a", 64)+".json", "no verdict", storeNow)
+	damagedStale := writeStoreFile(t, directory, strings.Repeat("b", 64)+".json", "no verdict", pastWeek)
+	// A file whose name is no key's is never the prune's.
+	other := writeStoreFile(t, directory, "notes.txt", "kept", pastWeek)
+
+	if failure := pruneStepVerdicts(directory, storeNow); failure != nil {
+		t.Fatal(failure)
+	}
+	for _, row := range []struct {
+		name  string
+		path  string
+		stays bool
+	}{
+		{"fresh", fresh, true}, {"stale", stale, false}, {"copied", copied, true}, {"aged", aged, false},
+		{"damaged and fresh", damagedFresh, true}, {"damaged and stale", damagedStale, false}, {"no key's", other, true},
+	} {
+		if stays := exists(t, row.path); stays != row.stays {
+			t.Errorf("the %s file stays %v, want %v", row.name, stays, row.stays)
+		}
+	}
+	if failure := pruneStepVerdicts(filepath.Join(directory, "never-made"), storeNow); failure != nil {
+		t.Errorf("a store not made yet answers %v", failure)
+	}
+	if exists(t, filepath.Join(directory, "never-made")) {
+		t.Error("a prune made a store that wasn't there")
+	}
+}
+
+// TestAPruneGoesThroughTheStoreAtMostOnceADay holds the prune to its stamp: written as now and a line feed, a stamp
+// within the day leaves the store as it is, and a stamp from after now, one a day old, one that reads as no time and
+// none at all each prune.
+func TestAPruneGoesThroughTheStoreAtMostOnceADay(t *testing.T) {
+	t.Parallel()
+	directory := t.TempDir()
+	stampPath := filepath.Join(directory, stepVerdictsPrunedFileName)
+	// Past its week at every moment the case prunes at.
+	pastWeek := storeNow.Add(-stepVerdictLifetime - stepVerdictsPruneInterval)
+	if failure := pruneStepVerdicts(directory, storeNow); failure != nil {
+		t.Fatal(failure)
+	}
+	if stamp, failure := os.ReadFile(stampPath); failure != nil || string(stamp) != strconv.FormatInt(storeNow.UnixMilli(), 10)+"\n" {
+		t.Fatalf("the stamp reads %q, %v", stamp, failure)
+	}
+	staleName := strings.Repeat("c", 64) + ".json"
+	stale := writeStoreFile(t, directory, staleName, "no verdict", pastWeek)
+	// The stamp is never a verdict to the prune, however old its file.
+	modifiedAt(t, stampPath, pastWeek)
+
+	prune := func(at time.Time) {
+		t.Helper()
+		if failure := pruneStepVerdicts(directory, at); failure != nil {
+			t.Fatal(failure)
+		}
+	}
+	prune(storeNow.Add(stepVerdictsPruneInterval - time.Millisecond))
+	if !exists(t, stale) {
+		t.Error("within the day of the last prune, the store was gone through")
+	}
+	prune(storeNow.Add(-time.Millisecond))
+	if exists(t, stale) {
+		t.Error("a stamp from after now, as a clock set back leaves, was read as a stamp")
+	}
+	if !exists(t, stampPath) {
+		t.Error("the prune removed its own stamp")
+	}
+
+	writeStoreFile(t, directory, staleName, "no verdict", pastWeek)
+	prune(storeNow.Add(-time.Millisecond + stepVerdictsPruneInterval))
+	if exists(t, stale) {
+		t.Error("a day after the last prune, the store wasn't gone through again")
+	}
+
+	writeStoreFile(t, directory, staleName, "no verdict", pastWeek)
+	writeStoreFile(t, directory, stepVerdictsPrunedFileName, "not a time\n", storeNow)
+	prune(storeNow)
+	if exists(t, stale) {
+		t.Error("a stamp that reads as no time was read as a stamp")
+	}
+
+	writeStoreFile(t, directory, staleName, "no verdict", pastWeek)
+	if failure := os.Remove(stampPath); failure != nil {
+		t.Fatal(failure)
+	}
+	prune(storeNow)
+	if exists(t, stale) {
+		t.Error("a store with no stamp wasn't pruned")
+	}
+}
+
+// sealedVariables are the variables the steward's own git is handed in a case: the path, the case's home, and no
+// system or global configuration, so it reads the repositories as sealedGit wrote them.
+func sealedVariables(git sealedGit) map[string]string {
+	return map[string]string{
+		"PATH": os.Getenv("PATH"), "HOME": git.home, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.DevNull, "GIT_TERMINAL_PROMPT": "0",
+	}
+}
+
+// writeFiles writes each file below directory, making its directories.
+func writeFiles(t *testing.T, directory string, files map[string]string) {
+	t.Helper()
+	for name, content := range files {
+		place := filepath.Join(directory, filepath.FromSlash(name))
+		if failure := os.MkdirAll(filepath.Dir(place), 0o755); failure != nil {
+			t.Fatal(failure)
+		}
+		if failure := os.WriteFile(place, []byte(content), 0o644); failure != nil {
+			t.Fatal(failure)
+		}
+	}
+}
+
+// TestATreeIsCommittedOnlyWhileEveryRepositoryHoldsWhatItsHeadCommits makes each way a repository under the root, a
+// submodule among them, can hold what its HEAD commit doesn't, and each reads as Uncommitted; what git ignores, as the
+// kept verdicts, moves nothing, and a root in no repository is Unknown.
+func TestATreeIsCommittedOnlyWhileEveryRepositoryHoldsWhatItsHeadCommits(t *testing.T) {
+	t.Parallel()
+	git := newSealedGit(t)
+	variables := sealedVariables(git)
+	treeOf := func(root string) StepVerdictTree {
+		return treeAgainstHead(context.Background(), root, variables)
+	}
+	root := t.TempDir()
+	child := filepath.Join(root, "child")
+	writeFiles(t, child, map[string]string{"code.go": "package child\n"})
+	git.run(child, "init", "--quiet")
+	git.run(child, "add", "--all")
+	git.run(child, "commit", "--quiet", "--message", "child")
+	writeFiles(t, root, map[string]string{".gitignore": ".cache\n", "code.go": "package first\n"})
+	git.run(root, "init", "--quiet")
+	git.run(root, "add", ".gitignore", "code.go")
+	childCommit := strings.TrimSpace(git.run(child, "rev-parse", "HEAD"))
+	git.run(root, "update-index", "--add", "--cacheinfo", "160000,"+childCommit+",child")
+	git.run(root, "commit", "--quiet", "--message", "root")
+	expect := func(want StepVerdictTree, why string) {
+		t.Helper()
+		if got := treeOf(root); got != want {
+			t.Errorf("%s: the tree is %s, want %s", why, got, want)
+		}
+	}
+	expect(StepVerdictTreeCommitted, "every repository at its HEAD")
+
+	writeFiles(t, root, map[string]string{".cache/steward/verdicts/steps/kept.json": "{}\n"})
+	expect(StepVerdictTreeCommitted, "what git ignores, as the kept verdicts, is no change")
+
+	writeFiles(t, root, map[string]string{"code.go": "package second\n"})
+	expect(StepVerdictTreeUncommitted, "a change not staged")
+	git.run(root, "add", "code.go")
+	expect(StepVerdictTreeUncommitted, "a change staged and not committed")
+	git.run(root, "commit", "--quiet", "--message", "second")
+	expect(StepVerdictTreeCommitted, "the change committed")
+
+	writeFiles(t, root, map[string]string{"notes.txt": "draft\n"})
+	expect(StepVerdictTreeUncommitted, "a file git neither tracks nor ignores")
+	if failure := os.Remove(filepath.Join(root, "notes.txt")); failure != nil {
+		t.Fatal(failure)
+	}
+
+	writeFiles(t, child, map[string]string{"code.go": "package child // edited\n"})
+	expect(StepVerdictTreeUncommitted, "a change inside a submodule, which is the submodule's own")
+	git.run(child, "commit", "--quiet", "--all", "--message", "child, moved")
+	expect(StepVerdictTreeUncommitted, "a submodule off the commit its parent records")
+	git.run(root, "commit", "--quiet", "--all", "--message", "child moved")
+	expect(StepVerdictTreeCommitted, "the submodule's commit recorded")
+
+	if got := treeOf(t.TempDir()); got != StepVerdictTreeUnknown {
+		t.Errorf("a root in no repository is %s, want Unknown", got)
+	}
+}
+
+// TestTheStoreRootIsTheMainCheckoutOfTheRepository finds the store's root from each place a project's root can be:
+// the main checkout, a folder under it and a linked worktree of it all answer the main checkout; a submodule and a
+// linked worktree of one answer the submodule's checkout, through core.worktree; and a bare repository kept as a
+// folder's `.git`, a bare repository of its own, a core.worktree naming another repository's checkout, and a root in
+// no repository each answer the root itself, so nothing is written beside a bare repository or in another checkout.
+func TestTheStoreRootIsTheMainCheckoutOfTheRepository(t *testing.T) {
+	t.Parallel()
+	git := newSealedGit(t)
+	variables := sealedVariables(git)
+	storeRootOf := func(root string) string {
+		return stepVerdictStoreRoot(context.Background(), root, variables)
+	}
+	real := func(path string) string {
+		t.Helper()
+		resolved, failure := filepath.EvalSymlinks(path)
+		if failure != nil {
+			t.Fatal(failure)
+		}
+		return resolved
+	}
+	places := t.TempDir()
+	checkout := filepath.Join(places, "checkout")
+	git.committedCheckout(checkout, false)
+	lane := filepath.Join(places, "lane")
+	git.run(checkout, "worktree", "add", "--quiet", "--detach", lane)
+
+	// A bare repository kept as a folder's .git, whose every worktree is linked.
+	project := filepath.Join(places, "project")
+	git.run(places, "clone", "--quiet", "--bare", checkout, filepath.Join(project, ".git"))
+	projectLane := filepath.Join(project, "main")
+	git.run(filepath.Join(project, ".git"), "worktree", "add", "--quiet", "--detach", projectLane)
+	// A bare repository of its own, with a linked worktree.
+	bare := filepath.Join(places, "bare.git")
+	git.run(places, "clone", "--quiet", "--bare", checkout, bare)
+	bareLane := filepath.Join(places, "bare-lane")
+	git.run(bare, "worktree", "add", "--quiet", "--detach", bareLane)
+
+	// A superproject holding the checkout as a submodule, and a linked worktree of that submodule.
+	super := filepath.Join(places, "super")
+	git.committedCheckout(super, false)
+	git.run(super, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", checkout, "child")
+	git.run(super, "commit", "--quiet", "--message", "child")
+	child := filepath.Join(super, "child")
+	childLane := filepath.Join(places, "child-lane")
+	git.run(child, "worktree", "add", "--quiet", "--detach", childLane)
+
+	for _, row := range []struct {
+		name string
+		root string
+		want string
+	}{
+		{"the main checkout", checkout, real(checkout)},
+		{"a folder under the main checkout", filepath.Join(checkout, "docs"), real(checkout)},
+		{"a linked worktree", lane, real(checkout)},
+		{"a linked worktree of a bare repository kept as a folder's .git", projectLane, projectLane},
+		{"a linked worktree of a bare repository", bareLane, bareLane},
+		{"a submodule", child, real(child)},
+		{"a linked worktree of a submodule", childLane, real(child)},
+		{"a root in no repository", filepath.Join(places, "outside"), filepath.Join(places, "outside")},
+	} {
+		if row.name == "a root in no repository" {
+			writeFiles(t, row.root, map[string]string{"notes.txt": "notes\n"})
+		}
+		if got := storeRootOf(row.root); got != row.want {
+			t.Errorf("%s keeps its store in %s, want %s", row.name, got, row.want)
+		}
+	}
+
+	// A core.worktree left naming a moved checkout, where another repository's checkout now stands, names no checkout
+	// whose shared directory is the submodule's.
+	git.run(super, "config", "--file", filepath.Join(super, ".git", "modules", "child", "config"), "core.worktree", checkout)
+	if got := storeRootOf(childLane); got != childLane {
+		t.Errorf("a submodule whose core.worktree names another repository's checkout keeps its store in %s, want its own root", got)
+	}
+}

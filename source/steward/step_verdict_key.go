@@ -57,12 +57,15 @@ type StepVerdictSources struct {
 	// root with forward slashes, sorted by code point.
 	Files []string
 	// StoreRoot is the directory whose .cache/steward/verdicts/steps keeps the step verdicts when
-	// STEWARD_VERDICTS_DIRECTORY is unset: the main checkout of the project's repository, the working tree whose .git
-	// is git's common directory, or the project's own root when that directory has no working tree as its parent, or
-	// outside any repository.
+	// STEWARD_VERDICTS_DIRECTORY is unset: the main checkout of the project's repository (stepVerdictStoreRoot), or
+	// the project's own root when the repository's shared directory has no working tree, as a bare repository's
+	// hasn't, or outside any repository.
 	StoreRoot string
 	// StoreIgnored says whether git ignores .cache/steward/verdicts/steps in StoreRoot, as a store there must be.
 	StoreIgnored bool
+	// Tree is what the tree held beside each repository's HEAD commit as the run read it (treeAgainstHead), which
+	// every step verdict the run keeps names. Empty is Unknown.
+	Tree StepVerdictTree
 	// GoEnvironment is what `go env` says of each of goEnvironmentNames, run from the root with the run's variables.
 	GoEnvironment map[string]string
 	// Roots are the root as go may spell it, as handed and with its links resolved, by which `go env GOWORK` names a
@@ -77,6 +80,26 @@ type StepVerdictSources struct {
 	// name holds a slash, or missing. Nil finds none.
 	ProgramDigest func(name string) string
 }
+
+// StepVerdictTree is what the tree a run read held beside its commits, which every step verdict it keeps names, so a
+// replayed step's end names a run on uncommitted changes as one.
+type StepVerdictTree string
+
+// The trees of libraries/nexus/source/steward/contract/Commands.md, verify, Verdicts kept step by step, Where they are
+// kept.
+const (
+	// StepVerdictTreeCommitted is a tree whose every repository under the root held exactly what its HEAD commit holds.
+	StepVerdictTreeCommitted StepVerdictTree = "Committed"
+	// StepVerdictTreeUncommitted is a tree one of whose repositories held a change not committed, staged or not, a
+	// file git neither tracks nor ignores, or a submodule off the commit its parent records.
+	StepVerdictTreeUncommitted StepVerdictTree = "Uncommitted"
+	// StepVerdictTreeUnknown is a tree git couldn't say of. A verdict kept with no tree reads as this, never as
+	// Committed.
+	StepVerdictTreeUnknown StepVerdictTree = "Unknown"
+)
+
+// stepVerdictTrees are every tree a kept verdict may name.
+var stepVerdictTrees = []StepVerdictTree{StepVerdictTreeCommitted, StepVerdictTreeUncommitted, StepVerdictTreeUnknown}
 
 // GoPackage is one package of a Go steward's build, as `go list -deps -json` names it.
 type GoPackage struct {
@@ -457,10 +480,10 @@ func stepReadsProblem(project Project, word string, step Step) error {
 }
 
 // ReadStepVerdictSources reads what a step verdict's key and store need from outside the steward, as FromProcess's
-// keeper does: the tree's files (listTreeFiles), where the store is kept and whether git ignores it there, what go env
-// says, the release as `uname -r` says it, and the steward's build as `go list -deps -json ./steward` names it from the
-// root. Every program it runs is handed variables, and nothing else of the process's, so go reads what the steps' go
-// reads.
+// keeper does: the tree's files (listTreeFiles), where the store is kept and whether git ignores it there, what the
+// tree holds beside its commits (treeAgainstHead), what go env says, the release as `uname -r` says it, and the
+// steward's build as `go list -deps -json ./steward` names it from the root. Every program it runs is handed
+// variables, and nothing else of the process's, so go reads what the steps' go reads.
 func ReadStepVerdictSources(bounded context.Context, root string, variables map[string]string) (StepVerdictSources, error) {
 	files, failure := listTreeFiles(bounded, root, variables)
 	if failure != nil {
@@ -482,8 +505,8 @@ func ReadStepVerdictSources(bounded context.Context, root string, variables map[
 	}
 	roots := rootsOf(root)
 	sources := StepVerdictSources{
-		Files: files, StoreRoot: storeRoot, StoreIgnored: notIgnored == nil, GoEnvironment: goEnvironment, Roots: roots,
-		Release: release, ProgramDigest: pathProgramDigest(root, variables["PATH"]),
+		Files: files, StoreRoot: storeRoot, StoreIgnored: notIgnored == nil, Tree: treeAgainstHead(bounded, root, variables),
+		GoEnvironment: goEnvironment, Roots: roots, Release: release, ProgramDigest: pathProgramDigest(root, variables["PATH"]),
 	}
 	// A root holding no steward has no build to list, and its key says so.
 	if _, failure := os.Stat(filepath.Join(root, filepath.FromSlash(stewardMainPath))); failure != nil {
@@ -558,26 +581,58 @@ func listStewardPackages(bounded context.Context, root string, variables map[str
 	return packages, nil
 }
 
-// stepVerdictStoreRoot is the directory whose .cache keeps the step verdicts of the project at root: the main checkout
-// of its repository, the working tree whose .git is git's common directory, so every worktree made from it and the
-// checkout itself share one store; or root itself when the common directory has no working tree as its parent, as a
-// bare repository's hasn't, or root is in no repository.
+/*
+ * stepVerdictStoreRoot is the directory whose .cache keeps the step verdicts of the project at root: the main checkout
+ * of its repository, the working tree of the directory every linked worktree of it shares (`git rev-parse
+ * --git-common-dir`), so every worktree made from it and the checkout itself share one store. A repository's shared
+ * directory is its main checkout's own `.git`, and a submodule's is under its superproject's `.git/modules`, whose
+ * config names the submodule's checkout in core.worktree, so a linked worktree of a submodule, as a lane's nested
+ * repository is, shares the submodule's store. The checkout found must be a working tree's top whose shared directory
+ * is the same one, as git says from there, each path compared with its links resolved: a bare repository kept as a
+ * folder's `.git`, as one whose every worktree is linked keeps it, names no working tree's top from that folder, and a
+ * core.worktree left naming a moved checkout names another repository's. Root itself, whenever none is found or root
+ * is in no repository, so nothing is ever written beside a bare repository or in another repository's checkout.
+ */
 func stepVerdictStoreRoot(bounded context.Context, root string, variables map[string]string) string {
 	common, failure := runVerdictProgram(bounded, root, variables, "git", "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if failure != nil || filepath.Base(common) != ".git" {
+	if failure != nil {
 		return root
 	}
-	if information, failure := os.Stat(common); failure != nil || !information.IsDir() {
+	candidate := filepath.Dir(common)
+	if filepath.Base(common) != ".git" {
+		// The file is read alone, so a linked worktree's own config, or the machine's, can't stand in for it.
+		configured, failure := runVerdictProgram(bounded, root, variables, "git", "config", "--file", filepath.Join(common, "config"), "--get", "core.worktree")
+		if failure != nil || configured == "" {
+			return root
+		}
+		candidate = configured
+		if !filepath.IsAbs(candidate) {
+			candidate = filepath.Join(common, candidate)
+		}
+	}
+	said, failure := runVerdictProgram(bounded, candidate, variables, "git", "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
+	if failure != nil {
 		return root
 	}
-	return filepath.Dir(common)
+	top, topCommon, found := strings.Cut(said, "\n")
+	if !found {
+		return root
+	}
+	// git names the top by its real path, so each path is read the same way before they are compared.
+	candidateReal, candidateFailure := filepath.EvalSymlinks(candidate)
+	topReal, topFailure := filepath.EvalSymlinks(top)
+	commonReal, commonFailure := filepath.EvalSymlinks(common)
+	topCommonReal, topCommonFailure := filepath.EvalSymlinks(topCommon)
+	if errors.Join(candidateFailure, topFailure, commonFailure, topCommonFailure) != nil || candidateReal != topReal || commonReal != topCommonReal {
+		return root
+	}
+	return candidateReal
 }
 
-// listTreeFiles are every file the tree at root holds that a step may read: what git tracks, a file deleted on disk
-// among them, and every file it neither tracks nor ignores, in root's repository and through each submodule checked
-// out under it, relative to root with forward slashes and sorted by code point. A file git ignores is no input, since
-// a step whose verdict such a file decides is a bug in that step. A root in no repository can't be listed.
-func listTreeFiles(bounded context.Context, root string, variables map[string]string) ([]string, error) {
+// repositoriesUnder are the repositories of the tree at root, root's own first as `.`, then each submodule checked out
+// under it as its parent's index lists it, depth first, relative to root with forward slashes. A submodule not checked
+// out holds no files to read and is none of them.
+func repositoriesUnder(bounded context.Context, root string, variables map[string]string) ([]string, error) {
 	var repositories []string
 	var visit func(relative string) error
 	visit = func(relative string) error {
@@ -606,6 +661,18 @@ func listTreeFiles(bounded context.Context, root string, variables map[string]st
 	if failure := visit("."); failure != nil {
 		return nil, failure
 	}
+	return repositories, nil
+}
+
+// listTreeFiles are every file the tree at root holds that a step may read: what git tracks, a file deleted on disk
+// among them, and every file it neither tracks nor ignores, in root's repository and through each submodule checked
+// out under it, relative to root with forward slashes and sorted by code point. A file git ignores is no input, since
+// a step whose verdict such a file decides is a bug in that step. A root in no repository can't be listed.
+func listTreeFiles(bounded context.Context, root string, variables map[string]string) ([]string, error) {
+	repositories, failure := repositoriesUnder(bounded, root, variables)
+	if failure != nil {
+		return nil, failure
+	}
 	files := map[string]bool{}
 	for _, relative := range repositories {
 		listed, failure := runVerdictProgram(bounded, filepath.Join(root, filepath.FromSlash(relative)), variables, "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard")
@@ -621,6 +688,41 @@ func listTreeFiles(bounded context.Context, root string, variables map[string]st
 		}
 	}
 	return slices.Sorted(maps.Keys(files)), nil
+}
+
+/*
+ * treeAgainstHead is what the tree at root holds beside each repository's HEAD commit, root's repository and every
+ * submodule checked out under it (repositoriesUnder): Uncommitted when `git status --porcelain=v1` names an entry in
+ * either column of one, a change staged or not, a file neither tracked nor ignored, or a submodule whose checked-out
+ * commit isn't the one its parent records; Committed when none does; Unknown when a repository's status can't be read
+ * or prints what isn't an entry. A submodule's own changes are its own status's, not its parent's, so its parent's
+ * status ignores them (`--ignore-submodules=dirty`) and still names a submodule off its recorded commit.
+ */
+func treeAgainstHead(bounded context.Context, root string, variables map[string]string) StepVerdictTree {
+	repositories, failure := repositoriesUnder(bounded, root, variables)
+	if failure != nil {
+		return StepVerdictTreeUnknown
+	}
+	for _, relative := range repositories {
+		status, failure := runVerdictProgram(bounded, filepath.Join(root, filepath.FromSlash(relative)), variables, "git", "status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=dirty")
+		if failure != nil {
+			return StepVerdictTreeUnknown
+		}
+		for line := range strings.SplitSeq(status, "\n") {
+			if line == "" {
+				continue
+			}
+			// An entry is `XY path`: X the index against HEAD, Y the working tree against the index, `??` a file
+			// neither tracked nor ignored.
+			if len(line) < 4 || line[2] != ' ' {
+				return StepVerdictTreeUnknown
+			}
+			if line[0] != ' ' || line[1] != ' ' {
+				return StepVerdictTreeUncommitted
+			}
+		}
+	}
+	return StepVerdictTreeCommitted
 }
 
 // pathProgramDigest finds a program's digest as a step's tools find the program: a name holding a slash is the file

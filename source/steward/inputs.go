@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/system-inc/steward-go/source/report"
 )
@@ -89,10 +90,10 @@ type Inputs struct {
 	// checkout from the person's own green verify (verdicts.go), never from what a change wrote here. Under
 	// ReplayNone a step reads nothing from it, and still writes it as the run reason's rule says.
 	CacheDirectory *string
-	// VerdictsDirectory is a directory the steward keeps verify's step verdicts in, and nothing else
-	// (step_verdicts.go), apart from CacheDirectory and every other cache. No tool a step runs is handed it, so no
-	// tool's write lands on a verdict, and no step reads it. Nil keeps them in .cache/steward/verdicts/steps of the
-	// main checkout of the project's repository.
+	// VerdictsDirectory is a directory outside the tree the steward keeps verify's step verdicts in, and nothing else
+	// but the prune's stamp (step_verdicts.go), apart from CacheDirectory and every other cache. One inside the tree is
+	// refused (checkOutsideTree). No tool a step runs is handed it, so no tool's write lands on a verdict, and no step
+	// reads it. Nil keeps them in .cache/steward/verdicts/steps of the main checkout of the project's repository.
 	VerdictsDirectory *string
 	// ArtifactsDirectory is a directory the runner hands for what a release makes: Context.KeepArtifact writes each
 	// Artifact's file there by its name, and nothing else, and nothing there is read back as input. Nil writes nothing,
@@ -172,6 +173,9 @@ func readInputs(environment Environment) (Inputs, error) {
 		if failure := checkDirectory(VariableVerdictsDirectory, value, workingDirectory); failure != nil {
 			return Inputs{}, failure
 		}
+		if failure := checkOutsideTree(VariableVerdictsDirectory, value, workingDirectory); failure != nil {
+			return Inputs{}, failure
+		}
 		inputs.VerdictsDirectory = new(value)
 	}
 	if value, set := environment.variable(VariableArtifactsDirectory); set {
@@ -207,6 +211,32 @@ func checkDirectory(variable string, value string, workingDirectory string) erro
 	}
 	if !information.IsDir() {
 		return fmt.Errorf("%s names a file, and it must name a directory", variable)
+	}
+	return nil
+}
+
+// checkOutsideTree refuses a variable naming a directory inside the tree, the project's root or any folder under it,
+// since what the steward writes there would be a change in the tree it judges. A relative path is read from the
+// project's root. Both paths are compared with their links resolved, so the directory is judged by where its writes
+// land: a link outside the tree that leads into it is refused, and a link inside the tree that leads out of it is not,
+// since a write through it changes nothing in the tree. The message names the variable and not its value, which is a
+// path on the machine.
+func checkOutsideTree(variable string, value string, workingDirectory string) error {
+	path := value
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(workingDirectory, path)
+	}
+	resolved, failure := filepath.EvalSymlinks(path)
+	if failure != nil {
+		return fmt.Errorf("%s names a directory whose links can't be resolved, so it can't be shown to be outside the tree", variable)
+	}
+	tree, failure := filepath.EvalSymlinks(workingDirectory)
+	if failure != nil {
+		return fmt.Errorf("the project's root can't be resolved, so %s can't be shown to be outside the tree", variable)
+	}
+	within, failure := filepath.Rel(tree, resolved)
+	if failure == nil && within != ".." && !strings.HasPrefix(within, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("%s names a directory inside the tree, and it must be outside it, since what the steward keeps there would be a change in the tree it judges", variable)
 	}
 	return nil
 }
