@@ -35,11 +35,7 @@
             {
                 "type": "Failure",
                 "step": "Secrets",
-                "message": "the tree tracks 2 files a declared secret pattern names, each named in a Secrets finding: a file holding a secret is never committed",
-                "lines": [
-                    ".env",
-                    "keys/server.pem"
-                ]
+                "message": "the tree tracks 2 files a declared secret pattern names, each named in a Secrets finding: a file holding a secret is never committed"
             },
             {
                 "type": "StepEnded",
