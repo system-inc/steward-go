@@ -27,18 +27,23 @@ type inputCases struct {
 		Variable    string  `json:"variable"`
 		Replacement *string `json:"replacement"`
 	} `json:"retiredVariables"`
-	// RetiredRefusals are a steward started with the arguments and variables given, and what it answers: its exit,
-	// whether it writes a report, and the words its refusal says, on standard error and, where it writes a report, in
-	// its End's reason.
-	RetiredRefusals []struct {
-		Name        string            `json:"name"`
-		Description string            `json:"description"`
-		Arguments   []string          `json:"arguments"`
-		Variables   map[string]string `json:"variables"`
-		Exit        int               `json:"exit"`
-		Report      bool              `json:"report"`
-		Says        []string          `json:"says"`
-	} `json:"retiredRefusals"`
+	// RetiredRefusals are the refusals of a retired name set.
+	RetiredRefusals []inputRefusal `json:"retiredRefusals"`
+	// InputRefusals are the refusals of an input that is no retired name but holds what the contract refuses, as a
+	// verdict store inside the tree.
+	InputRefusals []inputRefusal `json:"inputRefusals"`
+}
+
+// inputRefusal is a steward started with the arguments and variables given, and what it answers: its exit, whether it
+// writes a report, and the words its refusal says, on standard error and, where it writes a report, in its End's reason.
+type inputRefusal struct {
+	Name        string            `json:"name"`
+	Description string            `json:"description"`
+	Arguments   []string          `json:"arguments"`
+	Variables   map[string]string `json:"variables"`
+	Exit        int               `json:"exit"`
+	Report      bool              `json:"report"`
+	Says        []string          `json:"says"`
 }
 
 // readInputCases reads the file whole, refusing a member inputCases doesn't name, and fails the test on a list the file
@@ -55,8 +60,8 @@ func readInputCases(test *testing.T) inputCases {
 	if failure := decoder.Decode(&cases); failure != nil {
 		test.Fatalf("reading %s: %v", inputCasesFile, failure)
 	}
-	if len(cases.RetiredVariables) == 0 || len(cases.RetiredRefusals) == 0 {
-		test.Fatalf("%s holds no retired names or no refusals", inputCasesFile)
+	if len(cases.RetiredVariables) == 0 || len(cases.RetiredRefusals) == 0 || len(cases.InputRefusals) == 0 {
+		test.Fatalf("%s holds no retired names, no retired refusals or no input refusals", inputCasesFile)
 	}
 	return cases
 }
@@ -86,8 +91,8 @@ func TestTheRetiredNamesAreTheInputCases(test *testing.T) {
 	}
 }
 
-// TestTheInputCasesRefusals refuses a steward started with a retired name set before anything runs, whatever it was
-// asked, as each of the file's refusals says: its exit, whether it writes a report, and the words it says, on standard
+// TestTheInputCasesRefusals refuses a steward started with a retired name set, or an input the contract refuses,
+// before anything runs, whatever it was asked, as each of the file's refusals says: its exit, whether it writes a report, and the words it says, on standard
 // error and in its End's reason. A report of a refusal names no run reason and holds no step. The steward under test
 // holds verify, measure and release, each one step that passes, and one generator, which writes schema.txt; it holds no
 // command of its own, so develop is a command it doesn't hold, refused for the retired name before it is refused for
@@ -98,7 +103,8 @@ func TestTheInputCasesRefusals(test *testing.T) {
 	passes := func(name string, phase report.Phase) *Command {
 		return &Command{Steps: []Step{{Name: name, Phase: phase, Run: func(*Context) error { return nil }}}}
 	}
-	for _, refusal := range readInputCases(test).RetiredRefusals {
+	cases := readInputCases(test)
+	for _, refusal := range slices.Concat(cases.RetiredRefusals, cases.InputRefusals) {
 		test.Run(refusal.Name, func(test *testing.T) {
 			test.Parallel()
 			var generated atomic.Bool
