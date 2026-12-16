@@ -633,9 +633,11 @@ func TestAReplayedStepNamesWhetherTheKeptRunsTreeHeldUncommittedChanges(t *testi
 }
 
 // TestAVerdictsDirectoryInsideTheTreeIsRefused refuses, exit 2 and naming the variable, a STEWARD_VERDICTS_DIRECTORY
-// that is the project's root or a folder under it, named relative or absolute, through the root's real path, or
-// through a link outside the tree that leads into it; and takes one outside the tree, a link inside the tree that
-// leads out of it among them, since links are resolved and a write through that one changes nothing in the tree.
+// that is the project's root or a folder under it, named relative or absolute, through the root's real path, through
+// a link outside the tree that leads into it, through another case of the root's letters on a file system that folds
+// case, or through a firmlink of macOS's data volume, each row that needs what the machine lacks skipping and saying
+// why; and takes one outside the tree, a link inside the tree that leads out of it among them, since links are
+// resolved and a write through that one changes nothing in the tree.
 func TestAVerdictsDirectoryInsideTheTreeIsRefused(t *testing.T) {
 	t.Parallel()
 	refusedSays := "STEWARD_VERDICTS_DIRECTORY names a directory inside the tree"
@@ -670,6 +672,29 @@ func TestAVerdictsDirectoryInsideTheTreeIsRefused(t *testing.T) {
 			}
 			return link
 		}},
+		// A file system that folds case names the root by every spelling of its letters, and no link says so.
+		{"AFolderThroughAnotherCaseOfTheRoot", true, func(t *testing.T, root string, _ string) string {
+			makeDirectory(t, filepath.Join(root, "kept"))
+			other := filepath.Join(filepath.Dir(root), strings.ToLower(filepath.Base(root)))
+			if !sameDirectory(t, other, root) {
+				t.Skip("the file system is case-sensitive, so no other case of its letters names the root")
+			}
+			return filepath.Join(other, "kept")
+		}},
+		// macOS names its data volume's folders through firmlinks too, which are no symbolic links, so resolving links
+		// leaves this spelling of the root as it is.
+		{"AFolderThroughAFirmlinkToTheRoot", true, func(t *testing.T, root string, _ string) string {
+			makeDirectory(t, filepath.Join(root, "kept"))
+			real, failure := filepath.EvalSymlinks(root)
+			if failure != nil {
+				t.Fatal(failure)
+			}
+			other := filepath.Join("/System/Volumes/Data", real)
+			if !sameDirectory(t, other, root) {
+				t.Skip("no firmlink of a data volume names the root another way on this machine")
+			}
+			return filepath.Join(other, "kept")
+		}},
 		{"AFolderOutside", false, func(_ *testing.T, _ string, outside string) string { return outside }},
 		{"ALinkInsideLeadingOut", false, func(t *testing.T, root string, outside string) string {
 			if failure := os.Symlink(outside, filepath.Join(root, "verdicts")); failure != nil {
@@ -680,7 +705,9 @@ func TestAVerdictsDirectoryInsideTheTreeIsRefused(t *testing.T) {
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
-			root, outside := t.TempDir(), t.TempDir()
+			// The root's name holds letters, so another case of them can name it.
+			root, outside := filepath.Join(t.TempDir(), "Project"), t.TempDir()
+			makeDirectory(t, root)
 			kept := &journal{}
 			result := runCommand(t, verifyProject(step(kept, "Tests", report.PhaseTest, nil)), setup{
 				arguments: []string{"verify"}, directory: root,
@@ -696,6 +723,20 @@ func TestAVerdictsDirectoryInsideTheTreeIsRefused(t *testing.T) {
 			}
 		})
 	}
+}
+
+// sameDirectory says whether other is there and is the same directory as root, by identity rather than by name.
+func sameDirectory(t *testing.T, other string, root string) bool {
+	t.Helper()
+	otherInformation, failure := os.Stat(other)
+	if failure != nil {
+		return false
+	}
+	rootInformation, failure := os.Stat(root)
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	return os.SameFile(otherInformation, rootInformation)
 }
 
 // makeDirectory makes directory and every directory above it.
@@ -751,6 +792,7 @@ func TestADeclarationOutsideTheRulesRefusesEveryRun(t *testing.T) {
 		{"Measure", report.PhaseMeasure, steward.StepReads{}, "a step of the Measure phase declares nothing"},
 		{"FileAlone", report.PhaseCheck, steward.StepReads{Files: []string{"go.mod"}}, `names files by "go.mod"`},
 		{"FolderByGlob", report.PhaseCheck, steward.StepReads{Files: []string{"source/*/**"}}, `names a folder by a part that is no folder's name: "*"`},
+		{"PatternUnread", report.PhaseCheck, steward.StepReads{Files: []string{"src/*.[ch"}}, `"src/*.[ch" names files by "*.[ch", a pattern that can't be read`},
 		{"UndeclaredVariable", report.PhaseCheck, steward.StepReads{Variables: []string{"HOME"}}, "HOME, which isn't one of the project's own variables"},
 		{"ProgramPath", report.PhaseCheck, steward.StepReads{Programs: []string{"/usr/bin/git"}}, "a program is a name the path finds"},
 	} {

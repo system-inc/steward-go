@@ -352,7 +352,7 @@ func sha256Text(content []byte) string {
 // wholeFolderGlobProblem says why glob isn't a glob over whole folders, or nil when it is: every part but the last a
 // folder's name or `**`, and the last `**`, `*` and what a name ends with (`*.go`, `*.{json,jsonc}`), or `.*`, every dot
 // file. A step that can't be watched as it runs replays only on such globs, never on a file named alone, since a file it
-// reads beside the one named would go unkeyed.
+// reads beside the one named would go unkeyed. A glob holding a pattern path.Match can't read is none either.
 func wholeFolderGlobProblem(glob string) error {
 	parts := strings.Split(glob, "/")
 	last := parts[len(parts)-1]
@@ -362,6 +362,15 @@ func wholeFolderGlobProblem(glob string) error {
 		}
 	}
 	if last == "**" || last == ".*" || (strings.HasPrefix(last, "*") && !strings.Contains(last[1:], "*") && !strings.Contains(last, "?")) {
+		// A part path.Match can't read matches no file (partsMatch), so a step declaring it would key none and replay
+		// on the lines every step holds alone. Each choice a brace offers is read on its own, as partsMatch reads it.
+		for _, expanded := range expandBraces(glob) {
+			for _, part := range strings.Split(expanded, "/") {
+				if _, failure := path.Match(part, ""); failure != nil {
+					return fmt.Errorf("%s names files by %s, a pattern that can't be read, so it would match no file", jsonText(glob), jsonText(part))
+				}
+			}
+		}
 		return nil
 	}
 	return fmt.Errorf("%s names files by %s, and a step that isn't watched declares globs over whole folders, its last part `**`, `*` and an ending such as `*.go`, or `.*`", jsonText(glob), jsonText(last))

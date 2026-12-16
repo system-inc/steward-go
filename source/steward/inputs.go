@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/system-inc/steward-go/source/report"
 )
@@ -217,10 +216,13 @@ func checkDirectory(variable string, value string, workingDirectory string) erro
 
 // checkOutsideTree refuses a variable naming a directory inside the tree, the project's root or any folder under it,
 // since what the steward writes there would be a change in the tree it judges. A relative path is read from the
-// project's root. Both paths are compared with their links resolved, so the directory is judged by where its writes
-// land: a link outside the tree that leads into it is refused, and a link inside the tree that leads out of it is not,
-// since a write through it changes nothing in the tree. The message names the variable and not its value, which is a
-// path on the machine.
+// project's root. The directory's links are resolved first, so it is judged by where its writes land: a link outside the
+// tree that leads into it is refused, and a link inside the tree that leads out of it is not, since a write through it
+// changes nothing in the tree. Then it and each folder above it, up to the file system's root, is compared with the
+// project's root by identity (os.SameFile), never by spelling, since a file system that folds case, or a firmlink or a
+// bind mount, names one folder by more than one path and no link says so. A folder on the way that can't be read is
+// refused, since the directory can't then be shown to be outside the tree. The message names the variable and not its
+// value, which is a path on the machine.
 func checkOutsideTree(variable string, value string, workingDirectory string) error {
 	path := value
 	if !filepath.IsAbs(path) {
@@ -230,15 +232,22 @@ func checkOutsideTree(variable string, value string, workingDirectory string) er
 	if failure != nil {
 		return fmt.Errorf("%s names a directory whose links can't be resolved, so it can't be shown to be outside the tree", variable)
 	}
-	tree, failure := filepath.EvalSymlinks(workingDirectory)
+	tree, failure := os.Stat(workingDirectory)
 	if failure != nil {
-		return fmt.Errorf("the project's root can't be resolved, so %s can't be shown to be outside the tree", variable)
+		return fmt.Errorf("the project's root can't be read, so %s can't be shown to be outside the tree", variable)
 	}
-	within, failure := filepath.Rel(tree, resolved)
-	if failure == nil && within != ".." && !strings.HasPrefix(within, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("%s names a directory inside the tree, and it must be outside it, since what the steward keeps there would be a change in the tree it judges", variable)
+	for folder := resolved; ; folder = filepath.Dir(folder) {
+		information, failure := os.Stat(folder)
+		if failure != nil {
+			return fmt.Errorf("%s names a directory below a folder that can't be read, so it can't be shown to be outside the tree", variable)
+		}
+		if os.SameFile(information, tree) {
+			return fmt.Errorf("%s names a directory inside the tree, and it must be outside it, since what the steward keeps there would be a change in the tree it judges", variable)
+		}
+		if filepath.Dir(folder) == folder {
+			return nil
+		}
 	}
-	return nil
 }
 
 func isLowercaseHex(text string, length int) bool {

@@ -181,7 +181,10 @@ func TestAGlobNamingAFileAloneIsRefused(t *testing.T) {
 			t.Errorf("%s is over whole folders, and was refused: %v", glob, problem)
 		}
 	}
-	for _, glob := range []string{"go.mod", "source/main.go", "source/*/main.go", "source/main*", "/source/**", "../source/**", "source/**/*.g?", "./source/**", "source//**"} {
+	// A pattern path.Match can't read matches no file, so a step declaring it would key none and replay on the base
+	// lines alone: `src/*.[ch` opens a class it never closes, and so does one brace's choice.
+	for _, glob := range []string{"go.mod", "source/main.go", "source/*/main.go", "source/main*", "/source/**", "../source/**", "source/**/*.g?", "./source/**", "source//**",
+		"src/*.[ch", "src/*.[", "src/*.{go,[ch}", `src/*.go\`} {
 		if problem := wholeFolderGlobProblem(glob); problem == nil {
 			t.Errorf("%s names files other than by whole folders, and was taken", glob)
 		}

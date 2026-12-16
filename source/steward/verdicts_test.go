@@ -320,6 +320,41 @@ func TestAGreenLocalVerifyIsKeptAndTheNextReplaysEveryStep(t *testing.T) {
 	}
 }
 
+// TestAnIgnoredWorkspaceIsKeyedByItsBytes keeps a green verify in a checkout whose go.work git ignores, as Go advises,
+// so no tree line holds it: the key holds the workspace file's bytes and its .sum's, and an edit to either runs every
+// step again rather than replaying the green kept before it.
+func TestAnIgnoredWorkspaceIsKeyedByItsBytes(t *testing.T) {
+	checkout := newVerdictCheckout(t, "/.cache/\n/go.work\n/go.work.sum\n")
+	checkout.write(checkout.directory, "go.mod", "module example.com/example\n\ngo 1.27\n")
+	checkout.commit(checkout.directory)
+	workspace := "go 1.27\n\nuse .\n"
+	checkout.write(checkout.directory, "go.work", workspace)
+	expectExit(t, checkout.verify(verdictProject(&journal{}, false), nil, time.Time{}), 0)
+	verdicts := checkout.kept()
+	if len(verdicts) != 1 {
+		t.Fatalf("%d verdicts kept, want 1", len(verdicts))
+	}
+	for _, verdict := range verdicts {
+		for _, want := range []string{`build "go.work" ` + digestOf(workspace), `build "go.work.sum" missing`} {
+			if !slices.Contains(verdict.Inputs, want) {
+				t.Errorf("the key's lines hold no %q:\n  %s", want, strings.Join(verdict.Inputs, "\n  "))
+			}
+		}
+	}
+	for _, edit := range []struct{ file, content string }{
+		{"go.work", workspace + "\n// edited\n"},
+		{"go.work.sum", "example.com/other v1.0.0 h1:0000000000000000000000000000000000000000000=\n"},
+	} {
+		checkout.write(checkout.directory, edit.file, edit.content)
+		kept := &journal{}
+		again := checkout.verify(verdictProject(kept, false), nil, fakeClockStart.Add(time.Hour))
+		expectExit(t, again, 0)
+		if ran := kept.list(); !slices.Equal(ran, []string{"Lint", "Tests", "Speed"}) {
+			t.Errorf("a verify after %s changed ran %v, want every step:\n%s", edit.file, ran, again.stdout)
+		}
+	}
+}
+
 func TestARedVerifyKeepsNothing(t *testing.T) {
 	checkout := newVerdictCheckout(t, "/.cache/\n")
 	expectExit(t, checkout.verify(verdictProject(&journal{}, true), nil, time.Time{}), 1)

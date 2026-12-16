@@ -437,8 +437,11 @@ func checkoutChange(status string, relative string) error {
 // readGoInputs is what a Go steward's steps read from outside every tree, as the contract's key spells it for one
 // (goToolchainLines): the runtime, Go's variables as `go env` says them, its workspace and module mode among them,
 // cgo's compilers and their flags when cgo is on, and the platform, the release as `uname -r` says it. No `installed`
-// line, since go's module cache is named by content and pinned by go.sum, which is in a tree. go runs in root with the
-// run's variables, so it reads what the steps' go reads.
+// line, since go's module cache is named by content and pinned by go.sum, which is in a tree. When go builds with a
+// workspace file, `build <path> <digest>` for it and the .sum beside it follow, each relative to root and missing when
+// it isn't there, as a step verdict's key holds them (goBuildLines): Go advises ignoring go.work, and a file git
+// ignores is in no tree line, so an edit to it would otherwise replay the green kept before it. go runs in root with
+// the run's variables, so it reads what the steps' go reads.
 func readGoInputs(bounded context.Context, root string, variables map[string]string) ([]string, error) {
 	said, failure := runVerdictProgram(bounded, root, variables, "go", append([]string{"env", "-json"}, goEnvironmentNames...)...)
 	if failure != nil {
@@ -452,8 +455,15 @@ func readGoInputs(bounded context.Context, root string, variables map[string]str
 	if failure != nil {
 		return nil, failure
 	}
-	lines, _, failure := goToolchainLines(goEnvironment, rootsOf(root), release, pathProgramDigest(root, variables["PATH"]))
-	return lines, failure
+	lines, workspace, failure := goToolchainLines(goEnvironment, rootsOf(root), release, pathProgramDigest(root, variables["PATH"]))
+	if failure != nil || workspace == "" {
+		return lines, failure
+	}
+	digests := newTreeDigests(root)
+	for _, file := range []string{workspace, workspace + ".sum"} {
+		lines = append(lines, "build "+jsonText(file)+" "+digests.digest(file))
+	}
+	return lines, nil
 }
 
 // gitRepositoryVariables are the variables git reads for which repository, index and objects to use, which git sets
