@@ -8,11 +8,39 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/system-inc/steward-go/source/report"
 )
+
+// nexusGitFile is the file holding the variables Nexus's git leaves out of an inherited repository. It is nexus's,
+// which this repository pins as a submodule.
+const nexusGitFile = "../../libraries/nexus/source/version-control/Git.ts"
+
+// TestTheRepositoryVariablesAreNexussOwn holds gitRepositoryVariables to the names Nexus's repositoryVariables set
+// holds, in its order, so a hook's variable that one kit leaves out and the other hands on can't point the two at
+// different repositories.
+func TestTheRepositoryVariablesAreNexussOwn(t *testing.T) {
+	t.Parallel()
+	text, failure := os.ReadFile(filepath.FromSlash(nexusGitFile))
+	if failure != nil {
+		t.Fatalf("reading %s: %v", nexusGitFile, failure)
+	}
+	block := regexp.MustCompile(`(?s)const repositoryVariables: ReadonlySet<string> = new Set\(\[(.*?)\]\);`).FindSubmatch(text)
+	if block == nil {
+		t.Fatalf("%s holds no repositoryVariables set", nexusGitFile)
+	}
+	var nexus []string
+	for _, name := range regexp.MustCompile(`'([A-Z_]+)'`).FindAllSubmatch(block[1], -1) {
+		nexus = append(nexus, string(name[1]))
+	}
+	if len(nexus) == 0 || !slices.Equal(gitRepositoryVariables, nexus) {
+		t.Errorf("gitRepositoryVariables is %v, and Nexus's repositoryVariables is %v", gitRepositoryVariables, nexus)
+	}
+}
 
 // TestSecretPatternsMatchByWholeParts holds a secret pattern to the contract's matching: a part matches one part of the
 // path, a `*` any run of characters within it, a leading dot among them and none at all, and a `**` part any number of
@@ -45,6 +73,18 @@ func TestSecretPatternsMatchByWholeParts(t *testing.T) {
 		{"**/keys/**/*.pem", "x/keys/y/z/server.pem", true},
 		{"**/keys/**/*.pem", "x/keys/server.pem", true},
 		{"**/keys/**/*.pem", "x/locks/server.pem", false},
+		// The rows of Nexus's own table, so the two hold the matcher to the same cases.
+		{".env", "workers/.env", false},
+		{"**/.env", "workers/api/.env", true},
+		{"config/*.pem", "config/server.pem", true},
+		{"config/*.pem", "config/keys/server.pem", false},
+		{"*.key", ".hidden.key", true},
+		{".env*", ".env", true},
+		{"*secret*", "my-secret-file", true},
+		{"secrets/**", "secrets/a/b.txt", true},
+		{"secrets/**", "secretsx/a", false},
+		{"keys/**/*.pem", "keys/a/b/c.pem", true},
+		{"a/b/c", "a/b", false},
 	} {
 		if matched := matchesSecretPattern(each.pattern, each.path); matched != each.matches {
 			t.Errorf("matchesSecretPattern(%q, %q) is %t, want %t", each.pattern, each.path, matched, each.matches)
@@ -155,7 +195,7 @@ func TestSecretsStepHoldsAHistoryBehind(test *testing.T) {
 // under a commit hook the step judges the temporary index the commit records: a secret staged there alone, and never in
 // the checkout's own index, is found, whether the variable names the index from the project's root or absolutely. The
 // other variables naming a repository are still left out, so a GIT_DIR naming another repository, whose index tracks a
-// secret, moves nothing.
+// secret, moves nothing, alone or with a GIT_WORK_TREE naming that repository's work tree, as a hook hands them on.
 func TestSecretsStepReadsTheIndexTheCommitRecords(t *testing.T) {
 	t.Parallel()
 	git := newSealedGit(t)
@@ -204,6 +244,8 @@ func TestSecretsStepReadsTheIndexTheCommitRecords(t *testing.T) {
 			[]string{"Started Secrets", "Ended Secrets Passed", "Started Tests", "Ended Tests Passed", "End Passed"}},
 		{"with GIT_DIR naming another repository, the checkout's own index", map[string]string{"GIT_DIR": filepath.Join(elsewhere, ".git")}, 0,
 			[]string{"Started Secrets", "Ended Secrets Passed", "Started Tests", "Ended Tests Passed", "End Passed"}},
+		{"with GIT_DIR and GIT_WORK_TREE naming another repository, the checkout's own index", map[string]string{"GIT_DIR": filepath.Join(elsewhere, ".git"), "GIT_WORK_TREE": elsewhere}, 0,
+			[]string{"Started Secrets", "Ended Secrets Passed", "Started Tests", "Ended Tests Passed", "End Passed"}},
 		{"with GIT_INDEX_FILE from the root", map[string]string{"GIT_INDEX_FILE": ".git/next-index"}, 1,
 			[]string{"Started Secrets", "Finding .env Secrets", "Failure", "Ended Secrets Failed", "Ended Tests Skipped", "End Failed"}},
 		{"with GIT_INDEX_FILE absolute", map[string]string{"GIT_INDEX_FILE": filepath.Join(root, ".git", "next-index")}, 1,
@@ -216,6 +258,28 @@ func TestSecretsStepReadsTheIndexTheCommitRecords(t *testing.T) {
 			t.Errorf("%s: exit %d with\n  %s\nwant exit %d with\n  %s\nstandard error:\n%s", each.name, ran.exit, strings.Join(ran.objects, "\n  "), each.exit, strings.Join(each.want, "\n  "), ran.stderr)
 		}
 	}
+}
+
+// TestSecretsStepPassesOverASubmoduleInTheIndex lists the checkout's index with git, a submodule added to it, and names
+// nothing under the submodule's folder for a pattern that names that folder: its path is a gitlink, no file of the
+// tree's, and what it holds is its own steward's to judge, as the change's commit's listing leaves it.
+func TestSecretsStepPassesOverASubmoduleInTheIndex(t *testing.T) {
+	t.Parallel()
+	git := newSealedGit(t)
+	library := filepath.Join(t.TempDir(), "library")
+	git.committedCheckout(library, false)
+	root := filepath.Join(t.TempDir(), "checkout")
+	git.committedCheckout(root, false)
+	git.run(root, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", library, "vendor/library")
+	git.run(root, "commit", "--quiet", "--message", "area: a vendored library")
+	if listed := git.run(root, "ls-files", "--stage", "vendor/library"); !strings.HasPrefix(listed, "160000 ") {
+		t.Fatalf("the checkout's index lists %q for the submodule, and the test needs its gitlink", listed)
+	}
+	ran := runVerifyStep(t, "verify", root, map[string]string{"HOME": git.home, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.DevNull}, ToolRunner{Find: exec.LookPath, Run: runToolCommand}, Project{
+		Name: "example", Secrets: []string{"vendor/**"},
+		Verify: &Command{Steps: []Step{{Name: "Tests", Phase: report.PhaseTest, Run: func(*Context) error { return nil }}}},
+	})
+	expectScratchRun(t, ran, 0, "Started Secrets", "Ended Secrets Passed", "Started Tests", "Ended Tests Passed", "End Passed")
 }
 
 // TestSecretsStepFailsAListItCantRead fails the step when git can't list the checkout's index, since a tree never shown

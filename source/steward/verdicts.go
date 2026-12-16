@@ -466,12 +466,15 @@ func readGoInputs(bounded context.Context, root string, variables map[string]str
 	return lines, nil
 }
 
-// gitRepositoryVariables are the variables git reads for which repository, index and objects to use, which git sets
-// for a hook it runs. The verdicts' reads leave them out, so each repository and submodule is read as git finds it
-// from its own directory, as a repository of its own.
+// gitRepositoryVariables are the variables git reads for which repository, work tree, index, objects, history and refs
+// to use, some of which git sets for a hook it runs. The verdicts' reads leave them out, so each repository and
+// submodule is read as git finds it from its own directory, as a repository of its own. They are the names Nexus's
+// git leaves out of an inherited repository (source/version-control/Git.ts, repositoryVariables), so both kits read the
+// same repository under the same hook.
 var gitRepositoryVariables = []string{
-	"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
-	"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX",
+	"GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_GRAFT_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE",
+	"GIT_SHALLOW_FILE", "GIT_PREFIX", "GIT_NAMESPACE",
 }
 
 // runVerdictProgram runs one program in directory with the run's variables, but those naming a git repository, and
