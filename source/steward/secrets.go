@@ -2,7 +2,6 @@ package steward
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"path"
 	"slices"
@@ -92,20 +91,22 @@ func judgeSecrets(stepContext *Context, patterns []string) error {
 }
 
 // trackedFiles are the paths of every file the tree the run judges tracks, relative to the project's root, with no
-// directory or gitlink among them. With STEWARD_CHANGE_COMMIT unset the tree judged is the checkout, so they are what
-// its index holds, staged files among them, listed by git; with it set, they are the change's commit's, read from git's
-// own objects as its tree is copied (Context.ChangeFiles). A list git can't give fails the step, since a tree never
-// shown to hold no secret is never passed; a copy that can't be made ends the run as ChangeFiles says.
+// directory or gitlink among them, and none of a submodule's, since a submodule is its own steward's to judge. With
+// STEWARD_CHANGE_COMMIT unset the tree judged is the checkout, so they are what the index the next commit records holds,
+// staged files among them, listed by git (indexFiles); with it set, they are the change's commit's (commitFiles). A
+// list that can't be read fails the step, since a tree never shown to hold no secret is never passed.
 func trackedFiles(stepContext *Context) ([]string, error) {
-	files, failure := stepContext.ChangeFiles()
-	if !errors.Is(failure, ErrChangeIsCheckout) {
-		return files, failure
+	if change := stepContext.changeCommitInput(); change != nil {
+		return commitFiles(stepContext, *change)
 	}
 	var listed bytes.Buffer
-	// The variables naming another repository, index or objects are left out, so git lists the checkout's own index,
-	// as the verdicts' reads of the tree do.
+	// The variables naming another repository, work tree or objects are left out, so git lists the checkout's own, as
+	// the verdicts' reads of the tree do. GIT_INDEX_FILE is kept, as git itself keeps it: under a commit hook it names
+	// the temporary index the commit records, which is the tree judged. Git reads a relative one from the directory it
+	// runs in, and the step runs it in the project's root, where the runner launched the steward and so where the
+	// runner's git read it too.
 	result, failure := stepContext.RunTool(Tool{
-		Name: "git", Arguments: []string{"ls-files", "-z", "--stage"}, StandardOutput: &listed, Unset: gitRepositoryVariables,
+		Name: "git", Arguments: []string{"ls-files", "-z", "--stage"}, StandardOutput: &listed, Unset: checkoutListUnset,
 	})
 	if failure != nil {
 		return nil, failure
@@ -117,6 +118,46 @@ func trackedFiles(stepContext *Context) ([]string, error) {
 		})
 	}
 	return indexFiles(listed.String()), nil
+}
+
+// checkoutListUnset are the variables the Secrets step lists the checkout's index without: every one naming which
+// repository, work tree or objects git reads, but GIT_INDEX_FILE, which names the index the next commit records.
+var checkoutListUnset = slices.DeleteFunc(slices.Clone(gitRepositoryVariables), func(name string) bool { return name == "GIT_INDEX_FILE" })
+
+// commitFiles are the paths of every file and link change's tree records, read from git's own objects in the run's
+// history, STEWARD_GIT_REPOSITORY's or the checkout's, as FirstParent and the preflight kit read it, so the list is what
+// `git ls-tree -r -z --full-tree <change>` prints but its gitlinks: a gitlink is never entered, so a submodule's files
+// are left to its own steward, as the checkout's index leaves them. A change the history lacks is held, NotNow, when
+// STEWARD_GIT_REPOSITORY's repository lacks it, since the runner's copy is behind, and refused when the checkout's own
+// lacks it, as Inputs says and the change's copied tree does; a history that can't be read is refused. A tree that
+// can't be listed fails the step.
+func commitFiles(stepContext *Context, change string) ([]string, error) {
+	judged, failure := readChangeHistory(stepContext)
+	if failure != nil {
+		return nil, failure
+	}
+	history, failure := openGitDirectory(judged.gitDirectory)
+	if failure != nil {
+		return nil, judged.unreadable(failure)
+	}
+	if held, failure := history.store.holds(change); failure != nil || !held {
+		if failure != nil {
+			return nil, Refuse(fmt.Sprintf("the change %s can't be looked for in %s: %v", change, judged.source, failure))
+		}
+		return nil, Refuse(fmt.Sprintf("%s is %s, a commit %s doesn't hold, so its files can't be listed", VariableChangeCommit, change, judged.source))
+	}
+	entries, _, failure := history.Tree(change, "")
+	if failure != nil {
+		return nil, stepContext.Fail(report.Failure{Message: fmt.Sprintf("the files the change %s tracks can't be listed from %s: %v", change, judged.source, failure)})
+	}
+	files := []string{}
+	for _, entry := range entries {
+		switch entry.Mode {
+		case ModeRegular, ModeExecutable, ModeSymlink:
+			files = append(files, entry.Path)
+		}
+	}
+	return files, nil
 }
 
 // indexFiles are the paths `git ls-files -z --stage` lists, each once and in the order listed, a path in conflict

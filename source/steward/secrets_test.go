@@ -4,6 +4,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -97,16 +101,24 @@ func TestDeclaredPathsAreHeldToTheirGrammar(t *testing.T) {
 
 // TestSecretsStepJudgesTheChangesCommit lists the files of STEWARD_CHANGE_COMMIT's tree from git's own objects, with no
 // git program, a tool runner that runs nothing, and names each a pattern matches, so the change judged is the commit
-// the runner named and never the checkout's index.
+// the runner named and never the checkout's index. It never enters a gitlink: a secret in a submodule the history holds
+// is its own steward's to find, and a submodule whose commit the history lacks is listed all the same.
 func TestSecretsStepJudgesTheChangesCommit(t *testing.T) {
 	t.Parallel()
-	root, _, change := changeTreeCheckout(t, map[string]committedFile{
+	root, gitDirectory := writeCheckout(t, "")
+	pinned := writeSubmoduleRepository(t, filepath.Join(gitDirectory, "modules", "library"), map[string]committedFile{
+		".env": regular("TOKEN=the submodule's\n"), "config/.env": regular("TOKEN=the submodule's\n"),
+	})
+	change := (&objectWriter{t: t, gitDirectory: gitDirectory}).commit("area: a change", map[string]committedFile{
+		".gitmodules":      regular("[submodule \"library\"]\n\tpath = vendor/library\n[submodule \"unfetched\"]\n\tpath = vendor/unfetched\n"),
 		"README.md":        regular("hello\n"),
 		"config/.env":      regular("TOKEN=committed\n"),
 		"config/server.go": regular("package config\n"),
+		"vendor/library":   {mode: gitlinkMode, content: pinned},
+		"vendor/unfetched": {mode: gitlinkMode, content: pinnedCommit},
 	})
 	ran := runVerifyStep(t, "verify", root, map[string]string{VariableChangeCommit: change}, ToolRunner{}, Project{
-		Name: "example", Secrets: []string{"**/.env"},
+		Name: "example", Secrets: []string{"**/.env", "vendor/**"},
 		Verify: &Command{Steps: []Step{{Name: "Tests", Phase: report.PhaseTest, Run: func(*Context) error { return nil }}}},
 	})
 	expectScratchRun(t, ran, 1,
@@ -117,6 +129,92 @@ func TestSecretsStepJudgesTheChangesCommit(t *testing.T) {
 	}
 	if strings.Contains(ran.stderr, "TOKEN=committed") {
 		t.Errorf("standard error carries what the secret holds:\n%s", ran.stderr)
+	}
+}
+
+// TestSecretsStepHoldsAHistoryBehind lists nothing for a change the history lacks: it holds the run, NotNow, when
+// STEWARD_GIT_REPOSITORY is a repository that lacks it, and refuses it when that is no repository or can't be read, or
+// when the history is the checkout's own, each naming the change, as the change's copied tree does.
+func TestSecretsStepHoldsAHistoryBehind(test *testing.T) {
+	test.Parallel()
+	for _, row := range historyBehindRows {
+		test.Run(row.name, func(test *testing.T) {
+			test.Parallel()
+			root, _ := writeCheckout(test, "")
+			variables := historyBehindVariables(test, root, row.history, map[string]string{})
+			ran := runVerifyStepIn(test, "verify", root, variables, ToolRunner{}, test.TempDir(), Project{
+				Name: "example", Secrets: []string{".env"},
+				Verify: &Command{Steps: []Step{{Name: "Tests", Phase: report.PhaseTest, Run: func(*Context) error { return nil }}}},
+			})
+			expectHistoryBehind(test, ran.exit, ran.stderr, row.exit, row.saying)
+		})
+	}
+}
+
+// TestSecretsStepReadsTheIndexTheCommitRecords lists the index GIT_INDEX_FILE names when it is set, as git does, so
+// under a commit hook the step judges the temporary index the commit records: a secret staged there alone, and never in
+// the checkout's own index, is found, whether the variable names the index from the project's root or absolutely. The
+// other variables naming a repository are still left out, so a GIT_DIR naming another repository, whose index tracks a
+// secret, moves nothing.
+func TestSecretsStepReadsTheIndexTheCommitRecords(t *testing.T) {
+	t.Parallel()
+	git := newSealedGit(t)
+	root := filepath.Join(t.TempDir(), "checkout")
+	git.committedCheckout(root, false)
+	// Another repository whose own index tracks a .env, which a GIT_DIR naming it would list.
+	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+	git.committedCheckout(elsewhere, false)
+	if failure := os.WriteFile(filepath.Join(elsewhere, ".env"), []byte("TOKEN=elsewhere\n"), 0o644); failure != nil {
+		t.Fatal(failure)
+	}
+	git.run(elsewhere, "add", ".env")
+	if failure := os.WriteFile(filepath.Join(root, ".env"), []byte("TOKEN=staged in the commit's index\n"), 0o644); failure != nil {
+		t.Fatal(failure)
+	}
+	// The commit's own index is the checkout's, copied, with .env staged in it alone, as `git commit .env` makes one.
+	index, failure := os.ReadFile(filepath.Join(root, ".git", "index"))
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	if failure := os.WriteFile(filepath.Join(root, ".git", "next-index"), index, 0o644); failure != nil {
+		t.Fatal(failure)
+	}
+	staging := exec.Command(git.program, "add", ".env")
+	staging.Dir = root
+	staging.Env = []string{"HOME=" + git.home, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_INDEX_FILE=.git/next-index"}
+	if said, failure := staging.CombinedOutput(); failure != nil {
+		t.Fatalf("staging .env in the commit's index: %v\n%s", failure, said)
+	}
+	if listed := git.run(root, "ls-files", ".env"); listed != "" {
+		t.Fatalf("the checkout's own index holds %q, and the test needs .env staged in the commit's index alone", listed)
+	}
+	tools := ToolRunner{Find: exec.LookPath, Run: runToolCommand}
+	project := Project{
+		Name: "example", Secrets: []string{".env"},
+		Verify: &Command{Steps: []Step{{Name: "Tests", Phase: report.PhaseTest, Run: func(*Context) error { return nil }}}},
+	}
+	sealed := map[string]string{"HOME": git.home, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.DevNull}
+	for _, each := range []struct {
+		name      string
+		variables map[string]string
+		exit      int
+		want      []string
+	}{
+		{"with no GIT_INDEX_FILE, the checkout's own index", map[string]string{}, 0,
+			[]string{"Started Secrets", "Ended Secrets Passed", "Started Tests", "Ended Tests Passed", "End Passed"}},
+		{"with GIT_DIR naming another repository, the checkout's own index", map[string]string{"GIT_DIR": filepath.Join(elsewhere, ".git")}, 0,
+			[]string{"Started Secrets", "Ended Secrets Passed", "Started Tests", "Ended Tests Passed", "End Passed"}},
+		{"with GIT_INDEX_FILE from the root", map[string]string{"GIT_INDEX_FILE": ".git/next-index"}, 1,
+			[]string{"Started Secrets", "Finding .env Secrets", "Failure", "Ended Secrets Failed", "Ended Tests Skipped", "End Failed"}},
+		{"with GIT_INDEX_FILE absolute", map[string]string{"GIT_INDEX_FILE": filepath.Join(root, ".git", "next-index")}, 1,
+			[]string{"Started Secrets", "Finding .env Secrets", "Failure", "Ended Secrets Failed", "Ended Tests Skipped", "End Failed"}},
+	} {
+		variables := maps.Clone(sealed)
+		maps.Copy(variables, each.variables)
+		ran := runVerifyStep(t, "verify", root, variables, tools, project)
+		if ran.exit != each.exit || strings.Join(ran.objects, "\n") != strings.Join(each.want, "\n") {
+			t.Errorf("%s: exit %d with\n  %s\nwant exit %d with\n  %s\nstandard error:\n%s", each.name, ran.exit, strings.Join(ran.objects, "\n  "), each.exit, strings.Join(each.want, "\n  "), ran.stderr)
+		}
 	}
 }
 
