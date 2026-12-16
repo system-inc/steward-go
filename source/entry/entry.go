@@ -1,7 +1,8 @@
 // Package entry is steward-go's launch check: it holds a Go project to how the contract says a runner launches its
 // steward (libraries/nexus/source/steward/contract/Commands.md, Launching a steward), launching it as a runner does,
-// through the `tool` line in the go.mod at its root naming its steward's package, a package whose path ends in
-// `/steward`, as `go tool steward <command> --report Log ...` from the root. No root holds a `steward` that is no
+// through the `tool` line in the go.mod at its root naming its steward's package, a package go names the tool
+// `steward`, its path ending in `/steward` or in `/steward/v2` and above, as `go tool steward <command> --report Log ...`
+// from the root. No root holds a `steward` that is no
 // folder, since the `steward` folder holds a project's steward package, settings and checks, and a root with both a
 // TypeScript steward, a package.json whose `steward` script launches its entry, and a steward tool line gives a runner
 // no one way to launch it. Launched, the steward runs, gets every argument as given, hands its exit code and both
@@ -26,7 +27,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -45,8 +45,8 @@ const launchProgram = "go"
 
 var launchArguments = []string{"tool", "steward"}
 
-// stewardName is the last path element of the package a steward tool line names, which `go tool steward` runs, and
-// the name of the folder at the root that holds it.
+// stewardName is the name go gives the tool a steward tool line names, which `go tool steward` runs, and the name of
+// the folder at the root that holds it.
 const stewardName = "steward"
 
 // unknownWord is the word no steward holds, so a launch must hand back the steward's refusal of it.
@@ -196,8 +196,9 @@ func checkArguments(ran launchRun) []Problem {
 	return problems
 }
 
-// goStewardTool says whether the go.mod at root names a steward on a `tool` line, alone or in a block: a package whose
-// last path element is `steward`, which `go tool steward` runs. A root holding no go.mod names none. A go.mod that is
+// goStewardTool says whether the go.mod at root names a steward on a `tool` line, alone or in a block: a package go
+// names the tool `steward`, which `go tool steward` runs, its last path element `steward` or, past a major version
+// element of `/v2` or above, the one before it. A root holding no go.mod names none. A go.mod that is
 // there and can't be read, or that the go command's grammar refuses, is a problem of the Present check, since a runner
 // launching through it would find no tool either.
 func goStewardTool(root string) (bool, *Problem) {
@@ -216,7 +217,7 @@ func goStewardTool(root string) (bool, *Problem) {
 	if failure != nil {
 		return false, &Problem{Check: CheckPresent, Message: fmt.Sprintf("the go.mod at the root doesn't read: %v", failure)}
 	}
-	return slices.ContainsFunc(tools, func(tool gomodule.Tool) bool { return path.Base(tool.Package) == stewardName }), nil
+	return slices.ContainsFunc(tools, func(tool gomodule.Tool) bool { return tool.Name() == stewardName }), nil
 }
 
 // launchProblem is the problem that leaves a runner no one way to launch the steward at root through `go tool`, nil

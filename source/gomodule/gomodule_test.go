@@ -129,6 +129,32 @@ func TestToolsReadsBothForms(t *testing.T) {
 	}
 }
 
+// TestAToolIsNamedAsTheGoCommandNamesIt names a tool by its package's last path element, past a major version element
+// of v2 and above written with no leading zero, and never past v0, v1, a leading zero or a version that is no number,
+// as the go command's exeFromImportPath does.
+func TestAToolIsNamedAsTheGoCommandNamesIt(t *testing.T) {
+	t.Parallel()
+	for packagePath, want := range map[string]string{
+		"example.com/project/steward":       "steward",
+		"example.com/project/steward/v2":    "steward",
+		"example.com/project/steward/v10":   "steward",
+		"example.com/project/v3/steward/v3": "steward",
+		"example.com/project/steward/v1":    "v1",
+		"example.com/project/steward/v0":    "v0",
+		"example.com/project/steward/v02":   "v02",
+		"example.com/project/steward/v2a":   "v2a",
+		"example.com/project/steward/v":     "v",
+		"example.com/project/steward/v2/v3": "v2",
+		"example.com/project/steward/lint":  "lint",
+		"steward":                           "steward",
+		"v2":                                "v2",
+	} {
+		if got := (Tool{Package: packagePath}).Name(); got != want {
+			t.Errorf("the tool %s is named %q, want %q", packagePath, got, want)
+		}
+	}
+}
+
 // TestReplacesReadsBothForms reads a go.mod's replace directives, one to a line and in a block, quoted or bare, each
 // with its versions and line, and says which a directory replaces.
 func TestReplacesReadsBothForms(t *testing.T) {

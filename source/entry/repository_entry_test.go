@@ -1,9 +1,14 @@
 package entry
 
 import (
+	"bytes"
+	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,19 +35,21 @@ func main() {
 `
 
 // laidProject is a Go project laid out in a fresh directory as the standard says, built on the library in this
-// tree, and the variables its launch runs with.
+// tree, the machine's go that builds it, and the variables its launch runs with.
 type laidProject struct {
 	root        string
+	goProgram   string
 	environment []string
 }
 
-// layProject writes a Go project whose go.mod names `example.com/project/steward` on a tool line and requires
-// steward-go through a replace to this tree's root, so the steward is built on the library in this same tree, and
-// whose steward/main.go is projectSteward. The go.mod's go line is steward-go's own, the oldest go it builds with.
+// layProject writes a Go project whose steward package is the directory stewardPackage, relative to its root with
+// forward slashes, holding projectSteward as its main.go, and whose go.mod names that package on a tool line and
+// requires steward-go through a replace to this tree's root, so the steward is built on the library in this same tree.
+// The go.mod's go line is steward-go's own, the oldest go it builds with.
 // Every go the launch runs is the machine's own, found by its path alone, offline, with no workspace, no toolchain
 // switch and no `GOFLAGS`, and with its caches, home and configuration in the test's own directories, so nothing of
 // the machine's setup reaches the build and nothing is fetched. The test is skipped when the machine has no go.
-func layProject(test *testing.T) laidProject {
+func layProject(test *testing.T, stewardPackage string) laidProject {
 	test.Helper()
 	goProgram, failure := exec.LookPath("go")
 	if failure != nil {
@@ -61,10 +68,10 @@ func layProject(test *testing.T) laidProject {
 	if failure != nil {
 		test.Fatal(failure)
 	}
-	project := laidProject{root: test.TempDir()}
+	project := laidProject{root: test.TempDir(), goProgram: goProgram}
 	goMod := "module example.com/project\n\ngo " + parsed.GoVersion() + "\n\nrequire " + libraryPath + " v0.0.0\n\n" +
-		"replace " + libraryPath + " => " + library + "\n\ntool example.com/project/steward\n"
-	for relative, content := range map[string]string{"go.mod": goMod, "steward/main.go": projectSteward} {
+		"replace " + libraryPath + " => " + library + "\n\ntool example.com/project/" + stewardPackage + "\n"
+	for relative, content := range map[string]string{"go.mod": goMod, stewardPackage + "/main.go": projectSteward} {
 		file := filepath.Join(project.root, filepath.FromSlash(relative))
 		if failure := os.MkdirAll(filepath.Dir(file), 0o755); failure != nil {
 			test.Fatal(failure)
@@ -105,15 +112,63 @@ func (project laidProject) check(test *testing.T) []Problem {
 	return problems
 }
 
+// goToolHelp runs `go tool <name> --help` from the project's root with its environment, as a person asks go for a tool
+// by the name go gives it, and answers whether it exited 0 and what it printed on standard error.
+func (project laidProject) goToolHelp(test *testing.T, name string) (bool, string) {
+	test.Helper()
+	command := exec.Command(project.goProgram, "tool", name, "--help")
+	command.Dir = project.root
+	command.Env = append(slices.Clone(project.environment), "TMPDIR="+test.TempDir())
+	command.Stdin = bytes.NewReader(nil)
+	var standardError bytes.Buffer
+	command.Stdout, command.Stderr = io.Discard, &standardError
+	failure := command.Run()
+	var exitError *exec.ExitError
+	if failure != nil && !errors.As(failure, &exitError) {
+		test.Fatalf("go tool %s --help couldn't run: %v", name, failure)
+	}
+	return failure == nil, standardError.String()
+}
+
 // TestAGoProjectLaidOutAsTheStandardSaysLaunchesWhole holds the check to a real `go tool steward`, a project's steward
 // built on this tree's library, so the library that holds the check proves a steward built on it launches whole. The
 // first launch builds the steward cold, which takes some seconds; go keeps the built tool in the test's own cache, so
 // the later launches reuse it. steward-go's own steward is held to this check once it lives at steward/main.go.
 func TestAGoProjectLaidOutAsTheStandardSaysLaunchesWhole(test *testing.T) {
 	test.Parallel()
-	project := layProject(test)
+	project := layProject(test, "steward")
 	for _, problem := range project.check(test) {
 		test.Errorf("%s: %s", problem.Check, problem.Message)
+	}
+}
+
+// Go names a tool past a major version element of v2 and above, never past v1 or v0, and the check reads a tool line
+// as go does: a steward at steward/v2 launches whole through a real `go tool steward`, while one at steward/v1 or
+// steward/v0 is the tool `v1` or `v0`, which go runs by that name and never as `go tool steward`, so the check refuses
+// it, as nothing at the root that launches a steward.
+func TestAGoProjectsStewardAtAMajorVersionIsNamedAsGoNamesIt(test *testing.T) {
+	test.Parallel()
+	test.Run("AtV2", func(test *testing.T) {
+		test.Parallel()
+		project := layProject(test, "steward/v2")
+		for _, problem := range project.check(test) {
+			test.Errorf("%s: %s", problem.Check, problem.Message)
+		}
+	})
+	for _, version := range []string{"v1", "v0"} {
+		test.Run("At"+strings.ToUpper(version), func(test *testing.T) {
+			test.Parallel()
+			project := layProject(test, "steward/"+version)
+			if ran, said := project.goToolHelp(test, "steward"); ran {
+				test.Errorf("go tool steward --help ran the steward at steward/%s, which go names %s", version, version)
+			} else if !strings.Contains(said, "no such tool \"steward\"") {
+				test.Errorf("go tool steward --help said %q, want go's no such tool", said)
+			}
+			if ran, said := project.goToolHelp(test, version); !ran {
+				test.Errorf("go tool %s --help didn't run the steward at steward/%s: %s", version, version, said)
+			}
+			expectProblems(test, project.check(test), []Check{CheckPresent}, "nothing at the root launches a steward")
+		})
 	}
 }
 
@@ -140,7 +195,7 @@ func TestAGoProjectWithAPlantedLauncherIsRefused(test *testing.T) {
 	} {
 		test.Run(row.name, func(test *testing.T) {
 			test.Parallel()
-			project := layProject(test)
+			project := layProject(test, "steward")
 			if row.movesFolderAway {
 				aside := filepath.Join(project.root, "steward-package")
 				if failure := os.Rename(filepath.Join(project.root, "steward"), aside); failure != nil {

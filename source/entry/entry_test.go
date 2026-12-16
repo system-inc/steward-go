@@ -245,14 +245,18 @@ func TestTheCheckAsksForHelpAnUnknownCommandAndDescribeAlone(test *testing.T) {
 	}
 }
 
-// A steward named on a tool line alone, in a tool block beside another tool, or quoted, launches whole.
+// A steward named on a tool line alone, in a tool block beside another tool, or quoted, launches whole, and so does
+// one whose package ends in a major version element, `/v2` or above, which go passes over when it names the tool.
 func TestAStewardGoToolLaunchesHolds(test *testing.T) {
 	test.Parallel()
 	for name, goMod := range map[string]string{
 		"OnAToolLine": toolGoMod,
 		"InAToolBlock": "module example.com/project\n\ntool (\n\texample.com/project/other // a tool\n" +
 			"\texample.com/project/steward\n)\n",
-		"Quoted": "module example.com/project\n\ntool \"example.com/project/steward\"\n",
+		"Quoted":                  "module example.com/project\n\ntool \"example.com/project/steward\"\n",
+		"AtMajorVersionTwo":       "module example.com/project/v2\n\ntool example.com/project/v2/steward/v2\n",
+		"AtATwoDigitMajorVersion": "module example.com/project\n\ntool example.com/project/steward/v10\n",
+		"ABareSteward":            "module steward\n\ntool steward\n",
 	} {
 		test.Run(name, func(test *testing.T) {
 			test.Parallel()
@@ -349,6 +353,28 @@ var refusedRows = []refusedRow{
 	},
 	{
 		name: "AToolInsideAStewardFolder", goMod: "module example.com/project\n\ntool example.com/project/steward/lint\n",
+		check: CheckPresent, part: "nothing at the root launches a steward",
+	},
+	// go names a tool by a version element only from v2 up, so a steward at `/v1`, `/v0` or `/v02` is the tool `v1`,
+	// `v0` or `v02`, and `go tool steward` runs none of them.
+	{
+		name: "AStewardAtVersionOne", goMod: "module example.com/project\n\ntool example.com/project/steward/v1\n",
+		check: CheckPresent, part: "nothing at the root launches a steward",
+	},
+	{
+		name: "AStewardAtVersionZero", goMod: "module example.com/project\n\ntool example.com/project/steward/v0\n",
+		check: CheckPresent, part: "nothing at the root launches a steward",
+	},
+	{
+		name: "AStewardAtAVersionWithALeadingZero", goMod: "module example.com/project\n\ntool example.com/project/steward/v02\n",
+		check: CheckPresent, part: "nothing at the root launches a steward",
+	},
+	{
+		name: "AStewardAtAVersionThatIsNoNumber", goMod: "module example.com/project\n\ntool example.com/project/steward/v2a\n",
+		check: CheckPresent, part: "nothing at the root launches a steward",
+	},
+	{
+		name: "TwoVersionElements", goMod: "module example.com/project\n\ntool example.com/project/steward/v2/v3\n",
 		check: CheckPresent, part: "nothing at the root launches a steward",
 	},
 	{
