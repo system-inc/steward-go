@@ -1,25 +1,24 @@
-// Package entry is steward-go's launch check: it holds a Go project to how the contract says a runner launches its
+// Package launcher is steward-go's launch check: it holds a Go project to how the contract says a runner launches its
 // steward (libraries/nexus/source/steward/contract/Commands.md, Launching a steward), launching it as a runner does,
 // through the `tool` line in the go.mod at its root naming its steward's package, a package go names the tool
 // `steward`, its path ending in `/steward` or in `/steward/v2` and above, as `go tool steward <command> --report Log ...`
-// from the root. No root holds a `steward` that is no
-// folder, since the `steward` folder holds a project's steward package, settings and checks, and a root with both a
-// TypeScript steward, a package.json whose `steward` script launches its entry, and a steward tool line gives a runner
-// no one way to launch it. Launched, the steward runs, gets every argument as given, hands its exit code and both
+// from the root. No root holds a `steward` that is no folder, since the `steward` folder holds a project's steward
+// package, settings and checks, and a root with both a TypeScript steward, a package.json whose `steward` script
+// launches its steward file, and a steward tool line gives a runner no one way to launch it. Launched, the steward runs, gets every argument as given, hands its exit code and both
 // streams back unchanged, and writes nothing in the tree but the root's `.cache`, where its caches live. Each claim is
 // proven by launching the real steward from the root, the go the `PATH` finds started directly with no shell between,
 // its `TMPDIR` a scratch directory this makes outside the tree and removes, and each run held to a bound. The steward
 // is only ever asked for its help, a command it doesn't hold, describe, and describe with a flag it doesn't take, so a
 // verify that checks its own launch never launches a verify. Its checks and their words are nexus's
-// source/steward/launch/StewardLaunchCheck.ts's, which holds a TypeScript project's launch.
+// source/steward/launcher/StewardLaunchCheck.ts's, which holds a TypeScript project's launch.
 //
 // A project's test calls Problems with its root and fails on each problem it answers:
 //
-//	problems, failure := entry.Problems(root, entry.Options{})
+//	problems, failure := launcher.Problems(root, launcher.Options{})
 //
 // Problems are answered rather than failed, so a failing test shows each one, and a test can say which check found a
 // fault without matching an error's text.
-package entry
+package launcher
 
 import (
 	"bytes"
@@ -29,6 +28,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -198,8 +198,8 @@ func checkArguments(ran launchRun) []Problem {
 // goStewardTool says whether the go.mod at root names a steward on a `tool` line, alone or in a block: a package go
 // names the tool `steward`, which `go tool steward` runs, its last path element `steward` or, past a major version
 // element of `/v2` or above, the one before it. A root holding no go.mod names none. A go.mod that is there and can't
-// be read, that the go command's grammar refuses, or whose tool lines name the tool `steward` more than once, is a
-// problem of the Present check, since a runner launching through it would find no one tool either.
+// be read, that the go command's grammar refuses, or whose tool lines name two different packages the tool `steward`,
+// is a problem of the Present check, since a runner launching through it would find no one tool either.
 func goStewardTool(root string) (bool, *Problem) {
 	content, failure := os.ReadFile(filepath.Join(root, "go.mod"))
 	if errors.Is(failure, fs.ErrNotExist) {
@@ -216,14 +216,16 @@ func goStewardTool(root string) (bool, *Problem) {
 	if failure != nil {
 		return false, &Problem{Check: CheckPresent, Message: fmt.Sprintf("the go.mod at the root doesn't read: %v", failure)}
 	}
+	// One package written on two tool lines is one tool, as go keeps a module's tools by package path and runs it, so
+	// each path is counted once.
 	var stewards []string
 	for _, tool := range tools {
-		if tool.Name() == stewardName {
+		if tool.Name() == stewardName && !slices.Contains(stewards, tool.Package) {
 			stewards = append(stewards, tool.Package)
 		}
 	}
-	// go refuses `go tool steward` as ambiguous when two packages both name the tool, so such a root has no one way
-	// to launch its steward.
+	// go refuses `go tool steward` as ambiguous when two different packages both name the tool, so such a root has
+	// no one way to launch its steward.
 	if len(stewards) > 1 {
 		named := strings.Join(stewards[:len(stewards)-1], ", ") + " and " + stewards[len(stewards)-1]
 		return false, &Problem{Check: CheckPresent, Message: fmt.Sprintf("the go.mod at the root holds tool lines that name one tool twice: %s both name the tool %s, which go refuses as ambiguous, so keep one", named, stewardName)}
@@ -243,23 +245,23 @@ func launchProblem(root string) *Problem {
 	// The steward folder at a root holds a Go project's steward package and the project's settings and checks, so
 	// only a steward at the root that is no folder is a launcher of its own.
 	if information, failure := os.Stat(filepath.Join(root, stewardName)); failure == nil && !information.IsDir() {
-		return &Problem{Check: CheckPresent, Message: "the root holds a steward file, and no root holds one: a runner " +
-			"launches a steward through its language's own way"}
+		return &Problem{Check: CheckPresent, Message: "the root holds a `steward` that is no folder, and no root " +
+			"holds one: a runner launches a steward through its language's own way"}
 	}
 	hasToolLine, problem := goStewardTool(root)
 	switch {
 	case problem != nil:
 		return problem
-	case typeScript.entry != "" && hasToolLine:
+	case typeScript.stewardFile != "" && hasToolLine:
 		return &Problem{Check: CheckPresent, Message: "the root holds both a TypeScript steward, launched by " +
 			"package.json's steward script, and a steward tool line in go.mod, so a runner has no one way to launch the steward"}
-	case typeScript.entry != "":
+	case typeScript.stewardFile != "":
 		return &Problem{Check: CheckPresent, Message: fmt.Sprintf("the root's steward is a TypeScript one, launched "+
 			"by package.json's %s script as `%s %s`, which nexus's launch check holds; this check launches a Go "+
-			"project's steward, through a steward tool line in go.mod", stewardScriptName, nodeProgram, typeScript.entry)}
+			"project's steward, through a steward tool line in go.mod", stewardScriptName, nodeProgram, typeScript.stewardFile)}
 	case !hasToolLine:
 		return &Problem{Check: CheckPresent, Message: fmt.Sprintf("nothing at the root launches a steward, neither a "+
-			"package.json whose %s script launches its entry nor a steward tool line in go.mod", stewardScriptName)}
+			"package.json whose %s script launches its steward file nor a steward tool line in go.mod", stewardScriptName)}
 	}
 	return nil
 }

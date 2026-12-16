@@ -80,13 +80,9 @@ func judgeSecrets(stepContext *Context, patterns []string) error {
 	case len(found) > 1:
 		named = "each named in a Secrets finding"
 	}
-	paths := make([]string, len(found))
-	for index, each := range found {
-		paths[index] = each.path
-	}
+	// The Failure counts the files and names none, since each is named in its own Finding.
 	return stepContext.Fail(report.Failure{
 		Message: fmt.Sprintf("the tree tracks %s a declared secret pattern names, %s: a file holding a secret is never committed", countedFiles(len(found)), named),
-		Lines:   report.FailureLines(paths),
 	})
 }
 

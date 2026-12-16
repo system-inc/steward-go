@@ -334,11 +334,12 @@ func TestAnIgnoredWorkspaceIsKeyedByItsBytes(t *testing.T) {
 	if len(verdicts) != 1 {
 		t.Fatalf("%d verdicts kept, want 1", len(verdicts))
 	}
+	// The workspace file and then the .sum beside it follow the platform line, and end the key.
 	for _, verdict := range verdicts {
-		for _, want := range []string{`build "go.work" ` + digestOf(workspace), `build "go.work.sum" missing`} {
-			if !slices.Contains(verdict.Inputs, want) {
-				t.Errorf("the key's lines hold no %q:\n  %s", want, strings.Join(verdict.Inputs, "\n  "))
-			}
+		want := []string{`build "go.work" ` + digestOf(workspace), `build "go.work.sum" missing`}
+		count := len(verdict.Inputs)
+		if count < 3 || !strings.HasPrefix(verdict.Inputs[count-3], "platform ") || !slices.Equal(verdict.Inputs[count-2:], want) {
+			t.Errorf("the key's lines don't end with the platform line and then %q:\n  %s", want, strings.Join(verdict.Inputs, "\n  "))
 		}
 	}
 	for _, edit := range []struct{ file, content string }{

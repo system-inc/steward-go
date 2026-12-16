@@ -253,10 +253,11 @@ func TestATreeIsCommittedOnlyWhileEveryRepositoryHoldsWhatItsHeadCommits(t *test
 }
 
 // TestTheStoreRootIsTheMainCheckoutOfTheRepository finds the store's root from each place a project's root can be:
-// the main checkout, a folder under it and a linked worktree of it all answer the main checkout; a submodule and a
-// linked worktree of one answer the submodule's checkout, through core.worktree; and a bare repository kept as a
-// folder's `.git`, a bare repository of its own, a core.worktree naming another repository's checkout, and a root in
-// no repository each answer the root itself, so nothing is written beside a bare repository or in another checkout.
+// the main checkout, a folder under it and a linked worktree of it all answer the main checkout; a superproject answers
+// itself; a submodule and a linked worktree of one answer the submodule's checkout, through core.worktree; and a bare
+// repository kept as a folder's `.git`, a bare repository of its own, a core.worktree naming another repository's
+// checkout, and a root in no repository each answer the root itself, so nothing is written beside a bare repository or
+// in another checkout. Nexus's source/version-control/Git.test.ts holds mainWorktreeOf to the same cases.
 func TestTheStoreRootIsTheMainCheckoutOfTheRepository(t *testing.T) {
 	t.Parallel()
 	git := newSealedGit(t)
@@ -289,12 +290,14 @@ func TestTheStoreRootIsTheMainCheckoutOfTheRepository(t *testing.T) {
 	bareLane := filepath.Join(places, "bare-lane")
 	git.run(bare, "worktree", "add", "--quiet", "--detach", bareLane)
 
-	// A superproject holding the checkout as a submodule, and a linked worktree of that submodule.
+	// A superproject holding the checkout as a library two folders down, as a project holds one, and a linked worktree
+	// of that submodule, as a lane makes. git refuses a submodule from a local path unless the file protocol is allowed,
+	// for this command alone.
 	super := filepath.Join(places, "super")
 	git.committedCheckout(super, false)
-	git.run(super, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", checkout, "child")
+	git.run(super, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", checkout, "libraries/child")
 	git.run(super, "commit", "--quiet", "--message", "child")
-	child := filepath.Join(super, "child")
+	child := filepath.Join(super, "libraries", "child")
 	childLane := filepath.Join(places, "child-lane")
 	git.run(child, "worktree", "add", "--quiet", "--detach", childLane)
 
@@ -308,6 +311,7 @@ func TestTheStoreRootIsTheMainCheckoutOfTheRepository(t *testing.T) {
 		{"a linked worktree", lane, real(checkout)},
 		{"a linked worktree of a bare repository kept as a folder's .git", projectLane, projectLane},
 		{"a linked worktree of a bare repository", bareLane, bareLane},
+		{"a superproject", super, real(super)},
 		{"a submodule", child, real(child)},
 		{"a linked worktree of a submodule", childLane, real(child)},
 		{"a root in no repository", filepath.Join(places, "outside"), filepath.Join(places, "outside")},
@@ -322,7 +326,8 @@ func TestTheStoreRootIsTheMainCheckoutOfTheRepository(t *testing.T) {
 
 	// A core.worktree left naming a moved checkout, where another repository's checkout now stands, names no checkout
 	// whose shared directory is the submodule's.
-	git.run(super, "config", "--file", filepath.Join(super, ".git", "modules", "child", "config"), "core.worktree", checkout)
+	childConfig := filepath.Join(super, ".git", "modules", "libraries", "child", "config")
+	git.run(super, "config", "--file", childConfig, "core.worktree", checkout)
 	if got := storeRootOf(childLane); got != childLane {
 		t.Errorf("a submodule whose core.worktree names another repository's checkout keeps its store in %s, want its own root", got)
 	}

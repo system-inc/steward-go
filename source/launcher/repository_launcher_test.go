@@ -1,4 +1,4 @@
-package entry
+package launcher
 
 import (
 	"bytes"
@@ -185,8 +185,8 @@ func TestAGoProjectWithAPlantedLauncherIsRefused(test *testing.T) {
 		part            string
 	}{
 		{
-			name: "AStewardFile", relative: "steward", content: "#!/bin/sh\nexec go tool steward \"$@\"\n",
-			movesFolderAway: true, part: "the root holds a steward file, and no root holds one",
+			name: "AStewardAtTheRootThatIsNoFolder", relative: "steward", content: "#!/bin/sh\nexec go tool steward \"$@\"\n",
+			movesFolderAway: true, part: "the root holds a `steward` that is no folder, and no root holds one",
 		},
 		{
 			name: "AStewardScript", relative: "package.json", content: `{ "scripts": { "steward": "node Steward.ts" } }`,

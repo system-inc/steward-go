@@ -1,4 +1,4 @@
-package entry
+package launcher
 
 import (
 	"bytes"
@@ -257,6 +257,9 @@ func TestAStewardGoToolLaunchesHolds(test *testing.T) {
 		"AtMajorVersionTwo":       "module example.com/project/v2\n\ntool example.com/project/v2/steward/v2\n",
 		"AtATwoDigitMajorVersion": "module example.com/project\n\ntool example.com/project/steward/v10\n",
 		"ABareSteward":            "module steward\n\ntool steward\n",
+		// One package on two tool lines, one quoted, is one tool, as go runs it.
+		"OneToolWrittenTwice": "module example.com/project\n\ntool (\n\texample.com/project/steward\n" +
+			"\texample.com/project/steward\n)\n\ntool \"example.com/project/steward\"\n",
 	} {
 		test.Run(name, func(test *testing.T) {
 			test.Parallel()
@@ -362,6 +365,14 @@ var refusedRows = []refusedRow{
 		goMod: "module example.com/project\n\ntool (\n\texample.com/project/steward\n\texample.com/project/steward/v2\n)\n",
 		check: CheckPresent, part: "example.com/project/steward and example.com/project/steward/v2 both name the tool steward",
 	},
+	// nexus's own case: two packages in different folders, one past a major version, refused as ambiguous, naming both.
+	{
+		name: "TwoToolsBothNamedStewardInDifferentFolders",
+		goMod: "module example.com/project\n\ntool (\n\texample.com/project/steward\n" +
+			"\texample.com/project/tools/steward/v2\n)\n",
+		check: CheckPresent, part: "example.com/project/steward and example.com/project/tools/steward/v2 both name " +
+			"the tool steward, which go refuses as ambiguous",
+	},
 	// go names a tool by a version element only from v2 up, so a steward at `/v1`, `/v0` or `/v02` is the tool `v1`,
 	// `v0` or `v02`, and `go tool steward` runs none of them.
 	{
@@ -393,8 +404,8 @@ var refusedRows = []refusedRow{
 		part: "the go.mod at the root doesn't read: go.mod line 6 is a tool directive that doesn't name one package",
 	},
 	{
-		name: "AStewardFile", goMod: toolGoMod, files: map[string]string{"steward": "#!/bin/sh\nexec go tool steward \"$@\"\n"},
-		check: CheckPresent, part: "the root holds a steward file, and no root holds one",
+		name: "AStewardAtTheRootThatIsNoFolder", goMod: toolGoMod, files: map[string]string{"steward": "#!/bin/sh\nexec go tool steward \"$@\"\n"},
+		check: CheckPresent, part: "the root holds a `steward` that is no folder, and no root holds one",
 	},
 	{
 		name: "BothKinds", goMod: toolGoMod, files: map[string]string{
@@ -417,8 +428,8 @@ var refusedRows = []refusedRow{
 	},
 	{
 		name: "AScriptThatIsNoNodeLaunch", goMod: toolGoMod,
-		files: map[string]string{"package.json": `{ "scripts": { "steward": "sh entry.sh" } }`},
-		check: CheckScript, part: "the steward script \"sh entry.sh\" isn't `node <entry>`",
+		files: map[string]string{"package.json": `{ "scripts": { "steward": "sh steward.sh" } }`},
+		check: CheckScript, part: "the steward script \"sh steward.sh\" isn't `node <steward file>`",
 	},
 	{
 		name: "AScriptThatIsNoCommand", goMod: toolGoMod, files: map[string]string{"package.json": `{ "scripts": { "steward": 3 } }`},
@@ -430,17 +441,17 @@ var refusedRows = []refusedRow{
 		check: CheckScript, part: "gives node a loader with --import",
 	},
 	{
-		name: "AnEntryOutsideTheRoot", goMod: toolGoMod,
+		name: "AStewardFileOutsideTheRoot", goMod: toolGoMod,
 		files: map[string]string{"package.json": `{ "scripts": { "steward": "node ../Steward.ts" } }`},
-		check: CheckScript, part: `the steward script's entry "../Steward.ts" isn't a path relative to the root`,
+		check: CheckScript, part: `the steward script's steward file "../Steward.ts" isn't a path relative to the root`,
 	},
 	{
-		name: "AnEntryThatIsNoTypeScript", goMod: toolGoMod,
+		name: "AStewardFileThatIsNoTypeScript", goMod: toolGoMod,
 		files: map[string]string{"package.json": `{ "scripts": { "steward": "node Steward.js" } }`},
-		check: CheckScript, part: `the steward script's entry "Steward.js" doesn't end .ts`,
+		check: CheckScript, part: `the steward script's steward file "Steward.js" doesn't end .ts`,
 	},
 	{
-		name: "AnEntryUnderNodeModules", goMod: toolGoMod,
+		name: "AStewardFileUnderNodeModules", goMod: toolGoMod,
 		files: map[string]string{"package.json": `{ "scripts": { "steward": "node node_modules/kit/Steward.ts" } }`},
 		check: CheckScript, part: "lies under node_modules",
 	},
