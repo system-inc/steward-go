@@ -168,12 +168,13 @@ type Begin struct {
 	Base *string
 	// Steps are, on a Verify run of named steps, the steps asked in the order they ran: at least one, at most 256, none
 	// twice. Nil on a run of every step, so a report of some steps never reads as a whole verify. The reader and the
-	// writer hold them to their shape; a steward's run doesn't name steps yet.
+	// writer hold them to their shape.
 	Steps []string
 	// RunReason is STEWARD_RUN_REASON, why the steward ran. Nil when the runner set none, or when the run was refused
 	// for an input it couldn't read. A Preview and a ReleaseCandidate name themselves here, so no reader mistakes either
-	// for an integration's green. A report from a writer of the earlier standard names its run by `event`, read here as
-	// the run reason it maps to; its `builtFrom` reaches no caller.
+	// for an integration's green. A report that names its run by the earlier standard's `event`, as steward-go's own
+	// writer does while the runners read only that, is read here as the run reason it maps to; a `builtFrom` beside it
+	// reaches no caller.
 	RunReason *RunReason
 }
 

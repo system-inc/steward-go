@@ -83,6 +83,22 @@ func TestExplainSaysWhyAStepWasSkipped(t *testing.T) {
 	}
 }
 
+// TestExplainSaysAStepsScope says what part of the tree a step judged beside it, so a step that judged a part never
+// reads as one that judged the whole.
+func TestExplainSaysAStepsScope(t *testing.T) {
+	t.Parallel()
+	directory := t.TempDir()
+	project := verifyProject(step(&journal{}, "Tests", report.PhaseTest, func(stepContext *steward.Context) error {
+		return stepContext.JudgesPart("3 of 40 packages: the 1 changed and its readers")
+	}))
+	expectExit(t, runCommand(t, project, setup{arguments: []string{"verify", "--report", "run.jsonl"}, directory: directory}), 0)
+	explained := runCommand(t, project, setup{arguments: []string{"explain", "run.jsonl"}, directory: directory})
+	expectExit(t, explained, 0)
+	if !strings.Contains(explained.stdout, ", judging 3 of 40 packages: the 1 changed and its readers\n") {
+		t.Errorf("explain doesn't say what Tests judged:\n%s", explained.stdout)
+	}
+}
+
 // TestExplainSaysTheRunReason says the run reason a report's Begin names first, so a preview is never read as an
 // integration, and says none for a report whose Begin names none.
 func TestExplainSaysTheRunReason(t *testing.T) {

@@ -180,6 +180,11 @@ func describeRead(words *strings.Builder, result report.Result) {
 			fmt.Fprintf(words, "  %s (%s): Skipped, not judged: %s\n", plain(name), stepEnded.Phase, plain(*stepEnded.Reason))
 		case stepEnded.Outcome == report.StepSkipped:
 			fmt.Fprintf(words, "  %s (%s): Skipped, not judged\n", plain(name), stepEnded.Phase)
+		case stepEnded.Scope != nil:
+			// What part of the tree the step judged, said beside it and never parsed, so a part is never read as the
+			// whole.
+			fmt.Fprintf(words, "  %s (%s): %s in %.1fs, judging %s\n", plain(name), stepEnded.Phase, stepEnded.Outcome,
+				stepEnded.Seconds, plain(*stepEnded.Scope))
 		default:
 			fmt.Fprintf(words, "  %s (%s): %s in %.1fs\n", plain(name), stepEnded.Phase, stepEnded.Outcome, stepEnded.Seconds)
 		}
