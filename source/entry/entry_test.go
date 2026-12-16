@@ -257,6 +257,9 @@ func TestAStewardGoToolLaunchesHolds(test *testing.T) {
 		"AtMajorVersionTwo":       "module example.com/project/v2\n\ntool example.com/project/v2/steward/v2\n",
 		"AtATwoDigitMajorVersion": "module example.com/project\n\ntool example.com/project/steward/v10\n",
 		"ABareSteward":            "module steward\n\ntool steward\n",
+		// One package on two tool lines, one quoted, is one tool, as go runs it.
+		"OneToolWrittenTwice": "module example.com/project\n\ntool (\n\texample.com/project/steward\n" +
+			"\texample.com/project/steward\n)\n\ntool \"example.com/project/steward\"\n",
 	} {
 		test.Run(name, func(test *testing.T) {
 			test.Parallel()
