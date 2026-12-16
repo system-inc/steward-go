@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -63,14 +64,21 @@ func offlineVariables(t *testing.T, shared string, goFlags string) map[string]st
 	}
 }
 
+// secondModule is a second module the offline fixtures may require, which no box's cache holds either.
+const secondModule = "example.com/second"
+
 // TestAModuleTheBoxLacksIsNotNow runs the machine's own go offline, against an empty module cache, over a module that
 // needs a module the cache lacks, and through each way this package runs go: go build, go vet, go list for
-// ListPackages and for Importers' scope, and go test. A module go.mod requires, whether go.sum holds its lines or,
-// under -mod=mod, which lets go add them, doesn't, and a module the module graph needs before any package loads, are
-// the box's gap, so each go that needs it ends the run NotNow, 75, its step Skipped, writing no Failure, saying go's
-// words. go list -e lists a package whose import the module provides, so its listing passes and its go test says why.
-// An import no required module provides, a go.sum line go may not add, and a compile error are the change's own: each
-// stays red, 1. Every go runs with only the variables offlineVariables names, and fetches nothing.
+// ListPackages and for Importers' scope, and go test. A module go.mod requires and go.sum holds the line go checks it
+// against, its zip's for an import and its go.mod's for the module graph, read only or under -mod=mod, is the box's
+// gap, so each go that needs it ends the run NotNow, 75, its step Skipped, writing no Failure, saying go's words. go
+// list -e lists a package whose import the module provides, so its listing passes and its go test says why. A module
+// go needs whose line go.sum lacks is the change's own, red, 1, under -mod=mod too, where go says the words it says of
+// the box's gap, and its Failure or its answer names the module and version; so is one of two, one with a line and one
+// without. In a workspace, where go says the same words whether or not a line names the module, the go.work.sum
+// beside the go.work decides it the same way. An import no required module provides, a missing go.sum line read only,
+// and a compile error are the change's own as well, red by go's words alone. Every go runs with only the variables
+// offlineVariables names, and fetches nothing.
 func TestAModuleTheBoxLacksIsNotNow(t *testing.T) {
 	t.Parallel()
 	tools := offlineTools(t)
@@ -79,6 +87,12 @@ func TestAModuleTheBoxLacksIsNotNow(t *testing.T) {
 	requiresAbsent := func(goLine string) string {
 		return "module " + consumerModule + "\n\ngo " + goLine + "\n\nrequire " + absentModule + " v1.0.0\n"
 	}
+	requiresBoth := "module " + consumerModule + "\n\ngo 1.27\n\nrequire (\n\t" + absentModule + " v1.0.0\n\t" +
+		secondModule + " v1.0.0\n)\n"
+	importsBoth := "package consumer\n\nimport (\n\t\"example.com/absent\"\n\t\"example.com/second\"\n)\n\n" +
+		"var X = absent.Y + second.Z\n"
+	// absentZipOnly holds absentModule's zip line alone, and no line for its go.mod.
+	absentZipOnly := absentModule + " v1.0.0 h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n"
 	// Each outcome is the exit of a verify whose one step ran go that way: 75 NotNow, 1 red, 0 passed.
 	const (
 		notNow = 75
@@ -93,58 +107,88 @@ func TestAModuleTheBoxLacksIsNotNow(t *testing.T) {
 		goFlags string
 		// build, vet, list, scope and test are the exits of the verify each go ran in.
 		build, vet, list, scope, test int
+		// names is the module version a red's Failure or answer names, when go.sum's lines decided it.
+		names string
+		// workspace, when set, puts the module in a go.work at the root that uses it, go finding it with GOWORK unset,
+		// and goSum in the go.work.sum beside it.
+		workspace bool
 	}{
+		{name: "a workspace whose go.work.sum holds the module's lines", goMod: requiresAbsent("1.27"),
+			goSum: absentGoSum, source: importsAbsent, build: notNow, vet: notNow, list: passed, scope: passed,
+			test: notNow, workspace: true},
+		{name: "a workspace whose go.work.sum lacks the module's lines", goMod: requiresAbsent("1.27"),
+			source: importsAbsent, build: red, vet: red, list: passed, scope: passed, test: red,
+			names: absentModule + " v1.0.0", workspace: true},
 		{"a required module the cache lacks", requiresAbsent("1.27"), absentGoSum, importsAbsent, "-mod=mod",
-			notNow, notNow, passed, passed, notNow},
+			notNow, notNow, passed, passed, notNow, "", false},
 		{"a required module the cache lacks, read only", requiresAbsent("1.27"), absentGoSum, importsAbsent, "",
-			notNow, notNow, passed, passed, notNow},
-		{"a required module go may add go.sum lines for", requiresAbsent("1.27"), "", importsAbsent, "-mod=mod",
-			notNow, notNow, passed, passed, notNow},
+			notNow, notNow, passed, passed, notNow, "", false},
+		{"a required module whose go.sum lines are missing", requiresAbsent("1.27"), "", importsAbsent, "-mod=mod",
+			red, red, passed, passed, red, absentModule + " v1.0.0", false},
+		{"two required modules, one whose go.sum lines are missing", requiresBoth, absentGoSum, importsBoth,
+			"-mod=mod", red, red, passed, passed, red, secondModule + " v1.0.0", false},
 		{"a module the module graph needs", requiresAbsent("1.16"), absentGoSum, importsAbsent, "-mod=mod",
-			notNow, notNow, notNow, notNow, notNow},
+			notNow, notNow, notNow, notNow, notNow, "", false},
+		{"a module the module graph needs without its go.mod line", requiresAbsent("1.16"), absentZipOnly,
+			importsAbsent, "-mod=mod", red, red, red, red, red, absentModule + " v1.0.0/go.mod", false},
 		{"a missing go.sum line", requiresAbsent("1.27"), "", importsAbsent, "",
-			red, red, passed, passed, red},
+			red, red, passed, passed, red, "", false},
 		{"an import no required module provides", "module " + consumerModule + "\n\ngo 1.27\n", "", importsAbsent,
-			"-mod=mod", red, red, passed, passed, red},
+			"-mod=mod", red, red, passed, passed, red, "", false},
 		{"an import no required module provides, read only", "module " + consumerModule + "\n\ngo 1.27\n", "",
-			importsAbsent, "", red, red, passed, passed, red},
+			importsAbsent, "", red, red, passed, passed, red, "", false},
 		{"a compile error", "module " + consumerModule + "\n\ngo 1.27\n", "", "package consumer\n\nvar X = undefined\n",
-			"-mod=mod", red, red, passed, passed, red},
+			"-mod=mod", red, red, passed, passed, red, "", false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			writeFixture(t, root, "go.mod", row.goMod)
+			sumFile := "go.sum"
+			if row.workspace {
+				writeFixture(t, root, "go.work", "go 1.27\n\nuse .\n")
+				sumFile = "go.work.sum"
+			}
 			if row.goSum != "" {
-				writeFixture(t, root, "go.sum", row.goSum)
+				writeFixture(t, root, sumFile, row.goSum)
 			}
 			writeFixture(t, root, "consumer.go", row.source)
 			writeFixture(t, root, "consumer_test.go", "package consumer\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) {}\n")
 			variables := offlineVariables(t, shared, row.goFlags)
+			if row.workspace {
+				delete(variables, "GOWORK")
+			}
 			plan := ModulesPlan{Variables: variables}
+			// The module's one Unit, as go build and go vet write it, by the exit of the verify they ran in.
+			moduleUnits := map[int][]string{notNow: {". Skipped"}, red: {". Failed"}, passed: {". Passed"}}
 			for _, check := range []struct {
 				name string
 				want int
-				run  func(stepContext *steward.Context) error
+				// units says whether the check writes the module's Unit, as go build and go vet do.
+				units bool
+				run   func(stepContext *steward.Context) error
 			}{
-				{"go build", row.build, func(stepContext *steward.Context) error { return BuildModules(stepContext, plan) }},
-				{"go vet", row.vet, func(stepContext *steward.Context) error { return VetModules(stepContext, plan) }},
-				{"go list", row.list, func(stepContext *steward.Context) error {
+				{"go build", row.build, true, func(stepContext *steward.Context) error { return BuildModules(stepContext, plan) }},
+				{"go vet", row.vet, true, func(stepContext *steward.Context) error { return VetModules(stepContext, plan) }},
+				{"go list", row.list, false, func(stepContext *steward.Context) error {
 					_, failure := ListPackages(stepContext, plan)
 					return failure
 				}},
-				{"go list's scope", row.scope, func(stepContext *steward.Context) error {
+				{"go list's scope", row.scope, false, func(stepContext *steward.Context) error {
 					_, failure := Importers(stepContext, steward.ChangedPaths{Known: true, Paths: []string{"consumer.go"}},
 						Scope{Plan: plan})
 					return failure
 				}},
 			} {
 				result := runChecksStepWith(t, root, tools, check.run)
-				expectHeldOrRed(t, check.name, result.exit, result.answered, len(result.failures()), check.want)
+				expectHeldOrRed(t, check.name, result.exit, result.answered, result.failures(), check.want, row.names)
+				if check.units {
+					expectEqual(t, check.name+"'s units", result.units(), moduleUnits[check.want])
+				}
 			}
 			tested := runPlanWith(t, Plan{Module: consumerModule, Packages: []string{consumerModule}, Variables: variables},
 				&fakeTestGo{}, planOptions{tools: tools, root: root})
-			expectHeldOrRed(t, "go test", tested.exit, tested.err, len(tested.failures()), row.test)
+			expectHeldOrRed(t, "go test", tested.exit, tested.err, tested.failures(), row.test, row.names)
 			if row.test == notNow {
 				expectEqual(t, "go test's units", tested.units(), []string{consumerModule + " Skipped"})
 				if tested.stepOutcome() != report.StepSkipped {
@@ -169,28 +213,44 @@ const (
 		`{"Action":"fail","Package":"` + needsPackage + `","Elapsed":0,"FailedBuild":"` + absentModule + `"}` + "\n"
 )
 
-// TestARedStandsBesideAModuleTheBoxLacks reads a package the box's module cache lacks a module for, in one go test
-// beside beta's red. Read first, it ends the run NotNow, 75, and beta, read after, is judged no further: both are
-// Skipped, and no Failure is written. Read after the red, it is Skipped and writes nothing, and the red stands, 1, with
-// beta's Failures alone, so a red is never answered as NotNow.
+// TestARedStandsBesideAModuleTheBoxLacks reads a package go couldn't fetch a module for, needs, in one go test, alone or
+// beside beta's red, the tree holding no go.sum. Alone, with go naming no module on standard error, as a runner's
+// go-test command may not, it is the box's gap as go's words alone say: the run is NotNow, 75, needs Skipped, and no
+// Failure is written. Alone, with go naming absentModule, which no go.sum line names, it is red, 1, needs Failed, and
+// its one Failure names the module. Beside beta's red, read before it or after, it is Skipped and writes nothing, and
+// the red stands, 1, with beta's Failures alone, so a red is never answered as NotNow.
 func TestARedStandsBesideAModuleTheBoxLacks(t *testing.T) {
 	t.Parallel()
 	for _, row := range []struct {
-		name     string
-		stream   func() string
-		exit     int
-		units    []string
-		failures int
+		name          string
+		stream        func() string
+		standardError string
+		packages      []string
+		exit          int
+		units         []string
+		failures      int
 	}{
-		{"the box's gap first", func() string { return needsAbsent + streamOf(t, "plain.jsonl", betaPackage) }, 75,
-			[]string{betaPackage + " Skipped", needsPackage + " Skipped"}, 0},
-		{"the red first", func() string { return streamOf(t, "plain.jsonl", betaPackage) + needsAbsent }, 1,
-			[]string{betaPackage + " Failed", needsPackage + " Skipped"}, 2},
+		{"the box's gap alone", func() string { return needsAbsent }, "", []string{needsPackage}, 75,
+			[]string{needsPackage + " Skipped"}, 0},
+		{"a module go.sum lacks", func() string { return needsAbsent }, "go: downloading " + absentModule + " v1.0.0\n",
+			[]string{needsPackage}, 1, []string{needsPackage + " Failed"}, 1},
+		{"the box's gap before a red", func() string { return needsAbsent + streamOf(t, "plain.jsonl", betaPackage) },
+			"", []string{betaPackage, needsPackage}, 1, []string{betaPackage + " Failed", needsPackage + " Skipped"}, 2},
+		{"the red first", func() string { return streamOf(t, "plain.jsonl", betaPackage) + needsAbsent }, "",
+			[]string{betaPackage, needsPackage}, 1, []string{betaPackage + " Failed", needsPackage + " Skipped"}, 2},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
-			fake := &fakeTestGo{answer: func([]string) fakeAnswer { return fakeAnswer{stream: row.stream(), exit: 1} }}
-			result := runPlan(t, Plan{Module: fixtureModule, Packages: []string{betaPackage, needsPackage}}, fake)
+			fake := &fakeTestGo{answer: func([]string) fakeAnswer {
+				return fakeAnswer{stream: row.stream(), exit: 1, standardError: row.standardError}
+			}}
+			result := runPlan(t, Plan{Module: fixtureModule, Packages: row.packages}, fake)
+			if row.failures == 1 {
+				if failures := result.failures(); len(failures) == 1 &&
+					!strings.Contains(failures[0].Message, "needs "+absentModule+" v1.0.0, which no go.sum") {
+					t.Errorf("the Failure doesn't name the module go.sum lacks: %q", failures[0].Message)
+				}
+			}
 			if result.exit != row.exit || len(result.failures()) != row.failures {
 				t.Errorf("the run exited %d with %d Failures, want %d with %d:\n%s", result.exit, len(result.failures()),
 					row.exit, row.failures, result.stderr)
@@ -201,19 +261,33 @@ func TestARedStandsBesideAModuleTheBoxLacks(t *testing.T) {
 }
 
 // expectHeldOrRed fails the test unless what, a verify of one step whose go needed a module, exited want: 75 answering
-// the NotNow that says go's words with no Failure, 1 with at least one, or 0.
-func expectHeldOrRed(t *testing.T, what string, exit int, answered error, failures int, want int) {
+// the NotNow that says go's words with no Failure, 1 with at least one Failure, its answer or a Failure saying it
+// needs names alone when it is set, or 0.
+func expectHeldOrRed(t *testing.T, what string, exit int, answered error, failures []report.Failure, want int,
+	names string,
+) {
 	t.Helper()
+	said := []string{}
+	if answered != nil {
+		said = append(said, answered.Error())
+	}
+	for _, failure := range failures {
+		said = append(said, failure.Message)
+	}
 	if exit != want {
-		t.Errorf("%s exited %d answering %v with %d Failures, want %d", what, exit, answered, failures, want)
+		t.Errorf("%s exited %d with %d Failures, want %d: %q", what, exit, len(failures), want, said)
 		return
 	}
 	switch {
-	case want == 75 && (answered == nil || !strings.Contains(answered.Error(), moduleLookupDisabled) || failures > 0):
-		t.Errorf("%s answered %v with %d Failures, want go's words %q and none", what, answered, failures,
+	case want == 75 && (answered == nil || !strings.Contains(answered.Error(), moduleLookupDisabled) || len(failures) > 0):
+		t.Errorf("%s answered %q with %d Failures, want go's words %q and none", what, said, len(failures),
 			moduleLookupDisabled)
-	case want == 1 && failures == 0:
-		t.Errorf("%s failed answering %v with no Failure", what, answered)
+	case want == 1 && len(failures) == 0:
+		t.Errorf("%s failed with no Failure: %q", what, said)
+	case want == 1 && names != "" && !slices.ContainsFunc(said, func(text string) bool {
+		return strings.Contains(text, "needs "+names+", which no go.sum")
+	}):
+		t.Errorf("%s doesn't name %s alone as a module go.sum lacks a line for: %q", what, names, said)
 	}
 }
 
@@ -250,4 +324,30 @@ func TestModuleMissingReadsOnlyGoWordsForAMissingModule(t *testing.T) {
 	if got := moduleMissingFrom(steward.ToolResult{Output: []byte(lookup + "\n")}); got != "" {
 		t.Errorf("a go that passed answered %q, want nothing", got)
 	}
+}
+
+// TestModulesNamedAreThoseGoTriedToFetch reads the modules go names as it tries to fetch them: a downloading line's
+// module and version and a workspace import's, whose zip go needs, and a module graph's requirement, whose go.mod
+// alone it needs, each once, in the order named. An import's bare place, a line naming no module, and a requirement go
+// found no module for name none.
+func TestModulesNamedAreThoseGoTriedToFetch(t *testing.T) {
+	t.Parallel()
+	named := []string{}
+	for _, fetched := range modulesNamed([]string{
+		"go: downloading example.com/second v1.0.0",
+		"go: downloading example.com/absent v1.2.0\r",
+		"consumer.go:4:2: module lookup disabled by GOPROXY=off",
+		"go: example.com/graph@v0.3.0: module lookup disabled by GOPROXY=off",
+		"go: downloading example.com/second v1.0.0",
+		"go: downloading example.com/torn",
+		"go: finding module for package example.com/absent",
+		"go: example.com/consumer imports example.com/x: module lookup disabled by GOPROXY=off",
+		"consumer.go:3:8: example.com/worked@v0.1.0: module lookup disabled by GOPROXY=off",
+	}) {
+		named = append(named, fetched.String())
+	}
+	expectEqual(t, "the modules named", named, []string{
+		"example.com/second v1.0.0", "example.com/absent v1.2.0", "example.com/graph v0.3.0/go.mod",
+		"example.com/worked v0.1.0",
+	})
 }

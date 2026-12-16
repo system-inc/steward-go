@@ -205,10 +205,12 @@ func (red stoppedAtRed) Error() string {
 // each run read apart runs them as two steps. A step that ran no test writes four zeros, and so does a plan that
 // doesn't read.
 //
-// A package whose build failed only because go couldn't fetch a module the box's module cache lacks, as moduleMissing
-// reads what go said building it, and a go test that failed only for one its module graph needs, judged nothing of the
-// change: the first stops the run as a red does and answers steward.NotNow, the box's gap, writing no Failure, and the
-// package is Skipped. One read after a red is Skipped too, and the red stands, so a red is never answered as NotNow.
+// A package whose build failed only because go couldn't fetch a module, as moduleMissing reads what go said building
+// it, and a go test that failed only for one its module graph needs, are judged once their go test ends by the go.sum
+// lines go reads (judgeModules). A module no line names is the change's red, a Failure naming it. Otherwise the box's
+// module cache lacks it, which judged nothing of the change: the run stops as at a red and answers steward.NotNow, the
+// box's gap, writing no Failure, and the package is Skipped. A package read after a red is Skipped too, and a red read
+// in the same go test or before it stands, so a red is never answered as NotNow.
 //
 // The step's own Context bounds everything: at its deadline every go test is stopped, and RunTests answers the
 // deadline's error. A red answers an error saying it, beside its Failures. A plan that doesn't read answers an error
@@ -463,11 +465,14 @@ func (runner *testsRunner) runInvocation(job testJob, invocation *testInvocation
 		runner.stopAll(runner.halted)
 		return
 	}
-	// A go test that failed only because go couldn't fetch a module the box's module cache lacks, as its module graph
-	// needs one, said so in place of any package's result and judged nothing of the change: the box's gap.
-	if missing := moduleMissingFrom(result); missing != "" && !stream.unread {
-		runner.halted = moduleMissingNotNow(fmt.Sprintf("the %s run's go test", job.name), missing)
-		runner.stopAll(runner.halted)
+	// A go test that failed only because go couldn't fetch a module, for a package's build or for its module graph, is
+	// judged by go.sum.
+	missing := moduleMissingFrom(result)
+	if missing == "" {
+		missing = stream.moduleMissing
+	}
+	if missing != "" && !stream.unread {
+		runner.judgeModules(job, invocation, stream, result, missing)
 		return
 	}
 	unreported := []string{}
@@ -617,6 +622,13 @@ type invocationStream struct {
 	accounts    map[string]*packageAccount
 	reported    map[string]bool
 	buildOutput map[string][]string
+	// modulePackages are the packages whose build failed only for a module go couldn't fetch (holdForModule), in the
+	// order they reported, moduleMissing the first line go said so in, and moduleLines what go said building them,
+	// judged once the go test has ended, since go names each module it tried to fetch on standard error, or in workspace
+	// mode in what it said building the package.
+	modulePackages []string
+	moduleMissing  string
+	moduleLines    []string
 }
 
 // Write takes what the go test wrote and reads each line it ends.
@@ -740,11 +752,11 @@ func (stream *invocationStream) readLine(line []byte) {
 	}
 }
 
-// holdForModule reads a package's fail, or a shard's, whose build failed only because go couldn't fetch a module the
-// box's module cache lacks, as moduleMissing reads what go said building it, and answers whether it was one. Such a
-// package judged nothing of the change, so it is held no unit, and stays Skipped. The first ends the run NotNow, the
-// box's gap, stopping every go test as a red does; one read after a red is judged no further, since the red stands. The
-// runner's mutex is held.
+// holdForModule reads a package's fail, or a shard's, whose build failed only because go couldn't fetch a module, as
+// moduleMissing reads what go said building it, and answers whether it was one. Such a package is held no unit yet:
+// it is kept among the stream's modulePackages, beside what go said building it, for judgeModules once its go test
+// ends, since outside workspace mode go names the module it tried to fetch on standard error alone. A go test the run
+// stopped is judged no further, so one read after a red stays Skipped, and the red stands. The runner's mutex is held.
 func (stream *invocationStream) holdForModule(event testEvent) bool {
 	if event.FailedBuild == "" {
 		return false
@@ -755,13 +767,51 @@ func (stream *invocationStream) holdForModule(event testEvent) bool {
 	}
 	stream.reported[event.Package] = true
 	delete(stream.accounts, event.Package)
-	runner := stream.runner
-	if runner.isStoppedHeld() {
-		return true
+	stream.modulePackages = append(stream.modulePackages, event.Package)
+	stream.moduleLines = append(stream.moduleLines, stream.buildOutput[event.FailedBuild]...)
+	if stream.moduleMissing == "" {
+		stream.moduleMissing = missing
 	}
-	runner.halted = moduleMissingNotNow("go test of "+stream.invocation.unitName(event.Package), missing)
-	runner.stopAll(runner.halted)
 	return true
+}
+
+// judgeModules judges a go test, ended with result, that failed only because go couldn't fetch a module: for the
+// build of a package it tested, which holdForModule kept, or for its module graph, which go says on standard error in
+// place of any package's result, missing the line it said so in. It is judged by the go.sum lines go reads in the
+// plan's directory (judgeModuleMissing). A module no line names is the change's red: every package kept is Failed, and
+// one Failure names each such module, with the command that reruns the go test, and the run stops there. Otherwise the
+// box's module cache lacks it, which judged nothing of the change: the run is halted NotNow, the box's gap, stopping
+// every go test as a red does, and every package kept stays Skipped. A go.sum that doesn't read halts the run with
+// its error. The mutex is held.
+func (runner *testsRunner) judgeModules(job testJob, invocation *testInvocation, stream *invocationStream,
+	result steward.ToolResult, missing string,
+) {
+	module := runner.plan.Directory
+	if module == "" {
+		module = RootModule
+	}
+	verdict, failure := judgeModuleMissing(runner.stepContext, fmt.Sprintf("the %s run's go test", job.name), module,
+		missing, slices.Concat(outputLines(result), stream.moduleLines))
+	var unsummed *unsummedModules
+	switch {
+	case failure != nil:
+		runner.halted = failure
+		runner.stopAll(failure)
+	case errors.As(verdict, &unsummed):
+		for _, importPath := range stream.modulePackages {
+			stream.sayReported(report.UnitEnded{Name: invocation.unitName(importPath), Outcome: report.StepFailed},
+				importPath)
+		}
+		runner.writeFailure(report.Failure{
+			Message: unsummed.Error(),
+			Lines:   result.Lines(),
+			Rerun:   new(jobAssignments(invocation) + runner.command(slices.Clone(invocation.arguments))),
+		})
+		runner.stopAtRed(unsummed.Error())
+	default:
+		runner.halted = verdict
+		runner.stopAll(verdict)
+	}
 }
 
 // countTests counts a package's tests among the run's as it reports. A package whose result Go's test cache replayed

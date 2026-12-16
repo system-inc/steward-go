@@ -263,6 +263,52 @@ func TestTheGrammarRefusesWhatTheGoCommandRefuses(t *testing.T) {
 	}
 }
 
+// TestParseSumReadsEachLine reads a go.sum's zip lines and go.mod lines apart, past blank lines and spaces, joins two
+// files' lines, and refuses a line that isn't a module, a version and a hash, and a version that isn't one, naming the
+// file and the line.
+func TestParseSumReadsEachLine(t *testing.T) {
+	t.Parallel()
+	sums, failure := ParseSum("go.sum", []byte("example.com/both v1.0.0 h1:zip=\nexample.com/both v1.0.0/go.mod h1:mod=\n\n"+
+		"  example.com/graph v0.2.0/go.mod   h1:mod=\r\n"))
+	if failure != nil {
+		t.Fatalf("ParseSum refused it: %v", failure)
+	}
+	other, failure := ParseSum("tools/go.sum", []byte("example.com/tool v2.0.0 h1:zip=\n"))
+	if failure != nil {
+		t.Fatalf("ParseSum refused the other: %v", failure)
+	}
+	joined := sums.Join(other)
+	for _, row := range []struct {
+		module, version string
+		zip, goMod      bool
+	}{
+		{"example.com/both", "v1.0.0", true, true},
+		{"example.com/graph", "v0.2.0", false, true},
+		{"example.com/tool", "v2.0.0", true, false},
+		{"example.com/both", "v1.1.0", false, false},
+		{"example.com/absent", "v1.0.0", false, false},
+	} {
+		if zip, goMod := joined.HoldsZip(row.module, row.version), joined.HoldsGoMod(row.module, row.version); zip != row.zip ||
+			goMod != row.goMod {
+			t.Errorf("%s %s holds a zip line %t and a go.mod line %t, want %t and %t", row.module, row.version, zip, goMod,
+				row.zip, row.goMod)
+		}
+	}
+	if (Sums{}).HoldsZip("example.com/both", "v1.0.0") || sums.HoldsZip("example.com/tool", "v2.0.0") {
+		t.Error("a go.sum holds a line it doesn't read")
+	}
+	for content, says := range map[string]string{
+		"example.com/two v1.0.0\n":                    "go.sum line 1 holds 2 fields",
+		"\nexample.com/four v1.0.0 h1:a= extra\n":     "go.sum line 2 holds 4 fields",
+		"example.com/bare 1.0.0 h1:a=\n":              `go.sum line 1 names the version "1.0.0"`,
+		"example.com/nested v1.0.0/other.mod h1:a=\n": `go.sum line 1 names the version "v1.0.0/other.mod"`,
+	} {
+		if _, failure := ParseSum("go.sum", []byte(content)); failure == nil || !strings.Contains(failure.Error(), says) {
+			t.Errorf("ParseSum(%q) answered %v, want a refusal saying %q", content, failure, says)
+		}
+	}
+}
+
 // TestModuleHoldingIsTheLongestPathUpToASlash resolves an import path to the module whose path is the longest that is
 // the import path or a prefix of it ending at a slash, as the go command does, and to none when no module holds it.
 func TestModuleHoldingIsTheLongestPathUpToASlash(t *testing.T) {

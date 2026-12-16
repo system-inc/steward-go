@@ -29,9 +29,10 @@ type ModulePackages struct {
 // another platform's constraints leave out are none, as `./...` matches none of them.
 //
 // A go list that fails answers an error naming the module and holding go's own last lines, as does one that couldn't be
-// run, and nothing is listed, but one that failed only because go couldn't fetch a module the box's module cache
-// lacks, as moduleMissing reads go's words, such as one its module graph requires, answers steward.NotNow, the box's
-// gap. go list -e lists a package whose import such a module provides, so its go test says why. A listing that answers a pattern in place of an import path, as `./...` in a directory
+// run, and nothing is listed, but one that failed only because go couldn't fetch a module, as moduleMissing reads go's
+// words, such as one its module graph requires, is judged by go.sum (judgeModuleMissing): a module no line names
+// answers an error naming it, and one whose line is there, which the box's module cache lacks, answers steward.NotNow,
+// the box's gap. go list -e lists a package whose import such a module provides, so its go test says why. A listing that answers a pattern in place of an import path, as `./...` in a directory
 // its go.work uses no module of, is refused, naming the pattern and the module and holding go's own last lines. A
 // module whose listing holds no package, as a GOOS or a tag that leaves every file out, or a module that isn't one,
 // leaves it, is refused, naming the module, the platform and the flags, since go only warns that `./...` matched
@@ -67,7 +68,11 @@ func ListPackages(stepContext *steward.Context, plan ModulesPlan) ([]ModulePacka
 			return nil, failure
 		}
 		if missing := moduleMissingFrom(result); missing != "" {
-			return nil, moduleMissingNotNow("go list in "+module, missing)
+			verdict, failure := judgeModuleMissing(stepContext, "go list in "+module, module, missing, outputLines(result))
+			if failure != nil {
+				return nil, failure
+			}
+			return nil, verdict
 		}
 		if result.Failed() {
 			return nil, fmt.Errorf("go list couldn't list the packages of %s, exiting %d: %s", module, result.ExitCode, strings.Join(result.Lines(), "\n"))

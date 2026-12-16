@@ -53,9 +53,11 @@ var positionPattern = regexp.MustCompile(`^(?:vet: )?(?:\./)?([^\s:]+\.go):(\d+)
 // go vet names in the project's own files, and a Failure for each module go vet failed in, with its last lines and the
 // command that reruns it. Every module is vetted even after one fails, so one run says all there is to fix. It answers steward.ErrStepFailed when any module failed, so a
 // step that calls it before more work stops there, and the error that stopped it when go couldn't be run at all. A
-// module whose go failed only because go couldn't fetch a module the box's module cache lacks, as moduleMissing reads
-// go's words, judged nothing: its Units are Skipped, and it answers steward.NotNow, the box's gap, once every module
-// has run and none failed, since a red anywhere is the change's whatever the box lacks.
+// module whose go failed only because go couldn't fetch a module, as moduleMissing reads go's words, is judged by the
+// go.sum lines go reads there (judgeModuleMissing): a module go needs that no line names failed, its Failure naming the
+// module and version; one whose line is there is the box's module cache's lack, which judged nothing, so its Units are
+// Skipped, and it answers steward.NotNow, the box's gap, once every module has run and none failed, since a red
+// anywhere is the change's whatever the box lacks.
 //
 // It judges the change's code, so every go runs as a steward.Tool marked UnderTest, in the checkout, while the places
 // go names are read against the tree steward.Context.ChangeTree opens, the change's read-only copy when
@@ -110,7 +112,8 @@ type moduleCommand struct {
 // module run over `./...` is one Unit, by its directory. A module run over the plan's Packages writes a Unit for each
 // package it held, by its import path, each with the module's outcome and seconds, since one go judged them together:
 // Failed for every one when that go failed, so a Unit marked Passed never stands for code go complained about, and the
-// Findings and the Failure say exactly where, or Skipped when it failed only for a module the box's cache lacks.
+// Findings and the Failure say exactly where, or Skipped when it failed only for a module the box's cache lacks and
+// go.sum holds a line for.
 func runInModules(stepContext *steward.Context, plan ModulesPlan, command moduleCommand) error {
 	modules := plan.Modules
 	// The modules judged are read when the plan names none, and when it names packages, since which module holds a
@@ -172,17 +175,28 @@ func runInModules(stepContext *steward.Context, plan ModulesPlan, command module
 			return failure
 		}
 		outcome := report.StepPassed
-		// A go that failed only for a module the box's cache lacks judged nothing of the change, so its Units are
-		// Skipped and it writes no Finding and no Failure. The box's gap is held until every module has run, so a red
-		// in another module still fails the step.
-		missing := moduleMissingFrom(result)
-		switch {
-		case missing != "":
-			outcome = report.StepSkipped
-			if heldBack == nil {
-				heldBack = moduleMissingNotNow("go "+command.subcommand+" in "+module, missing)
+		message := command.failed + module
+		// A go that failed only for a module it couldn't fetch is judged by go.sum: a module no line names is the
+		// change's red, its Failure naming it, and otherwise the box's cache lacks it, which judged nothing of the
+		// change, so its Units are Skipped and it writes no Finding and no Failure. The box's gap is held until every
+		// module has run, so a red in another module still fails the step.
+		if missing := moduleMissingFrom(result); missing != "" {
+			verdict, failure := judgeModuleMissing(stepContext, "go "+command.subcommand+" in "+module, module, missing,
+				outputLines(result))
+			if failure != nil {
+				return failure
 			}
-		case result.Failed():
+			var unsummed *unsummedModules
+			if errors.As(verdict, &unsummed) {
+				message = unsummed.Error()
+			} else {
+				outcome = report.StepSkipped
+				if heldBack == nil {
+					heldBack = verdict
+				}
+			}
+		}
+		if result.Failed() && outcome != report.StepSkipped {
 			outcome = report.StepFailed
 		}
 		// Named packages are each their own Unit, so the report names what was judged, each carrying the outcome
@@ -216,7 +230,7 @@ func runInModules(stepContext *steward.Context, plan ModulesPlan, command module
 		}
 		if failure := stepContext.Failure(report.Failure{
 			Where:   new(module),
-			Message: command.failed + module,
+			Message: message,
 			Lines:   result.Lines(),
 			Rerun:   new(rerunCommand(module, arguments, plan)),
 		}); failure != nil {
