@@ -60,6 +60,31 @@ func (file File) Uses() ([]Use, error) {
 	return uses, nil
 }
 
+// Tool is one tool directive of a go.mod: the package it names, which `go tool` runs by its last path element, and its
+// line.
+type Tool struct {
+	// Package is the tool's package path as the go.mod writes it, unquoted when it was quoted.
+	Package string
+	// Line is the line of the go.mod the tool is named on, counted from 1.
+	Line int
+}
+
+// Tools are a go.mod's tool directives, one to a line and in a block, in the order the file gives them. A tool that
+// doesn't name one package is refused, as the go command refuses it.
+func (file File) Tools() ([]Tool, error) {
+	tools := []Tool{}
+	for _, read := range file.directives {
+		if read.keyword != "tool" {
+			continue
+		}
+		if len(read.arguments) != 1 || read.arguments[0].punctuation || read.arguments[0].text == "" {
+			return nil, fmt.Errorf("%s line %d is a tool directive that doesn't name one package", file.name, read.line)
+		}
+		tools = append(tools, Tool{Package: read.arguments[0].text, Line: read.line})
+	}
+	return tools, nil
+}
+
 // Replace is one replace directive, `Path [Version] => NewPath [NewVersion]`: the module it replaces, at Version or,
 // when Version is empty, at every one, and what replaces it, another module at NewVersion, or, when NewVersion is
 // empty, the directory NewPath, as written and relative to the directory of the file that names it unless it is

@@ -1,12 +1,18 @@
-// Package entry holds a repository's own `./steward` to the entry the contract names
-// (libraries/nexus/source/steward/contract/Commands.md, The entry): it is there and executable at the root, it runs,
-// it hands every argument through as given, it hands the exit code and both streams through unchanged, and it writes
-// nothing in the tree. Each claim is proven by running the real entry from the root as a runner does,
-// `./steward <command> ...`, started directly with no shell between, its `TMPDIR` a scratch directory this makes
-// outside the tree and removes, and each run held to a bound. Its checks and their words are nexus's
-// source/steward/entry/StewardEntryCheck.ts's.
+// Package entry is steward-go's launch check: it holds a Go project to how the contract says a runner launches its
+// steward (libraries/nexus/source/steward/contract/Commands.md, Launching a steward), launching it as a runner does,
+// through the `tool` line in the go.mod at its root naming its steward's package, a package whose path ends in
+// `/steward`, as `go tool steward <command> --report Log ...` from the root. No root holds a `steward` that is no
+// folder, since the `steward` folder holds a project's steward package, settings and checks, and a root with both a
+// TypeScript steward, a package.json whose `steward` script launches its entry, and a steward tool line gives a runner
+// no one way to launch it. Launched, the steward runs, gets every argument as given, hands its exit code and both
+// streams back unchanged, and writes nothing in the tree but the root's `.cache`, where its caches live. Each claim is
+// proven by launching the real steward from the root, the go the `PATH` finds started directly with no shell between,
+// its `TMPDIR` a scratch directory this makes outside the tree and removes, and each run held to a bound. The steward
+// is only ever asked for its help, a command it doesn't hold, describe, and describe with a flag it doesn't take, so a
+// verify that checks its own launch never launches a verify. Its checks and their words are nexus's
+// source/steward/launch/StewardLaunchCheck.ts's, which holds a TypeScript project's launch.
 //
-// A repository's test calls Problems with its root and fails on each problem it answers:
+// A project's test calls Problems with its root and fails on each problem it answers:
 //
 //	problems, failure := entry.Problems(root, entry.Options{})
 //
@@ -16,24 +22,40 @@ package entry
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/system-inc/steward-go/source/gomodule"
 	"github.com/system-inc/steward-go/source/report"
 )
 
-// unknownWord is the word no steward holds, so the entry must hand back the steward's refusal of it.
-const unknownWord = "steward-entry-check-unknown"
+// launchProgram and launchArguments are what a runner runs a Go project's steward with, before a command's own
+// arguments: go's own `go tool`, which runs the tool the go.mod names and passes every argument and the exact exit
+// code through, where `go run` turns every failing exit into 1.
+const launchProgram = "go"
 
-// quotedFlag is a flag no steward takes, holding spaces and both quotes, so an entry that splits or requotes its
+var launchArguments = []string{"tool", "steward"}
+
+// stewardName is the last path element of the package a steward tool line names, which `go tool steward` runs, and
+// the name of the folder at the root that holds it.
+const stewardName = "steward"
+
+// unknownWord is the word no steward holds, so a launch must hand back the steward's refusal of it.
+const unknownWord = "steward-launch-check-unknown"
+
+// quotedFlag is a flag no steward takes, holding spaces and both quotes, so a launch that splits or requotes its
 // arguments hands the steward something else, and the steward's refusal names that instead. It holds no `=`, since a
 // steward names only the part of a flag before its value.
-const quotedFlag = `--steward-entry-check "double" 'single' spaced`
+const quotedFlag = `--steward-launch-check "double" 'single' spaced`
 
 // defaultRunBound is the longest one run may take when Options names no bound.
 const defaultRunBound = 2 * time.Minute
@@ -47,10 +69,9 @@ const quotedTextBound = 300
 // plainArgument is an argument a person types as it stands.
 var plainArgument = regexp.MustCompile(`^[A-Za-z0-9._/:=-]+$`)
 
-// commandLine is the command line of the entry at its path from the root as a person would type it, each argument
-// that needs it quoted.
-func commandLine(entry string, arguments []string) string {
-	words := []string{"./" + entry}
+// commandLine is the launch's command line as a person would type it, each argument that needs it quoted.
+func commandLine(arguments []string) string {
+	words := append([]string{launchProgram}, launchArguments...)
 	for _, argument := range arguments {
 		if plainArgument.MatchString(argument) {
 			words = append(words, argument)
@@ -87,9 +108,9 @@ func runEnvironment(environment []string, inputs []string, scratch string) []str
 	return append(variables, "TMPDIR="+scratch)
 }
 
-// checkHelp holds `./steward --help` to exiting 0 and saying something on standard output.
-func checkHelp(entry string, ran entryRun) []Problem {
-	line := commandLine(entry, []string{"--help"})
+// checkHelp holds `go tool steward --help` to exiting 0 and saying something on standard output.
+func checkHelp(ran launchRun) []Problem {
+	line := commandLine([]string{"--help"})
 	if !ran.ended {
 		return []Problem{{Check: CheckHelp, Message: ran.saying}}
 	}
@@ -106,8 +127,8 @@ func checkHelp(entry string, ran entryRun) []Problem {
 
 // checkUnknownCommand holds a command the steward doesn't hold to a refusal with 2, not collapsed to another failing
 // exit, whose standard error names it.
-func checkUnknownCommand(entry string, ran entryRun) []Problem {
-	line := commandLine(entry, []string{unknownWord, "--report", "Log"})
+func checkUnknownCommand(ran launchRun) []Problem {
+	line := commandLine([]string{unknownWord, "--report", "Log"})
 	if !ran.ended {
 		return []Problem{{Check: CheckUnknownCommand, Message: ran.saying}}
 	}
@@ -123,10 +144,10 @@ func checkUnknownCommand(entry string, ran entryRun) []Problem {
 	return problems
 }
 
-// checkDescribe holds `./steward describe --report Log` to exiting 0 with a framed report on standard output that reads
-// as Passed.
-func checkDescribe(entry string, ran entryRun) []Problem {
-	line := commandLine(entry, []string{"describe", "--report", "Log"})
+// checkDescribe holds `go tool steward describe --report Log` to exiting 0 with a framed report on standard output that
+// reads as Passed.
+func checkDescribe(ran launchRun) []Problem {
+	line := commandLine([]string{"describe", "--report", "Log"})
 	if !ran.ended {
 		return []Problem{{Check: CheckDescribe, Message: ran.saying}}
 	}
@@ -156,8 +177,8 @@ func checkDescribe(entry string, ran entryRun) []Problem {
 
 // checkArguments holds a flag holding spaces and quotes to reaching the steward whole: it is refused with 2, and
 // standard error names all of it, as given or quoted.
-func checkArguments(entry string, ran entryRun) []Problem {
-	line := commandLine(entry, []string{"describe", "--report", "Log", quotedFlag})
+func checkArguments(ran launchRun) []Problem {
+	line := commandLine([]string{"describe", "--report", "Log", quotedFlag})
 	if !ran.ended {
 		return []Problem{{Check: CheckArguments, Message: ran.saying}}
 	}
@@ -169,39 +190,82 @@ func checkArguments(entry string, ran entryRun) []Problem {
 	if !strings.Contains(ran.standardError, quotedFlag) &&
 		!strings.Contains(ran.standardError, strconv.Quote(quotedFlag)) {
 		problems = append(problems, Problem{Check: CheckArguments, Message: fmt.Sprintf(
-			"%s didn't name the flag whole on standard error, so the entry changed it on the way; "+
+			"%s didn't name the flag whole on standard error, so the launch changed it on the way; "+
 				"standard error said %s", line, quoted(ran.standardError))})
 	}
 	return problems
 }
 
-// Problems checks the entry at root, answering every problem found, none when it holds. Runs never overlap, and the
-// tree is compared before the first and after the last, a root that is a link as the directory it points to. The
-// error is for a check that couldn't run, such as a scratch it couldn't make, never for a problem with the entry.
-func Problems(root string, options Options) (problems []Problem, failure error) {
-	entry := options.Entry
-	if entry == "" {
-		entry = "steward"
+// goStewardTool says whether the go.mod at root names a steward on a `tool` line, alone or in a block: a package whose
+// last path element is `steward`, which `go tool steward` runs. A root holding no go.mod names none. A go.mod that is
+// there and can't be read, or that the go command's grammar refuses, is a problem of the Present check, since a runner
+// launching through it would find no tool either.
+func goStewardTool(root string) (bool, *Problem) {
+	content, failure := os.ReadFile(filepath.Join(root, "go.mod"))
+	if errors.Is(failure, fs.ErrNotExist) {
+		return false, nil
 	}
-	information, statFailure := os.Stat(filepath.Join(root, filepath.FromSlash(entry)))
+	if failure != nil {
+		return false, &Problem{Check: CheckPresent, Message: fmt.Sprintf("the go.mod at the root can't be read: %v", failure)}
+	}
+	goMod, failure := gomodule.ParseMod("go.mod", content)
+	if failure != nil {
+		return false, &Problem{Check: CheckPresent, Message: fmt.Sprintf("the go.mod at the root doesn't read: %v", failure)}
+	}
+	tools, failure := goMod.Tools()
+	if failure != nil {
+		return false, &Problem{Check: CheckPresent, Message: fmt.Sprintf("the go.mod at the root doesn't read: %v", failure)}
+	}
+	return slices.ContainsFunc(tools, func(tool gomodule.Tool) bool { return path.Base(tool.Package) == stewardName }), nil
+}
+
+// launchProblem is the problem that leaves a runner no one way to launch the steward at root through `go tool`, nil
+// when there is one, read as nexus's check reads it and in its order: the TypeScript side first, then a `steward` at
+// the root that is no folder, then both kinds of steward at once. A root whose steward is TypeScript alone is one
+// nexus's check launches through node, and this check, which launches a Go project's, says so.
+func launchProblem(root string) *Problem {
+	typeScript := readTypeScriptSteward(root)
+	if typeScript.problem != nil {
+		return typeScript.problem
+	}
+	// The steward folder at a root holds a Go project's steward package and the project's settings and checks, so
+	// only a steward at the root that is no folder is a launcher of its own.
+	if information, failure := os.Stat(filepath.Join(root, stewardName)); failure == nil && !information.IsDir() {
+		return &Problem{Check: CheckPresent, Message: "the root holds a steward file, and no root holds one: a runner " +
+			"launches a steward through its language's own way"}
+	}
+	hasToolLine, problem := goStewardTool(root)
 	switch {
-	case statFailure != nil:
-		return []Problem{{Check: CheckPresent, Message: fmt.Sprintf(
-			"there is no %s at the root to run: %v", entry, statFailure)}}, nil
-	case !information.Mode().IsRegular():
-		return []Problem{{Check: CheckPresent, Message: fmt.Sprintf(
-			"the %s at the root is a %s, where a file runs", entry, kindOf(information.Mode()))}}, nil
-	case information.Mode().Perm()&0o111 == 0:
-		return []Problem{{Check: CheckExecutable, Message: fmt.Sprintf(
-			"the %s at the root isn't executable (its mode is %o), so ./%s can't run",
-			entry, information.Mode().Perm(), entry)}}, nil
+	case problem != nil:
+		return problem
+	case typeScript.entry != "" && hasToolLine:
+		return &Problem{Check: CheckPresent, Message: "the root holds both a TypeScript steward, launched by " +
+			"package.json's steward script, and a steward tool line in go.mod, so a runner has no one way to launch the steward"}
+	case typeScript.entry != "":
+		return &Problem{Check: CheckPresent, Message: fmt.Sprintf("the root's steward is a TypeScript one, launched "+
+			"by package.json's %s script as `%s %s`, which nexus's launch check holds; this check launches a Go "+
+			"project's steward, through a steward tool line in go.mod", stewardScriptName, nodeProgram, typeScript.entry)}
+	case !hasToolLine:
+		return &Problem{Check: CheckPresent, Message: fmt.Sprintf("nothing at the root launches a steward, neither a "+
+			"package.json whose %s script launches its entry nor a steward tool line in go.mod", stewardScriptName)}
+	}
+	return nil
+}
+
+// Problems checks how the steward at root launches, answering every problem found, none when it holds. Runs never
+// overlap, and the tree is compared before the first and after the last, a root that is a link as the directory it
+// points to. The error is for a check that couldn't run, such as a scratch it couldn't make, never for a problem with
+// the launch.
+func Problems(root string, options Options) (problems []Problem, failure error) {
+	if problem := launchProblem(root); problem != nil {
+		return []Problem{*problem}, nil
 	}
 
 	temporary := options.TemporaryDirectory
 	if temporary == "" {
 		temporary = os.TempDir()
 	}
-	scratch, failure := os.MkdirTemp(temporary, "steward-entry-check-")
+	scratch, failure := os.MkdirTemp(temporary, "steward-launch-check-")
 	if failure != nil {
 		return nil, fmt.Errorf("the check couldn't make its scratch: %w", failure)
 	}
@@ -227,14 +291,14 @@ func Problems(root string, options Options) (problems []Problem, failure error) 
 		treeRoot = resolved
 	}
 	before := snapshotTree(treeRoot, options.SkipPaths)
-	run := func(arguments ...string) entryRun {
-		return runEntry(root, entry, runEnvironment(environment, options.Inputs, scratch), arguments, bound)
+	run := func(arguments ...string) launchRun {
+		return runLaunch(root, runEnvironment(environment, options.Inputs, scratch), arguments, bound)
 	}
 	problems = []Problem{}
-	problems = append(problems, checkHelp(entry, run("--help"))...)
-	problems = append(problems, checkUnknownCommand(entry, run(unknownWord, "--report", "Log"))...)
-	problems = append(problems, checkDescribe(entry, run("describe", "--report", "Log"))...)
-	problems = append(problems, checkArguments(entry, run("describe", "--report", "Log", quotedFlag))...)
+	problems = append(problems, checkHelp(run("--help"))...)
+	problems = append(problems, checkUnknownCommand(run(unknownWord, "--report", "Log"))...)
+	problems = append(problems, checkDescribe(run("describe", "--report", "Log"))...)
+	problems = append(problems, checkArguments(run("describe", "--report", "Log", quotedFlag))...)
 	if changes := snapshotTree(treeRoot, options.SkipPaths).changesSince(before); len(changes) > 0 {
 		named := changes[:min(len(changes), namedPathsBound)]
 		more := ""

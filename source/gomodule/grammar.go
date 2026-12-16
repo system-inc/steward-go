@@ -1,6 +1,6 @@
 // Package gomodule reads a Go project's go.mod and go.work files as the go command's modfile reads them, and says
 // which of a project's modules holds an import path as the go command resolves one. It is the one reader of those
-// files that steward, release and gotest share, and it imports none of them.
+// files that steward, release, gotest and entry share, and it imports none of them.
 //
 // A file is read whole by the grammar before anything is read from it, so a line the go command would refuse, a
 // keyword it doesn't know among them, is refused here too, naming the file and the line, rather than passed over: a

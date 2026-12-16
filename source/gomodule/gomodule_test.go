@@ -90,6 +90,45 @@ func TestUsesReadsBothForms(t *testing.T) {
 	}
 }
 
+// TestToolsReadsBothForms reads a go.mod's tool directives, one to a line and in a block, quoted or bare, each with its
+// line, passing over comments and every other directive.
+func TestToolsReadsBothForms(t *testing.T) {
+	t.Parallel()
+	goMod := strings.Join([]string{
+		"module example.com/project",
+		"",
+		"// tool example.com/project/commented",
+		"tool example.com/project/steward // the steward",
+		"tool (",
+		"\texample.com/project/other",
+		"\t// example.com/project/inside a comment",
+		"\t\"example.com/project/quoted\"",
+		")",
+		"require example.com/outside v1.0.0",
+	}, "\n")
+	want := []Tool{
+		{Package: "example.com/project/steward", Line: 4}, {Package: "example.com/project/other", Line: 6},
+		{Package: "example.com/project/quoted", Line: 8},
+	}
+	if got, failure := parsedMod(t, goMod).Tools(); failure != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("Tools is %+v, %v, want %+v", got, failure, want)
+	}
+	if got, failure := parsedMod(t, "module example.com/project\n").Tools(); failure != nil || len(got) != 0 {
+		t.Errorf("a go.mod with no tool directives has the tools %+v, %v, want none", got, failure)
+	}
+	refused := map[string]string{
+		"tool\n":                                 "go.mod line 1 is a tool directive that doesn't name one package",
+		"tool example.com/one example.com/two\n": "go.mod line 1 is a tool directive that doesn't name one package",
+		"tool (\n\t\"\"\n)\n":                    "go.mod line 2 is a tool directive that doesn't name one package",
+		"tool example.com/one,\n":                "go.mod line 1 is a tool directive that doesn't name one package",
+	}
+	for content, says := range refused {
+		if got, failure := parsedMod(t, content).Tools(); failure == nil || failure.Error() != says {
+			t.Errorf("Tools of %q is %+v, %v, want it refused saying %q", content, got, failure, says)
+		}
+	}
+}
+
 // TestReplacesReadsBothForms reads a go.mod's replace directives, one to a line and in a block, quoted or bare, each
 // with its versions and line, and says which a directory replaces.
 func TestReplacesReadsBothForms(t *testing.T) {
