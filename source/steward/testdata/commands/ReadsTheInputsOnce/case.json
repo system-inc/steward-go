@@ -15,7 +15,7 @@
                         "does": [
                             {
                                 "SetVariable": {
-                                    "name": "STEWARD_BASE",
+                                    "name": "STEWARD_BASE_COMMIT",
                                     "value": "HEAD^"
                                 }
                             },
@@ -27,8 +27,8 @@
                             },
                             {
                                 "SetVariable": {
-                                    "name": "STEWARD_EVENT",
-                                    "value": "Land"
+                                    "name": "STEWARD_RUN_REASON",
+                                    "value": "Integrate"
                                 }
                             }
                         ]
@@ -58,7 +58,7 @@
         "verify"
     ],
     "variables": {
-        "STEWARD_BASE": "fedcba9876543210fedcba9876543210fedcba98",
+        "STEWARD_BASE_COMMIT": "fedcba9876543210fedcba9876543210fedcba98",
         "STEWARD_REPLAY": "None"
     },
     "terminal": false,

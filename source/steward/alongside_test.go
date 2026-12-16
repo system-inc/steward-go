@@ -1,7 +1,6 @@
 package steward_test
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -259,13 +258,10 @@ func TestAGroupMeetsTheDeadlineTogether(t *testing.T) {
 }
 
 // TestAlongsideIsRefusedWhereAStepMustRunAlone refuses, before any step runs, a Measure step alongside others, whose
-// numbers would be noise, a generate step alongside others, which writes the project's tree, and WritesOnlyItsScratch on
-// a step that runs alone, where it says nothing.
+// numbers would be noise.
 func TestAlongsideIsRefusedWhereAStepMustRunAlone(t *testing.T) {
 	t.Parallel()
 	kept := &journal{}
-	scratchAlone := step(kept, "Vet", report.PhaseCheck, nil)
-	scratchAlone.WritesOnlyItsScratch = true
 	cases := []struct {
 		name      string
 		project   steward.Project
@@ -274,10 +270,6 @@ func TestAlongsideIsRefusedWhereAStepMustRunAlone(t *testing.T) {
 	}{
 		{name: "Measure", project: verifyProject(alongside(step(kept, "Speed", report.PhaseMeasure, nil), step(kept, "Size", report.PhaseMeasure, nil))...),
 			arguments: []string{"verify"}, says: "a number taken while other steps share the cores is noise"},
-		{name: "Generate", project: steward.Project{Name: "example", Generate: &steward.Command{Steps: alongside(step(kept, "Schema", report.PhaseBuild, nil), step(kept, "Notices", report.PhaseBuild, nil))}},
-			arguments: []string{"generate"}, says: "a step that writes the project's tree runs alone"},
-		{name: "WritesOnlyItsScratchAlone", project: verifyProject(scratchAlone),
-			arguments: []string{"verify"}, says: "says something only of a step that runs alongside others"},
 	}
 	for _, refused := range cases {
 		t.Run(refused.name, func(t *testing.T) {
@@ -291,42 +283,6 @@ func TestAlongsideIsRefusedWhereAStepMustRunAlone(t *testing.T) {
 	}
 	if len(kept.list()) > 0 {
 		t.Errorf("ran %v", kept.list())
-	}
-}
-
-// TestAStepAlongsideRunsNoToolInTheSharedWorkTree refuses a step running alongside others that runs a tool under test in
-// the run's work tree, which its siblings share, before the tree is made, unless it says its tools write only its own
-// scratch.
-func TestAStepAlongsideRunsNoToolInTheSharedWorkTree(t *testing.T) {
-	t.Parallel()
-	const refusal = "runs alongside other steps, which share the run's work tree"
-	for _, scratchOnly := range []bool{false, true} {
-		t.Run(fmt.Sprintf("WritesOnlyItsScratch=%t", scratchOnly), func(t *testing.T) {
-			t.Parallel()
-			kept := &journal{}
-			builds := step(kept, "Build", report.PhaseCheck, func(stepContext *steward.Context) error {
-				_, failure := stepContext.RunTool(steward.Tool{Name: "go", UnderTest: true, Arguments: []string{"build", "./..."}})
-				return failure
-			})
-			builds.WritesOnlyItsScratch = scratchOnly
-			tools := &fakeTools{does: func(context.Context, steward.ToolCommand) (steward.ToolExit, error) {
-				return steward.ToolExit{}, nil
-			}}
-			project := verifyProject(alongside(builds, step(kept, "Lint", report.PhaseCheck, nil))...)
-			project.BuiltFromBase = true
-			result := runCommand(t, project, setup{arguments: []string{"verify"}, tools: tools.runner(), variables: map[string]string{
-				"STEWARD_BUILT_FROM": "Base", "STEWARD_BASE": exampleBase, "STEWARD_CANDIDATE": exampleCommit,
-			}})
-			// Either way the run is refused: with the field said, the work tree is made next, from a checkout with no
-			// history to copy the candidate from.
-			expectExit(t, result, 2)
-			if says := strings.Contains(result.stderr, refusal); says == scratchOnly {
-				t.Errorf("standard error says %q is %t, want %t:\n%s", refusal, says, !scratchOnly, result.stderr)
-			}
-			if ran := tools.commands(); len(ran) != 0 {
-				t.Errorf("ran %d tools, want none", len(ran))
-			}
-		})
 	}
 }
 
@@ -419,7 +375,7 @@ func TestAStepThatEndedBeforeTheDeadlineKeepsItsOwnEnd(t *testing.T) {
 
 // TestAnArtifactRefusedAtItsTurnTakesItsFileBack keeps an artifact in a step running alongside one declared before it
 // that fills the report past its bound, so the Artifact is refused at its turn though its file was kept: the file goes
-// with it, and `STEWARD_ARTIFACTS` holds no file without its Artifact.
+// with it, and `STEWARD_ARTIFACTS_DIRECTORY` holds no file without its Artifact.
 func TestAnArtifactRefusedAtItsTurnTakesItsFileBack(t *testing.T) {
 	t.Parallel()
 	kept := &journal{}
@@ -442,10 +398,10 @@ func TestAnArtifactRefusedAtItsTurnTakesItsFileBack(t *testing.T) {
 			return stepContext.KeepArtifactBytes("archive.tar", []byte("archive"), 0o644)
 		}),
 	)}}
-	result := runCommand(t, project, setup{arguments: releaseArguments, variables: map[string]string{steward.VariableArtifacts: artifacts}})
+	result := runCommand(t, project, setup{arguments: releaseArguments, variables: map[string]string{steward.VariableArtifactsDirectory: artifacts}})
 	expectExit(t, result, 1)
 	if files := filesKept(t, artifacts); len(files) != 0 {
-		t.Errorf("STEWARD_ARTIFACTS holds %+v, whose Artifact the report refused", files)
+		t.Errorf("STEWARD_ARTIFACTS_DIRECTORY holds %+v, whose Artifact the report refused", files)
 	}
 	if rows := artifactsOf(t, result); len(rows) != 0 {
 		t.Errorf("the report holds the Artifacts %+v, refused at their turn", rows)

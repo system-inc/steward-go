@@ -17,8 +17,8 @@ const (
 	goWorkSumPath = "go.work.sum"
 )
 
-// GoInstall derives a Go project's install (libraries/nexus/source/steward/contract/Commands.md, explain, The install)
-// from its own pins, never a hand-written list. A project hands it to its Project's Install, and explain calls it as it
+// GoInstall derives a Go project's install (libraries/nexus/source/steward/contract/Commands.md, describe, The install)
+// from its own pins, never a hand-written list. A project hands it to its Project's Install, and describe calls it as it
 // runs.
 //
 // With no go.work, it reads the go.mod and go.sum at the root; with one, the go.work, its go.work.sum, and the go.mod
@@ -34,7 +34,7 @@ const (
 // source's GOFLAGS, fetches no module, so its go.sum files are read for nothing and install none, and
 // vendor/modules.txt, which names what vendor/ holds, is among the paths instead.
 //
-// Beside them are the submodules the .gitmodules in the explained commit's tree names, each at the commit that tree
+// Beside them are the submodules the .gitmodules in the described commit's tree names, each at the commit that tree
 // pins it at, and the submodules each of those pins in turn, read from its own .gitmodules at that commit, all from
 // git's own objects in source's GitDirectory and never from the tree. A submodule whose git directory isn't here is
 // installed at its pin, and named in UnreadBeneath, since what it pins beneath wasn't read.

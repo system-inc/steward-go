@@ -1,0 +1,316 @@
+package steward
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/system-inc/steward-go/source/report"
+)
+
+// baseCommit is the base a run names in STEWARD_BASE_COMMIT. Nothing here reads it from the history.
+const baseCommit = "1111111111111111111111111111111111111111"
+
+// treeReadingTools is a ToolRunner whose one program reads which.txt in the directory it runs in and says what it
+// read and where, noting each directory and the arguments it was handed, so a test sees which tree a tool ran in and
+// how.
+type treeReadingTools struct {
+	mutex       sync.Mutex
+	directories []string
+	arguments   [][]string
+}
+
+func (tools *treeReadingTools) runner() ToolRunner {
+	return ToolRunner{
+		Find: func(name string) (string, error) { return "/fake/bin/" + name, nil },
+		Run: func(cancel context.Context, command ToolCommand) (ToolExit, error) {
+			tools.mutex.Lock()
+			tools.directories = append(tools.directories, command.Directory)
+			tools.arguments = append(tools.arguments, command.Arguments)
+			tools.mutex.Unlock()
+			content, failure := os.ReadFile(filepath.Join(command.Directory, "which.txt"))
+			if failure != nil {
+				_, _ = fmt.Fprintf(command.StandardError, "nothing to read: %v\n", failure)
+				return ToolExit{Code: 1}, nil
+			}
+			_, _ = fmt.Fprintf(command.StandardError, "read %s at %s\n", strings.TrimSpace(string(content)), filepath.Join(command.Directory, "which.txt"))
+			return ToolExit{}, nil
+		},
+	}
+}
+
+// underTestCheckout is a checkout whose working tree holds a which.txt saying base and whose history holds a change
+// whose which.txt says change, answering the root and the change, so a test sees which tree a read reached.
+func underTestCheckout(t *testing.T) (root string, change string) {
+	t.Helper()
+	root, _, change = changeTreeCheckout(t, map[string]committedFile{"which.txt": regular("change\n")})
+	if failure := os.WriteFile(filepath.Join(root, "which.txt"), []byte("base\n"), 0o644); failure != nil {
+		t.Fatal(failure)
+	}
+	return root, change
+}
+
+// runUnderTest runs verify of a project whose one step is run, in the checkout at root with the variables given and
+// tools' program, its scratch in temporary.
+func runUnderTest(t *testing.T, root string, variables map[string]string, tools *treeReadingTools, temporary string, run func(*Context) error) scratchRun {
+	t.Helper()
+	project := Project{Name: "example", Verify: &Command{Steps: []Step{{Name: "Tests", Phase: report.PhaseTest, Run: run}}}}
+	return runVerifyStepIn(t, "verify", root, variables, tools.runner(), temporary, project)
+}
+
+// TestAToolUnderTestRunsInTheCheckoutWhileChangeTreeReadsTheCopy runs a tool marked UnderTest in the checkout, which
+// holds the change's tree, while ChangeTree opens the change's read-only copy, a tree apart from it, so what a tool
+// adds to the checkout is never read as the change's. The copied tree's path is taken out of the report and standard
+// error, as the project's root is.
+func TestAToolUnderTestRunsInTheCheckoutWhileChangeTreeReadsTheCopy(t *testing.T) {
+	t.Parallel()
+	root, change := underTestCheckout(t)
+	tools := &treeReadingTools{}
+	temporary := t.TempDir()
+	ran := runUnderTest(t, root, map[string]string{VariableChangeCommit: change}, tools, temporary, func(stepContext *Context) error {
+		underTest, failure := stepContext.RunTool(Tool{Name: "go", UnderTest: true})
+		if failure != nil {
+			return failure
+		}
+		if said := string(underTest.Output); said != "read base at which.txt\n" {
+			t.Errorf("the tool under test said %q, want the checkout's which.txt", said)
+		}
+		tree, failure := stepContext.ChangeTree()
+		if failure != nil {
+			return failure
+		}
+		defer tree.Close()
+		if content, failure := tree.ReadFile("which.txt"); failure != nil || string(content) != "change\n" {
+			t.Errorf("ChangeTree read %q, %v, want the change's", content, failure)
+		}
+		if !strings.HasPrefix(tree.Name(), temporary) {
+			t.Errorf("ChangeTree opened %s, want the read-only copy under %s", tree.Name(), temporary)
+		}
+		return stepContext.Fail(report.Failure{Message: "named " + filepath.Join(tree.Name(), "which.txt")})
+	})
+	expectScratchRun(t, ran, 1, "Started Tests", "Failure", "Ended Tests Failed", "End Failed")
+	if len(ran.failures) != 1 || ran.failures[0] != "named which.txt" {
+		t.Errorf("the report's Failure says %q, want the copied tree's path taken out", ran.failures)
+	}
+	if !strings.Contains(ran.stderr, "Tests failed: named which.txt") || strings.Contains(ran.stderr, temporary) {
+		t.Errorf("standard error names the copied tree's path, or doesn't say the Failure:\n%s", ran.stderr)
+	}
+	if len(tools.directories) != 1 || tools.directories[0] != root {
+		t.Errorf("the tool ran in %q, want the checkout %s", tools.directories, root)
+	}
+}
+
+// TestAGoUnderTestBuildsWithTrimpath hands -trimpath to each go subcommand that builds when the go is marked UnderTest,
+// after a `-C` and before the step's own flags, so a test that reads its own source's path reads it the same way on
+// every run. Every other go subcommand, a go not marked UnderTest and any other program are handed their arguments as
+// the step gave them.
+func TestAGoUnderTestBuildsWithTrimpath(t *testing.T) {
+	t.Parallel()
+	root, change := underTestCheckout(t)
+	type toolAsked struct {
+		tool    Tool
+		trimmed []string
+	}
+	asked := []toolAsked{
+		{Tool{Name: "go", UnderTest: true, Arguments: []string{"test", "-json", "./..."}}, []string{"test", "-trimpath", "-json", "./..."}},
+		{Tool{Name: "go", UnderTest: true, Arguments: []string{"build", "-o", os.DevNull, "./..."}}, []string{"build", "-trimpath", "-o", os.DevNull, "./..."}},
+		{Tool{Name: "go", UnderTest: true, Arguments: []string{"vet"}}, []string{"vet", "-trimpath"}},
+		{Tool{Name: "go", UnderTest: true, Arguments: []string{"list", "-json", "./..."}}, []string{"list", "-trimpath", "-json", "./..."}},
+		{Tool{Name: "go", UnderTest: true, Arguments: []string{"-C", "sub", "test", "./..."}}, []string{"-C", "sub", "test", "-trimpath", "./..."}},
+		{Tool{Name: "go", UnderTest: true, Arguments: []string{"test", "-C", "sub", "./..."}}, []string{"test", "-C", "sub", "-trimpath", "./..."}},
+		{Tool{Name: "go", UnderTest: true, Arguments: []string{"test", "-C=sub", "-trimpath=false"}}, []string{"test", "-C=sub", "-trimpath", "-trimpath=false"}},
+		{Tool{Name: "go", UnderTest: true, Arguments: []string{"env", "GOVERSION"}}, []string{"env", "GOVERSION"}},
+		{Tool{Name: "go", UnderTest: true, Arguments: []string{"test", "-C"}}, []string{"test", "-C"}},
+		{Tool{Name: "go", UnderTest: true}, nil},
+		{Tool{Name: "gofmt", UnderTest: true, Arguments: []string{"test"}}, []string{"test"}},
+		{Tool{Name: "go", Arguments: []string{"test", "./..."}}, []string{"test", "./..."}},
+	}
+	tools := &treeReadingTools{}
+	ran := runUnderTest(t, root, map[string]string{VariableChangeCommit: change}, tools, t.TempDir(), func(stepContext *Context) error {
+		for _, each := range asked {
+			if _, failure := stepContext.RunTool(each.tool); failure != nil {
+				return failure
+			}
+		}
+		return nil
+	})
+	expectScratchRun(t, ran, 0, "Started Tests", "Ended Tests Passed", "End Passed")
+	if len(tools.arguments) != len(asked) {
+		t.Fatalf("%d tools ran, want %d\n%s", len(tools.arguments), len(asked), ran.stderr)
+	}
+	for index, each := range asked {
+		if !slices.Equal(tools.arguments[index], each.trimmed) {
+			t.Errorf("%s %q ran with %q, want %q", each.tool.Name, each.tool.Arguments, tools.arguments[index], each.trimmed)
+		}
+	}
+}
+
+// TestAToolUnderTestCopiesNothing runs a tool marked UnderTest in the checkout, whether or not a change is named, and
+// copies nothing for it, since only a step that asks ChangeTree for the change's tree has it copied.
+func TestAToolUnderTestCopiesNothing(t *testing.T) {
+	t.Parallel()
+	root, change := underTestCheckout(t)
+	for name, variables := range map[string]map[string]string{
+		"a change named":         {VariableChangeCommit: change},
+		"one commit, the base's": {VariableBaseCommit: baseCommit},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tools := &treeReadingTools{}
+			temporary := t.TempDir()
+			ran := runUnderTest(t, root, variables, tools, temporary, func(stepContext *Context) error {
+				result, failure := stepContext.RunTool(Tool{Name: "go", UnderTest: true})
+				if failure != nil {
+					return failure
+				}
+				if said := string(result.Output); said != "read base at which.txt\n" {
+					t.Errorf("the tool under test said %q, want the checkout's which.txt", said)
+				}
+				return nil
+			})
+			expectScratchRun(t, ran, 0, "Started Tests", "Ended Tests Passed", "End Passed")
+			if entries, failure := os.ReadDir(temporary); failure != nil || len(entries) != 0 {
+				t.Errorf("the run made %d entries in its temporary directory, %v, want none copied", len(entries), failure)
+			}
+		})
+	}
+}
+
+// TestAGoWorkspaceIsReadThroughTheRoot refuses a go.work, a go.mod or a vendor directory that is a link leading out of
+// the project's root, naming the file and reading nothing outside, since a change's copied tree holds every read the
+// steward makes to it, while a link inside the root reads.
+func TestAGoWorkspaceIsReadThroughTheRoot(t *testing.T) {
+	t.Parallel()
+	outside := t.TempDir()
+	for name, content := range map[string]string{"go.work": "go 1.27\n\nuse ./elsewhere\n", "go.mod": "module example.com/elsewhere\n\ngo 1.27\n"} {
+		if failure := os.WriteFile(filepath.Join(outside, name), []byte(content), 0o644); failure != nil {
+			t.Fatal(failure)
+		}
+	}
+	if failure := os.Mkdir(filepath.Join(outside, "vendor"), 0o755); failure != nil {
+		t.Fatal(failure)
+	}
+	if failure := os.WriteFile(filepath.Join(outside, "vendor", "modules.txt"), []byte("## workspace\n"), 0o644); failure != nil {
+		t.Fatal(failure)
+	}
+	layout := func(t *testing.T, files map[string]string, links map[string]string) string {
+		t.Helper()
+		root := t.TempDir()
+		for name, content := range files {
+			if failure := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755); failure != nil {
+				t.Fatal(failure)
+			}
+			if failure := os.WriteFile(filepath.Join(root, name), []byte(content), 0o644); failure != nil {
+				t.Fatal(failure)
+			}
+		}
+		for name, target := range links {
+			if failure := os.Symlink(target, filepath.Join(root, name)); failure != nil {
+				t.Fatal(failure)
+			}
+		}
+		return root
+	}
+	for name, root := range map[string]string{
+		"go.work": layout(t, nil, map[string]string{"go.work": filepath.Join(outside, "go.work")}),
+		"go.mod":  layout(t, nil, map[string]string{"go.mod": filepath.Join(outside, "go.mod")}),
+		"vendor": layout(t, map[string]string{"go.mod": "module example.com/fixture\n\ngo 1.27\n"},
+			map[string]string{"vendor": filepath.Join(outside, "go.mod")}),
+		"vendor/modules.txt": layout(t, map[string]string{"go.mod": "module example.com/fixture\n\ngo 1.27\n", "vendor/keep": ""},
+			map[string]string{"vendor/modules.txt": filepath.Join(outside, "vendor", "modules.txt")}),
+	} {
+		workspace, failure := ReadGoWorkspace(root)
+		if failure == nil || !strings.Contains(failure.Error(), name) || strings.Contains(failure.Error(), outside) {
+			t.Errorf("a %s leading out of the root read %+v, %v, want a refusal naming %s and not the path outside", name, workspace, failure, name)
+		}
+	}
+	inside := layout(t, map[string]string{"real.work": "go 1.27\n\nuse .\n", "go.mod": "module example.com/fixture\n\ngo 1.27\n"},
+		map[string]string{"go.work": "real.work"})
+	if workspace, failure := ReadGoWorkspace(inside); failure != nil || len(workspace.Modules) != 1 || workspace.Modules[0].Directory != "." {
+		t.Errorf("a go.work linked inside the root read %+v, %v, want the root's module", workspace, failure)
+	}
+}
+
+// generatorCheckout is a checkout whose working tree holds gen/out.txt as the generator makes it, and whose history
+// holds a change whose gen/out.txt is changeOut, with which.txt in each saying whose tree it is: base in the working
+// tree, change in the change's.
+func generatorCheckout(t *testing.T, changeOut committedFile) (root string, change string) {
+	t.Helper()
+	root, _, change = changeTreeCheckout(t, map[string]committedFile{"which.txt": regular("change\n"), "gen/out.txt": changeOut})
+	for name, content := range map[string]string{"which.txt": "base\n", "gen/out.txt": "made\n"} {
+		if failure := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755); failure != nil {
+			t.Fatal(failure)
+		}
+		if failure := os.WriteFile(filepath.Join(root, name), []byte(content), 0o644); failure != nil {
+			t.Fatal(failure)
+		}
+	}
+	return root, change
+}
+
+// madeGenerator is a Write generator that makes gen/out.txt as made, after running a tool that says whose tree it
+// ran in, kept in said.
+func madeGenerator(said *string) Generator {
+	return Generator{Name: "out", Description: "gen/out.txt", Owns: []string{"gen"}, Write: func(stepContext *Context, output string) error {
+		result, failure := stepContext.RunTool(Tool{Name: "go"})
+		if failure != nil {
+			return failure
+		}
+		*said = string(result.Output)
+		if failure := os.MkdirAll(filepath.Join(output, "gen"), 0o755); failure != nil {
+			return failure
+		}
+		return os.WriteFile(filepath.Join(output, "gen", "out.txt"), []byte("made\n"), 0o644)
+	}}
+}
+
+// TestGeneratorsJudgeTheChangesTree checks a Write generator's files against the tree the run judges, ChangeTree's,
+// while its tools run in the checkout: with a change named, its read-only copy, so a change whose generated file
+// drifted fails though the working tree's file matches; with none, the checkout, which passes.
+func TestGeneratorsJudgeTheChangesTree(t *testing.T) {
+	t.Parallel()
+	root, change := generatorCheckout(t, regular("drifted\n"))
+	for name, want := range map[string]struct {
+		variables map[string]string
+		exit      int
+	}{
+		"a change named":  {variables: map[string]string{VariableChangeCommit: change}, exit: 1},
+		"no change named": {variables: map[string]string{}, exit: 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var said string
+			tools := &treeReadingTools{}
+			ran := runUnderTest(t, root, want.variables, tools, t.TempDir(), func(stepContext *Context) error {
+				return judgeGenerators(stepContext, []Generator{madeGenerator(&said)})
+			})
+			if ran.exit != want.exit || said != "read base at which.txt\n" {
+				t.Errorf("exit %d with the Write's tool saying %q, want exit %d and its tool reading the checkout's which.txt\n%s", ran.exit, said, want.exit, ran.stderr)
+			}
+		})
+	}
+}
+
+// TestAGeneratorsFileIsReadThroughTheTree never reads a change's generated file that is a link leading out of its
+// tree, even when what it leads to is what the generator makes, so such a change never passes.
+func TestAGeneratorsFileIsReadThroughTheTree(t *testing.T) {
+	t.Parallel()
+	outside := filepath.Join(t.TempDir(), "out.txt")
+	if failure := os.WriteFile(outside, []byte("made\n"), 0o644); failure != nil {
+		t.Fatal(failure)
+	}
+	root, change := generatorCheckout(t, symlink(outside))
+	variables := map[string]string{VariableChangeCommit: change}
+	var said string
+	ran := runUnderTest(t, root, variables, &treeReadingTools{}, t.TempDir(), func(stepContext *Context) error {
+		return judgeGenerators(stepContext, []Generator{madeGenerator(&said)})
+	})
+	if ran.exit == 0 {
+		t.Errorf("a generated file linked out of the tree passed:\n%s", ran.stderr)
+	}
+}

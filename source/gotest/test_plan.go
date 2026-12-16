@@ -103,7 +103,8 @@ type Plan struct {
 	Sampler performance.Sampler
 	// CountOnce gives every go test -count=1, so no result is replayed from Go's test cache: the run for a cache that
 	// can't be trusted. Unset, a package whose inputs didn't change replays, unless the run's STEWARD_REPLAY is None,
-	// which RunTests holds to -count=1 too, as Plan.replaysNothing says.
+	// which RunTests holds to -count=1 too, as Plan.replaysNothing says, or its run reason is Warm or ReleaseCandidate,
+	// which RunTests holds to -count=1 alone, as RunsEveryTest says.
 	CountOnce bool
 	// Flags are any other flags every go test gets, after the plan's own and before the packages, such as -work.
 	Flags []string

@@ -7,7 +7,7 @@
             "type": "Begin",
             "format": "StewardReport",
             "version": 1,
-            "command": "Explain",
+            "command": "Describe",
             "project": "example"
         },
         {

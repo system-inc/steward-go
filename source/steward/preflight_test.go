@@ -15,7 +15,7 @@ import (
 	"github.com/system-inc/steward-go/source/report"
 )
 
-// Trees the held tests' commits name. Telling the candidate from the base needs only their names, so neither is
+// Trees the held tests' commits name. Telling the change from the base needs only their names, so neither is
 // written.
 var (
 	exampleTreeOther = strings.Repeat("7f", 20)
@@ -119,10 +119,10 @@ func expectRefusedSaying(t *testing.T, ran firstParentRun, words string) {
 	}
 }
 
-// askAbout are the variables of an Ask judging candidate against base, so the library's FirstParent, which runs on
-// Land alone, stays out of the report.
-func askAbout(candidate string, base string) map[string]string {
-	return map[string]string{"STEWARD_CANDIDATE": candidate, "STEWARD_BASE": base}
+// askAbout are the variables of a Local run judging change against base, so the library's FirstParent, which runs on
+// Integrate alone, stays out of the report.
+func askAbout(change string, base string) map[string]string {
+	return map[string]string{"STEWARD_CHANGE_COMMIT": change, "STEWARD_BASE_COMMIT": base}
 }
 
 // heldHistory is a history of a base three commits long, base0 then base1 then base, each on its own tree, written
@@ -142,39 +142,39 @@ func writeHeldHistory(t *testing.T) heldHistory {
 	return written
 }
 
-// TestNotHeldByBasePassesAChangeThatLandsSomething passes a merge made on the base whose tree isn't the base's, and a
-// commit that is no merge and none of the base's ancestors, whose history is walked to its root to say so.
-func TestNotHeldByBasePassesAChangeThatLandsSomething(t *testing.T) {
+// TestNotHeldByBasePassesAChangeThatIntegratesSomething passes a merge made on the base whose tree isn't the base's,
+// and a commit that is no merge and none of the base's ancestors, whose history is walked to its root to say so.
+func TestNotHeldByBasePassesAChangeThatIntegratesSomething(t *testing.T) {
 	t.Parallel()
 	written := writeHeldHistory(t)
 	branch := writeLoose(t, written.gitDirectory, objectCommit, commitOn(exampleTreeOther, "area: a change", written.base0))
 	merge := writeLoose(t, written.gitDirectory, objectCommit, commitOn(exampleTreeOther, "Merge", written.base2, branch))
-	for _, candidate := range []string{merge, branch} {
-		ran := runPreflight(t, written.root, askAbout(candidate, written.base2), NotHeldByBase("Check"))
+	for _, change := range []string{merge, branch} {
+		ran := runPreflight(t, written.root, askAbout(change, written.base2), NotHeldByBase("Check"))
 		expectObjects(t, ran, checkPassed...)
 	}
 }
 
-// TestNotHeldByBaseFailsAChangeThatLandsNothing fails the base itself, a merge whose tree is the base's, and one of the
-// base's ancestors, each with a Failure naming the candidate.
-func TestNotHeldByBaseFailsAChangeThatLandsNothing(t *testing.T) {
+// TestNotHeldByBaseFailsAChangeThatIntegratesNothing fails the base itself, a merge whose tree is the base's, and one
+// of the base's ancestors, each with a Failure naming the change.
+func TestNotHeldByBaseFailsAChangeThatIntegratesNothing(t *testing.T) {
 	t.Parallel()
 	written := writeHeldHistory(t)
 	branch := writeLoose(t, written.gitDirectory, objectCommit, commitOn(exampleTreeOther, "area: a change", written.base0))
 	sameTree := writeLoose(t, written.gitDirectory, objectCommit, commitOn(exampleTree, "Merge", written.base2, branch))
 	for _, given := range []struct {
-		name      string
-		candidate string
-		saying    string
+		name   string
+		change string
+		saying string
 	}{
-		{name: "TheBase", candidate: written.base2, saying: "is the base itself"},
-		{name: "TheBasesTree", candidate: sameTree, saying: "has the tree of the base"},
-		{name: "AnAncestor", candidate: written.base0, saying: "already holds the candidate"},
+		{name: "TheBase", change: written.base2, saying: "is the base itself"},
+		{name: "TheBasesTree", change: sameTree, saying: "has the tree of the base"},
+		{name: "AnAncestor", change: written.base0, saying: "already holds the change"},
 	} {
 		t.Run(given.name, func(t *testing.T) {
 			t.Parallel()
-			ran := runPreflight(t, written.root, askAbout(given.candidate, written.base2), NotHeldByBase("Check"))
-			expectFailedSaying(t, ran, given.saying, given.candidate)
+			ran := runPreflight(t, written.root, askAbout(given.change, written.base2), NotHeldByBase("Check"))
+			expectFailedSaying(t, ran, given.saying, given.change)
 		})
 	}
 }
@@ -184,36 +184,36 @@ func TestNotHeldByBaseFailsAChangeThatLandsNothing(t *testing.T) {
 func TestNotHeldByBaseReadsAShallowHistoryToItsEdge(t *testing.T) {
 	t.Parallel()
 	missing := strings.Repeat("d4", 20)
-	write := func(t *testing.T) (root string, gitDirectory string, candidate string, base string) {
+	write := func(t *testing.T) (root string, gitDirectory string, change string, base string) {
 		root, gitDirectory = writeCheckout(t, "")
 		edge := writeLoose(t, gitDirectory, objectCommit, commitOn(strings.Repeat("10", 20), "The edge", missing))
 		base = writeLoose(t, gitDirectory, objectCommit, commitOn(exampleTree, "The base", edge))
-		candidate = writeLoose(t, gitDirectory, objectCommit, commitOn(exampleTreeOther, "area: a change", edge))
-		return root, gitDirectory, candidate, base
+		change = writeLoose(t, gitDirectory, objectCommit, commitOn(exampleTreeOther, "area: a change", edge))
+		return root, gitDirectory, change, base
 	}
 	t.Run("Shallow", func(t *testing.T) {
 		t.Parallel()
-		root, gitDirectory, candidate, base := write(t)
+		root, gitDirectory, change, base := write(t)
 		edge, _ := readFirstParent(gitDirectory, base)
 		if failure := os.WriteFile(filepath.Join(gitDirectory, "shallow"), []byte(*edge+"\n"), 0o644); failure != nil {
 			t.Fatal(failure)
 		}
-		expectObjects(t, runPreflight(t, root, askAbout(candidate, base), NotHeldByBase("Check")), checkPassed...)
+		expectObjects(t, runPreflight(t, root, askAbout(change, base), NotHeldByBase("Check")), checkPassed...)
 	})
 	t.Run("NotShallow", func(t *testing.T) {
 		t.Parallel()
-		root, _, candidate, base := write(t)
-		expectRefusedSaying(t, runPreflight(t, root, askAbout(candidate, base), NotHeldByBase("Check")), "the object "+missing+" can't be read")
+		root, _, change, base := write(t)
+		expectRefusedSaying(t, runPreflight(t, root, askAbout(change, base), NotHeldByBase("Check")), "the object "+missing+" can't be read")
 	})
 }
 
-// TestNotHeldByBaseRefusesWhatItCantJudge refuses a run with no base, naming STEWARD_BASE, and a base the history
-// doesn't hold.
+// TestNotHeldByBaseRefusesWhatItCantJudge refuses a run with no base, naming STEWARD_BASE_COMMIT, and a base the
+// history doesn't hold.
 func TestNotHeldByBaseRefusesWhatItCantJudge(t *testing.T) {
 	t.Parallel()
 	written := writeHeldHistory(t)
-	ran := runPreflight(t, written.root, map[string]string{"STEWARD_CANDIDATE": written.base1}, NotHeldByBase("Check"))
-	expectRefusedSaying(t, ran, "STEWARD_BASE is unset")
+	ran := runPreflight(t, written.root, map[string]string{"STEWARD_CHANGE_COMMIT": written.base1}, NotHeldByBase("Check"))
+	expectRefusedSaying(t, ran, "STEWARD_BASE_COMMIT is unset")
 	ran = runPreflight(t, written.root, askAbout(written.base1, exampleBaseA), NotHeldByBase("Check"))
 	expectRefusedSaying(t, ran, "no loose object and no pack holds it")
 }
@@ -248,8 +248,8 @@ func directoryOf(t *testing.T, gitDirectory string, name string, entries ...gitT
 // person might: a comment, a quoted path, a key in capitals.
 const twoSubmodules = "# The tools the project builds with\n[submodule \"tools\"]\n\tpath = tools\n\turl = https://example.com/tools.git\n[submodule \"structure\"]\n\tPath = \"libraries/structure\" ; pinned\n"
 
-// TestSubmodulesPinnedPassesGitlinks passes a candidate whose every submodule .gitmodules names is a gitlink, one at
-// the root and one nested, read from the checkout's HEAD, and a candidate with no .gitmodules at all.
+// TestSubmodulesPinnedPassesGitlinks passes a change whose every submodule .gitmodules names is a gitlink, one at
+// the root and one nested, read from the checkout's HEAD, and a change with no .gitmodules at all.
 func TestSubmodulesPinnedPassesGitlinks(t *testing.T) {
 	t.Parallel()
 	pinned := pinnedCheckout(t, func(gitDirectory string) []gitTreeEntry {
@@ -265,7 +265,7 @@ func TestSubmodulesPinnedPassesGitlinks(t *testing.T) {
 	expectObjects(t, runPreflight(t, none, nil, SubmodulesPinned("Check")), checkPassed...)
 }
 
-// TestSubmodulesPinnedFailsWhatIsntAGitlink fails a candidate recording a submodule as a symlink and another as
+// TestSubmodulesPinnedFailsWhatIsntAGitlink fails a change recording a submodule as a symlink and another as
 // nothing, naming both in one Failure, and one whose .gitmodules git can't read.
 func TestSubmodulesPinnedFailsWhatIsntAGitlink(t *testing.T) {
 	t.Parallel()
@@ -285,12 +285,12 @@ func TestSubmodulesPinnedFailsWhatIsntAGitlink(t *testing.T) {
 	expectFailedSaying(t, runPreflight(t, unreadable, nil, SubmodulesPinned("Check")), "a .gitmodules git can't read", "a quote isn't closed")
 }
 
-// TestSubmodulesPinnedRefusesATreeItCantRead refuses a candidate whose tree the history doesn't hold.
+// TestSubmodulesPinnedRefusesATreeItCantRead refuses a change whose tree the history doesn't hold.
 func TestSubmodulesPinnedRefusesATreeItCantRead(t *testing.T) {
 	t.Parallel()
 	root, gitDirectory := writeCheckout(t, "")
-	candidate := writeLoose(t, gitDirectory, objectCommit, commitOn(exampleTreeOther, "area: a change"))
-	expectRefusedSaying(t, runPreflight(t, root, map[string]string{"STEWARD_CANDIDATE": candidate}, SubmodulesPinned("Check")),
+	change := writeLoose(t, gitDirectory, objectCommit, commitOn(exampleTreeOther, "area: a change"))
+	expectRefusedSaying(t, runPreflight(t, root, map[string]string{"STEWARD_CHANGE_COMMIT": change}, SubmodulesPinned("Check")),
 		"the object "+exampleTreeOther+" can't be read")
 }
 
@@ -349,12 +349,12 @@ func TestReadSubmodulesReadsGitsGrammar(t *testing.T) {
 	}
 }
 
-// subjectsHistory is a base whose history took a branch commit, firstBranch, by a merge, and a candidate made on the
-// base merging a branch that builds on firstBranch: the candidate brings the merge and the two commits after
+// subjectsHistory is a base whose history took a branch commit, firstBranch, by a merge, and a change made on the
+// base merging a branch that builds on firstBranch: the change brings the merge and the two commits after
 // firstBranch, and not firstBranch, which the base already holds.
 type subjectsHistory struct {
-	root, candidate, base string
-	brought               []string
+	root, change, base string
+	brought            []string
 }
 
 func writeSubjectsHistory(t *testing.T) subjectsHistory {
@@ -365,8 +365,8 @@ func writeSubjectsHistory(t *testing.T) subjectsHistory {
 	base := writeLoose(t, gitDirectory, objectCommit, commitOn(exampleTree, "Merge the first branch", first, firstBranch))
 	secondBranch := writeLoose(t, gitDirectory, objectCommit, commitOn(exampleTree, "area: the second\nstill the subject\n\nThe body.", firstBranch))
 	thirdBranch := writeLoose(t, gitDirectory, objectCommit, commitOn(exampleTree, "a subject the rule refuses", secondBranch))
-	candidate := writeLoose(t, gitDirectory, objectCommit, commitOn(exampleTreeOther, "Merge the branch", base, thirdBranch))
-	return subjectsHistory{root: root, candidate: candidate, base: base, brought: []string{candidate, thirdBranch, secondBranch}}
+	change := writeLoose(t, gitDirectory, objectCommit, commitOn(exampleTreeOther, "Merge the branch", base, thirdBranch))
+	return subjectsHistory{root: root, change: change, base: base, brought: []string{change, thirdBranch, secondBranch}}
 }
 
 // areaRule is a project's rule for the tests: a commit of its own names an area before a colon, and a merge may say
@@ -378,13 +378,13 @@ func areaRule(commit BroughtCommit) string {
 	return "no `area: ` before what changed"
 }
 
-// TestSubjectsFitHoldsEachBroughtCommitToTheRule hands the rule exactly the commits the candidate brings, the
-// candidate first, each subject read as git log's %s reads it, and passes when each fits.
+// TestSubjectsFitHoldsEachBroughtCommitToTheRule hands the rule exactly the commits the change brings, the
+// change first, each subject read as git log's %s reads it, and passes when each fits.
 func TestSubjectsFitHoldsEachBroughtCommitToTheRule(t *testing.T) {
 	t.Parallel()
 	written := writeSubjectsHistory(t)
 	var handed []BroughtCommit
-	ran := runPreflight(t, written.root, askAbout(written.candidate, written.base), SubjectsFit("Check", func(commit BroughtCommit) string {
+	ran := runPreflight(t, written.root, askAbout(written.change, written.base), SubjectsFit("Check", func(commit BroughtCommit) string {
 		handed = append(handed, commit)
 		return ""
 	}))
@@ -400,7 +400,7 @@ func TestSubjectsFitHoldsEachBroughtCommitToTheRule(t *testing.T) {
 		t.Errorf("the second branch commit was handed the subject %q and message %q", handed[2].Subject, handed[2].Message)
 	}
 	if len(handed[0].Parents) != 2 || handed[0].Parents[0] != written.base {
-		t.Errorf("the candidate was handed the parents %q, want the base and the branch", handed[0].Parents)
+		t.Errorf("the change was handed the parents %q, want the base and the branch", handed[0].Parents)
 	}
 }
 
@@ -409,9 +409,9 @@ func TestSubjectsFitHoldsEachBroughtCommitToTheRule(t *testing.T) {
 func TestSubjectsFitFailsNamingEachBrokenCommit(t *testing.T) {
 	t.Parallel()
 	written := writeSubjectsHistory(t)
-	ran := runPreflight(t, written.root, askAbout(written.candidate, written.base), SubjectsFit("Check", areaRule))
+	ran := runPreflight(t, written.root, askAbout(written.change, written.base), SubjectsFit("Check", areaRule))
 	expectFailedSaying(t, ran, written.brought[1], `"a subject the rule refuses"`, "no `area: ` before what changed")
-	ran = runPreflight(t, written.root, askAbout(written.candidate, written.base), SubjectsFit("Check", func(BroughtCommit) string { return "every subject is wrong" }))
+	ran = runPreflight(t, written.root, askAbout(written.change, written.base), SubjectsFit("Check", func(BroughtCommit) string { return "every subject is wrong" }))
 	expectObjects(t, ran, "Started Check", "Failure Check", "Failure Check", "Failure Check", "Ended Check Failed", "Ended Tests Skipped", "End Failed")
 	for index, name := range written.brought {
 		if !strings.Contains(ran.failures[index], name) {
@@ -420,18 +420,18 @@ func TestSubjectsFitFailsNamingEachBrokenCommit(t *testing.T) {
 	}
 }
 
-// TestSubjectsFitRefusesWhatItCantJudge refuses a run with no base, naming STEWARD_BASE, a step given no rule, and a
-// candidate the history doesn't hold.
+// TestSubjectsFitRefusesWhatItCantJudge refuses a run with no base, naming STEWARD_BASE_COMMIT, a step given no rule,
+// and a change the history doesn't hold.
 func TestSubjectsFitRefusesWhatItCantJudge(t *testing.T) {
 	t.Parallel()
 	written := writeSubjectsHistory(t)
-	expectRefusedSaying(t, runPreflight(t, written.root, map[string]string{"STEWARD_CANDIDATE": written.candidate}, SubjectsFit("Check", areaRule)), "STEWARD_BASE is unset")
-	expectRefusedSaying(t, runPreflight(t, written.root, askAbout(written.candidate, written.base), SubjectsFit("Check", nil)), "given no rule")
+	expectRefusedSaying(t, runPreflight(t, written.root, map[string]string{"STEWARD_CHANGE_COMMIT": written.change}, SubjectsFit("Check", areaRule)), "STEWARD_BASE_COMMIT is unset")
+	expectRefusedSaying(t, runPreflight(t, written.root, askAbout(written.change, written.base), SubjectsFit("Check", nil)), "given no rule")
 	expectRefusedSaying(t, runPreflight(t, written.root, askAbout(exampleBaseB, written.base), SubjectsFit("Check", areaRule)), "no loose object and no pack holds it")
 }
 
-// TestTheKitRunsBesideFirstParent runs each step of the kit on a Land after the library's FirstParent, in the order
-// the project gives them, and passes a merge made on the base that lands a change with a subject that fits.
+// TestTheKitRunsBesideFirstParent runs each step of the kit on an Integrate run after the library's FirstParent, in the
+// order the project gives them, and passes a merge made on the base that integrates a change with a subject that fits.
 func TestTheKitRunsBesideFirstParent(t *testing.T) {
 	t.Parallel()
 	root, gitDirectory := writeCheckout(t, "")
@@ -439,15 +439,15 @@ func TestTheKitRunsBesideFirstParent(t *testing.T) {
 	tree := writeLoose(t, gitDirectory, objectTree, treeText(gitTreeEntry{mode: "100644", name: "README.md", object: readme}))
 	base := writeLoose(t, gitDirectory, objectCommit, commitOn(exampleTree, "The first commit"))
 	branch := writeLoose(t, gitDirectory, objectCommit, commitOn(tree, "area: a README", base))
-	candidate := writeLoose(t, gitDirectory, objectCommit, commitOn(tree, "Merge the branch", base, branch))
-	ran := runPreflight(t, root, map[string]string{"STEWARD_EVENT": "Land", "STEWARD_CANDIDATE": candidate, "STEWARD_BASE": base},
+	change := writeLoose(t, gitDirectory, objectCommit, commitOn(tree, "Merge the branch", base, branch))
+	ran := runPreflight(t, root, map[string]string{"STEWARD_RUN_REASON": "Integrate", "STEWARD_CHANGE_COMMIT": change, "STEWARD_BASE_COMMIT": base},
 		NotHeldByBase("Held"), SubmodulesPinned("Pinned"), SubjectsFit("Subjects", areaRule))
 	expectObjects(t, ran,
 		"Started FirstParent", "Ended FirstParent Passed", "Started Held", "Ended Held Passed", "Started Pinned", "Ended Pinned Passed",
 		"Started Subjects", "Ended Subjects Passed", "Started Tests", "Ended Tests Passed", "End Passed")
 }
 
-// TestTheKitRunsAsChecksInOneStep runs the kit's three as checks of one step through RunChecks, and a candidate that
+// TestTheKitRunsAsChecksInOneStep runs the kit's three as checks of one step through RunChecks, and a change that
 // records a submodule as a symlink and brings a subject the rule refuses fails that step with both Failures in one run.
 func TestTheKitRunsAsChecksInOneStep(t *testing.T) {
 	t.Parallel()
@@ -458,16 +458,16 @@ func TestTheKitRunsAsChecksInOneStep(t *testing.T) {
 		directoryOf(t, gitDirectory, "libraries", gitTreeEntry{mode: gitlinkMode, name: "structure", object: exampleGitlink}),
 	)...))
 	base := writeLoose(t, gitDirectory, objectCommit, commitOn(exampleTree, "The first commit"))
-	candidate := writeLoose(t, gitDirectory, objectCommit, commitOn(tree, "a subject the rule refuses", base))
+	change := writeLoose(t, gitDirectory, objectCommit, commitOn(tree, "a subject the rule refuses", base))
 	checks := []Check{NotHeldByBase("Held").Check(), SubmodulesPinned("Pinned").Check(), SubjectsFit("Subjects", areaRule).Check()}
-	ran := runPreflight(t, root, askAbout(candidate, base), Step{Name: "Kit", Phase: report.PhasePreflight, Run: func(stepContext *Context) error {
+	ran := runPreflight(t, root, askAbout(change, base), Step{Name: "Kit", Phase: report.PhasePreflight, Run: func(stepContext *Context) error {
 		return RunChecks(stepContext, checks)
 	}})
 	expectObjects(t, ran, "Started Kit", "Failure Kit", "Failure Kit", "Ended Kit Failed", "Ended Tests Skipped", "End Failed")
 	if ran.exit != 1 || len(ran.failures) != 2 {
 		t.Fatalf("exit %d with Failures %q, want 1 with two Failures", ran.exit, ran.failures)
 	}
-	for index, words := range [][]string{{"tools: recorded as a symlink, mode 120000"}, {candidate, "no `area: ` before what changed"}} {
+	for index, words := range [][]string{{"tools: recorded as a symlink, mode 120000"}, {change, "no `area: ` before what changed"}} {
 		for _, word := range words {
 			if !strings.Contains(ran.failures[index], word) {
 				t.Errorf("Failure %d says %q, want it to say %q", index, ran.failures[index], word)

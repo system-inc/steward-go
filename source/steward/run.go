@@ -66,16 +66,15 @@ type commandRun struct {
 	started     time.Time
 	// roots are the project's root as the machine spells it, taken out of every text the run writes or says.
 	roots []string
-	// copiedRoots are the candidate's copied trees as the machine spells them, the read-only copy and the work tree,
-	// each once a step has copied it, taken out of every text as roots are. rootsMutex guards them, since a step
+	// copiedRoots are the change's read-only copy and the scratch it lies in, as the machine spells them, each once a
+	// step has asked for it, taken out of every text as roots are. rootsMutex guards them, since a step
 	// copies a tree from its own goroutine.
 	rootsMutex  sync.Mutex
 	copiedRoots []string
 
 	// mutex guards what steps hand back from their own goroutines.
-	mutex            sync.Mutex
-	landing          *report.Landing
-	generatedChanged []string
+	mutex       sync.Mutex
+	integration *report.Integration
 	// artifactsKept names every artifact a step kept with its bytes, or is keeping, each one file, so a name is kept
 	// once a run.
 	artifactsKept map[string]bool
@@ -96,7 +95,7 @@ type commandRun struct {
 	// Skipped with.
 	failedAt string
 	// measureSkipped are the measurements on a verify that ended Skipped, in the order they ended, each with its
-	// reason, for the Landing to name.
+	// reason, for the Integration to name.
 	measureSkipped []report.MeasureSkip
 	// machineRead delivers the machine read as the run began, nil when nothing was read, and stopMachineRead
 	// stops what is still being read. Both are nil for a run that reads no machine.
@@ -104,20 +103,40 @@ type commandRun struct {
 	stopMachineRead context.CancelFunc
 	// machine is the Machine written, nil while none is: set once before any step starts, and only read after.
 	machine *report.Machine
-	// declared is the Declaration an explain run wrote, so the words it says hold the same install as its report.
+	// declared is the Declaration a describe run wrote, so the words it says hold the same install as its report.
 	declared *report.Declaration
 	// unreadBeneath are the submodules the declared install holds at their pin whose own submodules weren't read, for
-	// explain to name.
+	// describe to name.
 	unreadBeneath []report.InstallModule
-	// candidateTree is the candidate's tree, copied read-only on the first step that asks for it, and workTree its
-	// writable copy that a Tool marked UnderTest runs in, made on the first such tool. Each is removed as the run ends.
-	candidateTree candidateTreeCopy
-	workTree      candidateTreeCopy
+	// changeTree is the change's tree, copied read-only on the first step that asks for it, and removed as the run
+	// ends.
+	changeTree changeTreeCopy
 	// countedMutex guards findings and failures, and is held across the write of a Finding or a Failure, so what is
 	// counted is what the report holds, whichever goroutine writes.
 	countedMutex sync.Mutex
 	findings     countedObjects
 	failures     countedObjects
+	// poolCores are the cores the share of the machine's pool the run's tools run in is worth, so a go they start runs
+	// that wide (sharedGoTool): a measure's own share once it holds it, or else the share the steward was started
+	// inside, as STEWARD_POOL_CORES says it, read once as the run begins. 0 is no share.
+	poolCores int
+	// poolHoldsEveryToken says the run's own share holds every token, as a measure's does, so a go its tools start
+	// takes no -p or `GOMAXPROCS` from poolCores (sharedGoTool). False inside a parent's share, whose tokens it can't
+	// see.
+	poolHoldsEveryToken bool
+	// replayedFrom says the key a kept verdict that answers this verify was found at, empty while none does: every step
+	// the run would run then ends Replayed, and every Measure step Skipped (verdicts.go).
+	replayedFrom string
+	// verdictToKeep is the verdict this verify keeps once it ends Passed, its report whole, nil when it keeps none.
+	verdictToKeep *verdictToKeep
+	// judgedCommit is the commit the run judges, the change commit or the checkout's HEAD, nil when it can't be named,
+	// and then no step verdict is kept, since a kept verdict names the run it came from by its commit.
+	judgedCommit *string
+	// stepVerdicts is how the run keeps and replays step verdicts, read on the first step that declares what it reads
+	// (step_verdicts.go), nil until then. Only the run's own goroutine reads or writes it.
+	stepVerdicts *stepVerdictPolicy
+	// keptStepVerdicts is true once a step's verdict was kept, so the store is pruned once as the run ends.
+	keptStepVerdicts bool
 }
 
 // countedObjects counts the objects of one type a report holds a bounded number of: those written, and those left out
@@ -161,13 +180,26 @@ func (run *commandRun) because(reason string) {
 }
 
 // Run runs the command its arguments name, writes its report, and answers the exit code: 0 Passed, 1 Failed,
-// 2 Refused, 75 NotNow, 124 TimedOut. It reads nothing of the process but what environment holds.
+// 2 Refused, 75 NotNow, 124 TimedOut. run and generate, which judge nothing, and the project's own commands write no
+// report and answer their own exit codes (runUnderPool, runGenerate, runProjectCommand). It reads nothing of the
+// process but what environment holds.
 func Run(project Project, arguments []string, environment Environment) int {
 	if environment.StandardOutput == nil {
 		environment.StandardOutput = io.Discard
 	}
 	if environment.StandardError == nil {
 		environment.StandardError = io.Discard
+	}
+	// Run and generate write no frame for a half line to hide, so their output passes through unguarded.
+	if len(arguments) > 0 && arguments[0] == runWord {
+		return runUnderPool(project, arguments[1:], environment)
+	}
+	if len(arguments) > 0 && arguments[0] == generateWord {
+		return runGenerate(project, arguments[1:], environment)
+	}
+	// The project's own commands write no report either, and their exit is their own.
+	if findsProjectCommand(project, arguments) {
+		return runProjectCommand(project, arguments, environment)
 	}
 	output := newLineGuard(environment.StandardOutput, environment.StandardError)
 	// Everything the run writes to standard error, its own words and the programs its steps run, goes through the
@@ -179,9 +211,19 @@ func Run(project Project, arguments []string, environment Environment) int {
 		return exitCodes[report.OutcomeRefused]
 	}
 
+	// A retired name refuses the steward before anything runs, whatever it was asked (retiredVariableProblem). Help and
+	// a command line naming no command the project holds write no report, so they say it on standard error alone; a
+	// command that writes one says it in its End too (execute).
+	if retired := retiredVariableProblem(environment); retired != nil && (parsed.help || parsed.command == "") {
+		return refuse(retired)
+	}
 	// Help beside a command the project doesn't hold, or an argument it doesn't know, isn't help: the run is
 	// refused, and where a command is named its report says so below.
 	if parsed.help && parsed.commandProblem == nil && parsed.argumentProblem == nil {
+		// A project whose declaration doesn't read is refused on every run of its steward, help among them.
+		if problem := validateProject(project); problem != nil {
+			return refuse(problem)
+		}
 		writeHelp(lineStart{guard: output}, project, parsed)
 		return exitCodes[report.OutcomePassed]
 	}
@@ -214,14 +256,10 @@ func Run(project Project, arguments []string, environment Environment) int {
 		held:        parsed.held,
 		started:     environment.Now(),
 		roots:       roots,
-		workTree:    candidateTreeCopy{work: true},
 	}
 	outcome := run.execute()
-	if failure := run.candidateTree.remove(); failure != nil {
-		fmt.Fprintf(environment.StandardError, "steward %s: the candidate's copied tree couldn't be removed: %v\n", parsed.word, unwrapPath(failure))
-	}
-	if failure := run.workTree.remove(); failure != nil {
-		fmt.Fprintf(environment.StandardError, "steward %s: the run's work tree couldn't be removed: %v\n", parsed.word, unwrapPath(failure))
+	if failure := run.changeTree.remove(); failure != nil {
+		fmt.Fprintf(environment.StandardError, "steward %s: the change's copied tree couldn't be removed: %v\n", parsed.word, unwrapPath(failure))
 	}
 	if outcome == report.OutcomePassed && run.reportFailure != nil {
 		outcome = report.OutcomeFailed
@@ -246,6 +284,11 @@ func Run(project Project, arguments []string, environment Environment) int {
 	if outcome == report.OutcomePassed && run.reportFailure != nil {
 		outcome = report.OutcomeFailed
 	}
+	// Only a verify that ends Passed, its report whole, is kept as green.
+	if outcome == report.OutcomePassed {
+		run.keepVerdict()
+	}
+	run.pruneStepVerdicts()
 	return exitCodes[outcome]
 }
 
@@ -265,7 +308,7 @@ func (run *commandRun) relative(text string) string {
 	return plain(report.RelativeToRoots(text, run.textRoots()...))
 }
 
-// textRoots are every root taken out of a text the run writes or says: each of the candidate's copied trees once it is
+// textRoots are every root taken out of a text the run writes or says: each of the change's copied trees once it is
 // copied, then the project's.
 func (run *commandRun) textRoots() []string {
 	run.rootsMutex.Lock()
@@ -273,14 +316,17 @@ func (run *commandRun) textRoots() []string {
 	return append(slices.Clone(run.copiedRoots), run.roots...)
 }
 
-// addCopiedRoots takes one of the candidate's copied trees out of every text the run writes or says from now on, in
+// addCopiedRoots takes one of the change's copied trees out of every text the run writes or says from now on, in
 // the report and on standard error alike, as the project's root is: a tool run in the tree names its files by the
 // tree's path, as a panic's trace does, and neither names a path of the machine's.
 func (run *commandRun) addCopiedRoots(roots []string) {
 	run.rootsMutex.Lock()
 	run.copiedRoots = append(run.copiedRoots, roots...)
 	run.rootsMutex.Unlock()
-	run.writer.SetRoots(run.textRoots()...)
+	// Generate's run writes no report, and holds no writer.
+	if run.writer != nil {
+		run.writer.SetRoots(run.textRoots()...)
+	}
 }
 
 // openReport opens the report's destination: framed on standard output for Log, or when none is named and
@@ -309,8 +355,8 @@ func openReport(destination *string, environment Environment, output *lineGuard)
 func (run *commandRun) execute() report.Outcome {
 	// The machine is read as the run begins, beside reading the inputs and the checkout, and waited for just
 	// before the first step (runSteps), since the report holds it before any step's object. A run refused
-	// before any step stops the reads and writes no Machine, and explain, which runs no step, reads none.
-	if run.held != nil && run.command != report.CommandExplain {
+	// before any step stops the reads and writes no Machine, and describe and explain, which hold no step, read none.
+	if run.held != nil {
 		var machineContext context.Context
 		machineContext, run.stopMachineRead = context.WithCancel(context.Background())
 		defer run.stopMachineRead()
@@ -318,35 +364,34 @@ func (run *commandRun) execute() report.Outcome {
 	}
 	inputs, inputProblem := readInputs(run.environment)
 	run.inputs = inputs
-	// The commit judged is the runner's candidate when it names one, and otherwise the checkout's own HEAD,
-	// absent when it can't be read rather than guessed. A candidate set but unreadable is refused below, and
+	run.poolCores = parentCores(run.environment)
+	// The commit judged is the runner's change commit when it names one, and otherwise the checkout's own HEAD,
+	// absent when it can't be read rather than guessed. A change commit set but unreadable is refused below, and
 	// the checkout's HEAD was never what the runner asked to judge, so Begin names neither.
-	commit := inputs.Candidate
-	if _, candidateSet := run.environment.variable(VariableCandidate); !candidateSet {
+	commit := inputs.ChangeCommit
+	if _, changeCommitSet := run.environment.variable(VariableChangeCommit); !changeCommitSet {
 		commit = readHead(run.environment.WorkingDirectory)
 	}
-	// The steward was built from the base when the runner says so, and otherwise from the code it judges. Inputs
-	// that didn't read name no build, so Begin names the commit judged, as a build from the candidate would.
-	builtFrom := commit
-	if inputs.BuiltFrom == BuiltFromBase {
-		builtFrom = inputs.Base
+	run.judgedCommit = commit
+	// Begin names the run reason the runner set, so a preview's report never reads as an integration's. One the inputs
+	// couldn't be read for is named nowhere, as the base isn't, since the inputs read in its place are none.
+	var runReason *report.RunReason
+	if _, runReasonSet := run.environment.variable(VariableRunReason); runReasonSet && inputProblem == nil {
+		runReason = &inputs.RunReason
 	}
-	// Begin names the event the runner set, so a proof's report never reads as a land's. One the inputs couldn't be
-	// read for is named nowhere, as the base isn't, since the inputs read in its place are none.
-	var event *report.RunEvent
-	if _, eventSet := run.environment.variable(VariableEvent); eventSet && inputProblem == nil {
-		event = &inputs.Event
-	}
-	// The FirstParent step exists only on Land or Proof with a base: on any other run there is no merge to hold the
-	// candidate to.
+	// The FirstParent step exists only on Integrate or Preview with a base: on any other run there is no merge to hold
+	// the change to. The Generated step is verify's alone, whenever the project holds a generator, and so is the Secrets
+	// step, whenever it declares a secret pattern.
 	var steps []Step
 	if run.held != nil {
-		steps = orderedSteps(run.held, (run.inputs.Event == report.RunEventLand || run.inputs.Event == report.RunEventProof) && run.inputs.Base != nil)
+		steps = orderedSteps(run.held, (run.inputs.RunReason == report.RunReasonIntegrate || run.inputs.RunReason == report.RunReasonPreview) && run.inputs.BaseCommit != nil, run.generatorsJudged(), run.secretsJudged())
 	}
+	// A retired name comes first, before any other refusal, since a runner that set one learns from it to set the new
+	// names whatever else it asked.
 	problems := []error{
-		run.invocation.commandProblem, run.invocation.argumentProblem, validateProject(run.project), inputProblem,
-		judgeCacheProblem(run.inputs.BuiltFrom, run.environment.Executable), run.builtFromProblem(),
-		run.askedProblem(steps), run.proofProblem(steps),
+		retiredVariableProblem(run.environment), run.invocation.commandProblem, run.invocation.argumentProblem,
+		validateProject(run.project), inputProblem,
+		run.askedProblem(steps), run.previewProblem(steps), run.measurePoolProblem(),
 	}
 	// Every problem a run is refused for before any step is known before Begin is written, so Begin names the steps
 	// asked, in the order they run, only on a run that goes on to run them: what a refused run was asked may not be a
@@ -359,15 +404,16 @@ func (run *commandRun) execute() report.Outcome {
 			}
 		}
 	}
-	run.write(report.Begin{Command: run.command, Project: run.project.Name, Commit: commit, Base: inputs.Base, BuiltFrom: builtFrom, Steps: asked, Event: event})
-	// Explain reads the install's pins from the commit it explains (Commands.md, explain, The install):
-	// STEWARD_CANDIDATE, else STEWARD_BASE, which an Ask of one commit names, else the checkout's `HEAD`.
-	if run.command == report.CommandExplain {
-		explained := commit
-		if inputs.Candidate == nil && inputs.Base != nil {
-			explained = inputs.Base
+	run.write(report.Begin{Command: run.command, Project: run.project.Name, Commit: commit, Base: inputs.BaseCommit, Steps: asked, RunReason: runReason})
+	// Describe reads the install's pins from the commit it describes (Commands.md, describe, The install):
+	// STEWARD_CHANGE_COMMIT, else STEWARD_BASE_COMMIT, which a Local run of one commit names, else the checkout's
+	// `HEAD`.
+	if run.command == report.CommandDescribe {
+		described := commit
+		if inputs.ChangeCommit == nil && inputs.BaseCommit != nil {
+			described = inputs.BaseCommit
 		}
-		problems = append(problems, run.writeDeclaration(errors.Join(problems...) == nil, explained))
+		problems = append(problems, run.writeDeclaration(errors.Join(problems...) == nil, described))
 	}
 	for _, problem := range problems {
 		var held *notNow
@@ -385,43 +431,55 @@ func (run *commandRun) execute() report.Outcome {
 			return report.OutcomeRefused
 		}
 	}
-	if run.command == report.CommandExplain {
+	switch run.command {
+	case report.CommandDescribe:
+		return run.describe()
+	case report.CommandExplain:
 		return run.explain()
 	}
 	return run.runSteps(steps)
 }
 
-// builtFromProblem refuses a run of a command with steps for a project whose steward must be built from the base when
-// the runner didn't build it from the base, so a change can't exempt itself by building the steward that judges it.
-// Explain judges nothing and is how a runner learns the project needs a base build, so it is never refused for this.
-func (run *commandRun) builtFromProblem() error {
-	if run.command == report.CommandExplain || !run.project.BuiltFromBase || run.inputs.BuiltFrom == BuiltFromBase {
+// generatorsJudged are the generators the run's command judges in the library's Generated step: the project's on
+// verify, and none on any other command.
+func (run *commandRun) generatorsJudged() []Generator {
+	if run.command != report.CommandVerify {
 		return nil
 	}
-	return fmt.Errorf("this project's steward must be built from the base, and %s isn't Base", VariableBuiltFrom)
+	return run.project.Generators
 }
 
-// askedProblem refuses a --step naming a step this run doesn't hold: the library's own FirstParent holds only on Land
-// or Proof with a base, so naming it on any other run is refused like any other name the verify doesn't hold.
+// secretsJudged are the secret patterns the run's command holds the tree to in the library's Secrets step: the
+// project's on verify, and none on any other command.
+func (run *commandRun) secretsJudged() []string {
+	if run.command != report.CommandVerify {
+		return nil
+	}
+	return run.project.Secrets
+}
+
+// askedProblem refuses a --step naming a step this run doesn't hold: the library's own FirstParent holds only on
+// Integrate or Preview with a base, so naming it on any other run is refused like any other name the verify doesn't
+// hold.
 func (run *commandRun) askedProblem(steps []Step) error {
 	for _, name := range run.invocation.steps {
 		if slices.ContainsFunc(steps, func(step Step) bool { return step.Name == name }) {
 			continue
 		}
 		if name == FirstParentStepName {
-			return fmt.Errorf("--%s %s names the library's own step, which runs only on Land or Proof with %s set, and this run is not one", flagStep, name, VariableBase)
+			return fmt.Errorf("--%s %s names the library's own step, which runs only on Integrate or Preview with %s set, and this run is not one", flagStep, name, VariableBaseCommit)
 		}
 		return fmt.Errorf("--%s %q names no step %s holds", flagStep, name, run.invocation.word)
 	}
 	return nil
 }
 
-// proofProblem refuses a Proof that would run a step that ships, one of the Publish or Deploy phase, naming the first
-// in the order the steps run: a proof judges a merge that may never land, so it never pushes and never writes the
-// base's history. A step the run won't run refuses nothing: one a verify of named steps didn't ask, or a dry run's
-// Publish.
-func (run *commandRun) proofProblem(steps []Step) error {
-	if run.inputs.Event != report.RunEventProof {
+// previewProblem refuses a Preview that would run a step that ships, one of the Publish or Deploy phase, naming the
+// first in the order the steps run: a preview judges a merge that may never be integrated, so it never pushes and never
+// writes the base's history. A step the run won't run refuses nothing: one a verify of named steps didn't ask, or a dry
+// run's Publish.
+func (run *commandRun) previewProblem(steps []Step) error {
+	if run.inputs.RunReason != report.RunReasonPreview {
 		return nil
 	}
 	for _, step := range steps {
@@ -431,7 +489,7 @@ func (run *commandRun) proofProblem(steps []Step) error {
 		case len(run.invocation.steps) > 0 && !slices.Contains(run.invocation.steps, step.Name), run.publishesNothing(step):
 			// The run won't run the step.
 		default:
-			return fmt.Errorf("%s is Proof, which never pushes or releases, and %s is a step of the %s phase, which ships", VariableEvent, step.Name, step.Phase)
+			return fmt.Errorf("%s is Preview, which never pushes or releases, and %s is a step of the %s phase, which ships", VariableRunReason, step.Name, step.Phase)
 		}
 	}
 	return nil
@@ -445,17 +503,29 @@ func (run *commandRun) publishesNothing(step Step) bool {
 // runSteps runs the command's steps, already in phase order, failing fast: once a step fails, refuses, is held or
 // times out, every later step is recorded Skipped, standing alone. On a verify of named steps, the steps asked run in
 // phase order, failing fast among themselves, and every other is Skipped, not asked, wherever it falls, since it was
-// never asked whatever the steps before it did.
+// never asked whatever the steps before it did. A verify a kept verdict answers runs no step.
 func (run *commandRun) runSteps(steps []Step) report.Outcome {
+	// A measure's steps run alone on the machine's pool, since a number taken beside other work is noise: it waits until
+	// it holds every token before its first step, and its deadline counts from then, since waiting is not running.
+	if run.command == report.CommandMeasure {
+		share, outcome := run.takeMeasureShare()
+		if share == nil {
+			return outcome
+		}
+		defer share.Release()
+	}
 	commandContext, cancel := run.startDeadline()
 	defer cancel()
 	run.writeMachine(commandContext)
+	// A verify a Local run makes on the checkout is answered by a green verdict of its exact inputs, every step it would
+	// run Replayed, and otherwise runs and keeps one once it passes. Its key names the toolchains the Machine read.
+	run.lookUpVerdict(commandContext, steps)
 
 	outcome := report.OutcomePassed
 	for index := 0; index < len(steps); {
-		// Steps declared alongside each other run at once only while nothing has ended the run, since otherwise
-		// every one of them is skipped as a step run alone would be.
-		if group := alongsideGroup(steps, index); len(group) > 1 && outcome == report.OutcomePassed && commandContext.Err() == nil {
+		// Steps declared alongside each other run at once only while nothing has ended the run and no verdict answers
+		// it, since otherwise every one of them ends as a step run alone would.
+		if group := alongsideGroup(steps, index); len(group) > 1 && outcome == report.OutcomePassed && commandContext.Err() == nil && run.replayedFrom == "" {
 			outcome = run.runAlongside(commandContext, group)
 			index += len(group)
 			continue
@@ -463,7 +533,8 @@ func (run *commandRun) runSteps(steps []Step) report.Outcome {
 		outcome = run.stepOrSkip(commandContext, steps[index], outcome)
 		index++
 	}
-	// Every step has ended, so nothing more is counted, and a Landing, which nothing but End may follow, is still to come.
+	// Every step has ended, so nothing more is counted, and an Integration, which nothing but End may follow, is still
+	// to come.
 	run.writeLeftOut()
 
 	// A skip judged nothing, so a run whose every step of the project's own was skipped never reads green.
@@ -479,28 +550,22 @@ func (run *commandRun) runSteps(steps []Step) report.Outcome {
 
 	// A step cut off by the deadline may still be running, so what steps hand back is read under the mutex.
 	run.mutex.Lock()
-	changed, landing := len(run.generatedChanged), run.landing
+	integration := run.integration
 	run.mutex.Unlock()
-	if outcome == report.OutcomePassed && changed > 0 {
-		// Every step did its job, so each passed; the tree they found was not the one they left, and that is
-		// the command's failure, said file by file in the Findings.
-		run.say("%d generated files changed, and the report's Generated findings name each; commit them", changed)
-		outcome = report.OutcomeFailed
-	}
-	if landing != nil && outcome == report.OutcomePassed && run.firstSkipped != "" {
-		// A landing is printed only once every step that judges the change passed, and the runner would otherwise land
-		// the candidate without the tree its project asked for, so the run fails. A measurement that skipped holds
-		// nothing back.
-		fmt.Fprintf(run.environment.StandardError, "steward %s: a step asked for a landing, and %s was skipped, so nothing can land\n", run.invocation.word, plain(run.firstSkipped))
+	if integration != nil && outcome == report.OutcomePassed && run.firstSkipped != "" {
+		// An integration is printed only once every step that judges the change passed, and the runner would otherwise
+		// integrate the change without the tree its project asked for, so the run fails. A measurement that skipped
+		// holds nothing back.
+		fmt.Fprintf(run.environment.StandardError, "steward %s: a step asked for an integration, and %s was skipped, so nothing can be integrated\n", run.invocation.word, plain(run.firstSkipped))
 		return report.OutcomeFailed
 	}
-	if landing != nil && outcome == report.OutcomePassed {
-		// The landing names each measurement that skipped, so a runner sees what it lands without.
+	if integration != nil && outcome == report.OutcomePassed {
+		// The integration names each measurement that skipped, so a runner sees what it integrates without.
 		if len(run.measureSkipped) > 0 {
-			landing.MeasureSkipped = run.measureSkipped
+			integration.MeasureSkipped = run.measureSkipped
 		}
-		if failure := run.writer.Write(*landing); failure != nil {
-			fmt.Fprintf(run.environment.StandardError, "steward %s: the landing can't be recorded: %v\n", run.invocation.word, failure)
+		if failure := run.writer.Write(*integration); failure != nil {
+			fmt.Fprintf(run.environment.StandardError, "steward %s: the integration can't be recorded: %v\n", run.invocation.word, failure)
 			outcome = report.OutcomeFailed
 		}
 	}
@@ -521,8 +586,8 @@ func (run *commandRun) stepOrSkip(commandContext context.Context, step Step, out
 			recorded = "after the run failed at " + run.failedAt
 		}
 		run.skip(step, "an earlier step ended the run", recorded)
-	case run.fillMeasures(step):
-		run.skip(step, "a fill measures nothing", "")
+	case run.warmMeasures(step):
+		run.skip(step, "a warm run measures nothing", "")
 	case run.publishesNothing(step):
 		run.skip(step, "a dry run publishes nothing", "")
 	case commandContext.Err() != nil:
@@ -530,8 +595,20 @@ func (run *commandRun) stepOrSkip(commandContext context.Context, step Step, out
 		run.skip(step, "the deadline passed", "")
 		run.because(fmt.Sprintf("the deadline of %s passed before %s began", run.held.Deadline, step.Name))
 		return report.OutcomeTimedOut
+	case run.replayedFrom != "" && run.measuresOnVerify(step.Phase):
+		run.skip(step, replayedMeasuresNothing, replayedMeasuresNothing)
+	case run.replayedFrom != "":
+		// A replayed step stands alone with 0 seconds, as Report.md's StepEnded holds a Replayed end.
+		run.endStep(step, report.StepReplayed, 0, run.replayedFrom)
 	default:
-		return run.finishStep(commandContext, run.startStep(commandContext, step, nil))
+		// A step whose kept verdict answers this run replays it, standing alone, rather than running.
+		deciding := run.environment.Now()
+		verdict := run.stepVerdictOf(commandContext, step)
+		if verdict != nil && verdict.found != nil && verdict.replays {
+			run.endReplayedStep(step, verdict, run.secondsSince(deciding))
+			return outcome
+		}
+		return run.finishStep(commandContext, run.startStep(commandContext, step, nil, verdict))
 	}
 	return outcome
 }
@@ -541,9 +618,9 @@ func (run *commandRun) notAsked(step Step) bool {
 	return len(run.invocation.steps) > 0 && !slices.Contains(run.invocation.steps, step.Name)
 }
 
-// fillMeasures says whether step is a measurement on a fill, which measures nothing.
-func (run *commandRun) fillMeasures(step Step) bool {
-	return run.inputs.Event == report.RunEventFill && step.Phase == report.PhaseMeasure
+// warmMeasures says whether step is a measurement on a Warm run, which measures nothing.
+func (run *commandRun) warmMeasures(step Step) bool {
+	return run.inputs.RunReason == report.RunReasonWarm && step.Phase == report.PhaseMeasure
 }
 
 // alongsideGroup is the steps from index that run at once: the step there and every step after it of the same phase,
@@ -567,17 +644,30 @@ func alongsideGroup(steps []Step, index int) []Step {
 // declared order, so every step after the group is Skipped, after the run failed at the first step that failed.
 func (run *commandRun) runAlongside(commandContext context.Context, group []Step) report.Outcome {
 	started := make([]*startedStep, len(group))
+	// A step its kept verdict answers isn't started either, and is recorded Replayed at its turn, its seconds what
+	// deciding took.
+	replayed := make([]*stepVerdictOfRun, len(group))
+	replayedSeconds := make([]float64, len(group))
 	for index, step := range group {
-		if !run.notAsked(step) && !run.fillMeasures(step) && !run.publishesNothing(step) {
-			started[index] = run.startStep(commandContext, step, &stepLane{})
+		if !run.notAsked(step) && !run.warmMeasures(step) && !run.publishesNothing(step) {
+			deciding := run.environment.Now()
+			verdict := run.stepVerdictOf(commandContext, step)
+			if verdict != nil && verdict.found != nil && verdict.replays {
+				replayed[index], replayedSeconds[index] = verdict, run.secondsSince(deciding)
+				continue
+			}
+			started[index] = run.startStep(commandContext, step, &stepLane{}, verdict)
 		}
 	}
 	outcome := report.OutcomePassed
 	for index, step := range group {
 		ended := report.OutcomePassed
-		if started[index] == nil {
+		switch {
+		case replayed[index] != nil:
+			run.endReplayedStep(step, replayed[index], replayedSeconds[index])
+		case started[index] == nil:
 			ended = run.stepOrSkip(commandContext, step, report.OutcomePassed)
-		} else {
+		default:
 			ended = run.finishStep(commandContext, started[index])
 		}
 		if outcome == report.OutcomePassed {
@@ -642,11 +732,13 @@ type stepReturn struct {
 // startStep starts one step on its own goroutine, so a deadline can end the command even when the step doesn't
 // listen for it and a panic becomes a Failed step rather than a crash with no End. A step run alone has its
 // StepStarted written now and writes straight to the report; one running alongside others, lane not nil, has what it
-// writes held in lane until its turn, its StepStarted then too, and is closed to writing as soon as it returns.
-func (run *commandRun) startStep(commandContext context.Context, step Step, lane *stepLane) *startedStep {
+// writes held in lane until its turn, its StepStarted then too, and is closed to writing as soon as it returns. verdict
+// is how the step's verdict is kept on this run, nil for a step that declares nothing.
+func (run *commandRun) startStep(commandContext context.Context, step Step, lane *stepLane, verdict *stepVerdictOfRun) *startedStep {
 	stepContext := &Context{
 		Context:          commandContext,
-		Inputs:           run.inputs,
+		inputs:           run.inputs,
+		verdict:          verdict,
 		WorkingDirectory: run.environment.WorkingDirectory,
 		StandardOutput:   run.output,
 		StandardError:    run.environment.StandardError,
@@ -744,10 +836,18 @@ func (run *commandRun) finishStep(commandContext context.Context, started *start
 	var refused *refusal
 	var held *notNow
 	var skip *skipped
-	// A candidate's tree that couldn't be copied ends the step as its own refusal or hold would, even when the step
+	// A change's tree that couldn't be copied ends the step as its own refusal or hold would, even when the step
 	// went on without returning it, since the tree it would have judged was never copied.
 	if heldBack := stepContext.heldBackNow(); heldBack != nil && !errors.As(failure, &refused) && !errors.As(failure, &held) {
 		failure = heldBack
+	}
+	// A run that runs everything compares what replay would have answered: a step that fails fresh where a kept green
+	// verdict would have replayed it records a Failure naming its key too small, beside its own, since its key couldn't
+	// see what changed.
+	failedFresh := stepReportedFailure || (failure != nil && !errors.As(failure, &refused) && !errors.As(failure, &held) &&
+		!errors.As(failure, &skip) && !errors.Is(failure, errorReplayed))
+	if verdict := stepContext.verdict; !timedOut && failedFresh && verdict != nil && verdict.found != nil && !verdict.replays {
+		run.writeFailure(step, keyTooSmall(step, verdict))
 	}
 	switch {
 	case timedOut:
@@ -784,6 +884,7 @@ func (run *commandRun) finishStep(commandContext context.Context, started *start
 		return report.OutcomePassed
 	case failure == nil:
 		run.endJudged(step, report.StepPassed, seconds, scope)
+		run.keepStepVerdict(stepContext)
 		return report.OutcomePassed
 	case errors.Is(failure, errorReplayed) && run.inputs.Replay == ReplayNone:
 		// A run that reads nothing kept has no verdict to replay, so a step that says it replayed one judged
@@ -829,7 +930,7 @@ func (run *commandRun) endMeasurementFailed(step Step, seconds float64, message 
 }
 
 // measuresOnVerify says whether a step of phase measures on a verify, where a measurement never holds back the
-// verdict or the landing.
+// verdict or the integration.
 func (run *commandRun) measuresOnVerify(phase report.Phase) bool {
 	return run.command == report.CommandVerify && phase == report.PhaseMeasure
 }
@@ -891,7 +992,7 @@ func (run *commandRun) endStepWith(ended report.StepEnded, reason string) {
 	case ended.Outcome == report.StepSkipped && run.firstSkipped == "":
 		run.firstSkipped = ended.Name
 	case (ended.Outcome == report.StepPassed || ended.Outcome == report.StepReplayed) && ended.Name != FirstParentStepName && !measures:
-		// The steward's own FirstParent step judges where the candidate sits, never the project, and on a verify a
+		// The steward's own FirstParent step judges where the change sits, never the project, and on a verify a
 		// measurement is awareness and never a gate, so neither counts as judging.
 		run.judged = true
 	}

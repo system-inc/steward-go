@@ -3,8 +3,8 @@
 # from the tree it stands in with the standard command and its flags, and only the contract's `STEWARD_` variables set
 # (nexus, source/steward/contract/Commands.md, The entry):
 #
-#	STEWARD_BUILT_FROM=Base STEWARD_BASE=<sha> ./steward verify --report Log
-#	./steward explain --report Log
+#	STEWARD_RUN_REASON=Integrate STEWARD_BASE_COMMIT=<sha> ./steward verify --report Log
+#	./steward describe --report Log
 #
 # It builds command/steward from this tree, offline with the go on PATH alone, and runs what it built. steward-go is a
 # workspace: the go.work at the root uses the library at the root and command/steward, so the steward is built on the
@@ -15,11 +15,11 @@
 #
 # The build goes into a fresh directory of its own under `TMPDIR`, never into the tree, since a job box hands the tree
 # read-only. Its build cache is always a cold one in that fresh directory, removed before the steward runs, and never
-# one under `STEWARD_CACHE`, which the steward's steps share with the code they judge: the steward's own build must
-# never read a cache that code under judgment can write, since go trusts a cache entry by its action id and never
-# checks its output again, so a planted entry would become the judge. For the same reason the build runs with
+# one under `STEWARD_CACHE_DIRECTORY`, which the steward's steps share with the code they judge: the steward's own
+# build must never read a cache that code under judgment can write, since go trusts a cache entry by its action id and
+# never checks its output again, so a planted entry would become the judge. For the same reason the build runs with
 # `GOCACHEPROG` empty, which go reads as no cache program, so no program the box's environment names answers it.
-# `STEWARD_CACHE` itself reaches the steward as the runner handed it.
+# `STEWARD_CACHE_DIRECTORY` itself reaches the steward as the runner handed it.
 #
 # It runs the built steward by exec, so the steward is the process the runner started: its exit code, both its streams
 # and any signal the runner sends reach it and pass back unchanged. It never runs `go run`, which turns every failing
@@ -35,7 +35,7 @@
 # above the go line builds, so a box carrying a newer patch release than the steward's own toolchain runs it, and the
 # steward's Toolchain step then refuses a go it doesn't judge with, naming both. A build that fails exits 2, Refused,
 # with go's words on standard error, and so does a go.mod naming no go version: this script builds the steward from the
-# checkout, the base's on a base build, so either is the base's and never the candidate's red, and the same base on
+# checkout, the base's on a base build, so either is the base's and never the change's red, and the same base on
 # another box would fail the same way, so it isn't the box's gap either.
 set -u
 cd -- "$(dirname -- "$0")" || exit 2

@@ -24,11 +24,11 @@ import (
 // passes, and one missing any of them is refused, so a squash never drops a change of the base's. The squash is then
 // the head the pull request carries, and the preflight makes its merge onto the newest base as it makes a head's.
 //
-// The kit then runs as a runner runs it, through steward.Run on a Land, the merge the candidate and what it was merged
-// onto the base: the library's own FirstParent, then NotHeldByBase, SubmodulesPinned, and SubjectsFit when the project
-// declares a rule, then the project's own Preflight steps, its scans of the merge. Each reads the merge from the
-// worktree's own git directory, where commit-tree wrote it. The report such a run writes is kept back, as it is from a
-// person's terminal, since submit writes none; the steps' lines and any failure are said on standard error.
+// The kit then runs as a runner runs it, through steward.Run on an Integrate run, the merge the change and what it was
+// merged onto the base: the library's own FirstParent, then NotHeldByBase, SubmodulesPinned, and SubjectsFit when the
+// project declares a rule, then the project's own Preflight steps, its scans of the merge. Each reads the merge from
+// the worktree's own git directory, where commit-tree wrote it. The report such a run writes is kept back, as it is
+// from a person's terminal, since submit writes none; the steps' lines and any failure are said on standard error.
 
 // preflightIdentity is who makes the merge, set for that one git: a machine with no identity of its own still makes
 // it, and the merge, an object no ref holds, names no one's account.
@@ -116,9 +116,10 @@ func kitProject(rule steward.SubjectRule, own []steward.Step) steward.Project {
 	return steward.Project{Name: "submit-preflight", Verify: &steward.Command{Steps: steps}}
 }
 
-// kitVariables are the variables the kit's Land of the merge runs with: the process's, so a project's step runs its
-// programs as the author's shell would, with every STEWARD_ variable of the process's taken out, since it is the
-// merge this run judges and not whatever a runner handed the shell, and the event, candidate and base set.
+// kitVariables are the variables the kit's Integrate run of the merge runs with: the process's, so a project's step
+// runs its programs as the author's shell would, with every STEWARD_ variable of the process's taken out, since it is
+// the merge this run judges and not whatever a runner handed the shell, and the run reason, change commit and base
+// commit set.
 func kitVariables(process map[string]string, made merged) map[string]string {
 	variables := map[string]string{}
 	for name, value := range process {
@@ -126,9 +127,9 @@ func kitVariables(process map[string]string, made merged) map[string]string {
 			variables[name] = value
 		}
 	}
-	variables[steward.VariableEvent] = string(report.RunEventLand)
-	variables[steward.VariableCandidate] = made.merge
-	variables[steward.VariableBase] = made.onto
+	variables[steward.VariableRunReason] = string(report.RunReasonIntegrate)
+	variables[steward.VariableChangeCommit] = made.merge
+	variables[steward.VariableBaseCommit] = made.onto
 	return variables
 }
 

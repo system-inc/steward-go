@@ -13,36 +13,32 @@ import (
 )
 
 // GoTestGenerator is a generator whose files a go test writes when run with one of its own flags, such as golden
-// files a test rewrites under `-update-golden` and checks without it. generate runs the test with the flag, in place,
-// and verify runs the same test without it as the generator's Check, so verify fails on drift and writes nothing:
+// files a test rewrites under `-update-golden`. Its tool is the test run with the flag, which writes only in place, so
+// `steward generate` runs it in the project's root and verify's Generated step runs it in a scratch tree copied from
+// the change, each answering what it left under owns, as any InPlace generator answers:
 //
-//	gotest.GoTestGenerator("parser golden files", "./parser", "TestGolden", "update-golden", []string{"parser/testdata/golden"})
+//	gotest.GoTestGenerator("parser-goldens", "the parser's golden files", "./parser", "TestGolden", "update-golden", []string{"parser/testdata/golden"})
 //
-// is generate's `go test ./parser -run '^TestGolden$' -json -count=1 -args -update-golden` and verify's
-// `go test ./parser -run '^TestGolden$' -json`, each run in the project's root, and a person reruns the check as
-// `go test ./parser -run '^TestGolden$'`.
+// runs `go test ./parser -run '^TestGolden$' -json -count=1 -args -update-golden`.
 //
-// packagePath is the one package go test runs, as go names it from the root, such as ./parser. test is the test's
-// name as it is, never a pattern: a top-level test, Test then letters, digits and underscores, or a subtest's path
-// beneath one, TestGolden/case, each level matched whole and literally, as go -run reads a pattern split at its
-// slashes. flag is the flag's name as the test declares it with the flag package, update-golden with no dash, since
-// a name given with its dash would be read two ways. owns are the generator's Owns, as a Generator's are.
+// name and description are the generator's word and what it derives, as a Generator's are. packagePath is the one
+// package go test runs, as go names it from the root, such as ./parser. test is the test's name as it is, never a
+// pattern: a top-level test, Test then letters, digits and underscores, or a subtest's path beneath one,
+// TestGolden/case, each level matched whole and literally, as go -run reads a pattern split at its slashes. flag is the
+// flag's name as the test declares it with the flag package, update-golden with no dash, since a name given with its
+// dash would be read two ways. owns are the generator's Owns, as a Generator's are.
 //
 // A go test whose -run matches nothing exits 0, so a test renamed, misspelled or left out by a build constraint
-// would pass a check that judged nothing and a write that wrote nothing. Each run is read from its -json events, and
-// fails the generator unless the test and each level of it named ran and passed; one that skipped judged nothing.
+// would pass a write that wrote nothing. Each run is read from its -json events, and fails the generator unless the
+// test and each level of it named ran and passed; one that skipped wrote nothing. The run is never cached, since
+// `-count=1` and the flag after -args each keep go from answering for a run that must write.
 //
-// The check may replay a pass go test cached: go keys a cached result on the test binary and on every file under
-// the module the test opened, so a golden file changed since the pass runs the test again, and a replay holds the
-// test's own events as the run did. The write is never cached, since `-count=1` and the flag after -args each keep
-// go from answering for a run that must write.
-//
-// A constructor can't answer an error, so arguments the generator can't run with are said when it runs. An empty
-// name or owns is refused by RunGenerators and CheckGenerators as any Generator's is, before any generator runs.
+// A constructor can't answer an error, so arguments the generator can't run with are said when it runs. A name,
+// description or owns a Generator doesn't allow is refused with the project's declaration, before any generator runs.
 // A package, test or flag that can't be run is a generator whose Write refuses with why, on generate and verify
 // alike, once the generators before it have run.
-func GoTestGenerator(name string, packagePath string, test string, flag string, owns []string) steward.Generator {
-	generator := steward.Generator{Name: name, Owns: slices.Clone(owns)}
+func GoTestGenerator(name string, description string, packagePath string, test string, flag string, owns []string) steward.Generator {
+	generator := steward.Generator{Name: name, Description: description, Owns: slices.Clone(owns)}
 	if problem := goTestGeneratorProblem(packagePath, test, flag); problem != "" {
 		generator.Write = func(*steward.Context, string) error {
 			return steward.Refuse(fmt.Sprintf("the generator %s can't be run: %s", name, problem))
@@ -51,8 +47,6 @@ func GoTestGenerator(name string, packagePath string, test string, flag string, 
 	}
 	selection := []string{"test", packagePath, "-run", testRunPattern(test)}
 	generator.InPlace = &steward.Tool{Name: "go", Arguments: slices.Concat(selection, []string{"-json", "-count=1", "-args", "-" + flag})}
-	generator.Check = &steward.Tool{Name: "go", Arguments: slices.Concat(selection, []string{"-json"})}
-	generator.Rerun = shellCommand(slices.Concat([]string{"go"}, selection)...)
 	generator.RunTool = func(stepContext *steward.Context, tool steward.Tool) (steward.ToolResult, error) {
 		return runGeneratorTest(stepContext, tool, packagePath, test)
 	}
@@ -167,12 +161,12 @@ func (stream *generatorTestStream) unran(packagePath string, test string) string
 		case "pass":
 			continue
 		case "skip":
-			return fmt.Sprintf("%s skipped in %s, and a test that skips judges and writes nothing", name, packagePath)
+			return fmt.Sprintf("%s skipped in %s, and a test that skips writes nothing", name, packagePath)
 		case "":
 			if stream.unread {
 				return fmt.Sprintf("a line go test said passed %d bytes, so whether %s ran in %s couldn't be read", outputLineBound, name, packagePath)
 			}
-			return fmt.Sprintf("go test ran no test named %s in %s, and exited 0 having judged and written nothing; a test renamed, misspelled or left out by a build constraint isn't run", name, packagePath)
+			return fmt.Sprintf("go test ran no test named %s in %s, and exited 0 having written nothing; a test renamed, misspelled or left out by a build constraint isn't run", name, packagePath)
 		default:
 			return fmt.Sprintf("%s ended %s in %s, and go test still exited 0", name, ended, packagePath)
 		}

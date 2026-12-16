@@ -10,9 +10,9 @@ import (
 	"github.com/system-inc/steward-go/source/report"
 )
 
-// changeCheckout is a checkout whose history holds a base and a candidate made on it, the candidate's first parent
-// the base, as a runner's merge is: the candidate modifies one file, adds one, deletes one and renames one unchanged.
-func changeCheckout(t *testing.T) (root string, base string, candidate string) {
+// changeCheckout is a checkout whose history holds a base and a change made on it, the change's first parent
+// the base, as a runner's merge is: the change modifies one file, adds one, deletes one and renames one unchanged.
+func changeCheckout(t *testing.T) (root string, base string, change string) {
 	t.Helper()
 	root, gitDirectory := writeCheckout(t, "")
 	writer := &objectWriter{t: t, gitDirectory: gitDirectory}
@@ -22,13 +22,13 @@ func changeCheckout(t *testing.T) (root string, base string, candidate string) {
 		"source/old.go":   regular("package source // old\n"),
 		"tools/remove.sh": executable("#!/bin/sh\n"),
 	})
-	candidate = writer.write(objectCommit, commitOn(writer.tree(map[string]committedFile{
+	change = writer.write(objectCommit, commitOn(writer.tree(map[string]committedFile{
 		"README.md":     regular("hello\n"),
 		"source/a.go":   regular("package source // changed\n"),
 		"source/new.go": regular("package source // old\n"),
 		"wire/added.go": regular("package wire\n"),
-	}, ""), "candidate", base))
-	return root, base, candidate
+	}, ""), "change", base))
+	return root, base, change
 }
 
 // readChange runs a verify of one Check step in root under variables, answering what ChangedPaths read in it.
@@ -45,51 +45,52 @@ func readChange(t *testing.T, root string, variables map[string]string) ChangedP
 	return read
 }
 
-// TestChangedPathsReadsAProofsOrAnAsksChange reads every path a change touches on a Proof and an Ask, sorted: one
-// modified, one added, one deleted, and both sides of a rename.
-func TestChangedPathsReadsAProofsOrAnAsksChange(t *testing.T) {
+// TestChangedPathsReadsAPreviewsOrALocalRunsChange reads every path a change touches on a Preview and a Local run,
+// sorted: one modified, one added, one deleted, and both sides of a rename.
+func TestChangedPathsReadsAPreviewsOrALocalRunsChange(t *testing.T) {
 	t.Parallel()
-	root, base, candidate := changeCheckout(t)
-	for _, event := range []string{"Proof", "Ask"} {
-		read := readChange(t, root, map[string]string{"STEWARD_EVENT": event, "STEWARD_BASE": base, "STEWARD_CANDIDATE": candidate})
+	root, base, change := changeCheckout(t)
+	for _, runReason := range []string{"Preview", "Local"} {
+		read := readChange(t, root, map[string]string{"STEWARD_RUN_REASON": runReason, "STEWARD_BASE_COMMIT": base, "STEWARD_CHANGE_COMMIT": change})
 		want := "source/a.go source/new.go source/old.go tools/remove.sh wire/added.go"
 		if !read.Known || strings.Join(read.Paths, " ") != want || read.Whole != "" {
-			t.Errorf("%s read %+v, want the paths %s", event, read, want)
+			t.Errorf("%s read %+v, want the paths %s", runReason, read, want)
 		}
 	}
 }
 
-// TestChangedPathsIsWholeOffProofAndAsk reads no change on Land, which judges the whole tree, nor on Fill, Cut and
-// Push, which judge one commit, each saying its event.
-func TestChangedPathsIsWholeOffProofAndAsk(t *testing.T) {
+// TestChangedPathsIsWholeOffPreviewAndLocal reads no change on Integrate, which judges the whole tree, nor on Warm,
+// ReleaseCandidate and Integrated, which judge one commit, each saying its run reason.
+func TestChangedPathsIsWholeOffPreviewAndLocal(t *testing.T) {
 	t.Parallel()
-	root, base, candidate := changeCheckout(t)
-	for _, event := range []string{"Land", "Fill", "Push", "Cut"} {
-		variables := map[string]string{"STEWARD_EVENT": event, "STEWARD_BASE": base, "STEWARD_CANDIDATE": candidate}
-		if event == "Cut" {
-			// A Cut names the base alone, and one with a candidate is refused before any step.
-			delete(variables, "STEWARD_CANDIDATE")
+	root, base, change := changeCheckout(t)
+	for _, runReason := range []string{"Integrate", "Warm", "Integrated", "ReleaseCandidate"} {
+		variables := map[string]string{"STEWARD_RUN_REASON": runReason, "STEWARD_BASE_COMMIT": base, "STEWARD_CHANGE_COMMIT": change}
+		if runReason == "ReleaseCandidate" {
+			// A ReleaseCandidate run names the base alone, and one with a change commit is refused before any step.
+			delete(variables, "STEWARD_CHANGE_COMMIT")
 		}
 		read := readChange(t, root, variables)
-		if read.Known || len(read.Paths) > 0 || !strings.Contains(read.Whole, "a "+event+" judges the whole tree") {
-			t.Errorf("%s read %+v, want the whole tree, naming the event", event, read)
+		if read.Known || len(read.Paths) > 0 || !strings.Contains(read.Whole, "a run whose reason is "+runReason+" judges the whole tree") {
+			t.Errorf("%s read %+v, want the whole tree, naming the run reason", runReason, read)
 		}
 	}
 }
 
-// TestChangedPathsIsWholeWithoutAChangeToRead reads no change on a Proof or an Ask that names no base, on an Ask of one
-// commit, whose tree is the checkout's, and on one whose history doesn't hold its candidate, each saying why.
+// TestChangedPathsIsWholeWithoutAChangeToRead reads no change on a Preview or a Local run that names no base, on a
+// Local run of one commit, whose tree is the checkout's, and on one whose history doesn't hold its change, each saying
+// why.
 func TestChangedPathsIsWholeWithoutAChangeToRead(t *testing.T) {
 	t.Parallel()
-	root, base, candidate := changeCheckout(t)
+	root, base, change := changeCheckout(t)
 	for _, test := range []struct {
 		name      string
 		variables map[string]string
 		saying    string
 	}{
-		{"NoBase", map[string]string{"STEWARD_EVENT": "Proof", "STEWARD_CANDIDATE": candidate}, "STEWARD_BASE is unset"},
-		{"NoCandidate", map[string]string{"STEWARD_EVENT": "Ask", "STEWARD_BASE": base}, "STEWARD_CANDIDATE is unset"},
-		{"Unread", map[string]string{"STEWARD_EVENT": "Ask", "STEWARD_BASE": base, "STEWARD_CANDIDATE": exampleBaseB}, "can't be read"},
+		{"NoBase", map[string]string{"STEWARD_RUN_REASON": "Preview", "STEWARD_CHANGE_COMMIT": change}, "STEWARD_BASE_COMMIT is unset"},
+		{"NoChange", map[string]string{"STEWARD_RUN_REASON": "Local", "STEWARD_BASE_COMMIT": base}, "STEWARD_CHANGE_COMMIT is unset"},
+		{"Unread", map[string]string{"STEWARD_RUN_REASON": "Local", "STEWARD_BASE_COMMIT": base, "STEWARD_CHANGE_COMMIT": exampleBaseB}, "can't be read"},
 	} {
 		read := readChange(t, root, test.variables)
 		if read.Known || len(read.Paths) > 0 || !strings.Contains(read.Whole, test.saying) {
@@ -101,14 +102,14 @@ func TestChangedPathsIsWholeWithoutAChangeToRead(t *testing.T) {
 	}
 }
 
-// TestSkipUnlessChangedSkipsOnlyAReadChange skips a Proof's step when no path the change touches matches its patterns,
-// naming them, runs it when one does, and never skips it on a Land, whose change is never read.
+// TestSkipUnlessChangedSkipsOnlyAReadChange skips a Preview's step when no path the change touches matches its
+// patterns, naming them, runs it when one does, and never skips it on an Integrate run, whose change is never read.
 func TestSkipUnlessChangedSkipsOnlyAReadChange(t *testing.T) {
 	t.Parallel()
-	root, base, candidate := changeCheckout(t)
-	run := func(event string, patterns []string) (firstParentRun, error) {
+	root, base, change := changeCheckout(t)
+	run := func(runReason string, patterns []string) (firstParentRun, error) {
 		answered := error(nil)
-		ran := runStepsWithFirstParent(t, root, map[string]string{"STEWARD_EVENT": event, "STEWARD_BASE": base, "STEWARD_CANDIDATE": candidate}, []Step{
+		ran := runStepsWithFirstParent(t, root, map[string]string{"STEWARD_RUN_REASON": runReason, "STEWARD_BASE_COMMIT": base, "STEWARD_CHANGE_COMMIT": change}, []Step{
 			{Name: "Guards", Phase: report.PhaseCheck, Run: func(stepContext *Context) error {
 				answered = SkipUnlessChanged(stepContext, patterns)
 				return answered
@@ -117,26 +118,26 @@ func TestSkipUnlessChangedSkipsOnlyAReadChange(t *testing.T) {
 		})
 		return ran, answered
 	}
-	ran, answered := run("Proof", []string{"*.md", "contract/"})
+	ran, answered := run("Preview", []string{"*.md", "contract/"})
 	var skip *skipped
-	if !errors.As(answered, &skip) || skip.reason != "nothing the change from STEWARD_BASE touches matches *.md, contract/" {
-		t.Errorf("a Proof touching no watched path answered %v, want a skip naming the patterns", answered)
+	if !errors.As(answered, &skip) || skip.reason != "nothing the change from STEWARD_BASE_COMMIT touches matches *.md, contract/" {
+		t.Errorf("a Preview touching no watched path answered %v, want a skip naming the patterns", answered)
 	}
 	expectObjects(t, ran, "Started FirstParent", "Ended FirstParent Passed", "Started Guards", "Ended Guards Skipped",
 		"Started Tests", "Ended Tests Passed", "End Passed")
 	for _, patterns := range [][]string{{"wire/"}, {"*.md", "old.go"}, {"tools/*.sh"}} {
-		if _, answered := run("Proof", patterns); answered != nil {
-			t.Errorf("a Proof touching a path %v watches answered %v, want the step to run", patterns, answered)
+		if _, answered := run("Preview", patterns); answered != nil {
+			t.Errorf("a Preview touching a path %v watches answered %v, want the step to run", patterns, answered)
 		}
 	}
-	if _, answered := run("Land", []string{"*.md", "contract/"}); answered != nil {
-		t.Errorf("a Land answered %v, want the step to run, since a Land never judges less than the tree", answered)
+	if _, answered := run("Integrate", []string{"*.md", "contract/"}); answered != nil {
+		t.Errorf("an Integrate run answered %v, want the step to run, since an Integrate run never judges less than the tree", answered)
 	}
 	for _, patterns := range [][]string{nil, {"../wire/"}, {"[wire"}} {
-		for _, event := range []string{"Proof", "Land"} {
-			ran, answered := run(event, patterns)
+		for _, runReason := range []string{"Preview", "Integrate"} {
+			ran, answered := run(runReason, patterns)
 			if answered == nil || errors.As(answered, &skip) || ran.exit != 1 {
-				t.Errorf("a %s watching %q answered %v and exited %d, want the step to fail", event, patterns, answered, ran.exit)
+				t.Errorf("a %s watching %q answered %v and exited %d, want the step to fail", runReason, patterns, answered, ran.exit)
 			}
 		}
 	}
@@ -185,14 +186,14 @@ func scopeOf(ran firstParentRun, step string) string {
 	return ""
 }
 
-// TestAScopedStepEndsWithItsScope ends a Proof's step that read the change and said what part it judges with those
+// TestAScopedStepEndsWithItsScope ends a Preview's step that read the change and said what part it judges with those
 // words, each part said once and joined, and one that read the change and said nothing with words saying it may have
 // judged less, so a step can't forget its scope; a step that said it judged the whole, or never read the change, ends
 // with none, and so does a step that read it and ended Skipped, which judged nothing.
 func TestAScopedStepEndsWithItsScope(t *testing.T) {
 	t.Parallel()
-	root, base, candidate := changeCheckout(t)
-	proof := map[string]string{"STEWARD_EVENT": "Proof", "STEWARD_BASE": base, "STEWARD_CANDIDATE": candidate}
+	root, base, change := changeCheckout(t)
+	preview := map[string]string{"STEWARD_RUN_REASON": "Preview", "STEWARD_BASE_COMMIT": base, "STEWARD_CHANGE_COMMIT": change}
 	reading := func(then func(*Context) error) func(*Context) error {
 		return func(stepContext *Context) error {
 			if changed := stepContext.ChangedPaths(); !changed.Known {
@@ -201,7 +202,7 @@ func TestAScopedStepEndsWithItsScope(t *testing.T) {
 			return then(stepContext)
 		}
 	}
-	ran := runStepsWithFirstParent(t, root, proof, []Step{
+	ran := runStepsWithFirstParent(t, root, preview, []Step{
 		{Name: "Said", Phase: report.PhaseCheck, Run: reading(func(stepContext *Context) error {
 			for _, words := range []string{"2 of 9 packages:\nthe 1 changed and their importers", "2 of 9 packages: the 1 changed and their importers", "1 of 9 packages: the 1 changed and their readers"} {
 				if failure := stepContext.JudgesPart(words); failure != nil {
@@ -247,7 +248,7 @@ func TestAScopedStepEndsWithItsScope(t *testing.T) {
 		t.Errorf("the run said\n%s\nwant Failing's line to say its scope", ran.stdout)
 	}
 	// A step that reads the change, says a part and then skips itself judged nothing, so its end carries no scope.
-	skipped := runStepsWithFirstParent(t, root, proof, []Step{{Name: "Skipping", Phase: report.PhaseTest, Run: reading(func(stepContext *Context) error {
+	skipped := runStepsWithFirstParent(t, root, preview, []Step{{Name: "Skipping", Phase: report.PhaseTest, Run: reading(func(stepContext *Context) error {
 		if failure := stepContext.JudgesPart("1 of 9 packages"); failure != nil {
 			return failure
 		}
@@ -258,31 +259,31 @@ func TestAScopedStepEndsWithItsScope(t *testing.T) {
 	}
 }
 
-// TestALandNeverEndsWithAScope ends no step of a Land with a scope: the change is never read there, and a step that
-// says it judges part of a Land fails, since a Land judges the whole tree.
-func TestALandNeverEndsWithAScope(t *testing.T) {
+// TestAnIntegrateNeverEndsWithAScope ends no step of an Integrate run with a scope: the change is never read there, and
+// a step that says it judges part of an Integrate run fails, since an Integrate run judges the whole tree.
+func TestAnIntegrateNeverEndsWithAScope(t *testing.T) {
 	t.Parallel()
-	root, base, candidate := changeCheckout(t)
-	land := map[string]string{"STEWARD_EVENT": "Land", "STEWARD_BASE": base, "STEWARD_CANDIDATE": candidate}
-	ran := runStepsWithFirstParent(t, root, land, []Step{{Name: "Tests", Phase: report.PhaseTest, Run: func(stepContext *Context) error {
+	root, base, change := changeCheckout(t)
+	integrate := map[string]string{"STEWARD_RUN_REASON": "Integrate", "STEWARD_BASE_COMMIT": base, "STEWARD_CHANGE_COMMIT": change}
+	ran := runStepsWithFirstParent(t, root, integrate, []Step{{Name: "Tests", Phase: report.PhaseTest, Run: func(stepContext *Context) error {
 		if changed := stepContext.ChangedPaths(); changed.Known {
-			t.Errorf("a Land read the change %v", changed.Paths)
+			t.Errorf("an Integrate run read the change %v", changed.Paths)
 		}
 		return nil
 	}}})
 	expectObjects(t, ran, "Started FirstParent", "Ended FirstParent Passed", "Started Tests", "Ended Tests Passed", "End Passed")
 	if got := scopeOf(ran, "Tests"); got != "" {
-		t.Errorf("a Land's step ended with the scope %q, want none", got)
+		t.Errorf("an Integrate run's step ended with the scope %q, want none", got)
 	}
 	answered := error(nil)
-	ran = runStepsWithFirstParent(t, root, land, []Step{{Name: "Tests", Phase: report.PhaseTest, Run: func(stepContext *Context) error {
+	ran = runStepsWithFirstParent(t, root, integrate, []Step{{Name: "Tests", Phase: report.PhaseTest, Run: func(stepContext *Context) error {
 		answered = stepContext.JudgesPart("1 of 9 packages: the 1 changed and their readers")
 		return answered
 	}}})
 	if !errors.Is(answered, ErrStepFailed) || scopeOf(ran, "Tests") != "" || ran.exit != 1 ||
-		len(ran.failures) != 1 || !strings.Contains(ran.failures[0], "a Land judges the whole tree") {
-		t.Errorf("a Land's step judging part answered %v, exiting %d, with the Failures %q and the scope %q, want it "+
-			"failed, naming the Land, with no scope", answered, ran.exit, ran.failures, scopeOf(ran, "Tests"))
+		len(ran.failures) != 1 || !strings.Contains(ran.failures[0], "a run whose reason is Integrate judges the whole tree") {
+		t.Errorf("an Integrate run's step judging part answered %v, exiting %d, with the Failures %q and the scope %q, want "+
+			"it failed, naming the run reason, with no scope", answered, ran.exit, ran.failures, scopeOf(ran, "Tests"))
 	}
 }
 
@@ -290,8 +291,8 @@ func TestALandNeverEndsWithAScope(t *testing.T) {
 // passes: the scope is a line, held as a reason is, and never refused at the step's end.
 func TestAScopePastItsBoundIsCut(t *testing.T) {
 	t.Parallel()
-	root, base, candidate := changeCheckout(t)
-	ran := runStepsWithFirstParent(t, root, map[string]string{"STEWARD_EVENT": "Ask", "STEWARD_BASE": base, "STEWARD_CANDIDATE": candidate},
+	root, base, change := changeCheckout(t)
+	ran := runStepsWithFirstParent(t, root, map[string]string{"STEWARD_RUN_REASON": "Local", "STEWARD_BASE_COMMIT": base, "STEWARD_CHANGE_COMMIT": change},
 		[]Step{{Name: "Tests", Phase: report.PhaseTest, Run: func(stepContext *Context) error {
 			return stepContext.JudgesPart(strings.Repeat("s", 500))
 		}}})

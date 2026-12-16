@@ -1,0 +1,30 @@
+{
+    "description": "generate under a run reason other than Local is refused before anything is written, writes no report, and exits 2, since a runner that ran it would rewrite the tree it judges.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {},
+        "generators": [
+            {
+                "name": "tables",
+                "description": "the tables",
+                "files": {
+                    "generated/table.txt": "new table\n"
+                }
+            }
+        ]
+    },
+    "arguments": [
+        "generate"
+    ],
+    "variables": {
+        "STEWARD_RUN_REASON": "Integrate"
+    },
+    "terminal": false,
+    "files": {
+        "generated/table.txt": "old table\n"
+    }
+}

@@ -1,20 +1,18 @@
 package steward
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 
 	"github.com/system-inc/steward-go/source/report"
 )
 
 // inTreeRole is the role every test here names its tree by.
-const inTreeRole = "the job's copy of the candidate"
+const inTreeRole = "the job's copy of the change"
 
 // namedTree is a directory outside the project's root holding which.txt, saying named, and sub/which.txt, saying
 // below, so a tool that reads it says which tree it ran in.
@@ -215,36 +213,22 @@ func TestInTreeGivesTheToolsBack(t *testing.T) {
 	}
 }
 
-// countingGit counts the git commands a ToolRunner runs, the work tree's among them, and hands every command on.
-func countingGit(runner ToolRunner, count *atomic.Int64) ToolRunner {
-	run := runner.Run
-	runner.Run = func(cancel context.Context, command ToolCommand) (ToolExit, error) {
-		if filepath.Base(command.Path) == "git" {
-			count.Add(1)
-		}
-		return run(cancel, command)
-	}
-	return runner
-}
-
-// TestInTreeWinsOverTheWorkTree runs a Tool marked UnderTest, and a Write generator's tool, in InTree's tree on a run
-// built from the base with a candidate, where each would otherwise run in the run's work tree, and makes no work tree
-// for them, while the generator's files are still judged against the candidate's.
-func TestInTreeWinsOverTheWorkTree(t *testing.T) {
+// TestInTreeHoldsAToolUnderTestAndAWriteGenerator runs a Tool marked UnderTest, and a Write generator's tool, in
+// InTree's tree on a run with a change, while the generator's files are still judged against the change's.
+func TestInTreeHoldsAToolUnderTestAndAWriteGenerator(t *testing.T) {
 	t.Parallel()
-	root, candidate := generatorCheckout(t, regular("made\n"))
+	root, change := generatorCheckout(t, regular("made\n"))
 	tree := namedTree(t)
-	variables := map[string]string{VariableCandidate: candidate, VariableBuiltFrom: string(BuiltFromBase), VariableBase: baseCommit}
+	variables := map[string]string{VariableChangeCommit: change, VariableBaseCommit: baseCommit}
 	tools := &treeReadingTools{}
-	var gitRuns atomic.Int64
 	var said string
-	ran := runVerifyStep(t, "verify", root, variables, countingGit(tools.runner(), &gitRuns), Project{Name: "example", Verify: &Command{Steps: []Step{{
+	ran := runVerifyStep(t, "verify", root, variables, tools.runner(), Project{Name: "example", Verify: &Command{Steps: []Step{{
 		Name: "Tests", Phase: report.PhaseTest, Run: func(stepContext *Context) error {
 			return stepContext.InTree(inTreeRole, tree, func() error {
 				if said := toolSaid(t, stepContext, Tool{Name: "go", UnderTest: true}); said != "read named at which.txt\n" {
 					t.Errorf("a tool marked UnderTest within InTree said %q, want InTree's tree's which.txt", said)
 				}
-				return CheckGenerators(stepContext, []Generator{madeGenerator(&said)})
+				return judgeGenerators(stepContext, []Generator{madeGenerator(&said)})
 			})
 		},
 	}}}})
@@ -252,22 +236,19 @@ func TestInTreeWinsOverTheWorkTree(t *testing.T) {
 	if said != "read named at which.txt\n" {
 		t.Errorf("the Write generator's tool said %q, want InTree's tree's which.txt", said)
 	}
-	if runs := gitRuns.Load(); runs != 0 {
-		t.Errorf("git ran %d times, which makes a work tree, and InTree's tree holds the tools", runs)
-	}
 }
 
-// TestAGeneratorsScratchTreeWithinInTree judges a generator with no Check within InTree in a scratch tree of its own,
-// copied from the candidate, since its tool writes, and runs the tools in InTree's tree again once it is judged.
+// TestAGeneratorsScratchTreeWithinInTree judges an InPlace generator within InTree in a scratch tree of its own, copied
+// from the change, since its tool writes, and runs the tools in InTree's tree again once it is judged.
 func TestAGeneratorsScratchTreeWithinInTree(t *testing.T) {
 	t.Parallel()
-	root, candidate := generatorCheckout(t, regular("made\n"))
+	root, change := generatorCheckout(t, regular("made\n"))
 	tree := namedTree(t)
 	tools := &treeReadingTools{}
-	ran := runUnderTest(t, root, map[string]string{VariableCandidate: candidate}, tools, t.TempDir(), func(stepContext *Context) error {
+	ran := runUnderTest(t, root, map[string]string{VariableChangeCommit: change}, tools, t.TempDir(), func(stepContext *Context) error {
 		return stepContext.InTree(inTreeRole, tree, func() error {
-			inPlace := Generator{Name: "out", Owns: []string{"gen"}, InPlace: &Tool{Name: "go"}}
-			if failure := CheckGenerators(stepContext, []Generator{inPlace}); failure != nil {
+			inPlace := Generator{Name: "out", Description: "gen/out.txt", Owns: []string{"gen"}, InPlace: &Tool{Name: "go"}}
+			if failure := judgeGenerators(stepContext, []Generator{inPlace}); failure != nil {
 				return failure
 			}
 			if said := toolSaid(t, stepContext, Tool{Name: "go"}); said != "read named at which.txt\n" {

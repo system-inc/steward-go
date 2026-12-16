@@ -1,0 +1,41 @@
+{
+    "description": "verify of a project declaring secret patterns passes the library's Secrets step, first in Preflight, when the checkout's index holds no file a pattern names: a matching file git ignores is on disk and tracked by nothing, so the run goes on to the project's own steps and ends Passed.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        },
+        "secrets": [
+            ".env",
+            "secrets/**"
+        ]
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {
+        ".env": "TOKEN=ignored\n",
+        ".gitignore": ".env\n/secrets/\n",
+        "README.md": "hello\n",
+        "secrets/key.txt": "ignored\n",
+        "source/secrets.go": "package source\n"
+    },
+    "git": {
+        "staged": []
+    }
+}

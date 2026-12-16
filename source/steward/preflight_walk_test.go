@@ -46,50 +46,50 @@ func countedWalk(t *testing.T, gitDirectory string) (commitWalk, *atomic.Int64) 
 	return read, reads
 }
 
-// expectBrought holds broughtCommits from candidate against base to want, by name in order, and answers the reads it
+// expectBrought holds broughtCommits from change against base to want, by name in order, and answers the reads it
 // took.
-func expectBrought(t *testing.T, gitDirectory string, candidate string, base string, want ...string) int64 {
+func expectBrought(t *testing.T, gitDirectory string, change string, base string, want ...string) int64 {
 	t.Helper()
 	read, reads := countedWalk(t, gitDirectory)
-	brought, failure := broughtCommits(read, candidate, base)
+	brought, failure := broughtCommits(read, change, base)
 	if failure != nil {
-		t.Fatalf("the walk from %s against %s: %v", candidate, base, failure)
+		t.Fatalf("the walk from %s against %s: %v", change, base, failure)
 	}
 	names := []string{}
 	for _, commit := range brought {
 		names = append(names, commit.Name)
 	}
 	if !slices.Equal(names, want) {
-		t.Errorf("the candidate brings %q, want %q", names, want)
+		t.Errorf("the change brings %q, want %q", names, want)
 	}
 	return reads.Load()
 }
 
-// expectHolds holds whether base holds candidate to want, and whether the answer took the base's whole history to
+// expectHolds holds whether base holds change to want, and whether the answer took the base's whole history to
 // wantWhole, and answers the reads it took.
-func expectHolds(t *testing.T, gitDirectory string, base string, candidate string, want bool, wantWhole bool) int64 {
+func expectHolds(t *testing.T, gitDirectory string, base string, change string, want bool, wantWhole bool) int64 {
 	t.Helper()
 	read, reads := countedWalk(t, gitDirectory)
-	held, wholeHistory, failure := read.holds(base, candidate)
+	held, wholeHistory, failure := read.holds(base, change)
 	if failure != nil {
-		t.Fatalf("whether %s holds %s: %v", base, candidate, failure)
+		t.Fatalf("whether %s holds %s: %v", base, change, failure)
 	}
 	if held != want || wholeHistory != wantWhole {
-		t.Errorf("whether %s holds %s answered %t, reading the whole history %t, want %t and %t", base, candidate, held, wholeHistory, want, wantWhole)
+		t.Errorf("whether %s holds %s answered %t, reading the whole history %t, want %t and %t", base, change, held, wholeHistory, want, wantWhole)
 	}
 	return reads.Load()
 }
 
-// readsMostForTwoCommits bounds the reads of a walk from a candidate bringing two commits that forked three commits
+// readsMostForTwoCommits bounds the reads of a walk from a change bringing two commits that forked three commits
 // back: those commits, the base and the commits down to the fork, the parents each read puts in the queue, and the
 // slop's few more.
 const readsMostForTwoCommits = 16
 
-// TestTheWalkReadsWhatTheCandidateBrings holds the walk for a candidate of two commits, a merge made on the base and
+// TestTheWalkReadsWhatTheChangeBrings holds the walk for a change of two commits, a merge made on the base and
 // a branch commit forked three back, to a few reads, the same on a history of N commits and of 2N: the reads grow
-// with what the candidate brings and how far back it forked, never with the history's length. Whether the base
+// with what the change brings and how far back it forked, never with the history's length. Whether the base
 // holds that branch commit reads as little.
-func TestTheWalkReadsWhatTheCandidateBrings(t *testing.T) {
+func TestTheWalkReadsWhatTheChangeBrings(t *testing.T) {
 	t.Parallel()
 	const length = 2000
 	counts := map[string][]int64{}
@@ -99,9 +99,9 @@ func TestTheWalkReadsWhatTheCandidateBrings(t *testing.T) {
 		base := line[count-1]
 		top := int64(1_700_000_000 + count*60)
 		branch := writeLoose(t, gitDirectory, objectCommit, commitAt("area: a change", top, line[count-4]))
-		candidate := writeLoose(t, gitDirectory, objectCommit, commitAt("Merge", top+60, base, branch))
-		counts["brought"] = append(counts["brought"], expectBrought(t, gitDirectory, candidate, base, candidate, branch))
-		counts["holds"] = append(counts["holds"], expectHolds(t, gitDirectory, base, candidate, false, false))
+		change := writeLoose(t, gitDirectory, objectCommit, commitAt("Merge", top+60, base, branch))
+		counts["brought"] = append(counts["brought"], expectBrought(t, gitDirectory, change, base, change, branch))
+		counts["holds"] = append(counts["holds"], expectHolds(t, gitDirectory, base, change, false, false))
 		forked := expectHolds(t, gitDirectory, base, branch, false, true)
 		t.Logf("whether the base holds the branch commit, which forked from its line, read the whole history: %d objects on %d commits", forked, count)
 	}
@@ -114,7 +114,7 @@ func TestTheWalkReadsWhatTheCandidateBrings(t *testing.T) {
 	}
 }
 
-// TestTheWalkFindsAForkFarBack walks a candidate forked far back down to the fork and no further, and finds an
+// TestTheWalkFindsAForkFarBack walks a change forked far back down to the fork and no further, and finds an
 // ancestor that far back held by the base.
 func TestTheWalkFindsAForkFarBack(t *testing.T) {
 	t.Parallel()
@@ -122,10 +122,10 @@ func TestTheWalkFindsAForkFarBack(t *testing.T) {
 	line := writeLine(t, gitDirectory, 600, 1_700_000_000)
 	base := line[len(line)-1]
 	branch := writeLoose(t, gitDirectory, objectCommit, commitAt("area: an old change", 1_700_000_000+10*60+30, line[10]))
-	candidate := writeLoose(t, gitDirectory, objectCommit, commitAt("Merge", 1_700_000_000+700*60, base, branch))
+	change := writeLoose(t, gitDirectory, objectCommit, commitAt("Merge", 1_700_000_000+700*60, base, branch))
 	// From the base down to the fork is 590 commits, and the 10 below it are read only as far as the slop reaches.
-	reads := expectBrought(t, gitDirectory, candidate, base, candidate, branch)
-	t.Logf("a candidate forked 590 commits back read %d objects", reads)
+	reads := expectBrought(t, gitDirectory, change, base, change, branch)
+	t.Logf("a change forked 590 commits back read %d objects", reads)
 	if reads > 590+readsMostForTwoCommits {
 		t.Errorf("the walk read %d objects, want at most the %d down to the fork and a few", reads, 590+readsMostForTwoCommits)
 	}
@@ -133,9 +133,9 @@ func TestTheWalkFindsAForkFarBack(t *testing.T) {
 	expectHolds(t, gitDirectory, base, branch, false, true)
 }
 
-// TestTheWalkFollowsAMergeOnTheCandidatesSide brings a branch that merged the base's line partway, every commit of
+// TestTheWalkFollowsAMergeOnTheChangesSide brings a branch that merged the base's line partway, every commit of
 // the branch's own and none of the line it merged.
-func TestTheWalkFollowsAMergeOnTheCandidatesSide(t *testing.T) {
+func TestTheWalkFollowsAMergeOnTheChangesSide(t *testing.T) {
 	t.Parallel()
 	gitDirectory := t.TempDir()
 	line := writeLine(t, gitDirectory, 200, 1_700_000_000)
@@ -143,15 +143,15 @@ func TestTheWalkFollowsAMergeOnTheCandidatesSide(t *testing.T) {
 	first := writeLoose(t, gitDirectory, objectCommit, commitAt("area: first", at(190)+30, line[190]))
 	merged := writeLoose(t, gitDirectory, objectCommit, commitAt("Merge main into the branch", at(195)+30, first, line[195]))
 	last := writeLoose(t, gitDirectory, objectCommit, commitAt("area: last", at(195)+40, merged))
-	candidate := writeLoose(t, gitDirectory, objectCommit, commitAt("Merge", at(200), line[199], last))
-	expectBrought(t, gitDirectory, candidate, line[199], candidate, last, merged, first)
+	change := writeLoose(t, gitDirectory, objectCommit, commitAt("Merge", at(200), line[199], last))
+	expectBrought(t, gitDirectory, change, line[199], change, last, merged, first)
 }
 
 // skewedHistory is a base that took a branch commit by a merge whose clock is wrong, older than the commit it
-// merges and than the fork, and a candidate made on the base merging that same branch commit. Under the fork are
+// merges and than the fork, and a change made on the base merging that same branch commit. Under the fork are
 // below commits whose times fall between the fork's and the skewed merge's, so a walk in time order meets them
 // before the merge.
-func skewedHistory(t *testing.T, below int) (gitDirectory string, candidate string, base string, branch string) {
+func skewedHistory(t *testing.T, below int) (gitDirectory string, change string, base string, branch string) {
 	t.Helper()
 	gitDirectory = t.TempDir()
 	parents := []string{}
@@ -164,8 +164,8 @@ func skewedHistory(t *testing.T, below int) (gitDirectory string, candidate stri
 	main := writeLoose(t, gitDirectory, objectCommit, commitAt("main: after the fork", 1035, fork))
 	skewed := writeLoose(t, gitDirectory, objectCommit, commitAt("Merge the branch, on a clock that is wrong", 999, fork, branch))
 	base = writeLoose(t, gitDirectory, objectCommit, commitAt("Merge", 1040, main, skewed))
-	candidate = writeLoose(t, gitDirectory, objectCommit, commitAt("Merge the branch again", 1050, base, branch))
-	return gitDirectory, candidate, base, branch
+	change = writeLoose(t, gitDirectory, objectCommit, commitAt("Merge the branch again", 1050, base, branch))
+	return gitDirectory, change, base, branch
 }
 
 // checkoutOf makes a project root whose .git is gitDirectory, moved there whole.
@@ -178,21 +178,21 @@ func checkoutOf(t *testing.T, gitDirectory string) string {
 	return root
 }
 
-// TestTheWalkUnderASkewedClock walks past the point where every commit queued from the candidate is the base's, as
+// TestTheWalkUnderASkewedClock walks past the point where every commit queued from the change is the base's, as
 // far as git's slop, so a skewed merge within it still marks the branch commit as the base's. A skew past the slop
-// names the base's commit as brought too, and never leaves out one the candidate truly brings. A clock skewed far
+// names the base's commit as brought too, and never leaves out one the change truly brings. A clock skewed far
 // into the past on the base's line only makes the walk read more.
 func TestTheWalkUnderASkewedClock(t *testing.T) {
 	t.Parallel()
 	t.Run("WithinTheSlop", func(t *testing.T) {
 		t.Parallel()
-		gitDirectory, candidate, base, branch := skewedHistory(t, 0)
-		expectBrought(t, gitDirectory, candidate, base, candidate)
+		gitDirectory, change, base, branch := skewedHistory(t, 0)
+		expectBrought(t, gitDirectory, change, base, change)
 		expectHolds(t, gitDirectory, base, branch, true, false)
 	})
 	t.Run("PastTheSlop", func(t *testing.T) {
 		t.Parallel()
-		gitDirectory, candidate, base, branch := skewedHistory(t, paintSlop+1)
+		gitDirectory, change, base, branch := skewedHistory(t, paintSlop+1)
 		root := checkoutOf(t, gitDirectory)
 		// The rule refuses the branch commit, which the walk in time order names and the base holds: the whole
 		// history's walk says it isn't brought, so the step passes, saying why it read the whole history.
@@ -202,14 +202,14 @@ func TestTheWalkUnderASkewedClock(t *testing.T) {
 			}
 			return ""
 		}
-		ran := runPreflight(t, root, askAbout(candidate, base), SubjectsFit("Check", refuseBranch))
+		ran := runPreflight(t, root, askAbout(change, base), SubjectsFit("Check", refuseBranch))
 		expectObjects(t, ran, checkPassed...)
 		if !strings.Contains(ran.stdout, "whole history") {
 			t.Errorf("the step's output doesn't say it read the whole history:\n%s", ran.stdout)
 		}
-		// Off a Land, the base holds the branch commit through the skewed merge, and the check says so.
+		// Off an Integrate run, the base holds the branch commit through the skewed merge, and the check says so.
 		ran = runPreflight(t, root, askAbout(branch, base), NotHeldByBase("Check"))
-		expectFailedSaying(t, ran, "already holds the candidate", branch)
+		expectFailedSaying(t, ran, "already holds the change", branch)
 		if !strings.Contains(ran.stdout, "whole history") {
 			t.Errorf("the step's output doesn't say it read the whole history:\n%s", ran.stdout)
 		}
@@ -221,8 +221,8 @@ func TestTheWalkUnderASkewedClock(t *testing.T) {
 		skewed := writeLoose(t, gitDirectory, objectCommit, commitAt("main: on a clock set to zero", 0, line[49]))
 		base := writeLoose(t, gitDirectory, objectCommit, commitAt("main: the base", 1_700_000_000+51*60, skewed))
 		branch := writeLoose(t, gitDirectory, objectCommit, commitAt("area: a change", 1_700_000_000+50*60, line[47]))
-		candidate := writeLoose(t, gitDirectory, objectCommit, commitAt("Merge", 1_700_000_000+52*60, base, branch))
-		expectBrought(t, gitDirectory, candidate, base, candidate, branch)
+		change := writeLoose(t, gitDirectory, objectCommit, commitAt("Merge", 1_700_000_000+52*60, base, branch))
+		expectBrought(t, gitDirectory, change, base, change, branch)
 		expectHolds(t, gitDirectory, base, line[47], true, false)
 	})
 }
@@ -232,28 +232,28 @@ func TestTheWalkUnderASkewedClock(t *testing.T) {
 func TestTheWalkStopsAtAShallowEdge(t *testing.T) {
 	t.Parallel()
 	missing := strings.Repeat("d4", 20)
-	write := func(t *testing.T) (gitDirectory string, edge string, candidate string, base string, branch string) {
+	write := func(t *testing.T) (gitDirectory string, edge string, change string, base string, branch string) {
 		gitDirectory = t.TempDir()
 		edge = writeLoose(t, gitDirectory, objectCommit, commitAt("main: the edge", 1000, missing))
 		base = writeLoose(t, gitDirectory, objectCommit, commitAt("main: the base", 1020, edge))
 		branch = writeLoose(t, gitDirectory, objectCommit, commitAt("area: a change", 1010, edge))
-		candidate = writeLoose(t, gitDirectory, objectCommit, commitAt("Merge", 1030, base, branch))
-		return gitDirectory, edge, candidate, base, branch
+		change = writeLoose(t, gitDirectory, objectCommit, commitAt("Merge", 1030, base, branch))
+		return gitDirectory, edge, change, base, branch
 	}
 	t.Run("Shallow", func(t *testing.T) {
 		t.Parallel()
-		gitDirectory, edge, candidate, base, branch := write(t)
+		gitDirectory, edge, change, base, branch := write(t)
 		if failure := os.WriteFile(filepath.Join(gitDirectory, "shallow"), []byte(edge+"\n"), 0o644); failure != nil {
 			t.Fatal(failure)
 		}
-		expectBrought(t, gitDirectory, candidate, base, candidate, branch)
+		expectBrought(t, gitDirectory, change, base, change, branch)
 		expectHolds(t, gitDirectory, base, branch, false, true)
 	})
 	t.Run("NotShallow", func(t *testing.T) {
 		t.Parallel()
-		gitDirectory, _, candidate, base, branch := write(t)
+		gitDirectory, _, change, base, branch := write(t)
 		read, _ := countedWalk(t, gitDirectory)
-		if _, failure := broughtCommits(read, candidate, base); failure == nil || !strings.Contains(failure.Error(), missing) {
+		if _, failure := broughtCommits(read, change, base); failure == nil || !strings.Contains(failure.Error(), missing) {
 			t.Errorf("the walk answered %v, want an error naming the parent %s it can't read", failure, missing)
 		}
 		if _, _, failure := read.holds(base, branch); failure == nil || !strings.Contains(failure.Error(), missing) {

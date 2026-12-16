@@ -1,5 +1,5 @@
 {
-    "description": "STEWARD_BASE and STEWARD_REPLAY, each read by its grammar, reach the step as the runner handed them.",
+    "description": "STEWARD_BASE_COMMIT and STEWARD_REPLAY, each read by its grammar, reach the step as the runner handed them.",
     "project": {
         "name": "example",
         "toolchains": {},
@@ -34,7 +34,7 @@
         "verify"
     ],
     "variables": {
-        "STEWARD_BASE": "fedcba9876543210fedcba9876543210fedcba98",
+        "STEWARD_BASE_COMMIT": "fedcba9876543210fedcba9876543210fedcba98",
         "STEWARD_REPLAY": "None"
     },
     "terminal": false,

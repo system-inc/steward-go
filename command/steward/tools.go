@@ -106,10 +106,10 @@ func shellCommand(words ...string) string {
 	return strings.Join(quoted, " ")
 }
 
-// treeUnderTest is the directory of the tree a step judges, as steward.Context.TreeUnderTest opens it: built from the
-// base, the candidate's read-only copy, since the checkout holds the base's; the checkout otherwise.
-func treeUnderTest(stepContext *steward.Context) (string, error) {
-	tree, failure := stepContext.TreeUnderTest()
+// changeTree is the directory of the tree a step judges, as steward.Context.ChangeTree opens it: the change's
+// read-only copy when STEWARD_CHANGE_COMMIT names the change, and the checkout otherwise.
+func changeTree(stepContext *steward.Context) (string, error) {
+	tree, failure := stepContext.ChangeTree()
 	if failure != nil {
 		return "", failure
 	}

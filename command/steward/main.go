@@ -3,7 +3,7 @@
 // project's is. Run it from the repository's root:
 //
 //	go run ./command/steward verify
-//	go run ./command/steward explain
+//	go run ./command/steward describe
 package main
 
 import (
@@ -22,7 +22,7 @@ const goVersion = "1.27.4"
 // prefix, so the launcher is judged the same on every machine.
 const nodeVersion = "24.14.1"
 
-// project is this repository as its steward declares it. Explain comes from the library.
+// project is this repository as its steward declares it. Describe and explain come from the library.
 var project = steward.Project{
 	Name:       "steward-go",
 	Toolchains: map[string]string{"go": goVersion, "node": nodeVersion},

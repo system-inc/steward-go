@@ -17,24 +17,26 @@ import (
 	"strings"
 	"time"
 
+	"github.com/system-inc/steward-go/source/pool"
 	"github.com/system-inc/steward-go/source/report"
 )
 
 // Project is everything a project declares about its steward: who it is, what it needs, what it reads,
-// what it measures and prints, and the steps of each standard command it holds. Explain is always held and built in.
+// what it measures and prints, the steps of each standard command it holds, its generators, and its own commands.
+// Describe, explain and run are always held and built in.
 type Project struct {
 	// Name is the project's own name for itself, as Begin carries it.
 	Name string
-	// Toolchains maps each toolchain the project needs to its version, for explain's declaration.
+	// Toolchains maps each toolchain the project needs to its version, for describe's declaration.
 	Toolchains map[string]string
 	// ToolchainVersions says how to ask a declared toolchain which version it is, for the report's Machine.
 	// Go, declared and not named here, is asked by `go env GOVERSION`; any other toolchain not named here
 	// isn't asked, and the Machine leaves it out.
 	ToolchainVersions map[string]VersionCommand
 	// Install derives what a box holds before the job starts (libraries/nexus/source/steward/contract/Commands.md,
-	// explain, The install) from the project's own pins, through a function such as GoInstall. Explain calls it as it
+	// describe, The install) from the project's own pins, through a function such as GoInstall. Describe calls it as it
 	// runs, so no other command reads the pins, and an install it can't derive, or one the declaration can't hold,
-	// refuses explain, naming why. Nil declares none, as does a derived install whose Install is nil.
+	// refuses describe, naming why. Nil declares none, as does a derived install whose Install is nil.
 	Install func(InstallSource) (DerivedInstall, error)
 	// Inputs are the variables the project reads beyond the STEWARD_ ones and those the library's own helpers read,
 	// such as a toolchain's root. A step reads one through Context.Variable, which reads no variable this list doesn't
@@ -46,16 +48,32 @@ type Project struct {
 	// Events are the project's own events. A step's Event must match one, as a runner holding this
 	// declaration would require.
 	Events []report.DeclaredEvent
-	// BuiltFromBase says the project's steward must be built from the base, so a change can't exempt itself: a run of
-	// a command with steps whose STEWARD_BUILT_FROM isn't Base is refused before any step, and explain, which judges
-	// nothing, runs and says so. False when either build will do.
-	BuiltFromBase bool
+	// Caches are the directories git ignores that hold only what the project's tools derive and can rebuild, such as a
+	// linter's, each relative to the root in the install's path grammar (report.IsInstallPath;
+	// libraries/nexus/source/steward/contract/Commands.md, describe, Caches). A runner may carry one into another
+	// working copy of the same repository, and a run is as correct with each empty as with each warm. Describe names
+	// them sorted, and refuses one the commit it describes tracks. One named twice, outside the grammar, `.git` or inside
+	// it, or more than report.CachesBound refuse every run. Nil declares none.
+	Caches []string
+	// Secrets are patterns naming the files that hold the project's secrets, such as `.env` or `**/*.pem`: install paths
+	// whose parts may also hold `*`, any run of characters within the part, or be `**` alone, any number of whole parts
+	// (report.IsSecretPattern; Commands.md, describe, Secrets). A runner never copies, reports or commits a matching
+	// file, and verify holds the library's Secrets step, which fails on each one the tree tracks. Describe names them
+	// sorted. One named twice, outside the grammar, or more than report.SecretsBound refuse every run. Nil declares none.
+	Secrets []string
 
-	// Each standard command the project holds. A nil one isn't held, and running it is refused, naming it.
-	Verify   *Command
-	Measure  *Command
-	Release  *Command
-	Generate *Command
+	// Each standard command the project holds. A nil one isn't held, and running it is refused, naming it. Verify holds
+	// the library's Generated step beside its own when the project holds a generator, and its Secrets step when the
+	// project declares a secret pattern.
+	Verify  *Command
+	Measure *Command
+	Release *Command
+	// Generators are the project's generators and groups of them, in the order --help says them and generate runs
+	// them. A project holding none doesn't hold generate.
+	Generators []Generator
+	// Commands are the project's own commands and groups of them, beside the standard ones, in the order --help and
+	// describe say them. A preset's come first, then the project's, appended after them. Nil holds none.
+	Commands []ProjectCommand
 }
 
 // Command is one standard command a project holds: its steps, its own flags and its deadline.
@@ -75,7 +93,7 @@ type Step struct {
 	// Name is unique within the command, since a report holds each step name once.
 	Name  string
 	Phase report.Phase
-	// Description says in a line what the step checks or does, for --help and explain's declaration. Empty
+	// Description says in a line what the step checks or does, for --help and describe's declaration. Empty
 	// says nothing, and the declaration leaves it out.
 	Description string
 	// Run does the step's work. Nil is Passed; Replayed(), Refuse(reason) and NotNow(reason) say the rest;
@@ -88,16 +106,37 @@ type Step struct {
 	// seconds add up to more than the time the run took. When one fails, those already running end on their own and
 	// keep their outcomes, so every finding of the group is said, and every step after the group is Skipped.
 	//
-	// The steps of a group share the machine, so each runs its tools with its own scratch and its own variables, and
-	// anything they share must be safe to share: go's build cache is, a fixed path in the run's work tree isn't. A
-	// step that writes the project's tree never runs alongside: one of a Measure phase, whose numbers siblings sharing
-	// the cores would make noise, and one of generate are refused before the run, and one that runs a Tool marked
-	// UnderTest in the run's work tree is refused there unless it says WritesOnlyItsScratch.
+	// The steps of a group share the machine and the checkout, so each runs its tools with its own scratch and its own
+	// variables, and anything they share must be safe to share: go's build cache is, a fixed path in the checkout
+	// isn't. A step of the Measure phase never runs alongside, since siblings sharing the cores would make its numbers
+	// noise, and is refused before the run.
 	Alongside bool
-	// WritesOnlyItsScratch says the tools the step runs marked UnderTest write only the step's own scratch, never the
-	// run's work tree, which the steps running alongside it share. It says nothing on a step that isn't Alongside, and
-	// is refused there before the run.
-	WritesOnlyItsScratch bool
+	// Reads declares the inputs the step reads on a verify, so a green run of it is kept and a later verify whose step
+	// reads the same replays it (libraries/nexus/source/steward/contract/Commands.md, verify, Verdicts kept step by
+	// step). Nil declares nothing, and the step never replays. A step of the Measure phase declares nothing, since a
+	// measurement is taken fresh each time, and a declaration outside the contract's rules refuses every run.
+	Reads *StepReads
+}
+
+// StepReads are the inputs a step declares it reads, each keyed by what it holds on the run, so the step replays only
+// while every one reads the same. Everything else a step reads of the run, a STEWARD_ variable, the commit judged or one
+// of the project's variables read as it runs, is noted through its Context as it reads it.
+type StepReads struct {
+	// Files are globs of the tree's files, relative to the root with forward slashes, each over whole folders, since a
+	// step isn't watched as it runs and a file it reads beside one named alone would go unkeyed: every part but the last
+	// a folder's name or `**`, and the last `**`, `*` and an ending (`*.go`, `*.{json,jsonc}`), or `.*`. A glob matches
+	// as Node's path.matchesGlob does, so `*` and `**` pass over a name starting with a dot, which only `.*` names.
+	Files []string
+	// Variables are the project's own variables the step reads, each one Project.Inputs names, keyed by its value.
+	Variables []string
+	// Programs are the programs the step runs from the path, each a name with no slash, keyed by the digest of the file
+	// the path finds.
+	Programs []string
+	// Lines names, as the step's root is, the inputs no glob over whole folders names short of the whole tree: lines
+	// the step makes before it runs, such as a tool's version, each written as the key's other lines are. A step whose
+	// lines can't be named before it runs answers an error saying why: it runs, and is asked again once it has run green,
+	// to key what it keeps. Nil names none.
+	Lines func(root string) ([]string, error)
 }
 
 // Flag is one flag a project adds to a standard command.
@@ -132,18 +171,26 @@ type Environment struct {
 	// Tools runs the outside programs a step runs through Context.RunTool. Its zero value runs nothing, and a
 	// step that asks is refused, so a test's Environment never starts a real program unless it hands a fake.
 	Tools ToolRunner
-	// TemporaryDirectory is where the run makes its own scratch, such as the candidate's copied tree, outside the
-	// project's root. Empty, a step that asks for the candidate's tree is refused, since the run has nowhere of its own
+	// TemporaryDirectory is where the run makes its own scratch, such as the change's copied tree, outside the
+	// project's root. Empty, a step that asks for the change's tree is refused, since the run has nowhere of its own
 	// to copy it.
 	TemporaryDirectory string
-	// Executable is the path of the steward's own program, which a run built from the base reads to refuse a judge
-	// built from a cache a step's code can write, as `go run` builds one. FromProcess hands os.Executable's answer;
-	// empty reads none.
-	Executable string
 	// Deadline starts a command's deadline of length on parent: a context done once the deadline has passed, whose
 	// cause is then context.DeadlineExceeded. Nil is context.WithTimeout's clock, as a real run's is. A test hands
 	// one it ends itself, so the deadline passes when the test says, never when a busy machine's clock does.
 	Deadline func(parent context.Context, length time.Duration) (context.Context, context.CancelFunc)
+	// Pool is what run and measure read of the machine and the process to take a share of the machine's pool
+	// (source/pool). Its zero value is no pool, and a run that needs one is NotNow, so a test's Environment never sets
+	// its own process's niceness or reads the account's home unless it hands a host of its own.
+	Pool pool.Host
+	// Verdicts names the exact inputs of a person's own verify, so a green one is kept and the next of the same inputs
+	// replays it (verdicts.go). Its zero value names none, and a test's Environment keeps and replays no verdict
+	// unless it hands a keeper of its own.
+	Verdicts VerdictKeeper
+	// StepVerdicts reads what a verify's step verdicts are keyed and kept by outside the run itself, so a green step is
+	// kept and a later verify whose step reads the same replays it (step_verdicts.go). Its zero value reads nothing,
+	// and a test's Environment keeps and replays no step verdict unless it hands a keeper of its own.
+	StepVerdicts StepVerdictKeeper
 }
 
 // variable reads one variable of the environment by its name, the one way the library reads a variable it names, so
@@ -165,11 +212,6 @@ func FromProcess() Environment {
 	}
 	// A working directory that can't be read stays empty, and Run refuses rather than guess one.
 	workingDirectory, _ := os.Getwd()
-	// An executable that can't be read stays empty, and a run built from the base reads no program to refuse.
-	executable, executableFailure := os.Executable()
-	if executableFailure != nil {
-		executable = ""
-	}
 	isTerminal := false
 	if information, failure := os.Stdout.Stat(); failure == nil {
 		isTerminal = information.Mode()&os.ModeCharDevice != 0
@@ -188,8 +230,10 @@ func FromProcess() Environment {
 			ReadFile: os.ReadFile,
 			Cores:    runtime.NumCPU,
 		},
-		Tools:      ToolRunner{Find: exec.LookPath, Run: runToolCommand},
-		Executable: executable,
+		Tools:        ToolRunner{Find: exec.LookPath, Run: runToolCommand},
+		Pool:         pool.FromProcess(),
+		Verdicts:     VerdictKeeper{Inputs: ReadCheckoutInputs},
+		StepVerdicts: StepVerdictKeeper{Read: ReadStepVerdictSources},
 	}
 }
 

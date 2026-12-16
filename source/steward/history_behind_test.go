@@ -10,10 +10,10 @@ import (
 	"github.com/system-inc/steward-go/source/report"
 )
 
-// historyBehindRows are the histories a candidate is looked for in (nexus's contract/Commands.md, Inputs):
-// STEWARD_HISTORY a repository that lacks it holds the run, NotNow (75), since the runner's copy of the history is
-// behind; STEWARD_HISTORY no repository, one whose pack directory can't be read, and the checkout's own history with
-// STEWARD_HISTORY unset, refuse it, exit 2. Each names the candidate.
+// historyBehindRows are the histories a change is looked for in (nexus's contract/Commands.md, Inputs):
+// STEWARD_GIT_REPOSITORY a repository that lacks it holds the run, NotNow (75), since the runner's copy of the history
+// is behind; STEWARD_GIT_REPOSITORY no repository, one whose pack directory can't be read, and the checkout's own
+// history with STEWARD_GIT_REPOSITORY unset, refuse it, exit 2. Each names the change.
 var historyBehindRows = []struct {
 	name    string
 	history string
@@ -21,18 +21,18 @@ var historyBehindRows = []struct {
 	saying  string
 }{
 	{name: "ARepositoryThatLacksIt", history: "Repository", exit: 75, saying: "the history is behind it"},
-	{name: "NoRepository", history: "NotARepository", exit: 2, saying: "can't be read from STEWARD_HISTORY"},
+	{name: "NoRepository", history: "NotARepository", exit: 2, saying: "can't be read from STEWARD_GIT_REPOSITORY"},
 	{name: "AnUnreadablePackDirectory", history: "UnreadablePack", exit: 2, saying: "the pack directory can't be read"},
 	{name: "TheCheckoutsOwn", history: "", exit: 2, saying: "the checkout's history"},
 }
 
-// historyBehindVariables are the variables given and a candidate neither the checkout nor the history holds, with
-// STEWARD_HISTORY a directory under root of the kind named, a repository holding no objects, one whose pack directory
-// no one may read, or a directory that is none, or unset when kind is empty.
+// historyBehindVariables are the variables given and a change neither the checkout nor the history holds, with
+// STEWARD_GIT_REPOSITORY a directory under root of the kind named, a repository holding no objects, one whose pack
+// directory no one may read, or a directory that is none, or unset when kind is empty.
 func historyBehindVariables(test *testing.T, root string, kind string, given map[string]string) map[string]string {
 	test.Helper()
 	variables := maps.Clone(given)
-	variables[VariableCandidate] = exampleBaseB
+	variables[VariableChangeCommit] = exampleBaseB
 	if kind == "" {
 		return variables
 	}
@@ -50,7 +50,7 @@ func historyBehindVariables(test *testing.T, root string, kind string, given map
 	if kind == "UnreadablePack" {
 		unreadable(test, directory)
 	}
-	variables[VariableHistory] = history
+	variables[VariableGitRepository] = history
 	return variables
 }
 
@@ -71,7 +71,7 @@ func unreadable(test *testing.T, directory string) {
 	}
 }
 
-// expectHistoryBehind holds a run to the exit a row names, its standard error naming the candidate and saying the
+// expectHistoryBehind holds a run to the exit a row names, its standard error naming the change and saying the
 // row's words.
 func expectHistoryBehind(test *testing.T, exit int, stderr string, wantExit int, saying string) {
 	test.Helper()
@@ -80,16 +80,16 @@ func expectHistoryBehind(test *testing.T, exit int, stderr string, wantExit int,
 	}
 }
 
-// TestCandidateTreeHoldsAHistoryBehind copies no tree for a candidate the history lacks, holding the run when
-// STEWARD_HISTORY is a repository and refusing it otherwise.
-func TestCandidateTreeHoldsAHistoryBehind(test *testing.T) {
+// TestChangeTreeHoldsAHistoryBehind copies no tree for a change the history lacks, holding the run when
+// STEWARD_GIT_REPOSITORY is a repository and refusing it otherwise.
+func TestChangeTreeHoldsAHistoryBehind(test *testing.T) {
 	test.Parallel()
 	for _, row := range historyBehindRows {
 		test.Run(row.name, func(test *testing.T) {
 			test.Parallel()
 			root, _ := writeCheckout(test, "")
 			asks := func(stepContext *Context) error {
-				_, failure := stepContext.CandidateTree()
+				_, failure := stepContext.ChangeTree()
 				return failure
 			}
 			variables := historyBehindVariables(test, root, row.history, map[string]string{})
@@ -101,8 +101,8 @@ func TestCandidateTreeHoldsAHistoryBehind(test *testing.T) {
 	}
 }
 
-// TestFirstParentHoldsAHistoryBehind holds a Land whose candidate STEWARD_HISTORY's repository lacks, and refuses one
-// whose history is no repository or is the checkout's own.
+// TestFirstParentHoldsAHistoryBehind holds an Integrate run whose change STEWARD_GIT_REPOSITORY's repository lacks, and
+// refuses one whose history is no repository or is the checkout's own.
 func TestFirstParentHoldsAHistoryBehind(test *testing.T) {
 	test.Parallel()
 	for _, row := range historyBehindRows {
@@ -110,7 +110,7 @@ func TestFirstParentHoldsAHistoryBehind(test *testing.T) {
 			test.Parallel()
 			root, _ := writeCheckout(test, "")
 			ran := runWithFirstParent(test, root, historyBehindVariables(test, root, row.history, map[string]string{
-				"STEWARD_EVENT": "Land", "STEWARD_BASE": exampleBaseA,
+				"STEWARD_RUN_REASON": "Integrate", "STEWARD_BASE_COMMIT": exampleBaseA,
 			}))
 			expectHistoryBehind(test, ran.exit, ran.stderr, row.exit, row.saying)
 		})

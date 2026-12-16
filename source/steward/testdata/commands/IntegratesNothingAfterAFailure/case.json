@@ -1,0 +1,48 @@
+{
+    "description": "On an Integrate run, a step that fails after an integration was asked for leaves no Integration in the report.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Stamp",
+                        "phase": "Build",
+                        "does": [
+                            {
+                                "Integration": {
+                                    "message": "Stamp the version",
+                                    "tree": "89abcdef0123456789abcdef0123456789abcdef"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": [
+                            {
+                                "Fail": {
+                                    "message": "a test failed"
+                                }
+                            }
+                        ]
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {
+        "STEWARD_RUN_REASON": "Integrate"
+    },
+    "terminal": false,
+    "files": {}
+}

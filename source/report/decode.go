@@ -9,17 +9,17 @@ func decodeObject(objectType ObjectType, object *jsonValue, text []byte) Object 
 	switch objectType {
 	case TypeBegin:
 		begin := Begin{
-			Command:   Command(object.member("command").text),
-			Project:   object.member("project").text,
-			Commit:    optionalText(object.member("commit")),
-			Base:      optionalText(object.member("base")),
-			BuiltFrom: optionalText(object.member("builtFrom")),
+			Command: Command(object.member("command").text),
+			Project: object.member("project").text,
+			Commit:  optionalText(object.member("commit")),
+			Base:    optionalText(object.member("base")),
 		}
 		if steps := object.member("steps"); steps != nil {
 			begin.Steps = texts(steps)
 		}
-		if event := object.member("event"); event != nil {
-			begin.Event = new(RunEvent(event.text))
+		// Taken from the earlier standard's event when the Begin names its run by that, which no caller sees.
+		if runReason := beginRunReason(object); runReason != "" {
+			begin.RunReason = new(runReason)
 		}
 		return begin
 	case TypeMachine:
@@ -43,6 +43,13 @@ func decodeObject(objectType ObjectType, object *jsonValue, text []byte) Object 
 			Seconds: object.member("seconds").float(),
 			Reason:  optionalText(object.member("reason")),
 			Scope:   optionalText(object.member("scope")),
+		}
+		if replayedFrom := object.member("replayedFrom"); replayedFrom != nil {
+			ended.ReplayedFrom = &ReplayedFrom{
+				Commit:                   replayedFrom.member("commit").text,
+				RunReason:                RunReason(replayedFrom.member("runReason").text),
+				RecordedAtInMilliseconds: count(replayedFrom.member("recordedAtInMilliseconds")),
+			}
 		}
 		if parts := object.member("parts"); parts != nil {
 			ended.Parts = make([]Part, 0, len(parts.items))
@@ -131,18 +138,8 @@ func decodeObject(objectType ObjectType, object *jsonValue, text []byte) Object 
 		return event
 	case TypeDeclaration:
 		return decodeDeclaration(object)
-	case TypeLanding:
-		landing := Landing{Tree: object.member("tree").text, Message: object.member("message").text}
-		if measureSkipped := object.member("measureSkipped"); measureSkipped != nil {
-			landing.MeasureSkipped = make([]MeasureSkip, 0, len(measureSkipped.items))
-			for _, skipped := range measureSkipped.items {
-				landing.MeasureSkipped = append(landing.MeasureSkipped, MeasureSkip{
-					Step:   skipped.member("step").text,
-					Reason: skipped.member("reason").text,
-				})
-			}
-		}
-		return landing
+	case TypeIntegration:
+		return decodeIntegration(object)
 	case TypeEnd:
 		end := End{Outcome: Outcome(object.member("outcome").text), Seconds: object.member("seconds").float()}
 		if reason := object.member("reason"); reason != nil {
@@ -152,6 +149,20 @@ func decodeObject(objectType ObjectType, object *jsonValue, text []byte) Object 
 	}
 	// Unreachable: checkObjectShape admits only the types above.
 	return nil
+}
+
+func decodeIntegration(object *jsonValue) Integration {
+	integration := Integration{Tree: object.member("tree").text, Message: object.member("message").text}
+	if measureSkipped := object.member("measureSkipped"); measureSkipped != nil {
+		integration.MeasureSkipped = make([]MeasureSkip, 0, len(measureSkipped.items))
+		for _, skipped := range measureSkipped.items {
+			integration.MeasureSkipped = append(integration.MeasureSkipped, MeasureSkip{
+				Step:   skipped.member("step").text,
+				Reason: skipped.member("reason").text,
+			})
+		}
+	}
+	return integration
 }
 
 func decodeDeclaration(object *jsonValue) Declaration {
@@ -173,6 +184,24 @@ func decodeDeclaration(object *jsonValue) Declaration {
 		}
 		declaration.Commands = append(declaration.Commands, declared)
 	}
+	if projectCommands := object.member("projectCommands"); projectCommands != nil {
+		declaration.ProjectCommands = make([]DeclaredProjectCommand, 0, len(projectCommands.items))
+		for _, command := range projectCommands.items {
+			declaration.ProjectCommands = append(declaration.ProjectCommands, DeclaredProjectCommand{
+				Name:        command.member("name").text,
+				Description: command.member("description").text,
+			})
+		}
+	}
+	if generators := object.member("generators"); generators != nil {
+		declaration.Generators = make([]DeclaredGenerator, 0, len(generators.items))
+		for _, generator := range generators.items {
+			declaration.Generators = append(declaration.Generators, DeclaredGenerator{
+				Name:        generator.member("name").text,
+				Description: generator.member("description").text,
+			})
+		}
+	}
 	metrics := object.member("metrics")
 	declaration.Metrics = make([]DeclaredMetric, 0, len(metrics.items))
 	for _, metric := range metrics.items {
@@ -191,7 +220,6 @@ func decodeDeclaration(object *jsonValue) Declaration {
 		}
 		declaration.Events = append(declaration.Events, declared)
 	}
-	declaration.BuiltFromBase = object.member("builtFrom") != nil
 	if install := object.member("install"); install != nil {
 		modules := install.member("modules")
 		declaration.Install = &Install{Paths: texts(install.member("paths")), Modules: make([]InstallModule, 0, len(modules.items))}
@@ -202,6 +230,15 @@ func decodeDeclaration(object *jsonValue) Declaration {
 				Version: module.member("version").text,
 			})
 		}
+		if command := install.member("command"); command != nil {
+			declaration.Install.Command = texts(command)
+		}
+	}
+	if caches := object.member("caches"); caches != nil {
+		declaration.Caches = texts(caches)
+	}
+	if secrets := object.member("secrets"); secrets != nil {
+		declaration.Secrets = texts(secrets)
 	}
 	return declaration
 }

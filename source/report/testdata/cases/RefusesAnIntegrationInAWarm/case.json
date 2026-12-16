@@ -1,0 +1,5 @@
+{
+    "description": "An Integration in a verify report whose Begin names the run reason Warm: only an Integrate integrates.",
+    "form": "File",
+    "exit": 0
+}

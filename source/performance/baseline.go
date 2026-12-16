@@ -95,7 +95,7 @@ type Metric struct {
 	Spread Spread        `json:"spread"`
 }
 
-// Previous is the Baseline a run is read against, as the runner handed it in STEWARD_BASELINE.
+// Previous is the Baseline a run is read against, as the runner handed it in STEWARD_PREVIOUS_BASELINE.
 type Previous struct {
 	Baseline Baseline
 	// Unread says why there is none to read against: none was handed, or what was handed isn't a Baseline of Schema.

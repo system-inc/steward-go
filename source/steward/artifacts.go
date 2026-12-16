@@ -23,7 +23,7 @@ func writeArtifactFile(
 ) (report.Artifact, error) {
 	cannot := func(failure error) error {
 		return fmt.Errorf("steward: the artifact %s can't be written in %s: %w",
-			name, VariableArtifacts, unwrapPath(failure))
+			name, VariableArtifactsDirectory, unwrapPath(failure))
 	}
 	written, failure := os.CreateTemp(directory, "."+name+".keeping-*")
 	if failure != nil {
@@ -51,7 +51,7 @@ func writeArtifactFile(
 		if errors.Is(failure, fs.ErrExist) {
 			return report.Artifact{}, fmt.Errorf(
 				"steward: the artifact %s can't be kept in %s, which holds a file of that name already",
-				name, VariableArtifacts)
+				name, VariableArtifactsDirectory)
 		}
 		return report.Artifact{}, cannot(failure)
 	}

@@ -19,14 +19,19 @@ import (
 const libraryModule = "github.com/system-inc/steward-go"
 
 // wholesaleReaders are the functions that hand the whole environment on rather than read a variable of it by name:
-// FromProcess builds the Environment from the process's, RunTool hands a tool the run's variables, as
-// makeWorkTreeCheckout hands the work tree's git, the machine's reads and gotest's RunGoWithVariables start a program
-// with the process's own, submit's Command and preflightCheck hand the author's to the preflight kit's own run, and
-// entry's Problems hands the process's own, every STEWARD_ variable left out, to the entry it runs. A variable is
-// named only where it is read by name, so these read none.
+// FromProcess builds the Environment from the process's, RunTool hands a tool the run's variables, the machine's reads
+// and gotest's RunGoWithVariables start a program with the process's own, submit's Command and preflightCheck hand the author's to the preflight kit's own run, and
+// entry's Problems hands the process's own, every STEWARD_ variable left out, to the entry it runs, run hands its
+// command the steward's own beside its share's, a measure sets its share's among the run's, a project's own command
+// hands its heavy work the steward's own beside its share's, and a verify's verdict keys each variable the project
+// declares, as Context.Variable reads them, and hands its keeper the run's own for the programs it runs, as the step
+// verdicts' policy hands theirs, and a step's key and its kept reads read each of the project's variables a step
+// declares or read by its name, as Context.Variable does. A variable is named only where it is read by name, so these
+// read none.
 var wholesaleReaders = []string{
-	"FromProcess", "runMachineCommand", "Context.RunTool", "makeWorkTreeCheckout", "RunGoWithVariables", "Command",
-	"preflightCheck", "Problems",
+	"FromProcess", "runMachineCommand", "Context.RunTool", "RunGoWithVariables", "Command",
+	"preflightCheck", "Problems", "runCommandHeld", "commandRun.takeMeasureShare", "ProjectCommandContext.WithPoolShare",
+	"commandRun.verdictInputs", "commandRun.readStepVerdictPolicy", "commandRun.projectVariable",
 }
 
 // TestTheDeclarationNamesEveryVariableTheLibraryReads type-checks every package of the library from its source, finds
@@ -50,9 +55,12 @@ func TestTheDeclarationNamesEveryVariableTheLibraryReads(t *testing.T) {
 			t.Error(problem)
 		}
 	}
-	declared := slices.Concat(stewardVariables, libraryVariables)
+	// The pool's variables are read by name too, and named in no declaration, since only run, measure's pool and the
+	// project's own commands read them (poolVariables).
+	declared := slices.Concat(stewardVariables, libraryVariables, poolVariables)
+	// A retired variable is read only to refuse it (retiredVariableProblem), so no declaration names it.
 	for _, name := range slices.Sorted(maps.Keys(read)) {
-		if !slices.Contains(declared, name) {
+		if !slices.Contains(declared, name) && !slices.Contains(retiredVariables, name) {
 			t.Errorf("the library reads %s, at %s, and every declaration's inputs leave it out; name it in libraryVariables", name, strings.Join(read[name], ", "))
 		}
 	}
@@ -115,7 +123,9 @@ func (checker *libraryChecker) ImportFrom(importPath string, _ string, _ types.I
 		empty.MarkComplete()
 		return empty, nil
 	}
-	return checker.check(importPath, filepath.Join(checker.root, filepath.FromSlash(relative))).types, nil
+	// An import path is the module's path and then the package's directory from the module's root, the directory
+	// above the root the walk begins at, so a name read by another package's constant, the pool's, is read.
+	return checker.check(importPath, filepath.Join(checker.root, "..", filepath.FromSlash(relative))).types, nil
 }
 
 // check type-checks the package in directory, every Go file but its tests, whatever its build constraints, so a read

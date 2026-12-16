@@ -58,11 +58,12 @@ func TestFindingsPastTheBoundAreLeftOut(t *testing.T) {
 }
 
 // TestFindingsLeftOutOfTwoStepsAreNamedInOne has two steps pass the bound between them: the one Finding more names
-// both, under the first that left one out, after the last step and before a Landing, which nothing but End may follow.
+// both, under the first that left one out, after the last step and before an Integration, which nothing but End may
+// follow.
 func TestFindingsLeftOutOfTwoStepsAreNamedInOne(t *testing.T) {
 	t.Parallel()
 	project := verifyProject(stampStep(), findingsStep("Plan", report.PhaseCheck, 1505), findingsStep("Launchers", report.PhaseCheck, 2))
-	result := landRun(t, project)
+	result := integrateRun(t, project)
 	expectExit(t, result, 0)
 	read := readLog(t, result)
 	findings := objectsOf[report.Finding](read)
@@ -74,7 +75,7 @@ func TestFindingsLeftOutOfTwoStepsAreNamedInOne(t *testing.T) {
 	}
 	described := describe(read)
 	if tail := strings.Join(described[len(described)-4:], "\n"); tail != strings.Join([]string{
-		"Ended Launchers Passed", "Finding Plan FindingsLeftOut", "Landing " + measureTree, "End Passed",
+		"Ended Launchers Passed", "Finding Plan FindingsLeftOut", "Integration " + measureTree, "End Passed",
 	}, "\n") {
 		t.Errorf("the report ends\n  %s", strings.ReplaceAll(tail, "\n", "\n  "))
 	}

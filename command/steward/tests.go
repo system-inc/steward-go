@@ -49,11 +49,12 @@ type testKey struct {
 	test       string
 }
 
-// testsEnded counts tests by how each ended.
+// testsEnded counts tests by how each ended, and replayed the tests go's test cache replayed that its kept run passed.
 type testsEnded struct {
-	passed  uint64
-	failed  uint64
-	skipped uint64
+	passed   uint64
+	failed   uint64
+	skipped  uint64
+	replayed uint64
 }
 
 // add counts other's tests among these.
@@ -61,17 +62,19 @@ func (ended *testsEnded) add(other testsEnded) {
 	ended.passed += other.passed
 	ended.failed += other.failed
 	ended.skipped += other.skipped
+	ended.replayed += other.replayed
 }
 
 // runTests runs the tests of every module the run judges with the race detector, the library's at the root and this
 // steward's own beside it, and records a Unit for each package and a Failure for each test that failed, with the
 // command that runs that test alone. The modules and their packages are those gotest.ListPackages lists, the modules
 // Build and Vet judge, and each module's tests run from its own directory, as theirs do. Every module is tested even
-// after one fails, so one run says all there is to fix. Its tests are counted under the three standard counts
+// after one fails, so one run says all there is to fix. Its tests are counted under the four standard counts
 // (steward.Context.CountTests) as gotest.RunTests counts them: every test that passed, failed or was skipped, a subtest
-// and the test holding it each one, of every package that ran rather than replayed.
+// and the test holding it each one, of every package that ran, and of every package go's test cache replayed each test
+// its kept run passed as replayed.
 func runTests(stepContext *steward.Context) error {
-	root, failure := treeUnderTest(stepContext)
+	root, failure := changeTree(stepContext)
 	if failure != nil {
 		return failure
 	}
@@ -87,7 +90,7 @@ func runTests(stepContext *steward.Context) error {
 		}
 		ran.add(moduleRan)
 	}
-	return stepContext.CountTests(ran.passed, ran.failed, ran.skipped)
+	return stepContext.CountTests(ran.passed, ran.failed, ran.skipped, ran.replayed)
 }
 
 // testModule runs one module's tests from the module's own directory and records what runTests says it does for them,
@@ -108,11 +111,15 @@ func testModule(stepContext *steward.Context, root string, module gotest.ModuleP
 	arguments := []string{"test", "-race", "-json"}
 	// Go's test cache is a kept verdict, and a run whose STEWARD_REPLAY is None reads nothing kept: -count=1 so go
 	// replays no result, and an empty `GOCACHEPROG`, which go reads as no program, so no cache program the runner
-	// hands the job answers from what another run kept.
+	// hands the job answers from what another run kept. A Warm or ReleaseCandidate run judges everything whole, so it
+	// runs -count=1 too, and keeps the cache program, since it keeps what it warms.
 	var variables map[string]string
-	if stepContext.Inputs.Replay == steward.ReplayNone {
+	switch {
+	case stepContext.Replay() == steward.ReplayNone:
 		arguments = append(arguments, "-count=1")
 		variables = map[string]string{"GOCACHEPROG": ""}
+	case gotest.RunsEveryTest(stepContext.RunReason()):
+		arguments = append(arguments, "-count=1")
 	}
 	result, failure := stepContext.RunTool(steward.Tool{Name: "go", UnderTest: true, Arguments: append(arguments, module.Packages...), Directory: directory, Variables: variables, StandardOutput: &events})
 	if failure != nil {
@@ -176,9 +183,14 @@ func testModule(stepContext *steward.Context, root string, module gotest.ModuleP
 		if failure := stepContext.Unit(unit); failure != nil {
 			return testsEnded{}, failure
 		}
-		// A package replayed from go's test cache ran none of its tests, so none is counted.
-		if packageRan, found := ended[tested.name]; found && outcome != report.StepReplayed {
-			ran.add(*packageRan)
+		if packageRan, found := ended[tested.name]; found {
+			if outcome == report.StepReplayed {
+				// A package replayed from go's test cache ran none of its tests: go's stream says each test's end as
+				// its kept run said it, so each that passed there counts as replayed, and its skips count nowhere.
+				ran.replayed += packageRan.passed
+			} else {
+				ran.add(*packageRan)
+			}
 		}
 	}
 

@@ -66,7 +66,7 @@ func typedObjects(result Result) []Object {
 
 func greenVerifyReport() []Object {
 	return []Object{
-		Begin{Command: CommandVerify, Project: "example", Commit: new(exampleCommit), Event: new(RunEventLand)},
+		Begin{Command: CommandVerify, Project: "example", Commit: new(exampleCommit), RunReason: new(RunReasonIntegrate)},
 		Machine{
 			Model:                  new("Mac16,9"),
 			Chip:                   new("Apple M4 Max"),
@@ -85,9 +85,12 @@ func greenVerifyReport() []Object {
 			Slowest: &Slowest{Name: "parse", Seconds: 0.25},
 		},
 		StepEnded{Name: "Build", Phase: PhaseBuild, Outcome: StepPassed, Seconds: 41.2},
-		StepEnded{Name: "Lint", Phase: PhaseCheck, Outcome: StepReplayed, Seconds: 0.01},
+		StepEnded{Name: "Lint", Phase: PhaseCheck, Outcome: StepReplayed, Seconds: 0.01, ReplayedFrom: &ReplayedFrom{
+			Commit: strings.Repeat("cd", 20), RunReason: RunReasonIntegrated, RecordedAtInMilliseconds: 1797307112341,
+		}},
 		StepStarted{Name: "Tests", Phase: PhaseTest},
 		Count{Name: "tests", Value: 1204, Step: new("Tests")},
+		Count{Name: CountTestsReplayed, Value: 96, Step: new("Tests")},
 		Finding{Step: "Tests", File: new("source/reader.go"), Line: new(uint64(12)), Column: new(uint64(3)), Rule: "Unused", Message: "a value is never read"},
 		Event{Name: "BlockBuilt", Fields: []EventField{
 			{Name: "block", Value: EventString("stage3")},
@@ -103,7 +106,7 @@ func greenVerifyReport() []Object {
 		Metric{Name: "tests", Unit: "s", Better: BetterLower, Measured: MeasurementUnchanged},
 		StepEnded{Name: "Speed", Phase: PhaseMeasure, Outcome: StepPassed, Seconds: 60},
 		Baseline{Value: json.RawMessage(`{"build":41.2,"names":["a","b"]}`)},
-		Landing{Tree: strings.Repeat("ab", 20), Message: "Stamp the version"},
+		Integration{Tree: strings.Repeat("ab", 20), Message: "Stamp the version"},
 		End{Outcome: OutcomePassed, Seconds: 830.1},
 	}
 }
@@ -127,9 +130,9 @@ func redReleaseReport() []Object {
 	}
 }
 
-func explainReport() []Object {
+func describeReport() []Object {
 	return []Object{
-		Begin{Command: CommandExplain, Project: "example", Commit: new(exampleCommit)},
+		Begin{Command: CommandDescribe, Project: "example", Commit: new(exampleCommit)},
 		Declaration{
 			Commands: []DeclaredCommand{
 				{Command: CommandVerify, Steps: []DeclaredStep{
@@ -138,15 +141,34 @@ func explainReport() []Object {
 				}},
 				{Command: CommandMeasure, Steps: []DeclaredStep{{Name: "Speed", Phase: PhaseMeasure}}},
 			},
+			Generators: []DeclaredGenerator{
+				{Name: "graphql schema", Description: "the GraphQL schema each worker serves"},
+				{Name: "orm schema", Description: "each database's schema, as its entities make it"},
+			},
 			Toolchains: map[string]string{"go": "1.27.4"},
-			Inputs:     []string{"STEWARD_EVENT", "STEWARD_CACHE", "EXAMPLE_ROOT"},
+			Inputs:     []string{"STEWARD_RUN_REASON", "STEWARD_CACHE_DIRECTORY", "EXAMPLE_ROOT"},
 			Metrics:    []DeclaredMetric{{Name: "build", Unit: "s", Better: BetterLower}},
 			Events: []DeclaredEvent{{Name: "BlockBuilt", Fields: []DeclaredField{
 				{Name: "block", Type: FieldString},
 				{Name: "units", Type: FieldNumber},
 				{Name: "vouched", Type: FieldBoolean},
 			}}},
+			Install: &Install{
+				Paths:   []string{"pnpm-lock.yaml"},
+				Modules: []InstallModule{{System: ModuleSystemNpm, Name: "typescript", Version: "5.7.2"}},
+				Command: []string{"pnpm", "install", "--offline", "--frozen-lockfile"},
+			},
+			Caches:  []string{".cache", "node_modules/.cache"},
+			Secrets: []string{"**/*.pem", ".env", "secrets/**"},
 		},
+		End{Outcome: OutcomePassed, Seconds: 0.2},
+	}
+}
+
+// explainReport is explain's own report: Begin and End, with nothing between.
+func explainReport() []Object {
+	return []Object{
+		Begin{Command: CommandExplain, Project: "example", Commit: new(exampleCommit)},
 		End{Outcome: OutcomePassed, Seconds: 0.2},
 	}
 }
@@ -164,6 +186,7 @@ func TestRoundTrip(t *testing.T) {
 	}{
 		{name: "GreenVerify", objects: greenVerifyReport(), exit: 0, outcome: OutcomePassed, notes: []Note{}},
 		{name: "RedRelease", objects: redReleaseReport(), exit: 1, outcome: OutcomeFailed, notes: []Note{}},
+		{name: "Describe", objects: describeReport(), exit: 0, outcome: OutcomePassed, notes: []Note{}},
 		{name: "Explain", objects: explainReport(), exit: 0, outcome: OutcomePassed, notes: []Note{}},
 	}
 	for _, report := range reports {
@@ -179,6 +202,26 @@ func TestRoundTrip(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestWriterNamesARunByItsEarlierEvent holds Begin to the name every runner's reader takes today: each run reason is
+// written as the event it maps to, never as runReason, so a reader of the earlier standard reads every Go report.
+func TestWriterNamesARunByItsEarlierEvent(t *testing.T) {
+	t.Parallel()
+	for _, mapping := range runReasonsByEvent {
+		t.Run(string(mapping.runReason), func(t *testing.T) {
+			t.Parallel()
+			encoded, failed := encodeObject(Begin{Command: CommandVerify, Project: "example", RunReason: new(mapping.runReason)}, nil)
+			if failed != nil {
+				t.Fatal(failed.reason)
+			}
+			want := `{"type":"Begin","format":"StewardReport","version":1,"command":"Verify","project":"example","event":"` +
+				mapping.event + `"}`
+			if string(encoded) != want {
+				t.Errorf("wrote %s, want %s", encoded, want)
+			}
+		})
 	}
 }
 
@@ -509,7 +552,7 @@ func TestWriterRefusesAnObjectPastItsPieces(t *testing.T) {
 		inputs[index] = strings.Repeat("i", 400)
 	}
 	objects := []Object{
-		Begin{Command: CommandExplain, Project: "example"},
+		Begin{Command: CommandDescribe, Project: "example"},
 		Declaration{Inputs: inputs},
 	}
 	var output bytes.Buffer
@@ -541,7 +584,7 @@ func TestWriterWritesAScopeAsOneLine(t *testing.T) {
 			writer := reportForm.newWriter(&output)
 			writer.SetRoots("/work/example")
 			for _, object := range []Object{
-				Begin{Command: CommandVerify, Project: "example", Event: new(RunEventAsk)},
+				Begin{Command: CommandVerify, Project: "example", RunReason: new(RunReasonLocal)},
 				StepStarted{Name: "Vet", Phase: PhaseCheck},
 				StepEnded{Name: "Vet", Phase: PhaseCheck, Outcome: StepPassed, Scope: new("3 of 9 packages:\nthe 1 changed under /work/example/wire")},
 				StepStarted{Name: "Tests", Phase: PhaseTest},
@@ -596,16 +639,16 @@ func TestWriterRefusesWhatAReaderWould(t *testing.T) {
 		{name: "SecondsNotFinite", before: []Object{begin, started}, object: StepEnded{Name: "Tests", Phase: PhaseTest, Outcome: StepPassed, Seconds: math.Inf(1)}, reason: ReasonValueNotInSet, field: "seconds"},
 		{name: "PartNotANumber", before: []Object{begin, started}, object: StepEnded{Name: "Tests", Phase: PhaseTest, Outcome: StepPassed, Seconds: 1, Parts: []Part{{Name: "a", Seconds: math.NaN()}}}, reason: ReasonValueNotInSet, field: "parts.0.seconds"},
 		{name: "ReasonOnAStepThatPassed", before: []Object{begin, started}, object: StepEnded{Name: "Tests", Phase: PhaseTest, Outcome: StepPassed, Seconds: 1, Reason: new("skipped")}, reason: ReasonFieldUnknown, field: "reason"},
-		{name: "ScopeInALand",
-			before: []Object{Begin{Command: CommandVerify, Project: "example", Event: new(RunEventLand)}, started},
+		{name: "ScopeInAnIntegrate",
+			before: []Object{Begin{Command: CommandVerify, Project: "example", RunReason: new(RunReasonIntegrate)}, started},
 			object: StepEnded{Name: "Tests", Phase: PhaseTest, Outcome: StepPassed, Seconds: 1, Scope: new("3 of 9 packages")},
 			reason: ReasonFieldUnknown, field: "scope"},
-		{name: "ScopeInAFill",
-			before: []Object{Begin{Command: CommandVerify, Project: "example", Event: new(RunEventFill)}, started},
+		{name: "ScopeInAWarm",
+			before: []Object{Begin{Command: CommandVerify, Project: "example", RunReason: new(RunReasonWarm)}, started},
 			object: StepEnded{Name: "Tests", Phase: PhaseTest, Outcome: StepPassed, Seconds: 1, Scope: new("3 of 9 packages")},
 			reason: ReasonFieldUnknown, field: "scope"},
 		{name: "ScopeOnASkippedStep",
-			before: []Object{Begin{Command: CommandVerify, Project: "example", Event: new(RunEventProof)}},
+			before: []Object{Begin{Command: CommandVerify, Project: "example", RunReason: new(RunReasonPreview)}},
 			object: StepEnded{Name: "Tests", Phase: PhaseTest, Outcome: StepSkipped, Scope: new("3 of 9 packages")},
 			reason: ReasonFieldUnknown, field: "scope"},
 		{name: "MeasuredWithoutAValue", before: []Object{begin}, object: Metric{Name: "m", Unit: "s", Better: BetterLower, Measured: MeasurementMeasured}, reason: ReasonFieldMissing, field: "value"},
@@ -619,13 +662,13 @@ func TestWriterRefusesWhatAReaderWould(t *testing.T) {
 		{name: "BaselinePastItsBound", before: []Object{begin}, object: Baseline{Value: json.RawMessage(`"` + strings.Repeat("b", baselineBound) + `"`)}, reason: ReasonFieldPastBound, field: "value"},
 		{name: "StepUnknown", before: []Object{begin}, object: Count{Name: "c", Step: new("Nowhere")}, reason: ReasonStepUnknown, field: "step"},
 		{name: "StepsThatOverlap", before: []Object{begin, started}, object: StepStarted{Name: "Build", Phase: PhaseBuild}, reason: ReasonStepOverlaps},
-		{name: "LandingOutsideVerify", before: []Object{Begin{Command: CommandMeasure, Project: "example"}}, object: Landing{Tree: exampleCommit, Message: "m"}, reason: ReasonObjectMisplaced},
-		{name: "LandingInAProof", before: []Object{Begin{Command: CommandVerify, Project: "example", Event: new(RunEventProof)}}, object: Landing{Tree: exampleCommit, Message: "m"}, reason: ReasonObjectMisplaced},
-		{name: "LandingInACut",
-			before: []Object{Begin{Command: CommandVerify, Project: "example", Event: new(RunEventCut)}},
-			object: Landing{Tree: exampleCommit, Message: "m"}, reason: ReasonObjectMisplaced},
-		{name: "EventOutsideItsSet", object: Begin{Command: CommandVerify, Project: "example", Event: new(RunEvent("Merge"))}, reason: ReasonValueNotInSet, field: "event"},
-		{name: "DeclarationOutsideExplain", before: []Object{begin}, object: Declaration{}, reason: ReasonObjectMisplaced},
+		{name: "IntegrationOutsideVerify", before: []Object{Begin{Command: CommandMeasure, Project: "example"}}, object: Integration{Tree: exampleCommit, Message: "m"}, reason: ReasonObjectMisplaced},
+		{name: "IntegrationInAPreview", before: []Object{Begin{Command: CommandVerify, Project: "example", RunReason: new(RunReasonPreview)}}, object: Integration{Tree: exampleCommit, Message: "m"}, reason: ReasonObjectMisplaced},
+		{name: "IntegrationInAReleaseCandidate",
+			before: []Object{Begin{Command: CommandVerify, Project: "example", RunReason: new(RunReasonReleaseCandidate)}},
+			object: Integration{Tree: exampleCommit, Message: "m"}, reason: ReasonObjectMisplaced},
+		{name: "RunReasonOutsideItsSet", object: Begin{Command: CommandVerify, Project: "example", RunReason: new(RunReason("Merge"))}, reason: ReasonValueNotInSet, field: "runReason"},
+		{name: "DeclarationOutsideDescribe", before: []Object{begin}, object: Declaration{}, reason: ReasonObjectMisplaced},
 		{name: "ObjectAfterEnd", before: []Object{begin, End{Outcome: OutcomePassed, Seconds: 1}}, object: Count{Name: "c"}, reason: ReasonObjectMisplaced},
 	}
 	for _, refused := range cases {

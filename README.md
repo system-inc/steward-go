@@ -6,8 +6,10 @@ Every project has a steward: its own developer and continuous integration comman
 steward verify      is this change good?
 steward measure     how fast is it, on the project's named reference?
 steward release     build, sign, package, publish
-steward generate    rebuild everything derived, then fail on drift
-steward explain     what this project checks and needs; a report in plain words
+steward generate    write every derived file from its sources
+steward describe    what this project checks and needs
+steward explain     a report in plain words
+steward run         any command, under the machine's shared budget
 ```
 
 A steward knows its project and nothing about where it runs. A terminal, a continuous integration service and a merge queue run the same command the same way, and they meet only through the report: typed lines every runner reads the same way.
@@ -38,7 +40,8 @@ This repository is judged by a steward of its own, in command/steward/, built on
 ```
 ./steward verify      gofmt, no dashes and the node version, then the build, go vet, nexus at its pin and the names
                       rule, then the race tests and the npm launcher's tests under node
-./steward explain     what it checks and needs, or a report it wrote, in plain words
+./steward describe    what it checks and needs
+./steward explain     a report it wrote, in plain words
 ```
 
 `./steward` builds command/steward from the tree, offline with the go on PATH, into a fresh directory under `TMPDIR`, and runs the binary with every argument as given, so a runner gets the steward's own exit code and both its streams. A person runs it the same way by hand. `--report <path>` writes the report to a file, and `explain <path>` reads it back. The go.work at the root is what builds the steward on the library in the same tree, and what lets `go run ./command/steward verify` run from the root too, though `go run` turns every failing exit into 1. The library's entry package holds `./steward` to the contract's entry in a test of its own.

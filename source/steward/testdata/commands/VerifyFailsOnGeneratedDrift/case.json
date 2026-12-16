@@ -1,0 +1,62 @@
+{
+    "description": "verify of a project holding generators runs the library's Generated step first in Check, writing nothing: each file that differs, that the tree lacks, or that the tree holds though its generator no longer makes it is a Generated Finding, each generator with any is one Failure, a generator that fails is a Failure and the next still runs, and the run ends Failed, exit 1.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Vet",
+                        "phase": "Check",
+                        "does": []
+                    },
+                    {
+                        "name": "Compile",
+                        "phase": "Build",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        },
+        "generators": [
+            {
+                "name": "tables",
+                "description": "the tables",
+                "files": {
+                    "generated/missing.txt": "missing\n",
+                    "generated/table.txt": "new table\n"
+                },
+                "retired": [
+                    "retired/table.txt"
+                ]
+            },
+            {
+                "name": "broken",
+                "description": "what fails",
+                "fails": "it couldn't read its source"
+            },
+            {
+                "name": "index",
+                "description": "the index",
+                "files": {
+                    "index.txt": "index\n"
+                }
+            }
+        ]
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {
+        "generated/table.txt": "old table\n",
+        "index.txt": "index\n",
+        "retired/table.txt": "old table\n"
+    }
+}

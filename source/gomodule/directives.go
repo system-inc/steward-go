@@ -2,6 +2,7 @@ package gomodule
 
 import (
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 )
@@ -58,6 +59,53 @@ func (file File) Uses() ([]Use, error) {
 		uses = append(uses, Use{Directory: read.arguments[0].text, Line: read.line})
 	}
 	return uses, nil
+}
+
+// Tool is one tool directive of a go.mod: the package it names, which `go tool` runs by its last path element, and its
+// line.
+type Tool struct {
+	// Package is the tool's package path as the go.mod writes it, unquoted when it was quoted.
+	Package string
+	// Line is the line of the go.mod the tool is named on, counted from 1.
+	Line int
+}
+
+// Name is the name `go tool <name>` runs the tool by, as the go command names it: its package's last path element, or,
+// when that element is a major version, `v2` and above with no leading zero, the element before it, so
+// example.com/lint/v2 is the tool lint while example.com/lint/v1 is the tool v1. A package path of one element is its
+// own name.
+func (tool Tool) Name() string {
+	directory, name := path.Split(tool.Package)
+	if directory != "" && isMajorVersion(name) {
+		return path.Base(path.Dir(tool.Package))
+	}
+	return name
+}
+
+// isMajorVersion says whether element is a major version element the go command names a tool past: `v` and a number
+// of 2 or more written with no leading zero, never v0, v1 or v05.
+func isMajorVersion(element string) bool {
+	digits, isVersion := strings.CutPrefix(element, "v")
+	if !isVersion || digits == "" || digits[0] == '0' || digits == "1" {
+		return false
+	}
+	return strings.Trim(digits, "0123456789") == ""
+}
+
+// Tools are a go.mod's tool directives, one to a line and in a block, in the order the file gives them. A tool that
+// doesn't name one package is refused, as the go command refuses it.
+func (file File) Tools() ([]Tool, error) {
+	tools := []Tool{}
+	for _, read := range file.directives {
+		if read.keyword != "tool" {
+			continue
+		}
+		if len(read.arguments) != 1 || read.arguments[0].punctuation || read.arguments[0].text == "" {
+			return nil, fmt.Errorf("%s line %d is a tool directive that doesn't name one package", file.name, read.line)
+		}
+		tools = append(tools, Tool{Package: read.arguments[0].text, Line: read.line})
+	}
+	return tools, nil
 }
 
 // Replace is one replace directive, `Path [Version] => NewPath [NewVersion]`: the module it replaces, at Version or,

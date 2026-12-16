@@ -1,0 +1,40 @@
+{
+    "description": "describe checks each cache the project declares against the tree of the commit it describes, and a cache that commit tracks is refused, exit 2, naming it, since what git tracks is source: its Declaration still names the caches, sorted.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        },
+        "caches": [
+            "build",
+            ".cache"
+        ]
+    },
+    "arguments": [
+        "describe"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {
+        ".gitignore": "/.cache/\n",
+        ".cache/kept.txt": "ignored\n",
+        "README.md": "hello\n",
+        "build/output.txt": "committed\n"
+    },
+    "git": {
+        "staged": []
+    }
+}

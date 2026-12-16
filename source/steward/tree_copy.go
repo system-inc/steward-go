@@ -11,8 +11,8 @@ import (
 	"unicode/utf8"
 )
 
-// The bounds a copied tree is held to (libraries/nexus/source/steward/contract/Commands.md, Inputs, Where a candidate
-// is copied, the third wall), so a candidate can't make a copy take the machine's disk or its time. A copy past any of
+// The bounds a copied tree is held to (libraries/nexus/source/steward/contract/Commands.md, Inputs, Where a change
+// is copied, the third wall), so a change can't make a copy take the machine's disk or its time. A copy past any of
 // them is refused, naming the bound. They count as nexus's copy counts them.
 const (
 	// CopiedTreeFilesMost is how many entries a copied tree may hold, a file, a link, a directory and a submodule each
@@ -58,10 +58,6 @@ type treeCopyOptions struct {
 	// readOnly leaves no file or directory of the tree writable once it is copied: files 0444, or 0555 when the tree
 	// records them executable, and directories 0555.
 	readOnly bool
-	// directoriesWritable, beside readOnly, leaves every directory of the tree its owner's write permission while each
-	// file stays read-only, as the run's work tree is copied: a step adds what it makes beside the files, but changes
-	// none of them by writing it.
-	directoriesWritable bool
 	// submodules copies each gitlink with its commit's tree, read from the history's own store or from the repositories
 	// under its modules directory, where git keeps a submodule's objects. Without it, each gitlink is copied as an
 	// empty directory, as git's own checkout leaves a submodule it wasn't asked to fill.
@@ -122,7 +118,7 @@ type treeCopier struct {
 }
 
 // copyTree copies the tree commit records into directory, which it makes, from the objects of the git directory, with
-// no git on the machine and no network, behind the walls of Where a candidate is copied. Every write goes through a
+// no git on the machine and no network, behind the walls of Where a change is copied. Every write goes through a
 // handle rooted at directory, so nothing is written outside it; a file is written once with its blob's bytes, and a
 // link is made last, as a link, once every file and directory is there, so copying follows none. Each object is held to
 // its name as it is read, whichever store answers.
@@ -163,10 +159,10 @@ func copyTree(gitDirectory string, commit string, directory string, options tree
 			return copiedTree{}, copier.writeFailed(link.path, failure)
 		}
 	}
-	if options.readOnly && !options.directoriesWritable {
+	if options.readOnly {
 		// The modes leave nothing writable to the run's accounts, the way the contract's first wall says. The run's own
 		// account owns what it copied, so code it runs could give a mode back; a second account, which owns the tree
-		// and runs nothing of the candidate's, is what makes the wall absolute, and is the runner's to bring
+		// and runs nothing of the change's, is what makes the wall absolute, and is the runner's to bring
 		// (#dwnp5t8). Each directory's write permission goes last, deepest first, once nothing more is copied in it.
 		for _, copiedDirectory := range slices.Backward(copier.directories) {
 			if failure := copier.root.Chmod(filepath.FromSlash(copiedDirectory), 0o555); failure != nil {
@@ -430,7 +426,7 @@ func joinUnder(prefix string, name string) string {
 
 // submoduleGitDirectories are the git directories where a repository keeps its submodules' own repositories: under
 // its modules directory, by each submodule's name, a nested submodule's under its parent's own modules, in name order,
-// never through .gitmodules, whose names the candidate wrote. The repository's own git directory is looked under first
+// never through .gitmodules, whose names the change wrote. The repository's own git directory is looked under first
 // and then its common one, since a linked worktree keeps its submodules under its own. A directory is a git directory
 // when it holds an objects directory and a HEAD file, as git's own are. Links are never followed, and a directory that
 // can't be listed holds none, so a commit only it holds is refused as one the history doesn't hold, never fetched.

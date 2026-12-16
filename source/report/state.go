@@ -12,9 +12,10 @@ type reportState struct {
 	declaration *EventDeclaration
 	objectCount int
 	command     string
-	// event is the event Begin names, empty when it names none. A Landing follows only a Land's Begin, or one naming
-	// none, and a StepEnded says its scope only after a Proof's, an Ask's, or one naming none, which means Ask.
-	event         string
+	// runReason is the run reason Begin names, by runReason or by the earlier standard's event, empty when it names none.
+	// An Integration follows only an Integrate's Begin, or one naming none, and a StepEnded says its scope only after a
+	// Preview's, a Local's, or one naming none, which means Local.
+	runReason     string
 	typeCounts    map[ObjectType]int
 	openStep      *stepKey
 	started       map[string]bool
@@ -22,14 +23,14 @@ type reportState struct {
 	stepOrder     []string
 	notedSteps    map[string]bool
 	anyStep       bool
-	// landingHeld is true once a step ended Failed, or Skipped in a phase other than Measure, since a Landing may
-	// follow neither: a measurement never holds back a verify, and every other skip does.
-	landingHeld  bool
-	seenMachine  bool
-	seenBaseline bool
-	seenLanding  bool
-	endOutcome   *Outcome
-	failureSteps map[string]bool
+	// integrationHeld is true once a step ended Failed, or Skipped in a phase other than Measure, since an Integration
+	// may follow neither: a measurement never holds back a verify, and every other skip does.
+	integrationHeld bool
+	seenMachine     bool
+	seenBaseline    bool
+	seenIntegration bool
+	endOutcome      *Outcome
+	failureSteps    map[string]bool
 	// reportHash is the sha256 of every object's text, each followed by a newline, as the end line checks.
 	reportHash hash.Hash
 }
@@ -58,7 +59,7 @@ func (state *reportState) admit(text []byte) (*jsonValue, ObjectType, *finding) 
 	if !parsed {
 		return nil, "", &finding{reason: ReasonNotJson}
 	}
-	objectType, failed := checkObjectShape(object, len(text), state.event)
+	objectType, failed := checkObjectShape(object, len(text), state.runReason)
 	if failed != nil {
 		return nil, "", failed
 	}
@@ -77,15 +78,17 @@ func (state *reportState) checkPlace(object *jsonValue, objectType ObjectType) *
 	if (number == 1) != (objectType == TypeBegin) {
 		return &finding{reason: ReasonFirstNotBegin}
 	}
-	isExplainSecond := state.command == string(CommandExplain) && number == 2
+	// A Declaration is a Describe report's second object, and appears in no other.
+	isDescribeSecond := number == 2 && state.command == string(CommandDescribe)
 	misplaced := state.endOutcome != nil ||
-		(state.seenLanding && objectType != TypeEnd) ||
+		(state.seenIntegration && objectType != TypeEnd) ||
 		(objectType == TypeMachine && (state.seenMachine || state.anyStep)) ||
 		(objectType == TypeBaseline && state.seenBaseline) ||
-		(isExplainSecond && objectType != TypeDeclaration) ||
-		(objectType == TypeDeclaration && !isExplainSecond) ||
-		(objectType == TypeLanding && (state.seenLanding || state.command != string(CommandVerify) || (state.event != "" && state.event != string(RunEventLand)) ||
-			state.openStep != nil || state.landingHeld))
+		(isDescribeSecond && objectType != TypeDeclaration) ||
+		(objectType == TypeDeclaration && !isDescribeSecond) ||
+		(objectType == TypeIntegration && (state.seenIntegration || state.command != string(CommandVerify) ||
+			(state.runReason != "" && state.runReason != string(RunReasonIntegrate)) ||
+			state.openStep != nil || state.integrationHeld))
 	if misplaced {
 		return &finding{reason: ReasonObjectMisplaced}
 	}
@@ -193,15 +196,13 @@ func (state *reportState) accept(object *jsonValue, objectType ObjectType, text 
 	switch objectType {
 	case TypeBegin:
 		state.command = object.member("command").text
-		if event := object.member("event"); event != nil {
-			state.event = event.text
-		}
+		state.runReason = string(beginRunReason(object))
 	case TypeMachine:
 		state.seenMachine = true
 	case TypeBaseline:
 		state.seenBaseline = true
-	case TypeLanding:
-		state.seenLanding = true
+	case TypeIntegration:
+		state.seenIntegration = true
 	case TypeEnd:
 		outcome := Outcome(object.member("outcome").text)
 		state.endOutcome = &outcome
@@ -218,7 +219,7 @@ func (state *reportState) accept(object *jsonValue, objectType ObjectType, text 
 		}
 		state.endedOutcomes[name] = outcome
 		if outcome == StepFailed || (outcome == StepSkipped && object.member("phase").text != string(PhaseMeasure)) {
-			state.landingHeld = true
+			state.integrationHeld = true
 		}
 		state.noteStep(name)
 	case TypeFailure:

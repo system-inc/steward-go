@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/system-inc/steward-go/source/report"
 )
@@ -24,7 +25,8 @@ const (
 // reportToLog is the --report destination that prints the report framed on standard output.
 const reportToLog = "Log"
 
-// commandWords are the standard commands as a person types them, in the order the contract lists them.
+// commandWords are the standard commands that print a report, as a person types them, in the order the contract lists
+// them. Generate and run judge nothing and print none, and Run reaches each before these are read.
 var commandWords = []struct {
 	word        string
 	command     report.Command
@@ -33,12 +35,12 @@ var commandWords = []struct {
 	{word: "verify", command: report.CommandVerify, description: "is this change good?"},
 	{word: "measure", command: report.CommandMeasure, description: "how fast is it, on the project's named reference?"},
 	{word: "release", command: report.CommandRelease, description: "build, sign, package, publish"},
-	{word: "generate", command: report.CommandGenerate, description: "rebuild everything derived, then fail on drift"},
-	{word: "explain", command: report.CommandExplain, description: "what this project checks and needs; a report in plain words"},
+	{word: "describe", command: report.CommandDescribe, description: "what this project checks and needs"},
+	{word: "explain", command: report.CommandExplain, description: "a report in plain words"},
 }
 
-// flagNamePattern is a flag's name: small letters and digits, words joined by single dashes.
-var flagNamePattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+// wordPattern is a flag's name and a generator's word: small letters and digits, words joined by single dashes.
+var wordPattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
 
 // invocation is what the arguments asked for. Parsing reads as far as it can past a problem, so a refused
 // run still knows its command and where its report goes, and can write a report that says Refused.
@@ -46,7 +48,7 @@ type invocation struct {
 	// command is empty when the arguments name no command this package knows.
 	command report.Command
 	word    string
-	// held is the project's command, nil for explain and for a command the project doesn't hold.
+	// held is the project's command, nil for describe, explain and a command the project doesn't hold.
 	held *Command
 	help bool
 	// reportDestination is nil when no --report was given.
@@ -87,8 +89,6 @@ func heldCommand(project Project, command report.Command) *Command {
 		return project.Measure
 	case report.CommandRelease:
 		return project.Release
-	case report.CommandGenerate:
-		return project.Generate
 	}
 	return nil
 }
@@ -98,7 +98,7 @@ func heldCommand(project Project, command report.Command) *Command {
 func parseArguments(project Project, arguments []string) invocation {
 	parsed := invocation{flags: map[string]string{}}
 	if len(arguments) == 0 {
-		parsed.commandProblem = errors.New("no command was given; name one of " + commandList())
+		parsed.commandProblem = errors.New("no command was given; name one of " + commandList(project))
 		return parsed
 	}
 	if arguments[0] == "--"+flagHelp {
@@ -117,10 +117,10 @@ func parseArguments(project Project, arguments []string) invocation {
 		}
 	}
 	if parsed.command == "" {
-		parsed.commandProblem = fmt.Errorf("%q is no command; name one of %s", arguments[0], commandList())
+		parsed.commandProblem = fmt.Errorf("%q is no command; name one of %s", arguments[0], commandList(project))
 		return parsed
 	}
-	if parsed.command != report.CommandExplain {
+	if parsed.command != report.CommandDescribe && parsed.command != report.CommandExplain {
 		parsed.held = heldCommand(project, parsed.command)
 		if parsed.held == nil {
 			parsed.commandProblem = fmt.Errorf("this project doesn't hold %s", parsed.word)
@@ -207,6 +207,11 @@ func parseArguments(project Project, arguments []string) invocation {
 		}
 		parsed.flags[name] = value
 	}
+	// Explain reads a report, so one given none is refused, pointing at describe, which prints the project's declaration.
+	// Asking for help reads no report, and needs none.
+	if parsed.command == report.CommandExplain && !parsed.help && parsed.path == "" {
+		refuse(errors.New("explain reads a report and was given none; steward describe prints this project's declaration"))
+	}
 	// Publishing can't be taken back, so release names the version it publishes before any step runs. Asking
 	// for help runs no step, and needs no version.
 	if parsed.command == report.CommandRelease && parsed.held != nil && !parsed.help {
@@ -217,17 +222,26 @@ func parseArguments(project Project, arguments []string) invocation {
 	return parsed
 }
 
-func commandList() string {
-	words := make([]string, 0, len(commandWords))
-	for _, known := range commandWords {
-		words = append(words, known.word)
+// commandList names every command a person may type first: the standard ones, then the project's own by their first
+// words.
+func commandList(project Project) string {
+	list := strings.Join(standardWords(), ", ")
+	if len(project.Commands) == 0 {
+		return list
 	}
-	return strings.Join(words, ", ")
+	own := make([]string, len(project.Commands))
+	for index, command := range project.Commands {
+		own[index] = command.Name
+	}
+	return list + ", or one of the project's own: " + strings.Join(own, ", ")
 }
 
 // validateProject refuses a project whose declaration a report couldn't hold or a person couldn't call: an input the
-// library reads itself, a step with no name, a name used twice, a phase outside the contract's set, a step with
-// nothing to run, or a flag whose name is malformed, repeated or already taken.
+// library reads itself, a step with no name, a name used twice or one of the library's own steps', a phase outside the
+// contract's set, a step with nothing to run, a step whose declared reads stepReadsProblem refuses, a flag whose name is
+// malformed, repeated or already taken, generators generatorsProblem refuses, the project's own commands
+// projectCommandsProblem refuses, or caches or secret patterns a declaration couldn't hold (cachesProblem,
+// secretsProblem).
 func validateProject(project Project) error {
 	for _, input := range project.Inputs {
 		if slices.Contains(stewardVariables, input) || slices.Contains(libraryVariables, input) {
@@ -244,7 +258,7 @@ func validateProject(project Project) error {
 			switch {
 			case step.Name == "":
 				return fmt.Errorf("the project's %s step %d has no name", known.word, index+1)
-			case step.Name == FirstParentStepName:
+			case step.Name == FirstParentStepName, step.Name == GeneratedStepName, step.Name == SecretsStepName:
 				return fmt.Errorf("the project's %s names a step %s, which is the library's own step's name", known.word, step.Name)
 			case names[step.Name]:
 				return fmt.Errorf("the project's %s names two steps %q, and a report holds each name once", known.word, step.Name)
@@ -254,10 +268,9 @@ func validateProject(project Project) error {
 				return fmt.Errorf("the project's %s step %q has nothing to run", known.word, step.Name)
 			case step.Alongside && step.Phase == report.PhaseMeasure:
 				return fmt.Errorf("the project's %s step %q runs alongside others in the Measure phase, and a number taken while other steps share the cores is noise", known.word, step.Name)
-			case step.Alongside && known.command == report.CommandGenerate:
-				return fmt.Errorf("the project's generate step %q runs alongside others, and a step that writes the project's tree runs alone", step.Name)
-			case step.WritesOnlyItsScratch && !step.Alongside:
-				return fmt.Errorf("the project's %s step %q says WritesOnlyItsScratch, which says something only of a step that runs alongside others", known.word, step.Name)
+			}
+			if problem := stepReadsProblem(project, known.word, step); problem != nil {
+				return problem
 			}
 			names[step.Name] = true
 		}
@@ -270,7 +283,7 @@ func validateProject(project Project) error {
 		}
 		for _, flag := range held.Flags {
 			switch {
-			case !flagNamePattern.MatchString(flag.Name):
+			case !wordPattern.MatchString(flag.Name):
 				return fmt.Errorf("the project's %s flag %q isn't a flag's name: small letters and digits, joined by dashes, given without its leading dashes", known.word, flag.Name)
 			case flagNames[flag.Name]:
 				return fmt.Errorf("the project's %s flag --%s is taken already, by %s itself or by another of the project's flags", known.word, flag.Name, known.word)
@@ -278,16 +291,48 @@ func validateProject(project Project) error {
 			flagNames[flag.Name] = true
 		}
 	}
+	if problem := generatorsProblem(project.Generators); problem != nil {
+		return problem
+	}
+	if problem := projectCommandsProblem(project.Commands); problem != nil {
+		return problem
+	}
+	if problem := cachesProblem(project.Caches); problem != nil {
+		return problem
+	}
+	if problem := secretsProblem(project.Secrets); problem != nil {
+		return problem
+	}
 	return checkToolchainVersions(project)
 }
 
-// writeHelp says what each command the project holds does, or what one command does and every flag it takes.
+// writeHelp says what each standard command the project holds does and, in a list of their own, each of its own
+// commands and groups by its first word, or what one command does and every flag it takes.
 func writeHelp(destination io.Writer, project Project, parsed invocation) {
 	if parsed.command == "" {
+		// Both lists line up on one column, so the project's own commands read beside the standard ones and apart.
+		width := 10
+		for _, command := range project.Commands {
+			width = max(width, utf8.RuneCountInString(plain(command.Name)))
+		}
 		fmt.Fprintf(destination, "steward <command> [flags]\n\n")
 		for _, known := range commandWords {
-			if known.command == report.CommandExplain || heldCommand(project, known.command) != nil {
-				fmt.Fprintf(destination, "  %-10s %s\n", known.word, known.description)
+			if known.command == report.CommandDescribe || known.command == report.CommandExplain || heldCommand(project, known.command) != nil {
+				fmt.Fprintf(destination, "  %-*s %s\n", width, known.word, known.description)
+			}
+		}
+		// Generate is held by a project holding a generator, and every steward gives run, for which a project declares
+		// nothing.
+		if len(project.Generators) > 0 {
+			fmt.Fprintf(destination, "\nThe standard commands that judge nothing:\n  %-*s %s\n", width, generateWord, generateDescription)
+		} else {
+			fmt.Fprintf(destination, "\nThe standard command that judges nothing:\n")
+		}
+		fmt.Fprintf(destination, "  %-*s %s\n", width, runWord, runDescription)
+		if len(project.Commands) > 0 {
+			fmt.Fprintf(destination, "\nThe project's own commands, which give no verdict:\n")
+			for _, command := range project.Commands {
+				fmt.Fprintf(destination, "  %-*s %s\n", width, plain(command.Name), plain(command.Description))
 			}
 		}
 		fmt.Fprintf(destination, "\nsteward <command> --help says what a command takes.\n")
@@ -299,14 +344,14 @@ func writeHelp(destination io.Writer, project Project, parsed invocation) {
 		}
 		usage := "steward " + known.word + " [flags]"
 		if known.command == report.CommandExplain {
-			usage = "steward explain [<report>] [flags]"
+			usage = "steward explain <report> [flags]"
 		}
 		fmt.Fprintf(destination, "%s\n\n%s\n", usage, capitalized(known.description))
 		if known.command == report.CommandExplain {
-			fmt.Fprintf(destination, "\nWith no report, says what this project checks and needs. With a report, a file or a log holding\nframes, says in plain words what ran, what failed and why, and what was measured.\n")
+			fmt.Fprintf(destination, "\nReads a report, a file or a log holding frames, and says in plain words what ran, what failed and\nwhy, and what was measured.\n")
 		}
 	}
-	// The steps are said as explain's declaration holds them, in the order they run, so help and explain
+	// The steps are said as describe's declaration holds them, in the order they run, so help and describe
 	// never tell a person two different things.
 	for _, declared := range declarationOf(project).Commands {
 		if declared.Command != parsed.command {

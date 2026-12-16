@@ -90,6 +90,71 @@ func TestUsesReadsBothForms(t *testing.T) {
 	}
 }
 
+// TestToolsReadsBothForms reads a go.mod's tool directives, one to a line and in a block, quoted or bare, each with its
+// line, passing over comments and every other directive.
+func TestToolsReadsBothForms(t *testing.T) {
+	t.Parallel()
+	goMod := strings.Join([]string{
+		"module example.com/project",
+		"",
+		"// tool example.com/project/commented",
+		"tool example.com/project/steward // the steward",
+		"tool (",
+		"\texample.com/project/other",
+		"\t// example.com/project/inside a comment",
+		"\t\"example.com/project/quoted\"",
+		")",
+		"require example.com/outside v1.0.0",
+	}, "\n")
+	want := []Tool{
+		{Package: "example.com/project/steward", Line: 4}, {Package: "example.com/project/other", Line: 6},
+		{Package: "example.com/project/quoted", Line: 8},
+	}
+	if got, failure := parsedMod(t, goMod).Tools(); failure != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("Tools is %+v, %v, want %+v", got, failure, want)
+	}
+	if got, failure := parsedMod(t, "module example.com/project\n").Tools(); failure != nil || len(got) != 0 {
+		t.Errorf("a go.mod with no tool directives has the tools %+v, %v, want none", got, failure)
+	}
+	refused := map[string]string{
+		"tool\n":                                 "go.mod line 1 is a tool directive that doesn't name one package",
+		"tool example.com/one example.com/two\n": "go.mod line 1 is a tool directive that doesn't name one package",
+		"tool (\n\t\"\"\n)\n":                    "go.mod line 2 is a tool directive that doesn't name one package",
+		"tool example.com/one,\n":                "go.mod line 1 is a tool directive that doesn't name one package",
+	}
+	for content, says := range refused {
+		if got, failure := parsedMod(t, content).Tools(); failure == nil || failure.Error() != says {
+			t.Errorf("Tools of %q is %+v, %v, want it refused saying %q", content, got, failure, says)
+		}
+	}
+}
+
+// TestAToolIsNamedAsTheGoCommandNamesIt names a tool by its package's last path element, past a major version element
+// of v2 and above written with no leading zero, and never past v0, v1, a leading zero or a version that is no number,
+// as the go command's exeFromImportPath does.
+func TestAToolIsNamedAsTheGoCommandNamesIt(t *testing.T) {
+	t.Parallel()
+	for packagePath, want := range map[string]string{
+		"example.com/project/steward":       "steward",
+		"example.com/project/steward/v2":    "steward",
+		"example.com/project/steward/v10":   "steward",
+		"example.com/project/v3/steward/v3": "steward",
+		"example.com/project/steward/v1":    "v1",
+		"example.com/project/steward/v0":    "v0",
+		"example.com/project/steward/v02":   "v02",
+		"example.com/project/steward/v2a":   "v2a",
+		"example.com/project/steward/v":     "v",
+		"example.com/project/steward/v2/v3": "v2",
+		"example.com/project/steward/lint":  "lint",
+		"steward":                           "steward",
+		"v2":                                "v2",
+	} {
+		if got := (Tool{Package: packagePath}).Name(); got != want {
+			t.Errorf("the tool %s is named %q, want %q", packagePath, got, want)
+		}
+	}
+}
+
 // TestReplacesReadsBothForms reads a go.mod's replace directives, one to a line and in a block, quoted or bare, each
 // with its versions and line, and says which a directory replaces.
 func TestReplacesReadsBothForms(t *testing.T) {
@@ -195,6 +260,52 @@ func TestTheGrammarRefusesWhatTheGoCommandRefuses(t *testing.T) {
 				t.Errorf("%q read as %s answers %v, want it refused saying %q", refused.content, name, failure, refused.says)
 			}
 		})
+	}
+}
+
+// TestParseSumReadsEachLine reads a go.sum's zip lines and go.mod lines apart, past blank lines and spaces, joins two
+// files' lines, and refuses a line that isn't a module, a version and a hash, and a version that isn't one, naming the
+// file and the line.
+func TestParseSumReadsEachLine(t *testing.T) {
+	t.Parallel()
+	sums, failure := ParseSum("go.sum", []byte("example.com/both v1.0.0 h1:zip=\nexample.com/both v1.0.0/go.mod h1:mod=\n\n"+
+		"  example.com/graph v0.2.0/go.mod   h1:mod=\r\n"))
+	if failure != nil {
+		t.Fatalf("ParseSum refused it: %v", failure)
+	}
+	other, failure := ParseSum("tools/go.sum", []byte("example.com/tool v2.0.0 h1:zip=\n"))
+	if failure != nil {
+		t.Fatalf("ParseSum refused the other: %v", failure)
+	}
+	joined := sums.Join(other)
+	for _, row := range []struct {
+		module, version string
+		zip, goMod      bool
+	}{
+		{"example.com/both", "v1.0.0", true, true},
+		{"example.com/graph", "v0.2.0", false, true},
+		{"example.com/tool", "v2.0.0", true, false},
+		{"example.com/both", "v1.1.0", false, false},
+		{"example.com/absent", "v1.0.0", false, false},
+	} {
+		if zip, goMod := joined.HoldsZip(row.module, row.version), joined.HoldsGoMod(row.module, row.version); zip != row.zip ||
+			goMod != row.goMod {
+			t.Errorf("%s %s holds a zip line %t and a go.mod line %t, want %t and %t", row.module, row.version, zip, goMod,
+				row.zip, row.goMod)
+		}
+	}
+	if (Sums{}).HoldsZip("example.com/both", "v1.0.0") || sums.HoldsZip("example.com/tool", "v2.0.0") {
+		t.Error("a go.sum holds a line it doesn't read")
+	}
+	for content, says := range map[string]string{
+		"example.com/two v1.0.0\n":                    "go.sum line 1 holds 2 fields",
+		"\nexample.com/four v1.0.0 h1:a= extra\n":     "go.sum line 2 holds 4 fields",
+		"example.com/bare 1.0.0 h1:a=\n":              `go.sum line 1 names the version "1.0.0"`,
+		"example.com/nested v1.0.0/other.mod h1:a=\n": `go.sum line 1 names the version "v1.0.0/other.mod"`,
+	} {
+		if _, failure := ParseSum("go.sum", []byte(content)); failure == nil || !strings.Contains(failure.Error(), says) {
+			t.Errorf("ParseSum(%q) answered %v, want a refusal saying %q", content, failure, says)
+		}
 	}
 }
 

@@ -653,7 +653,7 @@ func TestSubmitsPreflightRefusesAMergeThatChangesNothing(t *testing.T) {
 	_, content, _ := strings.Cut(inflated.String(), "\x00")
 	world.tree = strings.TrimPrefix(strings.SplitN(content, "\n", 2)[0], "tree ")
 	ran := world.submit(declared(), standardArguments...)
-	if ran.exit != 1 || !strings.Contains(ran.errors, "so landing it changes nothing") {
+	if ran.exit != 1 || !strings.Contains(ran.errors, "so integrating it changes nothing") {
 		t.Errorf("a merge that changes nothing exited %d, saying\n%s", ran.exit, ran.errors)
 	}
 	expectNothingPushed(t, world)
@@ -773,15 +773,16 @@ func withPreflight(declaration Declaration, steps ...steward.Step) Declaration {
 	return declaration
 }
 
-// A project's own step of the merge's preflight runs after the kit's, in its Land of the merge, reading the merge as
-// the candidate and what it was merged onto as the base; one that fails says its line and stops submit before the
+// A project's own step of the merge's preflight runs after the kit's, in its Integrate run of the merge, reading the
+// merge as the change and what it was merged onto as the base; one that fails says its line and stops submit before the
 // project's checks, with nothing pushed.
 func TestSubmitsPreflightRunsTheProjectsOwnStepsOnTheMerge(t *testing.T) {
 	t.Parallel()
 	world := newWorld(t, "Measure the module")
-	var candidate, base string
+	var change, base string
 	scan := steward.Step{Name: "MessageScan", Phase: report.PhasePreflight, Run: func(stepContext *steward.Context) error {
-		candidate, base = *stepContext.Inputs.Candidate, *stepContext.Inputs.Base
+		change, _ = stepContext.ChangeCommit()
+		base = *stepContext.BaseCommit()
 		return stepContext.Fail(report.Failure{Message: "the merge's message holds a word the scan refuses"})
 	}}
 	ran := world.submit(withPreflight(declared(Program("the tests", "tests")), scan), standardArguments...)
@@ -791,8 +792,8 @@ func TestSubmitsPreflightRunsTheProjectsOwnStepsOnTheMerge(t *testing.T) {
 	if !strings.Contains(ran.errors, subjectsStepName+" Passed") || strings.Index(ran.errors, subjectsStepName+" Passed") > strings.Index(ran.errors, "MessageScan Failed") {
 		t.Errorf("the project's step didn't run after the kit's:\n%s", ran.errors)
 	}
-	if candidate == "" || candidate == world.head || base != world.onto {
-		t.Errorf("the step read the candidate %s and the base %s, want the merge onto %s", candidate, base, world.onto)
+	if change == "" || change == world.head || base != world.onto {
+		t.Errorf("the step read the change %s and the base %s, want the merge onto %s", change, base, world.onto)
 	}
 	if !strings.Contains(ran.output, "submit: the tests: not run\n") || world.askedAny("tests") {
 		t.Errorf("the project's checks ran after its preflight step failed:\n%s", ran.output)
@@ -867,9 +868,10 @@ func TestSubmitSquashesTheHeadIntoOneCommitOnTheBase(t *testing.T) {
 	world := newWorld(t, "measure the module")
 	world.subjects = []string{"measure the module", "Gate it", "Fix the gate"}
 	var checked string
-	var candidate, base string
+	var change, base string
 	scan := steward.Step{Name: "MessageScan", Phase: report.PhasePreflight, Run: func(stepContext *steward.Context) error {
-		candidate, base = *stepContext.Inputs.Candidate, *stepContext.Inputs.Base
+		change, _ = stepContext.ChangeCommit()
+		base = *stepContext.BaseCommit()
 		return nil
 	}}
 	declaration := withPreflight(squashDeclared(Check{Said: "the head", Run: func(checking *Checking) (string, error) {
@@ -896,8 +898,8 @@ func TestSubmitSquashesTheHeadIntoOneCommitOnTheBase(t *testing.T) {
 	if squashes, merges := world.commitTrees(); squashes != 1 || merges != 1 {
 		t.Errorf("commit-tree made %d squashes and %d merges, want the squash and the preflight's merge of it", squashes, merges)
 	}
-	if checked != squash || candidate == "" || base != world.onto || !strings.Contains(world.readCommit(candidate), "\nparent "+world.onto+"\nparent "+squash+"\n") {
-		t.Errorf("the check read %s, and the preflight the candidate %s on %s, want the squash %s and its merge onto %s", checked, candidate, base, squash, world.onto)
+	if checked != squash || change == "" || base != world.onto || !strings.Contains(world.readCommit(change), "\nparent "+world.onto+"\nparent "+squash+"\n") {
+		t.Errorf("the check read %s, and the preflight the change %s on %s, want the squash %s and its merge onto %s", checked, change, base, squash, world.onto)
 	}
 	if !strings.Contains(ran.errors, subjectsStepName+" Passed") || !strings.Contains(ran.errors, notHeldStepName+" Passed") {
 		t.Errorf("the preflight kit didn't pass the squash:\n%s", ran.errors)

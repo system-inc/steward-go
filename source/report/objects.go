@@ -25,7 +25,7 @@ const (
 	TypeBaseline    ObjectType = "Baseline"
 	TypeEvent       ObjectType = "Event"
 	TypeDeclaration ObjectType = "Declaration"
-	TypeLanding     ObjectType = "Landing"
+	TypeIntegration ObjectType = "Integration"
 	TypeEnd         ObjectType = "End"
 )
 
@@ -41,12 +41,13 @@ type Object interface {
 // Command is the standard command a report was printed by.
 type Command string
 
-// The five standard commands of libraries/nexus/source/steward/contract/Commands.md.
+// The standard commands of libraries/nexus/source/steward/contract/Commands.md that print a report. Generate and run
+// judge nothing and print none.
 const (
 	CommandVerify   Command = "Verify"
 	CommandMeasure  Command = "Measure"
 	CommandRelease  Command = "Release"
-	CommandGenerate Command = "Generate"
+	CommandDescribe Command = "Describe"
 	CommandExplain  Command = "Explain"
 )
 
@@ -116,29 +117,32 @@ const (
 	MeasurementNotQuiet Measurement = "NotQuiet"
 )
 
-// RunEvent is why a steward ran, as a runner says it in STEWARD_EVENT and Begin names it.
-type RunEvent string
+// RunReason is why a steward ran, as a runner says it in STEWARD_RUN_REASON. A Begin names it by runReason or by the
+// earlier standard's event it maps to, the name steward-go's writer gives it.
+type RunReason string
 
-// The events of libraries/nexus/source/steward/contract/Commands.md, Inputs, in the order it lists them.
+// The run reasons of libraries/nexus/source/steward/contract/Commands.md, Inputs, in the order it lists them.
 const (
-	// RunEventLand judges a candidate before it lands.
-	RunEventLand RunEvent = "Land"
-	// RunEventProof judges a candidate for a merge that may never land: it keeps only the verdicts, and lands, pushes
-	// and ships nothing.
-	RunEventProof RunEvent = "Proof"
-	// RunEventFill judges the base itself, to warm what's kept. It measures nothing and lands nothing.
-	RunEventFill RunEvent = "Fill"
-	// RunEventCut judges the base itself as the commit a release will be cut from, named as the base with no
-	// candidate. It lands nothing, and a project's steward may run only some of verify's steps on it.
-	RunEventCut RunEvent = "Cut"
-	// RunEventPush runs after a change landed.
-	RunEventPush RunEvent = "Push"
-	// RunEventAsk is a run asked for by hand, and the event when none is given.
-	RunEventAsk RunEvent = "Ask"
+	// RunReasonIntegrate judges a change before it is integrated.
+	RunReasonIntegrate RunReason = "Integrate"
+	// RunReasonPreview judges a change for a merge that may never be integrated: it keeps only the verdicts, and
+	// integrates, pushes and ships nothing.
+	RunReasonPreview RunReason = "Preview"
+	// RunReasonWarm judges the base itself, to warm what's kept. It measures nothing and integrates nothing.
+	RunReasonWarm RunReason = "Warm"
+	// RunReasonReleaseCandidate judges the base itself as the commit a release will be cut from, named as the base with
+	// no change. It integrates nothing, and a project's steward may run only some of verify's steps on it.
+	RunReasonReleaseCandidate RunReason = "ReleaseCandidate"
+	// RunReasonIntegrated runs after a change was integrated.
+	RunReasonIntegrated RunReason = "Integrated"
+	// RunReasonLocal is a run a person started, and the run reason when none is given.
+	RunReasonLocal RunReason = "Local"
 )
 
-// RunEvents are every event, in the order Commands.md lists them, the order a refusal names them in.
-var RunEvents = []RunEvent{RunEventLand, RunEventProof, RunEventFill, RunEventCut, RunEventPush, RunEventAsk}
+// RunReasons are every run reason, in the order Commands.md lists them, the order a refusal names them in.
+var RunReasons = []RunReason{
+	RunReasonIntegrate, RunReasonPreview, RunReasonWarm, RunReasonReleaseCandidate, RunReasonIntegrated, RunReasonLocal,
+}
 
 // FieldType is the type a declaration says one of an event's fields holds.
 type FieldType string
@@ -159,19 +163,19 @@ type Begin struct {
 	// Commit is what the steward judged, read from the checkout, as 40 lowercase hex digits. Nil when the
 	// steward couldn't read one.
 	Commit *string
-	// Base is STEWARD_BASE, the commit the candidate is judged against, as 40 lowercase hex digits. Nil when the runner
-	// set none.
+	// Base is STEWARD_BASE_COMMIT, the commit the change is judged against, as 40 lowercase hex digits. Nil when the
+	// runner set none.
 	Base *string
-	// BuiltFrom is the commit the steward itself was built from, as 40 lowercase hex digits: the base when
-	// STEWARD_BUILT_FROM is Base, otherwise the commit. Nil when the steward can't read it.
-	BuiltFrom *string
 	// Steps are, on a Verify run of named steps, the steps asked in the order they ran: at least one, at most 256, none
 	// twice. Nil on a run of every step, so a report of some steps never reads as a whole verify. The reader and the
-	// writer hold them to their shape; a steward's run doesn't name steps yet.
+	// writer hold them to their shape.
 	Steps []string
-	// Event is STEWARD_EVENT, why the steward ran. Nil when the runner set none, or when the run was refused for an
-	// input it couldn't read. A Proof and a Cut name themselves here, so no reader mistakes either for a land's green.
-	Event *RunEvent
+	// RunReason is STEWARD_RUN_REASON, why the steward ran. Nil when the runner set none, or when the run was refused
+	// for an input it couldn't read. A Preview and a ReleaseCandidate name themselves here, so no reader mistakes either
+	// for an integration's green. A report that names its run by the earlier standard's `event`, as steward-go's own
+	// writer does while the runners read only that, is read here as the run reason it maps to; a `builtFrom` beside it
+	// reaches no caller.
+	RunReason *RunReason
 }
 
 // Machine is what the steward read from the machine it ran on, never what it was told. A fact it
@@ -211,9 +215,23 @@ type StepEnded struct {
 	Reason *string
 	// Scope is what part of the tree the step judged, and why, in words for a person, one line, such as `12 of 140
 	// packages: the 3 changed and their readers`. Nil when the step judged the whole tree, so nil never means less. A
-	// reader refuses it on a Skipped step, which judged nothing, and in a report whose Begin names an event other than
-	// Proof or Ask, since every other run judges the whole tree. A Begin naming no event is an Ask's.
+	// reader refuses it on a Skipped step, which judged nothing, and in a report whose Begin names a run reason other
+	// than Preview or Local, since every other run judges the whole tree. A Begin naming no run reason is a Local's.
 	Scope *string
+	// ReplayedFrom is the run whose kept step verdict a Replayed step replays. Nil on any other outcome, and on a
+	// Replayed step that names none, as a verify a Local run's own kept verdict answered whole.
+	ReplayedFrom *ReplayedFrom
+}
+
+// ReplayedFrom names the run a step's kept verdict came from
+// (libraries/nexus/source/steward/contract/Commands.md, verify, Verdicts kept step by step).
+type ReplayedFrom struct {
+	// Commit is the commit that run judged, as 40 lowercase hex digits.
+	Commit string
+	// RunReason is that run's, any of them, since every run keeps its green verdicts.
+	RunReason RunReason
+	// RecordedAtInMilliseconds is when that run kept the verdict, in milliseconds since the Unix epoch.
+	RecordedAtInMilliseconds uint64
 }
 
 // Part is one piece of a step's work.
@@ -257,13 +275,16 @@ type Count struct {
 	Step *string
 }
 
-// The three count names every project means the same by, so a runner reads them knowing nothing of the project: the
+// The four count names every project means the same by, so a runner reads them knowing nothing of the project: the
 // tests a step ran that passed, that failed and that were skipped, one of each per step that runs tests, written as it
-// ends (libraries/nexus/source/steward/contract/Report.md, Count). Every other count's name is the project's own.
+// ends, and the tests a kept green run passed that the step replayed rather than ran, written beside them by a step that
+// may replay its tests (libraries/nexus/source/steward/contract/Report.md, Count). Every other count's name is the
+// project's own.
 const (
-	CountTestsPassed  = "TestsPassed"
-	CountTestsFailed  = "TestsFailed"
-	CountTestsSkipped = "TestsSkipped"
+	CountTestsPassed   = "TestsPassed"
+	CountTestsFailed   = "TestsFailed"
+	CountTestsSkipped  = "TestsSkipped"
+	CountTestsReplayed = "TestsReplayed"
 )
 
 // Metric is one measurement, compared by name across runs.
@@ -359,12 +380,18 @@ type EventNumber float64
 // EventBoolean is a true or false field of an event.
 type EventBoolean bool
 
-// Declaration is what the project checks and needs, for people and for explain. It is the second object
-// of an Explain report and appears in no other.
+// Declaration is what the project checks and needs, for people and for runners. It is the second object of a Describe
+// report and appears in no other.
 type Declaration struct {
 	// Commands are the standard commands the project holds, each with its steps in order. A command it doesn't
 	// hold is absent.
 	Commands []DeclaredCommand
+	// ProjectCommands are the project's own commands, in the project's order, at least one and at most 64. Nil when it
+	// holds none.
+	ProjectCommands []DeclaredProjectCommand
+	// Generators are the project's generators, in the order generate runs them, at least one and at most 64. Nil when
+	// it holds none.
+	Generators []DeclaredGenerator
 	// Toolchains maps each toolchain it needs to the version.
 	Toolchains map[string]string
 	// Inputs are the variables it reads, the STEWARD_ ones and its own.
@@ -372,12 +399,17 @@ type Declaration struct {
 	Metrics []DeclaredMetric
 	// Events are the project's own events, at most 32.
 	Events []DeclaredEvent
-	// BuiltFromBase says the project's steward must be built from the base, so a change can't exempt itself, written
-	// as `builtFrom` `Base`. False when either build will do.
-	BuiltFromBase bool
 	// Install is what a box holds before the job starts, so the steward builds and runs offline. Nil when the project
 	// declares none.
 	Install *Install
+	// Caches are the directories a runner may carry into another working copy of the same repository, each in the
+	// grammar a runner copies a path by, sorted by code points with none repeated, at least one and at most 64. Nil when
+	// the project declares none.
+	Caches []string
+	// Secrets are the patterns naming the files that hold the project's secrets, which a runner never copies: install
+	// paths whose parts may also hold `*`, or be `**` alone, sorted by code points with none repeated, at least one and
+	// at most 64. Nil when the project declares none.
+	Secrets []string
 }
 
 // Install is what a box holds before the job starts. Both lists are sorted by code points with none repeated, the
@@ -389,6 +421,10 @@ type Install struct {
 	Paths []string
 	// Modules are every module the closure holds. At most 8,192.
 	Modules []InstallModule
+	// Command is what a runner runs from a working copy's root, offline, once the box holds the modules, to put them
+	// where the steps read them: the program first, then its arguments, run exactly as named, at least one and at most
+	// 64. Nil when nothing needs laying.
+	Command []string
 }
 
 // InstallModule is one module of an install's closure, with its exact version.
@@ -423,9 +459,29 @@ type DeclaredCommand struct {
 type DeclaredStep struct {
 	Name  string
 	Phase Phase
-	// Description says in words what the step checks or does, for --help and explain. Nil when the project
+	// Description says in words what the step checks or does, for --help and describe. Nil when the project
 	// gives none.
 	Description *string
+}
+
+// DeclaredProjectCommand is one of the project's own commands, which gives no verdict
+// (libraries/nexus/source/steward/contract/Commands.md, The project's own commands).
+type DeclaredProjectCommand struct {
+	// Name is its full words as a person types them after steward, joined by single spaces, as `orm migration lock`:
+	// each word small letters and digits joined by single dashes, the first never a standard command's word.
+	Name string
+	// Description says in words what the command does.
+	Description string
+}
+
+// DeclaredGenerator is one generator, which generate runs and verify's Generated step holds the tree to
+// (libraries/nexus/source/steward/contract/Commands.md, generate).
+type DeclaredGenerator struct {
+	// Name is its full words as a person types them after steward generate, joined by single spaces, as
+	// `graphql schema`, held to the grammar a project command's name keeps.
+	Name string
+	// Description says in words what the generator derives.
+	Description string
 }
 
 // DeclaredMetric is one metric a project measures.
@@ -448,20 +504,20 @@ type DeclaredField struct {
 	Type FieldType
 }
 
-// Landing is, on a Verify run of a Land event whose every step that judges the change passed, the tree to land in
-// place of the candidate and its message. A report whose Begin names another event, a Proof or a Cut among them, holds
-// none.
-type Landing struct {
+// Integration is, on a Verify run of an Integrate whose every step that judges the change passed, the tree to integrate
+// in place of the change and its message. A report whose Begin names another run reason, a Preview or a
+// ReleaseCandidate among them, holds none.
+type Integration struct {
 	// Tree is 40 lowercase hex digits.
 	Tree    string
 	Message string
 	// MeasureSkipped names each step of the Measure phase that ended Skipped, in the order they ended, with its
-	// reason, since a measurement never holds back a verify and a runner sees what it lands without. Nil when none
+	// reason, since a measurement never holds back a verify and a runner sees what it integrates without. Nil when none
 	// did; a non-nil empty list is outside the field's set.
 	MeasureSkipped []MeasureSkip
 }
 
-// MeasureSkip is one Measure step a Landing was printed without, and why it skipped.
+// MeasureSkip is one Measure step an Integration was printed without, and why it skipped.
 type MeasureSkip struct {
 	Step string
 	// Reason is the step's StepEnded reason, one line.
@@ -518,8 +574,8 @@ func (Event) Type() ObjectType { return TypeEvent }
 // Type is Declaration's object type.
 func (Declaration) Type() ObjectType { return TypeDeclaration }
 
-// Type is Landing's object type.
-func (Landing) Type() ObjectType { return TypeLanding }
+// Type is Integration's object type.
+func (Integration) Type() ObjectType { return TypeIntegration }
 
 // Type is End's object type.
 func (End) Type() ObjectType { return TypeEnd }
@@ -537,7 +593,7 @@ func (Artifact) reportObject()    {}
 func (Baseline) reportObject()    {}
 func (Event) reportObject()       {}
 func (Declaration) reportObject() {}
-func (Landing) reportObject()     {}
+func (Integration) reportObject() {}
 func (End) reportObject()         {}
 
 // FieldType is String, for an event's text field.

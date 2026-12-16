@@ -1,5 +1,5 @@
 {
-    "description": "--step FirstParent is refused on a run where the steward's own step doesn't exist, here a Land with no base, exit 2.",
+    "description": "--step FirstParent is refused on a run where the steward's own step doesn't exist, here an Integrate run with no base, exit 2.",
     "project": {
         "name": "example",
         "toolchains": {},
@@ -40,7 +40,7 @@
         "FirstParent"
     ],
     "variables": {
-        "STEWARD_EVENT": "Land"
+        "STEWARD_RUN_REASON": "Integrate"
     },
     "terminal": false,
     "files": {}

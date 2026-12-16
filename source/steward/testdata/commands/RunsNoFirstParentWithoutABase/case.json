@@ -1,5 +1,5 @@
 {
-    "description": "FirstParent runs only on Land with a base: on Land with no STEWARD_BASE there is no such step.",
+    "description": "FirstParent runs only on Integrate with a base: on Integrate with no STEWARD_BASE_COMMIT there is no such step.",
     "project": {
         "name": "example",
         "toolchains": {},
@@ -23,8 +23,8 @@
         "verify"
     ],
     "variables": {
-        "STEWARD_CANDIDATE": "0123456789abcdef0123456789abcdef01234567",
-        "STEWARD_EVENT": "Land"
+        "STEWARD_CHANGE_COMMIT": "0123456789abcdef0123456789abcdef01234567",
+        "STEWARD_RUN_REASON": "Integrate"
     },
     "terminal": false,
     "files": {}

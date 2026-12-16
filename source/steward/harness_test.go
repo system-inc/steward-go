@@ -4,17 +4,22 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/system-inc/steward-go/source/pool"
 	"github.com/system-inc/steward-go/source/report"
 	"github.com/system-inc/steward-go/source/steward"
 )
 
-// exampleCommit is a commit a runner might hand as its candidate, and exampleBase one it might hand as its base.
+// exampleCommit is a commit a runner might hand as its change, and exampleBase one it might hand as its base.
 const (
 	exampleCommit = "0123456789abcdef0123456789abcdef01234567"
 	exampleBase   = "fedcba9876543210fedcba9876543210fedcba98"
@@ -22,16 +27,19 @@ const (
 
 // setup is how one test runs a command: its arguments, the variables a runner hands it, whether standard
 // output is a terminal, the project's root, a fresh temporary directory when empty, the fake that runs
-// its outside tools, none when zero, the command's deadline, the clock's when nil, and the steward's own program,
-// none when empty.
+// its outside tools, none when zero, the command's deadline, the clock's when nil, the keepers of a verify's verdicts
+// and its step verdicts, none when zero, and the clock, fakeClock's when nil.
 type setup struct {
-	arguments  []string
-	variables  map[string]string
-	terminal   bool
-	directory  string
-	tools      steward.ToolRunner
-	deadline   *testDeadline
-	executable string
+	arguments []string
+	variables map[string]string
+	terminal  bool
+	directory string
+	tools     steward.ToolRunner
+	deadline  *testDeadline
+	verdicts  steward.VerdictKeeper
+	// stepVerdicts reads what step verdicts are keyed and kept by, none when zero.
+	stepVerdicts steward.StepVerdictKeeper
+	clock        func() time.Time
 }
 
 // testDeadline is a command's deadline that passes when the test calls pass, never on the clock, so a busy machine
@@ -90,10 +98,17 @@ func answered(t *testing.T, answers <-chan error, result ran) error {
 	}
 }
 
+// fakeClockStart is the moment fakeClock starts from.
+var fakeClockStart = time.Date(2026, time.December, 3, 12, 0, 0, 0, time.UTC)
+
 // fakeClock moves half a second each time it is read, so every run's seconds are the same on any machine.
 func fakeClock() func() time.Time {
+	return fakeClockFrom(fakeClockStart)
+}
+
+// fakeClockFrom is fakeClock started at start, for a run that comes a set time after another.
+func fakeClockFrom(start time.Time) func() time.Time {
 	var ticks atomic.Int64
-	start := time.Date(2026, time.December, 3, 12, 0, 0, 0, time.UTC)
 	return func() time.Time {
 		return start.Add(time.Duration(ticks.Add(1)) * 500 * time.Millisecond)
 	}
@@ -108,6 +123,9 @@ func runCommand(t *testing.T, project steward.Project, given setup) ran {
 	if given.variables == nil {
 		given.variables = map[string]string{}
 	}
+	if given.clock == nil {
+		given.clock = fakeClock()
+	}
 	var stdout, stderr bytes.Buffer
 	exit := steward.Run(project, given.arguments, steward.Environment{
 		StandardOutput:           &stdout,
@@ -115,12 +133,59 @@ func runCommand(t *testing.T, project steward.Project, given setup) ran {
 		Variables:                given.variables,
 		WorkingDirectory:         given.directory,
 		StandardOutputIsTerminal: given.terminal,
-		Now:                      fakeClock(),
+		Now:                      given.clock,
 		Tools:                    given.tools,
 		Deadline:                 deadlineOf(given.deadline),
-		Executable:               given.executable,
+		Pool:                     testPool(t, nil),
+		Verdicts:                 given.verdicts,
+		StepVerdicts:             given.stepVerdicts,
 	})
 	return ran{exit: exit, stdout: stdout.String(), stderr: stderr.String(), directory: given.directory}
+}
+
+// testPool is a pool host that reads nothing of the machine: four cores, a pool directory of the test's own in place
+// of the account's, each niceness it is asked for kept in niceness, when not nil, rather than set, and a wait in its line
+// of at most poolWaitLongest.
+func testPool(t *testing.T, niceness *nicenessKept) pool.Host {
+	t.Helper()
+	return pool.Host{
+		System:            runtime.GOOS,
+		ProcessIdentifier: os.Getpid(),
+		Cores:             func() int { return 4 },
+		SetNiceness: func(value int) error {
+			if niceness != nil {
+				niceness.add(value)
+			}
+			return nil
+		},
+		Now:          time.Now,
+		LookInterval: 5 * time.Millisecond,
+		WaitLongest:  poolWaitLongest,
+		Directory:    filepath.Join(t.TempDir(), "pool"),
+	}
+}
+
+// poolWaitLongest is how long a test waits on the pool for anything, a run's share, its command or the deadline it
+// passes, before it fails naming what it waited for: far past what a pool that moves takes, and far short of go test's
+// own timeout, which names nothing.
+const poolWaitLongest = 5 * time.Second
+
+// nicenessKept is every niceness a test's pool host was asked for, in order.
+type nicenessKept struct {
+	mutex  sync.Mutex
+	values []int
+}
+
+func (kept *nicenessKept) add(value int) {
+	kept.mutex.Lock()
+	defer kept.mutex.Unlock()
+	kept.values = append(kept.values, value)
+}
+
+func (kept *nicenessKept) list() []int {
+	kept.mutex.Lock()
+	defer kept.mutex.Unlock()
+	return slices.Clone(kept.values)
 }
 
 // deadlineOf is the Environment's Deadline for a test's deadline, nil for none, so the clock keeps it.
@@ -178,8 +243,8 @@ func describe(result report.Result) []string {
 			lines = append(lines, "Artifact "+object.Step+" "+object.Name)
 		case report.Baseline:
 			lines = append(lines, "Baseline "+string(object.Value))
-		case report.Landing:
-			lines = append(lines, "Landing "+object.Tree)
+		case report.Integration:
+			lines = append(lines, "Integration "+object.Tree)
 		case report.End:
 			lines = append(lines, "End "+string(object.Outcome))
 		default:

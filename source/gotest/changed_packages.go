@@ -18,7 +18,8 @@ var requirementFiles = []string{"go.mod", "go.sum", "go.work", "go.work.sum"}
 // Changed reads the paths the run changes, as steward.Context.ChangedPaths reads them, for a step that judges Go
 // packages: a change it reads that touches a go.mod, a go.sum, a go.work or a go.work.sum, at any depth, is answered
 // whole, naming the file, since what a module requires reaches every package without a line of its imports changing.
-// Every change ChangedPaths can't read is answered whole as it says, on any event but Proof and Ask among them.
+// Every change ChangedPaths can't read is answered whole as it says, on any run reason but Preview and Local among
+// them.
 func Changed(stepContext *steward.Context) steward.ChangedPaths {
 	changed := stepContext.ChangedPaths()
 	if !changed.Known {
@@ -226,9 +227,10 @@ func selectPackages(stepContext *steward.Context, changed steward.ChangedPaths, 
 }
 
 // listScope lists every package of the plan's modules with its test variants, each module's as
-// `go list -e -json -test ./...` finds them run from the module's own directory in the tree under test, as
-// ListPackages runs its listing. A go list that fails answers an error naming the module, one that answers a pattern
-// in place of a package is refused, and a module that lists no package is refused, as ListPackages refuses them.
+// `go list -e -json -test ./...` finds them run from the module's own directory in the checkout, as
+// ListPackages runs its listing. A go list that fails answers an error naming the module, or, when it failed only for
+// a module it couldn't fetch, what judgeModuleMissing answers, one that answers a pattern in place of a package is refused,
+// and a module that lists no package is refused, as ListPackages answers and refuses them.
 func listScope(stepContext *steward.Context, plan ModulesPlan) (*scopeListing, error) {
 	modules := plan.Modules
 	if len(modules) == 0 {
@@ -238,16 +240,11 @@ func listScope(stepContext *steward.Context, plan ModulesPlan) (*scopeListing, e
 		}
 		modules = listed
 	}
-	tree, failure := stepContext.TreeUnderTest()
-	if failure != nil {
-		return nil, failure
-	}
-	treeRoots := []string{filepath.Clean(tree.Name())}
-	if resolved, resolveFailure := filepath.EvalSymlinks(tree.Name()); resolveFailure == nil && resolved != treeRoots[0] {
+	// go list runs in the checkout and names each package's directory there, so the checkout is the root its
+	// directories are read from.
+	treeRoots := []string{filepath.Clean(stepContext.WorkingDirectory)}
+	if resolved, resolveFailure := filepath.EvalSymlinks(stepContext.WorkingDirectory); resolveFailure == nil && resolved != treeRoots[0] {
 		treeRoots = append(treeRoots, resolved)
-	}
-	if failure := tree.Close(); failure != nil {
-		return nil, fmt.Errorf("the tree under test can't be closed: %w", failure)
 	}
 	arguments := slices.Concat([]string{"list", "-e", "-json=" + strings.Join(scopeListedFields, ","), "-test"},
 		plan.Flags, []string{"./..."})
@@ -275,6 +272,13 @@ func listScope(stepContext *steward.Context, plan ModulesPlan) (*scopeListing, e
 		})
 		if failure != nil {
 			return nil, failure
+		}
+		if missing := moduleMissingFrom(result); missing != "" {
+			verdict, failure := judgeModuleMissing(stepContext, "go list in "+module, module, missing, outputLines(result))
+			if failure != nil {
+				return nil, failure
+			}
+			return nil, verdict
 		}
 		if result.Failed() {
 			return nil, fmt.Errorf("go list couldn't list the packages of %s, exiting %d: %s", module, result.ExitCode,

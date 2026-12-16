@@ -117,53 +117,54 @@ var (
 	}
 )
 
-// TestFirstParentPassesOnTheMerge passes a Land whose candidate's first parent is STEWARD_BASE, the candidate named
-// by STEWARD_CANDIDATE or read from the checkout's HEAD, its history the checkout's or STEWARD_HISTORY's.
+// TestFirstParentPassesOnTheMerge passes an Integrate run whose change's first parent is STEWARD_BASE_COMMIT, the
+// change named by STEWARD_CHANGE_COMMIT or read from the checkout's HEAD, its history the checkout's or
+// STEWARD_GIT_REPOSITORY's.
 func TestFirstParentPassesOnTheMerge(t *testing.T) {
 	t.Parallel()
 	merge := commitText("Merge", exampleBaseA, exampleBaseB)
-	t.Run("Candidate", func(t *testing.T) {
+	t.Run("ChangeCommit", func(t *testing.T) {
 		t.Parallel()
 		root, gitDirectory := writeCheckout(t, "")
-		candidate := writeLoose(t, gitDirectory, objectCommit, merge)
-		ran := runWithFirstParent(t, root, map[string]string{"STEWARD_EVENT": "Land", "STEWARD_BASE": exampleBaseA, "STEWARD_CANDIDATE": candidate})
+		change := writeLoose(t, gitDirectory, objectCommit, merge)
+		ran := runWithFirstParent(t, root, map[string]string{"STEWARD_RUN_REASON": "Integrate", "STEWARD_BASE_COMMIT": exampleBaseA, "STEWARD_CHANGE_COMMIT": change})
 		expectObjects(t, ran, firstParentPassed...)
 	})
 	t.Run("CheckoutsHead", func(t *testing.T) {
 		t.Parallel()
 		root, gitDirectory := writeCheckout(t, objectName(objectCommit, merge))
 		writeLoose(t, gitDirectory, objectCommit, merge)
-		ran := runWithFirstParent(t, root, map[string]string{"STEWARD_EVENT": "Land", "STEWARD_BASE": exampleBaseA})
+		ran := runWithFirstParent(t, root, map[string]string{"STEWARD_RUN_REASON": "Integrate", "STEWARD_BASE_COMMIT": exampleBaseA})
 		expectObjects(t, ran, firstParentPassed...)
 	})
 	t.Run("BareHistory", func(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()
-		candidate := writeLoose(t, filepath.Join(root, "history"), objectCommit, merge)
+		change := writeLoose(t, filepath.Join(root, "history"), objectCommit, merge)
 		ran := runWithFirstParent(t, root, map[string]string{
-			"STEWARD_EVENT": "Land", "STEWARD_BASE": exampleBaseA, "STEWARD_CANDIDATE": candidate, "STEWARD_HISTORY": "history",
+			"STEWARD_RUN_REASON": "Integrate", "STEWARD_BASE_COMMIT": exampleBaseA, "STEWARD_CHANGE_COMMIT": change, "STEWARD_GIT_REPOSITORY": "history",
 		})
 		expectObjects(t, ran, firstParentPassed...)
 	})
 	t.Run("CheckoutAsHistory", func(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()
-		candidate := writeLoose(t, filepath.Join(root, "history", ".git"), objectCommit, merge)
+		change := writeLoose(t, filepath.Join(root, "history", ".git"), objectCommit, merge)
 		ran := runWithFirstParent(t, root, map[string]string{
-			"STEWARD_EVENT": "Land", "STEWARD_BASE": exampleBaseA, "STEWARD_CANDIDATE": candidate, "STEWARD_HISTORY": "history",
+			"STEWARD_RUN_REASON": "Integrate", "STEWARD_BASE_COMMIT": exampleBaseA, "STEWARD_CHANGE_COMMIT": change, "STEWARD_GIT_REPOSITORY": "history",
 		})
 		expectObjects(t, ran, firstParentPassed...)
 	})
 }
 
-// TestFirstParentJudgesNoProject refuses a Land whose FirstParent passed and whose own steps all skipped
-// themselves, since FirstParent judges where the candidate sits and never the project, so the run judged nothing.
+// TestFirstParentJudgesNoProject refuses an Integrate run whose FirstParent passed and whose own steps all skipped
+// themselves, since FirstParent judges where the change sits and never the project, so the run judged nothing.
 func TestFirstParentJudgesNoProject(t *testing.T) {
 	t.Parallel()
 	root, gitDirectory := writeCheckout(t, "")
-	candidate := writeLoose(t, gitDirectory, objectCommit, commitText("Merge", exampleBaseA, exampleBaseB))
+	change := writeLoose(t, gitDirectory, objectCommit, commitText("Merge", exampleBaseA, exampleBaseB))
 	skipping := func(*Context) error { return Skip("this run's stage is build") }
-	ran := runStepsWithFirstParent(t, root, map[string]string{"STEWARD_EVENT": "Land", "STEWARD_BASE": exampleBaseA, "STEWARD_CANDIDATE": candidate}, []Step{
+	ran := runStepsWithFirstParent(t, root, map[string]string{"STEWARD_RUN_REASON": "Integrate", "STEWARD_BASE_COMMIT": exampleBaseA, "STEWARD_CHANGE_COMMIT": change}, []Step{
 		{Name: "Assemble", Phase: report.PhasePackage, Run: skipping},
 		{Name: "Upload", Phase: report.PhasePublish, Run: skipping},
 	})
@@ -177,13 +178,13 @@ func TestFirstParentJudgesNoProject(t *testing.T) {
 }
 
 // TestFirstParentAloneJudgesNothing refuses a verify of named steps that asked FirstParent alone, though it passed,
-// since FirstParent judges where the candidate sits and never the project, so the part judged nothing.
+// since FirstParent judges where the change sits and never the project, so the part judged nothing.
 func TestFirstParentAloneJudgesNothing(t *testing.T) {
 	t.Parallel()
 	root, gitDirectory := writeCheckout(t, "")
-	candidate := writeLoose(t, gitDirectory, objectCommit, commitText("Merge", exampleBaseA, exampleBaseB))
+	change := writeLoose(t, gitDirectory, objectCommit, commitText("Merge", exampleBaseA, exampleBaseB))
 	passing := func(*Context) error { return nil }
-	ran := runStepsWithFirstParent(t, root, map[string]string{"STEWARD_EVENT": "Land", "STEWARD_BASE": exampleBaseA, "STEWARD_CANDIDATE": candidate}, []Step{
+	ran := runStepsWithFirstParent(t, root, map[string]string{"STEWARD_RUN_REASON": "Integrate", "STEWARD_BASE_COMMIT": exampleBaseA, "STEWARD_CHANGE_COMMIT": change}, []Step{
 		{Name: "Tests", Phase: report.PhaseTest, Run: passing},
 	}, "--step", FirstParentStepName)
 	expectObjects(t, ran, "Started FirstParent", "Ended FirstParent Passed", "Ended Tests Skipped", "End Refused")
@@ -192,9 +193,10 @@ func TestFirstParentAloneJudgesNothing(t *testing.T) {
 	}
 }
 
-// TestFirstParentFailsACandidateMadeOffTheBase fails a Land whose candidate's first parent isn't STEWARD_BASE, a second
-// parent that is the base included, and one whose candidate has no parent, with a Failure naming both commits.
-func TestFirstParentFailsACandidateMadeOffTheBase(t *testing.T) {
+// TestFirstParentFailsAChangeMadeOffTheBase fails an Integrate run whose change's first parent isn't
+// STEWARD_BASE_COMMIT, a second parent that is the base included, and one whose change has no parent, with a Failure
+// naming both commits.
+func TestFirstParentFailsAChangeMadeOffTheBase(t *testing.T) {
 	t.Parallel()
 	for _, given := range []struct {
 		name   string
@@ -207,31 +209,31 @@ func TestFirstParentFailsACandidateMadeOffTheBase(t *testing.T) {
 		t.Run(given.name, func(t *testing.T) {
 			t.Parallel()
 			root, gitDirectory := writeCheckout(t, "")
-			candidate := writeLoose(t, gitDirectory, objectCommit, given.commit)
-			ran := runWithFirstParent(t, root, map[string]string{"STEWARD_EVENT": "Land", "STEWARD_BASE": exampleBaseA, "STEWARD_CANDIDATE": candidate})
+			change := writeLoose(t, gitDirectory, objectCommit, given.commit)
+			ran := runWithFirstParent(t, root, map[string]string{"STEWARD_RUN_REASON": "Integrate", "STEWARD_BASE_COMMIT": exampleBaseA, "STEWARD_CHANGE_COMMIT": change})
 			expectObjects(t, ran, firstParentFailed...)
 			if ran.exit != 1 || len(ran.failures) != 1 || !strings.Contains(ran.failures[0], given.saying) ||
-				!strings.Contains(ran.failures[0], candidate) || !strings.Contains(ran.failures[0], exampleBaseA) {
-				t.Errorf("exit %d with Failures %q, want 1 with one naming the candidate %s, the base and saying %q",
-					ran.exit, ran.failures, candidate, given.saying)
+				!strings.Contains(ran.failures[0], change) || !strings.Contains(ran.failures[0], exampleBaseA) {
+				t.Errorf("exit %d with Failures %q, want 1 with one naming the change %s, the base and saying %q",
+					ran.exit, ran.failures, change, given.saying)
 			}
 		})
 	}
 }
 
-// TestFirstParentRefusesWhatItCantRead refuses a Land whose candidate it can't read, never passing it: a candidate
-// the history doesn't hold, a checkout with no git directory, and no candidate with no HEAD to read.
+// TestFirstParentRefusesWhatItCantRead refuses an Integrate run whose change it can't read, never passing it: a change
+// the history doesn't hold, a checkout with no git directory, and no change with no HEAD to read.
 func TestFirstParentRefusesWhatItCantRead(t *testing.T) {
 	t.Parallel()
 	for _, given := range []struct {
-		name      string
-		head      string
-		withGit   bool
-		candidate string
-		saying    string
+		name    string
+		head    string
+		withGit bool
+		change  string
+		saying  string
 	}{
-		{name: "NotInTheHistory", withGit: true, candidate: exampleBaseB, saying: "no loose object and no pack holds it"},
-		{name: "NoGitDirectory", candidate: exampleBaseB, saying: "holds no git directory"},
+		{name: "NotInTheHistory", withGit: true, change: exampleBaseB, saying: "no loose object and no pack holds it"},
+		{name: "NoGitDirectory", change: exampleBaseB, saying: "holds no git directory"},
 		{name: "NoHead", withGit: true, saying: "HEAD can't be read"},
 	} {
 		t.Run(given.name, func(t *testing.T) {
@@ -240,9 +242,9 @@ func TestFirstParentRefusesWhatItCantRead(t *testing.T) {
 			if given.withGit {
 				root, _ = writeCheckout(t, given.head)
 			}
-			variables := map[string]string{"STEWARD_EVENT": "Land", "STEWARD_BASE": exampleBaseA}
-			if given.candidate != "" {
-				variables["STEWARD_CANDIDATE"] = given.candidate
+			variables := map[string]string{"STEWARD_RUN_REASON": "Integrate", "STEWARD_BASE_COMMIT": exampleBaseA}
+			if given.change != "" {
+				variables["STEWARD_CHANGE_COMMIT"] = given.change
 			}
 			ran := runWithFirstParent(t, root, variables)
 			expectObjects(t, ran, firstParentRefused...)
@@ -253,17 +255,17 @@ func TestFirstParentRefusesWhatItCantRead(t *testing.T) {
 	}
 }
 
-// TestFirstParentRunsOnlyOnLandWithABase runs no FirstParent step on a Land with no base, or on any other event
-// with one, though the candidate couldn't be read: there is no merge to hold it to. A Cut judges the base itself and
-// names no candidate, so there is no merge, and no HEAD to read.
-func TestFirstParentRunsOnlyOnLandWithABase(t *testing.T) {
+// TestFirstParentRunsOnlyOnIntegrateOrPreviewWithABase runs no FirstParent step on an Integrate run with no base, or on
+// any other run reason with one, though the change couldn't be read: there is no merge to hold it to. A
+// ReleaseCandidate run judges the base itself and names no change, so there is no merge, and no HEAD to read.
+func TestFirstParentRunsOnlyOnIntegrateOrPreviewWithABase(t *testing.T) {
 	t.Parallel()
 	for _, variables := range []map[string]string{
-		{"STEWARD_EVENT": "Land", "STEWARD_CANDIDATE": exampleBaseB},
-		{"STEWARD_EVENT": "Push", "STEWARD_BASE": exampleBaseA, "STEWARD_CANDIDATE": exampleBaseB},
-		{"STEWARD_EVENT": "Fill", "STEWARD_BASE": exampleBaseA, "STEWARD_CANDIDATE": exampleBaseB},
-		{"STEWARD_EVENT": "Cut", "STEWARD_BASE": exampleBaseA},
-		{"STEWARD_BASE": exampleBaseA, "STEWARD_CANDIDATE": exampleBaseB},
+		{"STEWARD_RUN_REASON": "Integrate", "STEWARD_CHANGE_COMMIT": exampleBaseB},
+		{"STEWARD_RUN_REASON": "Integrated", "STEWARD_BASE_COMMIT": exampleBaseA, "STEWARD_CHANGE_COMMIT": exampleBaseB},
+		{"STEWARD_RUN_REASON": "Warm", "STEWARD_BASE_COMMIT": exampleBaseA, "STEWARD_CHANGE_COMMIT": exampleBaseB},
+		{"STEWARD_RUN_REASON": "ReleaseCandidate", "STEWARD_BASE_COMMIT": exampleBaseA},
+		{"STEWARD_BASE_COMMIT": exampleBaseA, "STEWARD_CHANGE_COMMIT": exampleBaseB},
 	} {
 		ran := runWithFirstParent(t, t.TempDir(), variables)
 		if ran.exit != 0 {

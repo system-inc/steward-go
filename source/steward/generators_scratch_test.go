@@ -57,19 +57,11 @@ type scratchRun struct {
 	stderr   string
 }
 
-// runGeneratorCommand runs command, generate or verify, of a project whose one step runs or checks generators, in
-// the checkout at root with the variables and tools given, and reads its report.
-func runGeneratorCommand(t *testing.T, command string, root string, variables map[string]string, tools ToolRunner, generators ...Generator) scratchRun {
+// runGeneratorCommand runs verify of a project holding generators and no step of its own, so the library's Generated
+// step is its one, in the checkout at root with the variables and tools given, and reads its report.
+func runGeneratorCommand(t *testing.T, root string, variables map[string]string, tools ToolRunner, generators ...Generator) scratchRun {
 	t.Helper()
-	return runVerifyStep(t, command, root, variables, tools, Project{
-		Name: "example",
-		Generate: &Command{Steps: []Step{{Name: "Generators", Phase: report.PhaseBuild, Run: func(stepContext *Context) error {
-			return RunGenerators(stepContext, generators)
-		}}}},
-		Verify: &Command{Steps: []Step{{Name: "Generated", Phase: report.PhaseCheck, Run: func(stepContext *Context) error {
-			return CheckGenerators(stepContext, generators)
-		}}}},
-	})
+	return runVerifyStep(t, "verify", root, variables, tools, Project{Name: "example", Generators: generators, Verify: &Command{}})
 }
 
 // runVerifyStep runs command of project in the checkout at root with the variables and tools given, and reads its
@@ -124,9 +116,9 @@ func expectScratchRun(t *testing.T, ran scratchRun, exit int, want ...string) {
 	}
 }
 
-// candidateFiles are the candidate's tree in the tests of a generator judged in scratch: a file of each mode, a
+// changeFiles are the change's tree in the tests of a generator judged in scratch: a file of each mode, a
 // symlink, a gitlink, and the generator's own tables.
-var candidateFiles = map[string]committedFile{
+var changeFiles = map[string]committedFile{
 	"README.md":          regular("hello\n"),
 	"tools/run.sh":       executable("#!/bin/sh\necho run\n"),
 	"link":               symlink("README.md"),
@@ -135,13 +127,13 @@ var candidateFiles = map[string]committedFile{
 	"tables/retired.txt": regular("retired\n"),
 }
 
-// scratchCheckout is a checkout at root whose history holds a commit of files, its candidate, with the working tree
-// written on disk as disk says, which may differ from the candidate as a dirty working tree does.
-func scratchCheckout(t *testing.T, files map[string]committedFile, disk map[string]committedFile) (root string, candidate string) {
+// scratchCheckout is a checkout at root whose history holds a commit of files, its change, with the working tree
+// written on disk as disk says, which may differ from the change as a dirty working tree does.
+func scratchCheckout(t *testing.T, files map[string]committedFile, disk map[string]committedFile) (root string, change string) {
 	t.Helper()
 	root, gitDirectory := writeCheckout(t, "")
 	writer := &objectWriter{t: t, gitDirectory: gitDirectory}
-	candidate = writer.commit("area: tables", files)
+	change = writer.commit("area: tables", files)
 	for path, file := range disk {
 		full := filepath.Join(root, filepath.FromSlash(path))
 		if failure := os.MkdirAll(filepath.Dir(full), 0o755); failure != nil {
@@ -166,7 +158,7 @@ func scratchCheckout(t *testing.T, files map[string]committedFile, disk map[stri
 			}
 		}
 	}
-	return root, candidate
+	return root, change
 }
 
 // diskState is every entry under root as a word for its kind, its permissions, and a file's bytes or a link's
@@ -203,9 +195,9 @@ func diskState(t *testing.T, root string) map[string]string {
 	return state
 }
 
-// tablesInScratch is the tests' generator whose tool writes only in place, with no Check.
+// tablesInScratch is the tests' generator whose tool writes only in place.
 func tablesInScratch() Generator {
-	return Generator{Name: "tables", Owns: []string{"tables"}, InPlace: &Tool{Name: "generate"}}
+	return Generator{Name: "tables", Description: "the tables", Owns: []string{"tables"}, InPlace: &Tool{Name: "generate"}}
 }
 
 // expectRanInScratch holds a run's tool to one run in a scratch directory outside root, which is gone once the run
@@ -234,11 +226,11 @@ func writeQuietly(root string, file string, content string) {
 	_ = os.WriteFile(full, []byte(content), 0o644)
 }
 
-// TestInPlaceGeneratorWithoutCheckIsJudgedInScratch judges a generator whose tool writes only in place, and has no
-// Check, by running it in a scratch tree copied from the candidate: one that changes nothing it owns passes, even
+// TestInPlaceGeneratorIsJudgedInScratch judges a generator whose tool writes only in place by running it in a scratch
+// tree copied from the change: one that changes nothing it owns passes, even
 // writing outside what it owns; one that changes, adds or removes an owned file is a Generated finding for each and
 // a Failure. Every time the judged tree is left byte for byte as it was, and the scratch is gone once the run ends.
-func TestInPlaceGeneratorWithoutCheckIsJudgedInScratch(t *testing.T) {
+func TestInPlaceGeneratorIsJudgedInScratch(t *testing.T) {
 	t.Parallel()
 	passed := []string{"Started Generated", "Ended Generated Passed", "End Passed"}
 	for _, given := range []struct {
@@ -265,15 +257,15 @@ func TestInPlaceGeneratorWithoutCheckIsJudgedInScratch(t *testing.T) {
 	} {
 		t.Run(given.name, func(t *testing.T) {
 			t.Parallel()
-			root, candidate := scratchCheckout(t, candidateFiles, candidateFiles)
+			root, change := scratchCheckout(t, changeFiles, changeFiles)
 			before := diskState(t, root)
 			fake := &scratchTool{does: func(directory string) int {
 				given.does(directory)
 				return 0
 			}}
-			ran := runGeneratorCommand(t, "verify", root, map[string]string{"STEWARD_CANDIDATE": candidate}, fake.runner(), tablesInScratch())
+			ran := runGeneratorCommand(t, root, map[string]string{"STEWARD_CHANGE_COMMIT": change}, fake.runner(), tablesInScratch())
 			expectScratchRun(t, ran, given.exit, given.want...)
-			if given.exit == 1 && (len(ran.failures) != 1 || !strings.Contains(ran.failures[0], "the generator tables")) {
+			if given.exit == 1 && (len(ran.failures) != 1 || !strings.Contains(ran.failures[0], "steward generate tables")) {
 				t.Errorf("the Failures say %q, want one naming the generator", ran.failures)
 			}
 			expectRanInScratch(t, fake, root)
@@ -284,17 +276,17 @@ func TestInPlaceGeneratorWithoutCheckIsJudgedInScratch(t *testing.T) {
 	}
 }
 
-// TestInPlaceGeneratorInScratchReadsTheCandidate compares what the tool leaves against the candidate's tree, never
-// the disk's: a working tree whose owned file differs from the candidate, and which holds an owned file the
-// candidate doesn't, reads as no drift, and nothing of the disk's reaches the scratch.
-func TestInPlaceGeneratorInScratchReadsTheCandidate(t *testing.T) {
+// TestInPlaceGeneratorInScratchReadsTheChange compares what the tool leaves against the change's tree, never
+// the disk's: a working tree whose owned file differs from the change, and which holds an owned file the
+// change doesn't, reads as no drift, and nothing of the disk's reaches the scratch.
+func TestInPlaceGeneratorInScratchReadsTheChange(t *testing.T) {
 	t.Parallel()
-	dirty := withFiles(candidateFiles, map[string]committedFile{
+	dirty := withFiles(changeFiles, map[string]committedFile{
 		"tables/table.txt":     regular("edited and not committed\n"),
 		"tables/untracked.txt": regular("untracked\n"),
 		"untracked.txt":        regular("untracked\n"),
 	})
-	root, candidate := scratchCheckout(t, candidateFiles, dirty)
+	root, change := scratchCheckout(t, changeFiles, dirty)
 	before := diskState(t, root)
 	var seen []string
 	fake := &scratchTool{does: func(directory string) int {
@@ -304,11 +296,11 @@ func TestInPlaceGeneratorInScratchReadsTheCandidate(t *testing.T) {
 		}
 		return 0
 	}}
-	ran := runGeneratorCommand(t, "verify", root, map[string]string{"STEWARD_CANDIDATE": candidate}, fake.runner(), tablesInScratch())
+	ran := runGeneratorCommand(t, root, map[string]string{"STEWARD_CHANGE_COMMIT": change}, fake.runner(), tablesInScratch())
 	expectScratchRun(t, ran, 0, "Started Generated", "Ended Generated Passed", "End Passed")
 	want := []string{`tables/table.txt "table\n" true`, `tables/untracked.txt "" false`, `untracked.txt "" false`, `.git "" false`}
 	if !slices.Equal(seen, want) {
-		t.Errorf("the tool found %q, want the candidate's tree alone, %q", seen, want)
+		t.Errorf("the tool found %q, want the change's tree alone, %q", seen, want)
 	}
 	expectRanInScratch(t, fake, root)
 	if after := diskState(t, root); !maps.Equal(after, before) {
@@ -316,12 +308,12 @@ func TestInPlaceGeneratorInScratchReadsTheCandidate(t *testing.T) {
 	}
 }
 
-// TestInPlaceGeneratorInScratchCopiesEachMode copies the candidate's tree as a checkout would: a regular file 0644, an
+// TestInPlaceGeneratorInScratchCopiesEachMode copies the change's tree as a checkout would: a regular file 0644, an
 // executable 0755, a symlink as a symlink to its target, a gitlink as an empty directory, and the tool's working
 // directory the scratch tree's root.
 func TestInPlaceGeneratorInScratchCopiesEachMode(t *testing.T) {
 	t.Parallel()
-	root, candidate := scratchCheckout(t, candidateFiles, candidateFiles)
+	root, change := scratchCheckout(t, changeFiles, changeFiles)
 	seen := map[string]string{}
 	fake := &scratchTool{does: func(directory string) int {
 		for _, file := range []string{"README.md", "tools/run.sh", "tables/table.txt"} {
@@ -338,7 +330,7 @@ func TestInPlaceGeneratorInScratchCopiesEachMode(t *testing.T) {
 		}
 		return 0
 	}}
-	ran := runGeneratorCommand(t, "verify", root, map[string]string{"STEWARD_CANDIDATE": candidate}, fake.runner(), tablesInScratch())
+	ran := runGeneratorCommand(t, root, map[string]string{"STEWARD_CHANGE_COMMIT": change}, fake.runner(), tablesInScratch())
 	expectScratchRun(t, ran, 0, "Started Generated", "Ended Generated Passed", "End Passed")
 	want := map[string]string{
 		"README.md":        "-rw-r--r--",
@@ -353,7 +345,7 @@ func TestInPlaceGeneratorInScratchCopiesEachMode(t *testing.T) {
 	expectRanInScratch(t, fake, root)
 }
 
-// TestInPlaceGeneratorInScratchRefusesAnEscapingLink fails the generator, naming the link, when the candidate holds
+// TestInPlaceGeneratorInScratchRefusesAnEscapingLink fails the generator, naming the link, when the change holds
 // a symlink that leads outside the scratch tree: an absolute target, one that climbs out, and one that climbs out
 // only through another link, each link inside on its own. The tool never runs, so nothing follows it.
 func TestInPlaceGeneratorInScratchRefusesAnEscapingLink(t *testing.T) {
@@ -373,11 +365,11 @@ func TestInPlaceGeneratorInScratchRefusesAnEscapingLink(t *testing.T) {
 	} {
 		t.Run(given.name, func(t *testing.T) {
 			t.Parallel()
-			files := withFiles(candidateFiles, given.links)
-			root, candidate := scratchCheckout(t, files, candidateFiles)
+			files := withFiles(changeFiles, given.links)
+			root, change := scratchCheckout(t, files, changeFiles)
 			before := diskState(t, root)
 			fake := &scratchTool{}
-			ran := runGeneratorCommand(t, "verify", root, map[string]string{"STEWARD_CANDIDATE": candidate}, fake.runner(), tablesInScratch())
+			ran := runGeneratorCommand(t, root, map[string]string{"STEWARD_CHANGE_COMMIT": change}, fake.runner(), tablesInScratch())
 			expectScratchRun(t, ran, 1, "Started Generated", "Failure", "Ended Generated Failed", "End Failed")
 			if len(ran.failures) != 1 || !strings.Contains(ran.failures[0], "the generator tables") || !strings.Contains(ran.failures[0], given.names+" ") ||
 				!strings.Contains(ran.failures[0], "outside") {
@@ -407,13 +399,13 @@ func TestInPlaceGeneratorInScratchSaysSubmodulesWereEmpty(t *testing.T) {
 		{name: "FilesDrift", does: func(directory string) int {
 			writeQuietly(directory, "tables/table.txt", "new\n")
 			return 0
-		}, says: "differs from what the generator tables makes"},
+		}, says: "1 file drifted from what steward generate tables makes"},
 	} {
 		t.Run(given.name, func(t *testing.T) {
 			t.Parallel()
-			root, candidate := scratchCheckout(t, candidateFiles, candidateFiles)
+			root, change := scratchCheckout(t, changeFiles, changeFiles)
 			fake := &scratchTool{does: given.does}
-			ran := runGeneratorCommand(t, "verify", root, map[string]string{"STEWARD_CANDIDATE": candidate}, fake.runner(), tablesInScratch())
+			ran := runGeneratorCommand(t, root, map[string]string{"STEWARD_CHANGE_COMMIT": change}, fake.runner(), tablesInScratch())
 			if ran.exit != 1 || len(ran.failures) != 1 {
 				t.Fatalf("exit %d with Failures %q, want 1 with one", ran.exit, ran.failures)
 			}
@@ -427,25 +419,55 @@ func TestInPlaceGeneratorInScratchSaysSubmodulesWereEmpty(t *testing.T) {
 	}
 	t.Run("NoSubmodule", func(t *testing.T) {
 		t.Parallel()
-		files := withFiles(candidateFiles, nil)
+		files := withFiles(changeFiles, nil)
 		delete(files, "vendor/library")
-		root, candidate := scratchCheckout(t, files, files)
+		root, change := scratchCheckout(t, files, files)
 		fake := &scratchTool{does: func(string) int { return 3 }}
-		ran := runGeneratorCommand(t, "verify", root, map[string]string{"STEWARD_CANDIDATE": candidate}, fake.runner(), tablesInScratch())
+		ran := runGeneratorCommand(t, root, map[string]string{"STEWARD_CHANGE_COMMIT": change}, fake.runner(), tablesInScratch())
 		if len(ran.failures) != 1 || strings.Contains(ran.failures[0], "submodule") {
 			t.Errorf("the Failures say %q, want one that says nothing of submodules", ran.failures)
 		}
 	})
 }
 
-// TestInPlaceGeneratorInScratchFailsAnOwnedLink fails a generator whose owned path the candidate records as a
+// TestInPlaceGeneratorWithSubmodulesSeesThemInScratch copies each submodule at the commit the change pins into the
+// scratch tree of a generator that asks for Submodules, from the objects the history holds under its modules
+// directory, so its tool reads the submodule's files there and no Failure says a submodule was empty.
+func TestInPlaceGeneratorWithSubmodulesSeesThemInScratch(t *testing.T) {
+	t.Parallel()
+	root, gitDirectory := writeCheckout(t, "")
+	pinned := writeSubmoduleRepository(t, filepath.Join(gitDirectory, "modules", "library"), map[string]committedFile{"inner.txt": regular("inner\n")})
+	change := (&objectWriter{t: t, gitDirectory: gitDirectory}).commit("area: tables", withFiles(changeFiles, map[string]committedFile{
+		".gitmodules":    regular("[submodule \"library\"]\n\tpath = vendor/library\n"),
+		"vendor/library": {mode: gitlinkMode, content: pinned},
+	}))
+	var seen string
+	fake := &scratchTool{does: func(directory string) int {
+		content, failure := os.ReadFile(filepath.Join(directory, "vendor", "library", "inner.txt"))
+		seen = fmt.Sprintf("%q %v", content, failure)
+		return 3
+	}}
+	generator := tablesInScratch()
+	generator.Submodules = true
+	ran := runGeneratorCommand(t, root, map[string]string{"STEWARD_CHANGE_COMMIT": change}, fake.runner(), generator)
+	expectScratchRun(t, ran, 1, "Started Generated", "Failure", "Ended Generated Failed", "End Failed")
+	if want := `"inner\n" <nil>`; seen != want {
+		t.Errorf("the tool read vendor/library/inner.txt as %s, want %s", seen, want)
+	}
+	if len(ran.failures) != 1 || strings.Contains(ran.failures[0], "submodule") {
+		t.Errorf("the Failures say %q, want one that says nothing of an empty submodule", ran.failures)
+	}
+	expectRanInScratch(t, fake, root)
+}
+
+// TestInPlaceGeneratorInScratchFailsAnOwnedLink fails a generator whose owned path the change records as a
 // symlink, since a generator makes only regular files and the comparison reads bytes, not links.
 func TestInPlaceGeneratorInScratchFailsAnOwnedLink(t *testing.T) {
 	t.Parallel()
-	files := withFiles(candidateFiles, map[string]committedFile{"tables/alias.txt": symlink("table.txt")})
-	root, candidate := scratchCheckout(t, files, candidateFiles)
+	files := withFiles(changeFiles, map[string]committedFile{"tables/alias.txt": symlink("table.txt")})
+	root, change := scratchCheckout(t, files, changeFiles)
 	fake := &scratchTool{}
-	ran := runGeneratorCommand(t, "verify", root, map[string]string{"STEWARD_CANDIDATE": candidate}, fake.runner(), tablesInScratch())
+	ran := runGeneratorCommand(t, root, map[string]string{"STEWARD_CHANGE_COMMIT": change}, fake.runner(), tablesInScratch())
 	expectScratchRun(t, ran, 1, "Started Generated", "Failure", "Ended Generated Failed", "End Failed")
 	if len(ran.failures) != 1 || !strings.Contains(ran.failures[0], "tables/alias.txt") {
 		t.Errorf("the Failures say %q, want one naming tables/alias.txt", ran.failures)
@@ -456,16 +478,16 @@ func TestInPlaceGeneratorInScratchFailsAnOwnedLink(t *testing.T) {
 }
 
 // TestInPlaceGeneratorInScratchRefusesWithoutAHistory refuses, never passes, a generator judged in scratch when
-// there is no candidate to copy or its history doesn't read whole, and the tool never runs.
+// there is no change to copy or its history doesn't read whole, and the tool never runs.
 func TestInPlaceGeneratorInScratchRefusesWithoutAHistory(t *testing.T) {
 	t.Parallel()
-	t.Run("NoCandidate", func(t *testing.T) {
+	t.Run("NoChange", func(t *testing.T) {
 		t.Parallel()
-		root, _ := scratchCheckout(t, candidateFiles, candidateFiles)
+		root, _ := scratchCheckout(t, changeFiles, changeFiles)
 		fake := &scratchTool{}
-		ran := runGeneratorCommand(t, "verify", root, nil, fake.runner(), tablesInScratch())
+		ran := runGeneratorCommand(t, root, nil, fake.runner(), tablesInScratch())
 		expectScratchRun(t, ran, 2, "Started Generated", "Ended Generated Skipped", "End Refused")
-		if !strings.Contains(ran.stderr, "no candidate to judge") || len(fake.ran()) != 0 {
+		if !strings.Contains(ran.stderr, "no change to judge") || len(fake.ran()) != 0 {
 			t.Errorf("ran %q, standard error:\n%s", fake.ran(), ran.stderr)
 		}
 	})
@@ -473,11 +495,11 @@ func TestInPlaceGeneratorInScratchRefusesWithoutAHistory(t *testing.T) {
 		t.Parallel()
 		root, gitDirectory := writeCheckout(t, "")
 		missing := strings.Repeat("e6", 20)
-		candidate := writeLoose(t, gitDirectory, objectCommit, commitOn(writeLoose(t, gitDirectory, objectTree, treeText(
+		change := writeLoose(t, gitDirectory, objectCommit, commitOn(writeLoose(t, gitDirectory, objectTree, treeText(
 			gitTreeEntry{mode: "100644", name: "README.md", object: missing},
 		)), "area: a tree missing a blob"))
 		fake := &scratchTool{}
-		ran := runGeneratorCommand(t, "verify", root, map[string]string{"STEWARD_CANDIDATE": candidate}, fake.runner(), tablesInScratch())
+		ran := runGeneratorCommand(t, root, map[string]string{"STEWARD_CHANGE_COMMIT": change}, fake.runner(), tablesInScratch())
 		expectScratchRun(t, ran, 2, "Started Generated", "Ended Generated Skipped", "End Refused")
 		if !strings.Contains(ran.stderr, missing) || len(fake.ran()) != 0 {
 			t.Errorf("ran %q, standard error:\n%s", fake.ran(), ran.stderr)
@@ -485,17 +507,27 @@ func TestInPlaceGeneratorInScratchRefusesWithoutAHistory(t *testing.T) {
 	})
 }
 
-// TestInPlaceGeneratorWithoutCheckGeneratesInPlace runs the tool in the real tree on generate, as generate exists
-// to write it, and the generator is declared without a Check.
-func TestInPlaceGeneratorWithoutCheckGeneratesInPlace(t *testing.T) {
+// TestInPlaceGeneratorGeneratesInTheRoot runs the tool in the real tree on generate, as generate exists to write it,
+// whatever change a runner's variables name, and writes what it left.
+func TestInPlaceGeneratorGeneratesInTheRoot(t *testing.T) {
 	t.Parallel()
-	root, candidate := scratchCheckout(t, candidateFiles, candidateFiles)
+	root, change := scratchCheckout(t, changeFiles, changeFiles)
 	fake := &scratchTool{does: func(directory string) int {
 		writeQuietly(directory, "tables/table.txt", "new\n")
 		return 0
 	}}
-	ran := runGeneratorCommand(t, "generate", root, map[string]string{"STEWARD_CANDIDATE": candidate}, fake.runner(), tablesInScratch())
-	expectScratchRun(t, ran, 1, "Started Generators", "Finding tables/table.txt Generated", "Ended Generators Passed", "End Failed")
+	var standardOutput, standardError bytes.Buffer
+	exit := Run(Project{Name: "example", Generators: []Generator{tablesInScratch()}}, []string{"generate"}, Environment{
+		StandardOutput:   &standardOutput,
+		StandardError:    &standardError,
+		Variables:        map[string]string{"STEWARD_CHANGE_COMMIT": change},
+		WorkingDirectory: root,
+		Now:              func() time.Time { return time.Date(2026, time.December, 5, 12, 0, 0, 0, time.UTC) },
+		Tools:            fake.runner(),
+	})
+	if exit != 0 || !strings.Contains(standardOutput.String(), "tables: wrote tables/table.txt\n") {
+		t.Errorf("exit %d, standard output:\n%s\nstandard error:\n%s", exit, standardOutput.String(), standardError.String())
+	}
 	if directories := fake.ran(); !slices.Equal(directories, []string{root}) {
 		t.Errorf("the tool ran in %q, want the root %s", directories, root)
 	}
@@ -516,12 +548,12 @@ func throughHook(calls *atomic.Int64, does func(result ToolResult, failure error
 	return generator
 }
 
-// TestInPlaceGeneratorInScratchRunsThroughItsHook judges an InPlace generator with no Check and a RunTool in scratch
+// TestInPlaceGeneratorInScratchRunsThroughItsHook judges an InPlace generator with a RunTool in scratch
 // through its RunTool: the hook is called, the Context's RunTool it calls runs in the scratch tree rather than the
 // judged one, and the judged tree is left byte for byte as it was.
 func TestInPlaceGeneratorInScratchRunsThroughItsHook(t *testing.T) {
 	t.Parallel()
-	root, candidate := scratchCheckout(t, candidateFiles, candidateFiles)
+	root, change := scratchCheckout(t, changeFiles, changeFiles)
 	before := diskState(t, root)
 	calls := &atomic.Int64{}
 	fake := &scratchTool{does: func(directory string) int {
@@ -529,7 +561,7 @@ func TestInPlaceGeneratorInScratchRunsThroughItsHook(t *testing.T) {
 		return 0
 	}}
 	generator := throughHook(calls, func(result ToolResult, failure error) (ToolResult, error) { return result, failure })
-	ran := runGeneratorCommand(t, "verify", root, map[string]string{"STEWARD_CANDIDATE": candidate}, fake.runner(), generator)
+	ran := runGeneratorCommand(t, root, map[string]string{"STEWARD_CHANGE_COMMIT": change}, fake.runner(), generator)
 	expectScratchRun(t, ran, 1, "Started Generated", "Finding tables/table.txt Generated", "Failure", "Ended Generated Failed", "End Failed")
 	if calls.Load() != 1 {
 		t.Errorf("the hook was called %d times, want once", calls.Load())
@@ -556,11 +588,11 @@ func TestInPlaceGeneratorInScratchHookFails(t *testing.T) {
 	} {
 		t.Run(given.name, func(t *testing.T) {
 			t.Parallel()
-			files := withFiles(candidateFiles, nil)
+			files := withFiles(changeFiles, nil)
 			if !given.submodule {
 				delete(files, "vendor/library")
 			}
-			root, candidate := scratchCheckout(t, files, files)
+			root, change := scratchCheckout(t, files, files)
 			calls := &atomic.Int64{}
 			fake := &scratchTool{}
 			generator := throughHook(calls, func(result ToolResult, failure error) (ToolResult, error) {
@@ -569,7 +601,7 @@ func TestInPlaceGeneratorInScratchHookFails(t *testing.T) {
 				}
 				return result, &GeneratorFailure{Message: "it ran nothing", Lines: []string{"no work to do"}}
 			})
-			ran := runGeneratorCommand(t, "verify", root, map[string]string{"STEWARD_CANDIDATE": candidate}, fake.runner(), generator)
+			ran := runGeneratorCommand(t, root, map[string]string{"STEWARD_CHANGE_COMMIT": change}, fake.runner(), generator)
 			expectScratchRun(t, ran, 1, "Started Generated", "Failure", "Ended Generated Failed", "End Failed")
 			if len(ran.failures) != 1 || !strings.HasPrefix(ran.failures[0], "the generator tables failed: it ran nothing") {
 				t.Fatalf("the Failures say %q, want the hook's words", ran.failures)
@@ -599,7 +631,7 @@ func TestInPlaceGeneratorInScratchGivesTheRootBack(t *testing.T) {
 	} {
 		t.Run(given.name, func(t *testing.T) {
 			t.Parallel()
-			root, candidate := scratchCheckout(t, candidateFiles, candidateFiles)
+			root, change := scratchCheckout(t, changeFiles, changeFiles)
 			calls := &atomic.Int64{}
 			generator := throughHook(calls, func(result ToolResult, failure error) (ToolResult, error) {
 				if given.panics {
@@ -608,14 +640,14 @@ func TestInPlaceGeneratorInScratchGivesTheRootBack(t *testing.T) {
 				return result, failure
 			})
 			fake := &scratchTool{}
-			project := Project{Name: "example", Verify: &Command{Steps: []Step{{Name: "Generated", Phase: report.PhaseCheck, Run: func(stepContext *Context) error {
+			project := Project{Name: "example", Verify: &Command{Steps: []Step{{Name: "Judge", Phase: report.PhaseCheck, Run: func(stepContext *Context) error {
 				judged := func() (failure error) {
 					defer func() {
 						if recovered := recover(); recovered != nil {
 							failure = fmt.Errorf("recovered: %v", recovered)
 						}
 					}()
-					return CheckGenerators(stepContext, []Generator{generator})
+					return judgeGenerators(stepContext, []Generator{generator})
 				}()
 				if given.panics != (judged != nil) {
 					return fmt.Errorf("the judge answered %v", judged)
@@ -623,8 +655,8 @@ func TestInPlaceGeneratorInScratchGivesTheRootBack(t *testing.T) {
 				_, failure := stepContext.RunTool(Tool{Name: "after"})
 				return failure
 			}}}}}
-			ran := runVerifyStep(t, "verify", root, map[string]string{"STEWARD_CANDIDATE": candidate}, fake.runner(), project)
-			expectScratchRun(t, ran, 0, "Started Generated", "Ended Generated Passed", "End Passed")
+			ran := runVerifyStep(t, "verify", root, map[string]string{"STEWARD_CHANGE_COMMIT": change}, fake.runner(), project)
+			expectScratchRun(t, ran, 0, "Started Judge", "Ended Judge Passed", "End Passed")
 			directories := fake.ran()
 			if len(directories) != 2 || directories[0] == root || directories[1] != root {
 				t.Errorf("the tools ran in %q, want the scratch tree and then the root %s", directories, root)

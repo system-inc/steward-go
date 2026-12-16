@@ -25,8 +25,6 @@ import (
 type Context struct {
 	// Context is cancelled when the command's deadline passes. A step passes it to whatever it waits on.
 	context.Context
-	// Inputs are the STEWARD_ variables, already read by their grammar.
-	Inputs Inputs
 	// WorkingDirectory is the project's root, an absolute path. Text a step puts in the report names
 	// paths relative to it, never this path.
 	WorkingDirectory string
@@ -36,6 +34,15 @@ type Context struct {
 
 	step Step
 	run  *commandRun
+	// inputs are the STEWARD_ variables, already read by their grammar, which a step reads through the method named
+	// for each, so each one it reads is noted in reads.
+	inputs Inputs
+	// reads are each value of the run the step read, in the order first read: a STEWARD_ variable, one of the
+	// project's own variables, or the commit judged. A verdict kept of the step answers only a run that reads the same
+	// (step_verdicts.go).
+	reads []verdictRead
+	// verdict is how the step's verdict is kept and replayed on this run, nil for a step that declares nothing.
+	verdict *stepVerdictOfRun
 	// lane holds what the step writes until its turn when it runs alongside other steps, and is nil when it runs alone,
 	// writing straight to the report and the streams.
 	lane   *stepLane
@@ -48,10 +55,9 @@ type Context struct {
 	// check names the check RunChecks is running, empty outside one, and is the Where of a Failure written with none.
 	check string
 	// toolsRoot is the tree RunTool runs tools under in place of the project's root: the one InTree names while its work
-	// runs, the run's work tree while a Write generator is judged on a run built from the base, or the scratch tree a
-	// generator with no Check is judged in. Empty is the project's root.
+	// runs, or the scratch tree an InPlace generator is judged in. Empty is the project's root.
 	toolsRoot string
-	// heldBack is the first refusal or hold CandidateTree answered, which ends the step that way whatever it returns.
+	// heldBack is the first refusal or hold ChangeTree answered, which ends the step that way whatever it returns.
 	heldBack error
 	// changeRead is true once ChangedPaths answered the step a Known change, which it may judge less than the whole
 	// tree by, so its end carries a scope unless it said, through JudgesWhole, that it judged the whole.
@@ -62,7 +68,7 @@ type Context struct {
 	judgedWhole bool
 }
 
-// holdBack keeps the first refusal or hold CandidateTree answered, for the run to end the step with.
+// holdBack keeps the first refusal or hold ChangeTree answered, for the run to end the step with.
 func (stepContext *Context) holdBack(failure error) {
 	stepContext.mutex.Lock()
 	defer stepContext.mutex.Unlock()
@@ -71,7 +77,7 @@ func (stepContext *Context) holdBack(failure error) {
 	}
 }
 
-// heldBackNow is the refusal or hold CandidateTree answered, nil when it answered none.
+// heldBackNow is the refusal or hold ChangeTree answered, nil when it answered none.
 func (stepContext *Context) heldBackNow() error {
 	stepContext.mutex.Lock()
 	defer stepContext.mutex.Unlock()
@@ -82,6 +88,10 @@ func (stepContext *Context) heldBackNow() error {
 // would belong to no open step. A step cut off by its command's deadline meets it.
 var ErrStepEnded = errors.New("steward: the step has ended, and writes nothing more to the report")
 
+// errNoReport is answered by the Context generate hands a generator when it asks to write a report object, since
+// generate writes no report: a generator answers its files, or an error saying why it failed.
+var errNoReport = errors.New("steward: generate writes no report, so a generator writes nothing to one: it answers its files, or an error saying why it failed")
+
 // Flag is the value of one of the command's flags: its value when it takes one, empty for a switch. given is
 // false when the flag wasn't given.
 func (stepContext *Context) Flag(name string) (value string, given bool) {
@@ -89,14 +99,114 @@ func (stepContext *Context) Flag(name string) (value string, given bool) {
 	return value, given
 }
 
-// Variable reads one of the variables the project declares in Project.Inputs. Reading a variable the
-// project doesn't declare panics, which fails the step: a declaration that leaves out what the steward
-// reads would mislead whoever trusts it. The STEWARD_ variables are read already, in Inputs.
+// Variable reads one of the variables the project declares in Project.Inputs, noting the read, so a verdict kept of
+// the step answers only a run where it reads the same. Reading a variable the project doesn't declare panics, which
+// fails the step: a declaration that leaves out what the steward reads would mislead whoever trusts it. The STEWARD_
+// variables are read already, each through the method named for it.
 func (stepContext *Context) Variable(name string) (value string, set bool) {
 	if !slices.Contains(stepContext.run.project.Inputs, name) {
 		panic(fmt.Sprintf("the step reads the variable %s, which the project doesn't declare in its inputs", name))
 	}
-	return stepContext.run.environment.variable(name)
+	value, set = stepContext.run.environment.variable(name)
+	if set {
+		stepContext.noteRead(name, &value)
+	} else {
+		stepContext.noteRead(name, nil)
+	}
+	return value, set
+}
+
+// verdictRead is one value of the run a step read, as a kept step verdict holds it: its name, and its value, nil for
+// a variable that wasn't set.
+type verdictRead struct {
+	Name  string  `json:"name"`
+	Value *string `json:"value,omitempty"`
+}
+
+// noteRead notes that the step read name as value, nil for unset, keeping the place of its first read.
+func (stepContext *Context) noteRead(name string, value *string) {
+	stepContext.mutex.Lock()
+	defer stepContext.mutex.Unlock()
+	if slices.ContainsFunc(stepContext.reads, func(read verdictRead) bool { return read.Name == name }) {
+		return
+	}
+	stepContext.reads = append(stepContext.reads, verdictRead{Name: name, Value: copyOf(value)})
+}
+
+// readsNow are the values of the run the step has read so far, in the order first read.
+func (stepContext *Context) readsNow() []verdictRead {
+	stepContext.mutex.Lock()
+	defer stepContext.mutex.Unlock()
+	return slices.Clone(stepContext.reads)
+}
+
+// RunReason is STEWARD_RUN_REASON: why the steward runs, Local when the runner set none. A Local run of one commit,
+// rather than of a change, and every ReleaseCandidate run name it as BaseCommit with no change commit, so the tree
+// judged is the base itself, as on Warm. Each of these methods notes the read, so a verdict kept of the step answers
+// only a run where it reads the same.
+func (stepContext *Context) RunReason() report.RunReason {
+	stepContext.noteRead(VariableRunReason, new(string(stepContext.inputs.RunReason)))
+	return stepContext.inputs.RunReason
+}
+
+// changeCommitInput is STEWARD_CHANGE_COMMIT, nil when it isn't set: the commit to judge when it isn't the checkout's
+// own HEAD. A step reads the commit judged through ChangeCommit.
+func (stepContext *Context) changeCommitInput() *string {
+	stepContext.noteRead(VariableChangeCommit, stepContext.inputs.ChangeCommit)
+	return copyOf(stepContext.inputs.ChangeCommit)
+}
+
+// BaseCommit is STEWARD_BASE_COMMIT, nil when it isn't set: the full commit the change is judged against, the base's
+// tip the runner merged it onto. A step that needs one and finds nil refuses, naming STEWARD_BASE_COMMIT, rather than
+// guess one such as HEAD^.
+func (stepContext *Context) BaseCommit() *string {
+	stepContext.noteRead(VariableBaseCommit, stepContext.inputs.BaseCommit)
+	return copyOf(stepContext.inputs.BaseCommit)
+}
+
+// GitRepository is STEWARD_GIT_REPOSITORY, nil when it isn't set: a directory holding a git repository with the
+// change's history, to read only.
+func (stepContext *Context) GitRepository() *string {
+	stepContext.noteRead(VariableGitRepository, stepContext.inputs.GitRepository)
+	return copyOf(stepContext.inputs.GitRepository)
+}
+
+// Task is STEWARD_TASK, nil when it isn't set: the task the change finishes, for an integration's message.
+func (stepContext *Context) Task() *string {
+	stepContext.noteRead(VariableTask, stepContext.inputs.Task)
+	return copyOf(stepContext.inputs.Task)
+}
+
+// PreviousBaseline is the JSON the last Baseline object held, from STEWARD_PREVIOUS_BASELINE, nil when the runner
+// handed none or handed it empty to say there is none: a step says so rather than comparing with nothing.
+func (stepContext *Context) PreviousBaseline() json.RawMessage {
+	if stepContext.inputs.PreviousBaseline == nil {
+		stepContext.noteRead(VariablePreviousBaseline, nil)
+		return nil
+	}
+	stepContext.noteRead(VariablePreviousBaseline, new(string(stepContext.inputs.PreviousBaseline)))
+	return slices.Clone(stepContext.inputs.PreviousBaseline)
+}
+
+// CacheDirectory is STEWARD_CACHE_DIRECTORY, nil when it isn't set: a directory the steward may keep across runs on
+// this machine, as Inputs.CacheDirectory says.
+func (stepContext *Context) CacheDirectory() *string {
+	stepContext.noteRead(VariableCacheDirectory, stepContext.inputs.CacheDirectory)
+	return copyOf(stepContext.inputs.CacheDirectory)
+}
+
+// ArtifactsDirectory is STEWARD_ARTIFACTS_DIRECTORY, nil when it isn't set: where release writes each Artifact's
+// file, as Inputs.ArtifactsDirectory says.
+func (stepContext *Context) ArtifactsDirectory() *string {
+	stepContext.noteRead(VariableArtifactsDirectory, stepContext.inputs.ArtifactsDirectory)
+	return copyOf(stepContext.inputs.ArtifactsDirectory)
+}
+
+// Replay is STEWARD_REPLAY, Kept when the runner set none: whether a step may replay a verdict that was kept, or
+// ReplayNone for a run that reads nothing kept and runs every unit.
+func (stepContext *Context) Replay() Replay {
+	stepContext.noteRead(VariableReplay, new(string(stepContext.inputs.Replay)))
+	return stepContext.inputs.Replay
 }
 
 // Machine is the machine the run is on, as the report's Machine says it, read as the run began: nil when nothing
@@ -135,6 +245,9 @@ func (stepContext *Context) writeOrUndo(object report.Object, undo func() error)
 	defer stepContext.mutex.Unlock()
 	if stepContext.ended {
 		return ErrStepEnded
+	}
+	if stepContext.run.writer == nil {
+		return errNoReport
 	}
 	if stepContext.lane == nil {
 		return stepContext.run.writeObject(object)
@@ -176,7 +289,7 @@ func (stepContext *Context) enterCheck(name string) (before string) {
 	return before
 }
 
-// runToolsIn has RunTool run every tool under root, a scratch tree copied from the candidate, until the function it
+// runToolsIn has RunTool run every tool under root, a scratch tree copied from the change, until the function it
 // answers is called, which gives the root RunTool ran under before back. A caller defers that call, so the step's
 // later tools run in the project's root again however the judge ended, a panic among the ways. A tool the step runs
 // side by side meanwhile runs under root too, as each RunChecks check's Failure names the check running.
@@ -212,13 +325,13 @@ func (stepContext *Context) claimToolsRoot(root string) (giveBack func(), claime
 
 // InTree runs work with every tool the step runs meanwhile running in the tree at path in place of the project's
 // root, and answers what work answers. The tree is a copy of the project's tree that lies outside its root, such as one
-// a project copies its candidate into and runs its tests in. Every tool the step runs runs there, RunTool's and through
+// a project copies its change into and runs its tests in. Every tool the step runs runs there, RunTool's and through
 // it a go test's or a generator's, from any goroutine, a Tool's Directory then relative to the tree's root, and the
 // tree's path is taken out of what each tool says, as the project's root is, so its words name paths relative to the
 // tree.
 //
 // path is the tree's absolute path, and names a directory that exists. role names the tree in words for a person, a
-// short phrase such as "the job's copy of the candidate", and is how the step names it, never by its path: the steward
+// short phrase such as "the job's copy of the change", and is how the step names it, never by its path: the steward
 // says on standard error that the step runs its tools in role, since the report holds no field that names where a
 // step's tools ran. An empty role, a path that isn't absolute and one that names no directory are refused, and work
 // doesn't run.
@@ -227,12 +340,10 @@ func (stepContext *Context) claimToolsRoot(root string) (giveBack func(), claime
 // generator's scratch tree holds them. When work returns, by an error or a panic among the ways, the tools run where
 // they ran before, and a panic goes on as it was.
 //
-// The caller named the tree, so it wins over the one a Tool marked UnderTest runs in: on a run built from the base,
-// with STEWARD_CANDIDATE naming the candidate, such a tool runs in this tree and not in the run's work tree, which isn't
-// made for it, and a Write generator judged meanwhile runs its tools here too. Which code the tree holds is the
-// caller's to answer for. A generator with no Check judged meanwhile still runs its tool in a scratch tree of its own,
-// since that tool writes, and the tools run in this tree again once it is judged. What TreeUnderTest opens and what
-// JudgedSet reads are the same as without it.
+// The caller named the tree, so a Tool marked UnderTest runs in it too, and so does a Write generator judged meanwhile.
+// Which code the tree holds is the caller's to answer for. An InPlace generator judged meanwhile still runs its tool in
+// a scratch tree of its own, since that tool writes, and the tools run in this tree again once it is judged.
+// What ChangeTree opens is the same as without it.
 func (stepContext *Context) InTree(role string, path string, work func() error) error {
 	named := strings.TrimSpace(report.OneLine(role))
 	if named == "" {
@@ -270,7 +381,7 @@ func (stepContext *Context) toolsRootNow() string {
 // filled in with this step's name. A Replayed unit is refused when STEWARD_REPLAY is None, since that run reads
 // nothing kept and every unit runs.
 func (stepContext *Context) Unit(unit report.UnitEnded) error {
-	if unit.Outcome == report.StepReplayed && stepContext.Inputs.Replay == ReplayNone {
+	if unit.Outcome == report.StepReplayed && stepContext.inputs.Replay == ReplayNone {
 		return fmt.Errorf("steward: the unit %q says it was replayed, and %s is None, so every unit runs", unit.Name, VariableReplay)
 	}
 	unit.Step = stepContext.step.Name
@@ -283,15 +394,20 @@ func (stepContext *Context) Count(name string, value uint64) error {
 	return stepContext.write(report.Count{Name: name, Value: value, Step: new(stepContext.step.Name)})
 }
 
-// CountTests records the step's tests under the three standard names, TestsPassed, TestsFailed and TestsSkipped, one
-// of each, so a runner reads how many ran knowing nothing of the project. A step that runs tests calls it once, as it
-// ends, zeros and all when no test ran. Each count is written though one is refused, and the first refusal is answered.
-func (stepContext *Context) CountTests(passed uint64, failed uint64, skipped uint64) error {
+// CountTests records the step's tests under the four standard names, one of each, so a runner reads how many ran
+// knowing nothing of the project: TestsPassed, TestsFailed and TestsSkipped, the tests the step ran by how each ended,
+// and TestsReplayed, the tests a kept green run passed that the step replayed rather than ran, which none of the first
+// three counts (Report.md, Count). A step that runs tests calls it once, as it ends, zeros and all when no test ran or
+// none replayed. Each count is written though one is refused, and the first refusal is answered.
+func (stepContext *Context) CountTests(passed uint64, failed uint64, skipped uint64, replayed uint64) error {
 	var unwritten error
 	for _, count := range []struct {
 		name  string
 		value uint64
-	}{{report.CountTestsPassed, passed}, {report.CountTestsFailed, failed}, {report.CountTestsSkipped, skipped}} {
+	}{
+		{report.CountTestsPassed, passed}, {report.CountTestsFailed, failed}, {report.CountTestsSkipped, skipped},
+		{report.CountTestsReplayed, replayed},
+	} {
 		if written := stepContext.Count(count.name, count.value); written != nil && unwritten == nil {
 			unwritten = written
 		}
@@ -313,7 +429,7 @@ var ErrStepFailed = errors.New("steward: the step recorded why it failed")
 
 // Fail records why the step failed, as Failure does, and answers ErrStepFailed for the step to return. It is
 // the way to fail a step: a helper that fails through it hands its caller an error, so the caller stops there
-// instead of going on to publish or land what the failed check was guarding. Once the step has ended it
+// instead of going on to publish or integrate what the failed check was guarding. Once the step has ended it
 // answers ErrStepEnded.
 func (stepContext *Context) Fail(failure report.Failure) error {
 	if written := stepContext.Failure(failure); written != nil {
@@ -402,21 +518,21 @@ func (stepContext *Context) Artifact(artifact report.Artifact) error {
 }
 
 // KeepArtifact keeps something release made, the file at file, a path relative to the project's root with forward
-// slashes or an absolute one, as the Artifact name, and records that Artifact for the step. The Artifact's sha256
-// and byte count are read from the bytes kept, never handed. With `STEWARD_ARTIFACTS` set the bytes are written there
-// under name too (libraries/nexus/source/steward/contract/Commands.md, Inputs), with the file's own permission bits,
-// so an executable is kept executable, and nothing beyond them: the file is written whole first, beside its name
+// slashes or an absolute one, as the Artifact name, and records that Artifact for the step. The Artifact's sha256 and
+// byte count are read from the bytes kept, never handed. With `STEWARD_ARTIFACTS_DIRECTORY` set the bytes are written
+// there under name too (libraries/nexus/source/steward/contract/Commands.md, Inputs), with the file's own permission
+// bits, so an executable is kept executable, and nothing beyond them: the file is written whole first, beside its name
 // under a name starting with a dot, and linked into place only if no file of that name is there, so a runner reading
 // the directory never meets half a file and a file the directory held before is never taken for this run's. The
 // Artifact is recorded only once the file is there, and an Artifact the report refuses takes its file away again, so
-// the directory holds no file without its Artifact and the report no kept Artifact without its file. With it unset
-// only the Artifact is recorded.
+// the directory holds no file without its Artifact and the report no kept Artifact without its file. With it unset only
+// the Artifact is recorded.
 //
 // name is one file name, with no slash and not starting with a dot, . and .. among them, since a file in
-// `STEWARD_ARTIFACTS` whose name starts with a dot is one a keep writes first. A name kept already this run is
-// refused, naming it, since it names one file. Only release keeps an artifact. An Artifact naming where something was
-// published, with no bytes in hand or with bytes kept already, is recorded through Artifact instead, which writes no
-// file.
+// `STEWARD_ARTIFACTS_DIRECTORY` whose name starts with a dot is one a keep writes first. A name kept already this run
+// is refused, naming it, since it names one file. Only release keeps an artifact. An Artifact naming where something
+// was published, with no bytes in hand or with bytes kept already, is recorded through Artifact instead, which writes
+// no file.
 func (stepContext *Context) KeepArtifact(name string, file string) error {
 	return stepContext.keepArtifact(name, func() (io.ReadCloser, fs.FileMode, error) {
 		path := filepath.FromSlash(file)
@@ -474,7 +590,8 @@ func (stepContext *Context) keepArtifact(name string, open func() (io.ReadCloser
 		return fmt.Errorf("steward: the artifact %s's file can't be read: %w", name, unwrapPath(failure))
 	}
 	defer content.Close() // Ignored: the bytes were only read, and what was read is checked as it is copied.
-	if stepContext.Inputs.Artifacts == nil {
+	artifactsDirectory := stepContext.ArtifactsDirectory()
+	if artifactsDirectory == nil {
 		artifact, failure := describeArtifact(name, content, io.Discard)
 		if failure != nil {
 			return failure
@@ -485,7 +602,7 @@ func (stepContext *Context) keepArtifact(name string, open func() (io.ReadCloser
 		kept = true
 		return nil
 	}
-	directory := *stepContext.Inputs.Artifacts
+	directory := *artifactsDirectory
 	if !filepath.IsAbs(directory) {
 		directory = filepath.Join(stepContext.WorkingDirectory, directory)
 	}
@@ -503,7 +620,7 @@ func (stepContext *Context) keepArtifact(name string, open func() (io.ReadCloser
 	if failure := stepContext.writeOrUndo(artifact, refusedAtItsTurn); failure != nil {
 		if removeFailure := os.Remove(path); removeFailure != nil {
 			return fmt.Errorf("steward: the artifact %s was refused by the report (%w), and its file in %s can't be "+
-				"removed: %w", name, failure, VariableArtifacts, unwrapPath(removeFailure))
+				"removed: %w", name, failure, VariableArtifactsDirectory, unwrapPath(removeFailure))
 		}
 		return failure
 	}
@@ -511,71 +628,7 @@ func (stepContext *Context) keepArtifact(name string, open func() (io.ReadCloser
 	return nil
 }
 
-// JudgedSet is the set of things a step judges, its modules, packages or test files, read by read from a tree's own
-// configuration (libraries/nexus/source/steward/contract/Commands.md, Inputs, wall 4). Built from the base with
-// STEWARD_CANDIDATE naming the candidate, the set is the base's together with what the candidate adds: read from the
-// checkout, the base's tree, and from the candidate's read-only copy, never the work tree a tool adds to, it is every
-// name the base's set holds that still exists in the candidate's tree, in the base's order, then every name the
-// candidate's set holds that the base's doesn't, in the candidate's order, none twice. A candidate that drops a name
-// from its configuration while keeping what it names is still judged on it, so a change can't excuse itself from a
-// check by delisting it. Otherwise the set is read once from the tree TreeUnderTest opens, the tree whose code the
-// step runs, and answered as read.
-//
-// stillExists says whether a name the base's set holds is still in the candidate's tree, or answers why the tree can't
-// say. Nil reads a name as a path relative to the tree's root, with forward slashes, that is still there as a file,
-// directory or link, the link itself and not where it points; a name that is no such path is never there. A tree that
-// can't be copied answers as CandidateTree's does, and an error read or stillExists answers is answered as it is.
-func (stepContext *Context) JudgedSet(
-	read func(tree string) ([]string, error), stillExists func(tree string, name string) (bool, error),
-) ([]string, error) {
-	exists := stillExists
-	if exists == nil {
-		exists = pathStillExists
-	}
-	tree, failure := stepContext.underTestDirectory()
-	if failure != nil {
-		return nil, failure
-	}
-	if stepContext.Inputs.BuiltFrom != BuiltFromBase || stepContext.Inputs.Candidate == nil {
-		return read(tree)
-	}
-	baseNames, failure := read(stepContext.WorkingDirectory)
-	if failure != nil {
-		return nil, failure
-	}
-	candidateNames, failure := read(tree)
-	if failure != nil {
-		return nil, failure
-	}
-	judged := []string{}
-	seen := map[string]bool{}
-	for _, name := range baseNames {
-		if seen[name] {
-			continue
-		}
-		there, failure := exists(tree, name)
-		if failure != nil {
-			return nil, failure
-		}
-		if there {
-			judged = append(judged, name)
-			seen[name] = true
-		}
-	}
-	named := map[string]bool{}
-	for _, name := range baseNames {
-		named[name] = true
-	}
-	for _, name := range candidateNames {
-		if !named[name] && !seen[name] {
-			judged = append(judged, name)
-			seen[name] = true
-		}
-	}
-	return judged, nil
-}
-
-// Baseline records what the next run compares against, handed back to it in STEWARD_BASELINE. The value
+// Baseline records what the next run compares against, handed back to it in STEWARD_PREVIOUS_BASELINE. The value
 // is any value encoding/json writes, or JSON text already written as a json.RawMessage. A report holds
 // one Baseline.
 func (stepContext *Context) Baseline(value any) error {
@@ -586,127 +639,34 @@ func (stepContext *Context) Baseline(value any) error {
 	return stepContext.write(report.Baseline{Value: text})
 }
 
-// Landing asks the runner to land tree in place of the candidate, with message, when the project changes
-// what lands. Only a verify run of a Land event that runs every step lands, and only once every step passed, so
-// the landing is held and written after the last step; any other run answers an error.
-func (stepContext *Context) Landing(tree string, message string) error {
+// Integration asks the runner to integrate tree in place of the change, with message, when the project changes what
+// is integrated. Only a verify run whose run reason is Integrate and that runs every step integrates, and only once
+// every step passed, so the integration is held and written after the last step; any other run answers an error.
+func (stepContext *Context) Integration(tree string, message string) error {
 	run := stepContext.run
 	if stepContext.isEnded() {
 		return ErrStepEnded
 	}
 	if run.command != report.CommandVerify {
-		return errors.New("steward: only verify lands a change")
+		return errors.New("steward: only verify integrates a change")
 	}
-	if run.inputs.Event != report.RunEventLand {
-		return fmt.Errorf("steward: only a Land event lands a change, and this run's event is %s", run.inputs.Event)
+	if run.inputs.RunReason != report.RunReasonIntegrate {
+		return fmt.Errorf("steward: only an Integrate run integrates a change, and this run's reason is %s", run.inputs.RunReason)
 	}
 	if len(run.invocation.steps) > 0 {
-		// A landing speaks for the whole change, and a verify of named steps has judged only some of it.
-		return errors.New("steward: a verify of named steps lands nothing, since it judged only part of the change")
+		// An integration speaks for the whole change, and a verify of named steps has judged only some of it.
+		return errors.New("steward: a verify of named steps integrates nothing, since it judged only part of the change")
 	}
 	if !isLowercaseHex(tree, 40) {
-		return fmt.Errorf("steward: a landing's tree is 40 lowercase hex digits, and was given %q", tree)
+		return fmt.Errorf("steward: an integration's tree is 40 lowercase hex digits, and was given %q", tree)
 	}
 	run.mutex.Lock()
 	defer run.mutex.Unlock()
-	if run.landing != nil {
-		return errors.New("steward: a run lands one tree, and a landing was given already")
+	if run.integration != nil {
+		return errors.New("steward: a run integrates one tree, and an integration was given already")
 	}
-	run.landing = &report.Landing{Tree: tree, Message: message}
+	run.integration = &report.Integration{Tree: tree, Message: message}
 	return nil
-}
-
-// Generated writes one generated file, path relative to the project's root with forward slashes, when
-// its bytes differ from what is there, and records a Finding with rule Generated for it. Any file that
-// changed fails generate once every step has run, so a runner on a clean checkout fails on drift while a
-// person running it by hand gets the whole tree fixed in one run.
-func (stepContext *Context) Generated(path string, content []byte) error {
-	run := stepContext.run
-	if stepContext.isEnded() {
-		return ErrStepEnded
-	}
-	if run.command != report.CommandGenerate {
-		return errors.New("steward: only generate writes generated files")
-	}
-	if !isRelativePath(path) {
-		return fmt.Errorf("steward: a generated file's path is relative to the project's root, with no empty, . or .. segment, and was given %q", path)
-	}
-	full := filepath.Join(stepContext.WorkingDirectory, filepath.FromSlash(path))
-	mode := fs.FileMode(0o644)
-	existing, failure := os.ReadFile(full)
-	switch {
-	case failure == nil && bytes.Equal(existing, content):
-		return nil
-	case failure == nil:
-		if information, statFailure := os.Stat(full); statFailure == nil {
-			mode = information.Mode().Perm()
-		}
-	case !errors.Is(failure, fs.ErrNotExist):
-		return fmt.Errorf("steward: reading %s: %w", path, unwrapPath(failure))
-	}
-	if failure := os.MkdirAll(filepath.Dir(full), 0o755); failure != nil {
-		return fmt.Errorf("steward: making the directory for %s: %w", path, unwrapPath(failure))
-	}
-	if failure := os.WriteFile(full, content, mode); failure != nil {
-		return fmt.Errorf("steward: writing %s: %w", path, unwrapPath(failure))
-	}
-	run.mutex.Lock()
-	run.generatedChanged = append(run.generatedChanged, path)
-	run.mutex.Unlock()
-	return stepContext.write(report.Finding{
-		Step:    stepContext.step.Name,
-		File:    new(path),
-		Rule:    "Generated",
-		Message: "generated again, and its bytes changed: commit it",
-	})
-}
-
-// RemoveGenerated removes a generated file the generators no longer make, path relative to the project's root
-// with forward slashes, when it is there, and records a Finding with rule Generated for it, as Generated does
-// for a file whose bytes changed: the tree was not what the generators leave, so generate fails once every
-// step has run. A directory the removal leaves empty is removed too, up to the project's root, so a generated
-// directory that no longer holds anything doesn't stay behind as one. A path that names nothing changes
-// nothing, and one that names a directory is refused: generate removes files one at a time, by name.
-func (stepContext *Context) RemoveGenerated(path string) error {
-	run := stepContext.run
-	if stepContext.isEnded() {
-		return ErrStepEnded
-	}
-	if run.command != report.CommandGenerate {
-		return errors.New("steward: only generate removes generated files")
-	}
-	if !isRelativePath(path) {
-		return fmt.Errorf("steward: a generated file's path is relative to the project's root, with no empty, . or .. segment, and was given %q", path)
-	}
-	full := filepath.Join(stepContext.WorkingDirectory, filepath.FromSlash(path))
-	information, failure := os.Lstat(full)
-	switch {
-	case errors.Is(failure, fs.ErrNotExist):
-		return nil
-	case failure != nil:
-		return fmt.Errorf("steward: reading %s: %w", path, unwrapPath(failure))
-	case information.IsDir():
-		return fmt.Errorf("steward: %s is a directory, and generate removes files one at a time, by name", path)
-	}
-	if failure := os.Remove(full); failure != nil {
-		return fmt.Errorf("steward: removing %s: %w", path, unwrapPath(failure))
-	}
-	// os.Remove takes a directory only when it is empty, so the walk up stops at the first that still holds
-	// something, and never reaches past the project's root.
-	for directory := filepath.Dir(full); directory != stepContext.WorkingDirectory && strings.HasPrefix(directory, stepContext.WorkingDirectory+string(filepath.Separator)); directory = filepath.Dir(directory) {
-		if os.Remove(directory) != nil {
-			break
-		}
-	}
-	run.mutex.Lock()
-	run.generatedChanged = append(run.generatedChanged, path)
-	run.mutex.Unlock()
-	return stepContext.write(report.Finding{
-		Step:    stepContext.step.Name,
-		File:    new(path),
-		Rule:    "Generated",
-		Message: "no generator makes it any more, so it was removed: commit its removal",
-	})
 }
 
 // unwrapPath keeps a file error's cause and drops its path, which is the machine's own.
@@ -718,8 +678,8 @@ func unwrapPath(failure error) error {
 	return failure
 }
 
-// isRelativePath holds a path to the report's grammar for a relative path, so a generated file's Finding
-// is one a reader accepts and its write lands under the project's root.
+// isRelativePath holds a path to the report's grammar for a relative path, so a generated file's Finding is one a
+// reader accepts and generate's write of it lands under the project's root.
 func isRelativePath(path string) bool {
 	if path == "" || strings.HasPrefix(path, "/") || strings.Contains(path, `\`) {
 		return false
@@ -737,13 +697,13 @@ func isRelativePath(path string) bool {
 
 // checkEventDeclared holds an event to the project's declaration, in the order a reader handed it checks.
 func checkEventDeclared(declared []report.DeclaredEvent, event report.Event) error {
-	index := slices.IndexFunc(declared, func(candidate report.DeclaredEvent) bool { return candidate.Name == event.Name })
+	index := slices.IndexFunc(declared, func(change report.DeclaredEvent) bool { return change.Name == event.Name })
 	if index < 0 {
 		return fmt.Errorf("steward: the event %q isn't one the project declares", event.Name)
 	}
 	fields := declared[index].Fields
 	for _, eventField := range event.Fields {
-		fieldIndex := slices.IndexFunc(fields, func(candidate report.DeclaredField) bool { return candidate.Name == eventField.Name })
+		fieldIndex := slices.IndexFunc(fields, func(change report.DeclaredField) bool { return change.Name == eventField.Name })
 		if fieldIndex < 0 {
 			return fmt.Errorf("steward: the event %s has a field %q its declaration doesn't list", event.Name, eventField.Name)
 		}

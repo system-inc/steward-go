@@ -13,49 +13,6 @@
                 "project": "example"
             },
             {
-                "type": "Declaration",
-                "commands": {
-                    "Verify": {
-                        "steps": [
-                            {
-                                "name": "FirstParent",
-                                "phase": "Preflight",
-                                "description": "<any>"
-                            },
-                            {
-                                "name": "Tests",
-                                "phase": "Test"
-                            }
-                        ]
-                    }
-                },
-                "toolchains": {},
-                "inputs": [
-                    "STEWARD_EVENT",
-                    "STEWARD_CANDIDATE",
-                    "STEWARD_BASE",
-                    "STEWARD_HISTORY",
-                    "STEWARD_TASK",
-                    "STEWARD_BASELINE",
-                    "STEWARD_CACHE",
-                    "STEWARD_ARTIFACTS",
-                    "STEWARD_REPLAY",
-                    "STEWARD_BUILT_FROM",
-                    "CGO_ENABLED",
-                    "GO111MODULE",
-                    "GOAMD64",
-                    "GOARCH",
-                    "GOARM64",
-                    "GOEXPERIMENT",
-                    "GOFLAGS",
-                    "GOOS",
-                    "GOTOOLCHAIN",
-                    "GOWORK"
-                ],
-                "metrics": [],
-                "events": {}
-            },
-            {
                 "type": "End",
                 "outcome": "Passed"
             }

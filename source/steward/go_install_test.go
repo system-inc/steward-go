@@ -51,7 +51,7 @@ func writeGoProject(t *testing.T, files map[string]string) string {
 	return root
 }
 
-// sourceOf is the install source of the checkout at root, its commit and git directory read as explain reads them.
+// sourceOf is the install source of the checkout at root, its commit and git directory read as describe reads them.
 func sourceOf(root string) InstallSource {
 	gitDirectory, _ := gitDirectoryOf(root)
 	return InstallSource{Root: root, Commit: readHead(root), GitDirectory: gitDirectory}
@@ -105,7 +105,7 @@ const singleGoMod = "module example.com/project\n\ngo 1.27\n\ntoolchain go1.27.4
 const singleGoSum = "example.com/alpha v1.2.0 h1:one=\nexample.com/alpha v1.2.0/go.mod h1:two=\n\nexample.com/beta v0.3.1 h1:three=\r\nexample.com/beta v0.3.1/go.mod h1:four=\nexample.com/gamma v0.0.0-20251201000000-abcdefabcdef/go.mod h1:five=\n"
 
 // TestGoInstallOfOneModule installs every module version go.sum names once, whether by its zip line or its go.mod line
-// alone, sorted, beside the submodules each at the commit the explained commit pins it at; the go and toolchain
+// alone, sorted, beside the submodules each at the commit the described commit pins it at; the go and toolchain
 // directives install nothing.
 func TestGoInstallOfOneModule(t *testing.T) {
 	t.Parallel()
@@ -272,9 +272,9 @@ func TestGoInstallOfAVendoredProject(t *testing.T) {
 	}
 }
 
-// TestExplainHandsGoInstallTheRunsGoFlags derives the install with the GOFLAGS the run was handed, so a vendored
+// TestDescribeHandsGoInstallTheRunsGoFlags derives the install with the GOFLAGS the run was handed, so a vendored
 // project whose runner builds it with -mod=mod installs go.sum's modules.
-func TestExplainHandsGoInstallTheRunsGoFlags(t *testing.T) {
+func TestDescribeHandsGoInstallTheRunsGoFlags(t *testing.T) {
 	t.Parallel()
 	root := writeGoFilesAt(t, map[string]string{
 		"go.mod":             "module example.com/project\n\ngo 1.21\n\nrequire example.com/alpha v1.2.0\n",
@@ -282,9 +282,9 @@ func TestExplainHandsGoInstallTheRunsGoFlags(t *testing.T) {
 		"vendor/modules.txt": "# example.com/alpha v1.2.0\n## explicit\nexample.com/alpha\n",
 	})
 	for goFlags, want := range map[string][]report.InstallModule{"": {}, "-mod=mod": goModules("example.com/alpha v1.2.0")} {
-		ran := runExplain(t, root, map[string]string{"GOFLAGS": goFlags}, GoInstall)
+		ran := runDescribe(t, root, map[string]string{"GOFLAGS": goFlags}, GoInstall)
 		if install := declaredInstall(t, ran); ran.exit != 0 || install == nil || !reflect.DeepEqual(install.Modules, want) {
-			t.Errorf("explain with GOFLAGS %q exited %d declaring %+v, want the modules %v\n%s", goFlags, ran.exit, install, want, ran.stderr)
+			t.Errorf("describe with GOFLAGS %q exited %d declaring %+v, want the modules %v\n%s", goFlags, ran.exit, install, want, ran.stderr)
 		}
 	}
 }
@@ -332,7 +332,7 @@ func TestGoInstallOfReplacedModules(t *testing.T) {
 	expectInstall(t, workspace, []string{"go.mod", "go.sum", "go.work"}, goModules("example.com/other v1.0.0"))
 }
 
-// TestGoInstallReadsThePinsFromTheCommit installs each submodule at the commit the explained commit's tree pins, never
+// TestGoInstallReadsThePinsFromTheCommit installs each submodule at the commit the described commit's tree pins, never
 // at what its checkout holds, and refuses a submodule its tree pins nothing at, and submodules when the commit can't be
 // read.
 func TestGoInstallReadsThePinsFromTheCommit(t *testing.T) {
@@ -353,7 +353,7 @@ func TestGoInstallReadsThePinsFromTheCommit(t *testing.T) {
 
 	unread := writeGoProject(t, map[string]string{".gitmodules": twoPins})
 	derived, failure := GoInstall(InstallSource{Root: unread, Commit: nil, GitDirectory: filepath.Join(unread, ".git")})
-	noCommit := "the run names no commit to read its pins from: STEWARD_CANDIDATE and STEWARD_BASE are unset"
+	noCommit := "the run names no commit to read its pins from: STEWARD_CHANGE_COMMIT and STEWARD_BASE_COMMIT are unset"
 	if failure == nil || !strings.Contains(failure.Error(), noCommit) {
 		t.Errorf("deriving with no commit answered %+v, %v", derived, failure)
 	}
@@ -572,23 +572,23 @@ func TestFinishedInstallHoldsItsBounds(t *testing.T) {
 	}
 }
 
-// explainRun is what one explain run left: its exit, its report, and what it said.
-type explainRun struct {
+// describeRun is what one describe run left: its exit, its report, and what it said.
+type describeRun struct {
 	exit   int
 	read   report.Result
 	stdout string
 	stderr string
 }
 
-// runExplain runs explain, with the arguments given after it, of a project whose install is derived by install, in the
+// runDescribe runs describe, with the arguments given after it, of a project whose install is derived by install, in the
 // checkout at root with the variables given, and reads its report.
-func runExplain(t *testing.T, root string, variables map[string]string, install func(InstallSource) (DerivedInstall, error), arguments ...string) explainRun {
+func runDescribe(t *testing.T, root string, variables map[string]string, install func(InstallSource) (DerivedInstall, error), arguments ...string) describeRun {
 	t.Helper()
 	project := Project{Name: "example", Install: install, Verify: &Command{Steps: []Step{{Name: "Tests", Phase: report.PhaseTest, Run: func(*Context) error { return nil }}}}}
 	var standardOutput, standardError bytes.Buffer
 	var ticks atomic.Int64
 	start := time.Date(2026, time.December, 5, 12, 0, 0, 0, time.UTC)
-	exit := Run(project, append([]string{"explain", "--report", "Log"}, arguments...), Environment{
+	exit := Run(project, append([]string{"describe", "--report", "Log"}, arguments...), Environment{
 		StandardOutput:   &standardOutput,
 		StandardError:    &standardError,
 		Variables:        variables,
@@ -599,11 +599,11 @@ func runExplain(t *testing.T, root string, variables map[string]string, install 
 	if failure != nil || read.Answer != report.AnswerRead {
 		t.Fatalf("the report doesn't read: %v %v\n%s", failure, read.Refusal, standardOutput.String())
 	}
-	return explainRun{exit: exit, read: read, stdout: standardOutput.String(), stderr: standardError.String()}
+	return describeRun{exit: exit, read: read, stdout: standardOutput.String(), stderr: standardError.String()}
 }
 
-// declaredInstall is the install an explain run's Declaration holds, nil when it holds none.
-func declaredInstall(t *testing.T, ran explainRun) *report.Install {
+// declaredInstall is the install a describe run's Declaration holds, nil when it holds none.
+func declaredInstall(t *testing.T, ran describeRun) *report.Install {
 	t.Helper()
 	if len(ran.read.Objects) < 2 {
 		t.Fatalf("the report holds %d objects", len(ran.read.Objects))
@@ -615,33 +615,33 @@ func declaredInstall(t *testing.T, ran explainRun) *report.Install {
 	return declaration.Install
 }
 
-// TestExplainWritesTheInstall derives the install as explain runs, from the checkout's root and its HEAD, writes it in
+// TestDescribeWritesTheInstall derives the install as describe runs, from the checkout's root and its HEAD, writes it in
 // the Declaration, and says it in words, with a line for each submodule installed at its pin whose git directory isn't
 // here.
-func TestExplainWritesTheInstall(t *testing.T) {
+func TestDescribeWritesTheInstall(t *testing.T) {
 	t.Parallel()
 	root := writeGoProject(t, map[string]string{"go.mod": singleGoMod, "go.sum": singleGoSum, ".gitmodules": twoPins})
-	ran := runExplain(t, root, nil, GoInstall)
+	ran := runDescribe(t, root, nil, GoInstall)
 	if ran.exit != 0 {
-		t.Fatalf("explain exited %d:\n%s", ran.exit, ran.stderr)
+		t.Fatalf("describe exited %d:\n%s", ran.exit, ran.stderr)
 	}
 	want, _ := GoInstall(sourceOf(root))
 	if install := declaredInstall(t, ran); !reflect.DeepEqual(install, want.Install) {
 		t.Errorf("the Declaration's install is %+v, want %+v", install, want.Install)
 	}
-	// Neither submodule is fetched here, so what each pins beneath wasn't read, and explain says so of each.
+	// Neither submodule is fetched here, so what each pins beneath wasn't read, and describe says so of each.
 	said := "\nIts install: 2 Git, 3 Go modules, derived from .gitmodules, go.mod, go.sum.\n" +
 		"libraries/structure is installed at " + exampleBaseA + "; what it pins beneath wasn't read, since it isn't fetched here.\n" +
 		"vendor is installed at " + exampleBaseB + "; what it pins beneath wasn't read, since it isn't fetched here.\n"
 	if !strings.Contains(ran.stdout, said) {
-		t.Errorf("explain doesn't say the install and what it didn't read:\n%s", ran.stdout)
+		t.Errorf("describe doesn't say the install and what it didn't read:\n%s", ran.stdout)
 	}
 }
 
-// TestExplainRefusesAnInstallItCantDerive refuses explain, naming why, for an install that can't be derived or that the
+// TestDescribeRefusesAnInstallItCantDerive refuses describe, naming why, for an install that can't be derived or that the
 // Declaration can't hold, and its Declaration holds no install rather than a guess or a cut one. A run refused for its
 // arguments derives nothing.
-func TestExplainRefusesAnInstallItCantDerive(t *testing.T) {
+func TestDescribeRefusesAnInstallItCantDerive(t *testing.T) {
 	t.Parallel()
 	unsorted := func(InstallSource) (DerivedInstall, error) {
 		return DerivedInstall{Install: &report.Install{Paths: []string{"go.sum", "go.mod"}, Modules: []report.InstallModule{}}}, nil
@@ -651,44 +651,44 @@ func TestExplainRefusesAnInstallItCantDerive(t *testing.T) {
 		install func(InstallSource) (DerivedInstall, error)
 		says    string
 	}{
-		{"Underived", GoInstall, "steward explain: refused: the install can't be derived: go.sum line 1 holds 2 fields"},
-		{"Unheld", unsorted, "steward explain: refused: the declaration can't hold the install: report refused: ValueNotInSet"},
+		{"Underived", GoInstall, "steward describe: refused: the install can't be derived: go.sum line 1 holds 2 fields"},
+		{"Unheld", unsorted, "steward describe: refused: the declaration can't hold the install: report refused: ValueNotInSet"},
 	}
 	for _, refused := range cases {
 		t.Run(refused.name, func(t *testing.T) {
 			t.Parallel()
 			root := writeGoProject(t, map[string]string{"go.mod": "module example.com/project\n", "go.sum": "example.com/alpha v1.2.0\n"})
-			ran := runExplain(t, root, nil, refused.install)
+			ran := runDescribe(t, root, nil, refused.install)
 			if ran.exit != 2 || !strings.Contains(ran.stderr, refused.says) {
-				t.Errorf("explain exited %d saying\n%s\nwant 2 saying %q", ran.exit, ran.stderr, refused.says)
+				t.Errorf("describe exited %d saying\n%s\nwant 2 saying %q", ran.exit, ran.stderr, refused.says)
 			}
 			if install := declaredInstall(t, ran); install != nil {
 				t.Errorf("the Declaration holds the install %+v", install)
 			}
 			if outcome := ran.read.Objects[len(ran.read.Objects)-1].Object.(report.End).Outcome; outcome != report.OutcomeRefused {
-				t.Errorf("explain ended %s", outcome)
+				t.Errorf("describe ended %s", outcome)
 			}
 		})
 	}
 	derived := false
-	ran := runExplain(t, t.TempDir(), nil, func(InstallSource) (DerivedInstall, error) {
+	ran := runDescribe(t, t.TempDir(), nil, func(InstallSource) (DerivedInstall, error) {
 		derived = true
 		return DerivedInstall{Install: &report.Install{Paths: []string{}, Modules: []report.InstallModule{}}}, nil
 	}, "one", "two")
 	if ran.exit != 2 || derived || declaredInstall(t, ran) != nil {
-		t.Errorf("a refused explain exited %d, derived %t, and declared %+v", ran.exit, derived, declaredInstall(t, ran))
+		t.Errorf("a refused describe exited %d, derived %t, and declared %+v", ran.exit, derived, declaredInstall(t, ran))
 	}
 }
 
-// TestExplainReadsThePinsFromTheHistory derives the install with the commit and the history the runner names, so a root
+// TestDescribeReadsThePinsFromTheHistory derives the install with the commit and the history the runner names, so a root
 // written with no history of its own still has its submodules' pins read.
-func TestExplainReadsThePinsFromTheHistory(t *testing.T) {
+func TestDescribeReadsThePinsFromTheHistory(t *testing.T) {
 	t.Parallel()
 	history := writeGoProject(t, nil)
 	root := writeTreeWithNoGit(t, map[string]string{".gitmodules": twoPins})
-	ran := runExplain(t, root, map[string]string{"STEWARD_HISTORY": history, "STEWARD_CANDIDATE": *readHead(history)}, GoInstall)
+	ran := runDescribe(t, root, map[string]string{"STEWARD_GIT_REPOSITORY": history, "STEWARD_CHANGE_COMMIT": *readHead(history)}, GoInstall)
 	if ran.exit != 0 {
-		t.Fatalf("explain exited %d:\n%s", ran.exit, ran.stderr)
+		t.Fatalf("describe exited %d:\n%s", ran.exit, ran.stderr)
 	}
 	want := []report.InstallModule{
 		{System: report.ModuleSystemGit, Name: "libraries/structure", Version: exampleBaseA},
@@ -699,19 +699,19 @@ func TestExplainReadsThePinsFromTheHistory(t *testing.T) {
 	}
 }
 
-// TestExplainReadsThePinsFromTheHistoryInATreeWithNoGit derives, in a tree copied with no .git and no .gitmodules of
+// TestDescribeReadsThePinsFromTheHistoryInATreeWithNoGit derives, in a tree copied with no .git and no .gitmodules of
 // its own, the same install as in the checkout it was copied from, reading the pins and the .gitmodules naming them
-// from the commit in STEWARD_HISTORY.
-func TestExplainReadsThePinsFromTheHistoryInATreeWithNoGit(test *testing.T) {
+// from the commit in STEWARD_GIT_REPOSITORY.
+func TestDescribeReadsThePinsFromTheHistoryInATreeWithNoGit(test *testing.T) {
 	test.Parallel()
 	files := map[string]string{"go.mod": singleGoMod, "go.sum": singleGoSum}
 	checkout := writeGoProject(test, files)
-	inCheckout := runExplain(test, checkout, nil, GoInstall)
+	inCheckout := runDescribe(test, checkout, nil, GoInstall)
 	copied := writeTreeWithNoGit(test, files)
-	inputs := map[string]string{"STEWARD_HISTORY": checkout, "STEWARD_CANDIDATE": *readHead(checkout)}
-	inCopy := runExplain(test, copied, inputs, GoInstall)
+	inputs := map[string]string{"STEWARD_GIT_REPOSITORY": checkout, "STEWARD_CHANGE_COMMIT": *readHead(checkout)}
+	inCopy := runDescribe(test, copied, inputs, GoInstall)
 	if inCheckout.exit != 0 || inCopy.exit != 0 {
-		test.Fatalf("explain exited %d in the checkout and %d in the copy:\n%s%s",
+		test.Fatalf("describe exited %d in the checkout and %d in the copy:\n%s%s",
 			inCheckout.exit, inCopy.exit, inCheckout.stderr, inCopy.stderr)
 	}
 	want, copiedInstall := declaredInstall(test, inCheckout), declaredInstall(test, inCopy)
@@ -720,15 +720,15 @@ func TestExplainReadsThePinsFromTheHistoryInATreeWithNoGit(test *testing.T) {
 	}
 }
 
-// TestExplainReadsThePinsOfTheCommitItExplains reads the pins from STEWARD_CANDIDATE when it is set, whatever the
-// steward was built from, and from STEWARD_BASE when only the base is named, as an Ask of one commit names it.
-func TestExplainReadsThePinsOfTheCommitItExplains(test *testing.T) {
+// TestDescribeReadsThePinsOfTheCommitItDescribes reads the pins from STEWARD_CHANGE_COMMIT when it is set, and from
+// STEWARD_BASE_COMMIT when only the base is named, as a Local run of one commit names it.
+func TestDescribeReadsThePinsOfTheCommitItDescribes(test *testing.T) {
 	test.Parallel()
 	history := writeGoProject(test, nil)
 	base := *readHead(history)
 	gitDirectory := filepath.Join(history, ".git")
 	structure := gitTreeEntry{mode: gitlinkMode, name: "structure", object: exampleBaseA}
-	candidate := writeCommit(test, gitDirectory, twoPins,
+	change := writeCommit(test, gitDirectory, twoPins,
 		directoryOf(test, gitDirectory, "libraries", structure),
 		gitTreeEntry{mode: gitlinkMode, name: "vendor", object: exampleGitlink},
 	)
@@ -737,20 +737,17 @@ func TestExplainReadsThePinsOfTheCommitItExplains(test *testing.T) {
 		variables map[string]string
 		vendor    string
 	}{
-		{"Candidate", map[string]string{"STEWARD_CANDIDATE": candidate, "STEWARD_BASE": base}, exampleGitlink},
-		{"CandidateBuiltFromTheBase", map[string]string{
-			"STEWARD_CANDIDATE": candidate, "STEWARD_BASE": base, "STEWARD_BUILT_FROM": "Base",
-		}, exampleGitlink},
-		{"AskOfOneCommit", map[string]string{"STEWARD_BASE": base, "STEWARD_BUILT_FROM": "Base"}, exampleBaseB},
+		{"ChangeCommit", map[string]string{"STEWARD_CHANGE_COMMIT": change, "STEWARD_BASE_COMMIT": base}, exampleGitlink},
+		{"LocalRunOfOneCommit", map[string]string{"STEWARD_BASE_COMMIT": base}, exampleBaseB},
 	}
 	for _, row := range cases {
 		test.Run(row.name, func(test *testing.T) {
 			test.Parallel()
 			variables := maps.Clone(row.variables)
-			variables["STEWARD_HISTORY"] = history
-			ran := runExplain(test, writeTreeWithNoGit(test, nil), variables, GoInstall)
+			variables["STEWARD_GIT_REPOSITORY"] = history
+			ran := runDescribe(test, writeTreeWithNoGit(test, nil), variables, GoInstall)
 			if ran.exit != 0 {
-				test.Fatalf("explain exited %d:\n%s", ran.exit, ran.stderr)
+				test.Fatalf("describe exited %d:\n%s", ran.exit, ran.stderr)
 			}
 			want := []report.InstallModule{
 				{System: report.ModuleSystemGit, Name: "libraries/structure", Version: exampleBaseA},
@@ -763,17 +760,17 @@ func TestExplainReadsThePinsOfTheCommitItExplains(test *testing.T) {
 	}
 }
 
-// TestExplainRefusesOrHoldsWhenThePinsCantBeRead refuses explain in a tree with neither a .git nor STEWARD_HISTORY to
-// read the pins from, whether or not the tree holds a .gitmodules, since only the commit says what it pins, and with a
-// STEWARD_HISTORY that is no repository, and holds it, NotNow, when STEWARD_HISTORY's repository lacks the commit,
-// since the runner's copy of the history is then behind.
-func TestExplainRefusesOrHoldsWhenThePinsCantBeRead(test *testing.T) {
+// TestDescribeRefusesOrHoldsWhenThePinsCantBeRead refuses describe in a tree with neither a .git nor
+// STEWARD_GIT_REPOSITORY to read the pins from, whether or not the tree holds a .gitmodules, since only the commit says
+// what it pins, and with a STEWARD_GIT_REPOSITORY that is no repository, and holds it, NotNow, when
+// STEWARD_GIT_REPOSITORY's repository lacks the commit, since the runner's copy of the history is then behind.
+func TestDescribeRefusesOrHoldsWhenThePinsCantBeRead(test *testing.T) {
 	test.Parallel()
 	history := writeGoProject(test, nil)
 	base := *readHead(history)
-	noHistory := "steward explain: refused: the install can't be derived: " +
-		"the pins are read from the commit explained, in STEWARD_HISTORY's repository " +
-		"or the checkout's own git directory, and there is neither: hand STEWARD_HISTORY"
+	noHistory := "steward describe: refused: the install can't be derived: " +
+		"the pins are read from the commit described, in STEWARD_GIT_REPOSITORY's repository " +
+		"or the checkout's own git directory, and there is neither: hand STEWARD_GIT_REPOSITORY"
 	cases := []struct {
 		name       string
 		gitmodules bool
@@ -783,12 +780,12 @@ func TestExplainRefusesOrHoldsWhenThePinsCantBeRead(test *testing.T) {
 	}{
 		{"NoHistory", true, nil, 2, noHistory},
 		{"NoHistoryNorGitmodules", false, nil, 2, noHistory},
-		{"HistoryNoRepository", true, map[string]string{"STEWARD_HISTORY": test.TempDir(), "STEWARD_CANDIDATE": base},
+		{"HistoryNoRepository", true, map[string]string{"STEWARD_GIT_REPOSITORY": test.TempDir(), "STEWARD_CHANGE_COMMIT": base},
 			2,
-			"the history can't be read from STEWARD_HISTORY: it holds no objects directory"},
-		{"HistoryBehind", true, map[string]string{"STEWARD_HISTORY": history, "STEWARD_CANDIDATE": exampleGitlink}, 75,
-			"steward explain: not now: the install can't be derived: " +
-				"STEWARD_HISTORY doesn't hold the explained commit " + exampleGitlink},
+			"the history can't be read from STEWARD_GIT_REPOSITORY: it holds no objects directory"},
+		{"HistoryBehind", true, map[string]string{"STEWARD_GIT_REPOSITORY": history, "STEWARD_CHANGE_COMMIT": exampleGitlink}, 75,
+			"steward describe: not now: the install can't be derived: " +
+				"STEWARD_GIT_REPOSITORY doesn't hold the described commit " + exampleGitlink},
 	}
 	for _, row := range cases {
 		test.Run(row.name, func(test *testing.T) {
@@ -798,9 +795,9 @@ func TestExplainRefusesOrHoldsWhenThePinsCantBeRead(test *testing.T) {
 				files[gitModulesPath] = twoPins
 			}
 			root := writeTreeWithNoGit(test, files)
-			ran := runExplain(test, root, row.variables, GoInstall)
+			ran := runDescribe(test, root, row.variables, GoInstall)
 			if ran.exit != row.exit || !strings.Contains(ran.stderr, row.says) {
-				test.Errorf("explain exited %d saying\n%s\nwant %d saying %q", ran.exit, ran.stderr, row.exit, row.says)
+				test.Errorf("describe exited %d saying\n%s\nwant %d saying %q", ran.exit, ran.stderr, row.exit, row.says)
 			}
 			if install := declaredInstall(test, ran); install != nil {
 				test.Errorf("the Declaration holds the install %+v", install)

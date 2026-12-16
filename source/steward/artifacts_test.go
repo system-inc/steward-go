@@ -143,15 +143,15 @@ func expectArtifacts(test *testing.T, what string, got []keptArtifact, want []ke
 	}
 }
 
-// TestArtifactsHoldAFileForEveryArtifactAndAnArtifactForEveryFile keeps, with `STEWARD_ARTIFACTS` handed, every file
-// there with an Artifact of its name, byte count and sha256, read back from the file, and every Artifact with its
-// file, holding the bytes the step kept, and writes nothing into the project.
+// TestArtifactsHoldAFileForEveryArtifactAndAnArtifactForEveryFile keeps, with `STEWARD_ARTIFACTS_DIRECTORY` handed,
+// every file there with an Artifact of its name, byte count and sha256, read back from the file, and every Artifact
+// with its file, holding the bytes the step kept, and writes nothing into the project.
 func TestArtifactsHoldAFileForEveryArtifactAndAnArtifactForEveryFile(test *testing.T) {
 	test.Parallel()
 	root := layProject(test)
 	artifacts := test.TempDir()
 	result := runCommand(test, releaseKeeping(keepBoth), setup{arguments: releaseArguments, directory: root,
-		variables: map[string]string{steward.VariableArtifacts: artifacts}})
+		variables: map[string]string{steward.VariableArtifactsDirectory: artifacts}})
 	expectExit(test, result, 0)
 	rows := artifactsOf(test, result)
 	expectArtifacts(test, "the report's Artifacts", rows,
@@ -162,8 +162,9 @@ func TestArtifactsHoldAFileForEveryArtifactAndAnArtifactForEveryFile(test *testi
 	}
 }
 
-// TestArtifactsWriteNothingWhenNoneIsHanded says the Artifacts in the report alone when no `STEWARD_ARTIFACTS` is
-// handed, each sha256 still read from its bytes, and writes nothing: the project holds only what the build left.
+// TestArtifactsWriteNothingWhenNoneIsHanded says the Artifacts in the report alone when no
+// `STEWARD_ARTIFACTS_DIRECTORY` is handed, each sha256 still read from its bytes, and writes nothing: the project holds
+// only what the build left.
 func TestArtifactsWriteNothingWhenNoneIsHanded(test *testing.T) {
 	test.Parallel()
 	root := layProject(test)
@@ -187,7 +188,7 @@ func TestArtifactsRefuseANameKeptTwice(test *testing.T) {
 		}
 		return stepContext.KeepArtifactBytes(archiveName, []byte("another archive\n"), 0o644)
 	}), setup{arguments: releaseArguments, directory: layProject(test),
-		variables: map[string]string{steward.VariableArtifacts: artifacts}})
+		variables: map[string]string{steward.VariableArtifactsDirectory: artifacts}})
 	expectExit(test, result, 1)
 	if !strings.Contains(result.stderr, "the artifact "+archiveName+" was kept already") {
 		test.Errorf("standard error doesn'test name the artifact kept twice:\n%s", result.stderr)
@@ -211,7 +212,7 @@ func TestArtifactsLeaveNoFileBehindAnArtifactTheReportRefuses(test *testing.T) {
 		refused <- stepContext.KeepArtifactBytes(archiveName, []byte(archiveBytes), 0o644)
 		return nil
 	}), setup{arguments: releaseArguments, directory: layProject(test),
-		variables: map[string]string{steward.VariableArtifacts: artifacts}})
+		variables: map[string]string{steward.VariableArtifactsDirectory: artifacts}})
 	if result.exit == 0 {
 		test.Errorf("a run whose report refused an object exited 0\n%s", result.stderr)
 	}
@@ -234,7 +235,7 @@ func TestArtifactsAreKeptByReleaseAlone(test *testing.T) {
 		return stepContext.KeepArtifactBytes(archiveName, []byte(archiveBytes), 0o644)
 	}
 	result := runCommand(test, verifyProject(step(&journal{}, "Tests", report.PhaseTest, keeps)),
-		setup{arguments: []string{"verify"}, variables: map[string]string{steward.VariableArtifacts: artifacts}})
+		setup{arguments: []string{"verify"}, variables: map[string]string{steward.VariableArtifactsDirectory: artifacts}})
 	expectExit(test, result, 1)
 	if !strings.Contains(result.stderr, "only release keeps an artifact") {
 		test.Errorf("standard error doesn'test say only release keeps one:\n%s", result.stderr)
@@ -246,7 +247,7 @@ func TestArtifactsAreKeptByReleaseAlone(test *testing.T) {
 
 // TestArtifactsRefuseANameThatIsNoFileName refuses a name with a slash, or one that starts with a dot, . and .. among
 // them, naming it, and writes nothing. A name starting with a dot is the file a keep writes first, so a file in
-// `STEWARD_ARTIFACTS` whose name starts with one is never an Artifact's.
+// `STEWARD_ARTIFACTS_DIRECTORY` whose name starts with one is never an Artifact's.
 func TestArtifactsRefuseANameThatIsNoFileName(test *testing.T) {
 	test.Parallel()
 	keeping := "." + archiveName + ".keeping-1"
@@ -255,7 +256,7 @@ func TestArtifactsRefuseANameThatIsNoFileName(test *testing.T) {
 		result := runCommand(test, releaseKeeping(func(stepContext *steward.Context) error {
 			return stepContext.KeepArtifactBytes(name, []byte(archiveBytes), 0o644)
 		}), setup{arguments: releaseArguments, directory: layProject(test),
-			variables: map[string]string{steward.VariableArtifacts: artifacts}})
+			variables: map[string]string{steward.VariableArtifactsDirectory: artifacts}})
 		expectExit(test, result, 1)
 		if !strings.Contains(result.stderr, "an artifact's name is one file name") {
 			test.Errorf("keeping %q was answered:\n%s", name, result.stderr)
@@ -310,7 +311,7 @@ func TestArtifactsKeepTheirFilesMode(test *testing.T) {
 				}
 				return stepContext.KeepArtifact(archiveName, checksumsPath)
 			}), setup{arguments: releaseArguments, directory: root,
-				variables: map[string]string{steward.VariableArtifacts: artifacts}})
+				variables: map[string]string{steward.VariableArtifactsDirectory: artifacts}})
 			expectExit(test, result, 0)
 			information, failure := os.Stat(filepath.Join(artifacts, archiveName))
 			if failure != nil {

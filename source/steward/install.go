@@ -18,12 +18,12 @@ import (
 // gitModulesPath is where git keeps a checkout's submodules, at the project's root.
 const gitModulesPath = ".gitmodules"
 
-// InstallSource is where a project's install is derived from: the project's root, holding its pins, the commit explain
-// explains, whose tree records the .gitmodules and pins each submodule, and the git directory holding that commit.
+// InstallSource is where a project's install is derived from: the project's root, holding its pins, the commit describe
+// describes, whose tree records the .gitmodules and pins each submodule, and the git directory holding that commit.
 // Commit is nil and GitDirectory empty when the run can't read them, and an install that needs them is refused rather
-// than guessed. FromHistory says GitDirectory is STEWARD_HISTORY's, the runner's copy of the history, so one that lacks
-// Commit is behind it and holds the run rather than refusing it. GoFlags is `GOFLAGS` as the run was handed it, whose
-// -mod flag decides whether a Go project builds from vendor/.
+// than guessed. FromHistory says GitDirectory is STEWARD_GIT_REPOSITORY's, the runner's copy of the history, so one
+// that lacks Commit is behind it and holds the run rather than refusing it. GoFlags is `GOFLAGS` as the run was handed
+// it, whose -mod flag decides whether a Go project builds from vendor/.
 type InstallSource struct {
 	Root         string
 	Commit       *string
@@ -32,25 +32,30 @@ type InstallSource struct {
 	GoFlags      string
 }
 
-// DerivedInstall is what a project's Install derives: the install explain's Declaration holds, and what explain says
+// DerivedInstall is what a project's Install derives: the install describe's Declaration holds, and what describe says
 // beside it that the install itself can't hold.
 type DerivedInstall struct {
 	// Install is the install, nil when the project declares none.
 	Install *report.Install
 	// UnreadBeneath are the submodules installed at their pin whose git directory isn't here, so the submodules each
-	// pins in turn weren't read. Explain names each, so an install that may be short of them never is so silently.
+	// pins in turn weren't read. Describe names each, so an install that may be short of them never is so silently.
 	UnreadBeneath []report.InstallModule
 }
 
-// writeDeclaration writes explain's Declaration, with the install the project derives from commit when the run was
-// accepted, and answers why the run is refused, or held when the install says NotNow, when the install can't be
-// derived or the declaration can't hold it. A refused run
+// writeDeclaration writes describe's Declaration, with the install the project derives from commit when the run was
+// accepted, and answers why the run is refused, or held when the install or the history says NotNow, when commit
+// tracks a cache the project declares, or the install can't be derived or the declaration can't hold it. A refused run
 // reads nothing it needn't, so its Declaration holds no install. An install the report can't hold is left out rather
 // than cut, since a cut install would name modules other than the project's.
 func (run *commandRun) writeDeclaration(accepted bool, commit *string) error {
 	declaration := declarationOf(run.project)
 	var problem error
-	if accepted && run.project.Install != nil {
+	// A cache the commit described tracks refuses the run before the install is derived, so the refused run's
+	// Declaration holds no install, and still names the caches the project declares, as it names its other lists.
+	if accepted && len(run.project.Caches) > 0 {
+		problem = trackedCachesProblem(run.project.Caches, run.installSource(commit))
+	}
+	if accepted && problem == nil && run.project.Install != nil {
 		derived, failure := run.project.Install(run.installSource(commit))
 		switch {
 		case failure != nil:
@@ -72,17 +77,17 @@ func (run *commandRun) writeDeclaration(accepted bool, commit *string) error {
 	return problem
 }
 
-// installSource is where this run's install is derived from: the project's root, the commit explained, the git
-// directory STEWARD_HISTORY names, or the checkout's own when it is unset, and the run's GOFLAGS.
+// installSource is where this run's install is derived from: the project's root, the commit described, the git
+// directory STEWARD_GIT_REPOSITORY names, or the checkout's own when it is unset, and the run's GOFLAGS.
 func (run *commandRun) installSource(commit *string) InstallSource {
 	goFlags, _ := run.environment.variable("GOFLAGS")
 	root := run.environment.WorkingDirectory
 	gitDirectory, _ := gitDirectoryOf(root)
-	if run.inputs.History != nil {
-		gitDirectory = historyGitDirectory(root, *run.inputs.History)
+	if run.inputs.GitRepository != nil {
+		gitDirectory = historyGitDirectory(root, *run.inputs.GitRepository)
 	}
 	return InstallSource{
-		Root: root, Commit: commit, GitDirectory: gitDirectory, FromHistory: run.inputs.History != nil,
+		Root: root, Commit: commit, GitDirectory: gitDirectory, FromHistory: run.inputs.GitRepository != nil,
 		GoFlags: goFlags,
 	}
 }
@@ -130,8 +135,8 @@ func describeUnreadBeneath(words *strings.Builder, unread []report.InstallModule
 
 // readInstallFile reads a file under the project's root by its path in the install, found false when it isn't there.
 // Any other failure is refused, naming the file and not the machine's path to it. It reads through a handle rooted at
-// root, so a link that leads out of the root reads nothing outside it and is refused, as a candidate's copied tree
-// holds every read to it (Commands.md, Where a candidate is copied).
+// root, so a link that leads out of the root reads nothing outside it and is refused, as a change's copied tree
+// holds every read to it (Commands.md, Where a change is copied).
 func readInstallFile(root string, path string) (content []byte, found bool, failure error) {
 	tree, failure := os.OpenRoot(root)
 	if errors.Is(failure, fs.ErrNotExist) {
@@ -165,33 +170,33 @@ func checkInstallModuleText(place string, field string, value string) error {
 // of submodules each pinning another ends in a refusal rather than a walk as long as the histories it reads.
 const submoduleNestingDeepest = 8
 
-// installGitModules are the submodules the .gitmodules in the explained commit's tree names, each with the commit
+// installGitModules are the submodules the .gitmodules in the described commit's tree names, each with the commit
 // that tree pins at its path, a gitlink, and beneath each the submodules it pins in turn, all read from git's own
 // files, never from the tree or a submodule's checkout, so a .gitmodules changed in the tree and never committed
 // changes nothing. Found is false when the commit records no .gitmodules. With no git directory or no commit to read
 // them from it is refused, naming what the run needs, whatever the tree holds, since only the commit says whether it
-// pins any submodule (Commands.md, explain, The install). A history that can't be read is refused, and
-// STEWARD_HISTORY's lacking the commit holds the run, NotNow, as a candidate's copy is held. A path outside the
+// pins any submodule (Commands.md, describe, The install). A history that can't be read is refused, and
+// STEWARD_GIT_REPOSITORY's lacking the commit holds the run, NotNow, as a change's copy is held. A path outside the
 // install's grammar, a commit that can't be read, and a path its tree pins no submodule at are each refused, naming
 // why.
 func installGitModules(source InstallSource) (walk submoduleWalk, found bool, failure error) {
 	walk = submoduleWalk{modules: []report.InstallModule{}, unreadBeneath: []report.InstallModule{}}
 	if source.GitDirectory == "" {
 		return walk, false, fmt.Errorf(
-			"the pins are read from the commit explained, in %s's repository or the checkout's own git directory, "+
+			"the pins are read from the commit described, in %s's repository or the checkout's own git directory, "+
 				"and there is neither: hand %s",
-			VariableHistory, VariableHistory,
+			VariableGitRepository, VariableGitRepository,
 		)
 	}
 	if source.Commit == nil {
 		return walk, false, fmt.Errorf(
 			"the run names no commit to read its pins from: %s and %s are unset, and the checkout's HEAD can't be read",
-			VariableCandidate, VariableBase,
+			VariableChangeCommit, VariableBaseCommit,
 		)
 	}
 	history := "the checkout's history"
 	if source.FromHistory {
-		history = VariableHistory
+		history = VariableGitRepository
 	}
 	if _, failure := openGitDirectory(source.GitDirectory); failure != nil {
 		return walk, false, fmt.Errorf("the history can't be read from %s: %w", history, failure)
@@ -200,14 +205,14 @@ func installGitModules(source InstallSource) (walk submoduleWalk, found bool, fa
 		gitDirectory: source.GitDirectory, store: newObjectStore(source.GitDirectory), commit: *source.Commit,
 	}
 	if source.FromHistory {
-		if behind := historyBehind(project.store, "the explained commit", project.commit); behind != nil {
+		if behind := historyBehind(project.store, "the described commit", project.commit); behind != nil {
 			return walk, false, behind
 		}
 	}
 	commit, failure := project.store.readCommit(project.commit)
 	if failure != nil {
 		return walk, false, fmt.Errorf(
-			"the explained commit %s can't be read from %s: %w", project.commit, history, failure,
+			"the described commit %s can't be read from %s: %w", project.commit, history, failure,
 		)
 	}
 	project.tree = commit.tree
@@ -320,7 +325,7 @@ func (walk *submoduleWalk) install(repository submoduleRepository, file string, 
 // is pinned at, through its git directory under its parent's modules directory, where git keeps it by its name. A
 // submodule whose git directory is missing has never been fetched there, and is installed at its pin with nothing read
 // beneath it, as the root's submodules are installed without their checkouts, and kept among the walk's unread so
-// explain names it.
+// describe names it.
 func (walk *submoduleWalk) installWithin(parent submoduleRepository, submodule gitSubmodule, submodulePath string, commit string, enclosing []string) error {
 	if !isSubmoduleName(submodule.name) {
 		return fmt.Errorf("the submodule %s is named %q, which git refuses, since its git directory would leave its parent's", submodulePath, submodule.name)

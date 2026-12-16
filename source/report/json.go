@@ -80,7 +80,7 @@ type jsonParser struct {
 }
 
 // ValidJSON says whether text is exactly one JSON value as the report reads JSON: valid UTF-8, no lone
-// surrogate, no duplicate key, nothing but whitespace around it. A steward reads STEWARD_BASELINE with it,
+// surrogate, no duplicate key, nothing but whitespace around it. A steward reads STEWARD_PREVIOUS_BASELINE with it,
 // since what a Baseline held is handed back and is held to the grammar it was written in.
 func ValidJSON(text []byte) bool {
 	_, parsed := parseJSON(text)

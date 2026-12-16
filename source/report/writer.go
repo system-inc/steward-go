@@ -176,13 +176,13 @@ func (writer *Writer) CheckShape(object Object) error {
 			return writer.refusal(&finding{reason: ReasonObjectTooLarge}, number)
 		}
 	}
-	// The fields' grammar is read from the text as a reader reads it, under the event Begin named, which every object
-	// after Begin is read under.
+	// The fields' grammar is read from the text as a reader reads it, under the run reason Begin named, which every
+	// object after Begin is read under.
 	value, parsed := parseJSONObject(text)
 	if !parsed {
 		return writer.refusal(&finding{reason: ReasonNotJson}, number)
 	}
-	if _, failed := checkObjectShape(value, len(text), writer.state.event); failed != nil {
+	if _, failed := checkObjectShape(value, len(text), writer.state.runReason); failed != nil {
 		return writer.refusal(failed, number)
 	}
 	return nil

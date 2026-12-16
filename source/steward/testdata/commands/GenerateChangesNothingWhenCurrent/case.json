@@ -1,0 +1,38 @@
+{
+    "description": "generate on a tree already holding every generated file changes nothing, writes no report, and exits 0.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {},
+        "generators": [
+            {
+                "name": "tables",
+                "description": "the tables",
+                "files": {
+                    "generated/table.txt": "new table\n",
+                    "steady.txt": "steady\n"
+                }
+            },
+            {
+                "name": "index",
+                "description": "the index",
+                "files": {
+                    "index.txt": "new index\n"
+                }
+            }
+        ]
+    },
+    "arguments": [
+        "generate"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {
+        "generated/table.txt": "new table\n",
+        "index.txt": "new index\n",
+        "steady.txt": "steady\n"
+    }
+}

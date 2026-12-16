@@ -293,13 +293,19 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 		builder.text("project", value.Project, TextBound)
 		builder.optionalExact("commit", value.Commit)
 		builder.optionalExact("base", value.Base)
-		builder.optionalExact("builtFrom", value.BuiltFrom)
 		if value.Steps != nil {
 			// Each name is written as a StepStarted writes it, so a step asked reads the same as the step that ran.
 			builder.texts("steps", value.Steps, TextBound)
 		}
-		if value.Event != nil {
-			builder.exact("event", string(*value.Event))
+		if value.RunReason != nil {
+			// Written as the earlier standard's event, the name every reader takes, until the runners' readers take
+			// runReason (#v5ts8gm). A run reason no event maps to is written as itself, so a reader refuses it by
+			// its own name.
+			if event, mapped := earlierEventOf(*value.RunReason); mapped {
+				builder.exact("event", event)
+			} else {
+				builder.exact("runReason", string(*value.RunReason))
+			}
 		}
 	case Machine:
 		builder.optionalText("model", value.Model, TextBound)
@@ -332,6 +338,13 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 		}
 		builder.optionalLine("reason", value.Reason)
 		builder.optionalLine("scope", value.Scope)
+		if value.ReplayedFrom != nil {
+			replayedFrom := builder.child("replayedFrom")
+			replayedFrom.exact("commit", value.ReplayedFrom.Commit)
+			replayedFrom.exact("runReason", string(value.ReplayedFrom.RunReason))
+			replayedFrom.count("recordedAtInMilliseconds", value.ReplayedFrom.RecordedAtInMilliseconds)
+			builder.nested("replayedFrom", replayedFrom)
+		}
 	case UnitEnded:
 		builder.text("step", value.Step, TextBound)
 		builder.text("name", value.Name, TextBound)
@@ -426,6 +439,22 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 			commands.nested(string(declared.Command), command)
 		}
 		builder.nested("commands", commands)
+		if value.ProjectCommands != nil {
+			// A command's name is what a person types, held to its grammar where it is declared, so it is written as
+			// given.
+			builder.objects("projectCommands", len(value.ProjectCommands), func(index int, command *objectBuilder) {
+				command.exact("name", value.ProjectCommands[index].Name)
+				command.text("description", value.ProjectCommands[index].Description, TextBound)
+			})
+		}
+		if value.Generators != nil {
+			// A generator's name is what a person types, held to its grammar where it is declared, so it is written as
+			// given.
+			builder.objects("generators", len(value.Generators), func(index int, generator *objectBuilder) {
+				generator.exact("name", value.Generators[index].Name)
+				generator.text("description", value.Generators[index].Description, TextBound)
+			})
+		}
 		builder.textMap("toolchains", value.Toolchains)
 		builder.texts("inputs", value.Inputs, TextBound)
 		builder.objects("metrics", len(value.Metrics), func(index int, metric *objectBuilder) {
@@ -442,9 +471,6 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 			events.nested(declared.Name, fields)
 		}
 		builder.nested("events", events)
-		if value.BuiltFromBase {
-			builder.exact("builtFrom", "Base")
-		}
 		if value.Install != nil {
 			// An install names files and modules a runner installs exactly, so its text is written as given, never cut:
 			// a module cut short would name another, and the reader's check refuses one past its bound instead.
@@ -455,9 +481,21 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 				module.exact("name", value.Install.Modules[index].Name)
 				module.exact("version", value.Install.Modules[index].Version)
 			})
+			if value.Install.Command != nil {
+				// A runner runs the command exactly, so an argument cut short would run something else.
+				install.exactTexts("command", value.Install.Command)
+			}
 			builder.nested("install", install)
 		}
-	case Landing:
+		// A cache and a secret pattern name paths a runner acts on, held to their grammar where they are declared, so
+		// each is written as given.
+		if value.Caches != nil {
+			builder.exactTexts("caches", value.Caches)
+		}
+		if value.Secrets != nil {
+			builder.exactTexts("secrets", value.Secrets)
+		}
+	case Integration:
 		builder.exact("tree", value.Tree)
 		builder.text("message", value.Message, messageBound)
 		if value.MeasureSkipped != nil {

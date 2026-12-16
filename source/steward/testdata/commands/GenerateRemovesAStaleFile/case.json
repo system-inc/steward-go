@@ -1,35 +1,24 @@
 {
-    "description": "generate removes a generated file no generator makes any more, writes a Generated Finding for it as for a changed file, fails no step, and ends Failed on its findings, exit 1.",
+    "description": "generate removes a file its generators no longer make, with the directory that removal leaves empty, writes no report, and exits 0.",
     "project": {
         "name": "example",
         "toolchains": {},
         "inputs": [],
         "metrics": [],
         "events": {},
-        "commands": {
-            "generate": {
-                "steps": [
-                    {
-                        "name": "Tables",
-                        "phase": "Build",
-                        "does": [
-                            {
-                                "Generated": {
-                                    "content": "steady\n",
-                                    "path": "steady.txt"
-                                }
-                            },
-                            {
-                                "RemoveGenerated": {
-                                    "path": "retired/table.txt"
-                                }
-                            }
-                        ]
-                    }
-                ],
-                "flags": []
+        "commands": {},
+        "generators": [
+            {
+                "name": "tables",
+                "description": "the tables",
+                "files": {
+                    "steady.txt": "steady\n"
+                },
+                "retired": [
+                    "retired/table.txt"
+                ]
             }
-        }
+        ]
     },
     "arguments": [
         "generate"

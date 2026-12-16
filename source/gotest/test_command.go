@@ -107,8 +107,7 @@ func (command *TestCommand) uncarriedTestsOf(importPath string, platform string)
 
 // checkTestCommand holds a plan handed a go-test command to what the command can carry, before any go test runs, and
 // takes the command's end (takeCommandEnd): an error naming what the plan asks that the command can't carry, or a
-// refusal for a program or an end that can't be used, or for a run whose tree under test isn't the work the runner
-// copies.
+// refusal for a program or an end that can't be used.
 func checkTestCommand(stepContext *steward.Context, plan Plan) error {
 	command := plan.TestCommand
 	switch {
@@ -144,14 +143,6 @@ func checkTestCommand(stepContext *steward.Context, plan Plan) error {
 	}
 	if uncarriedError := checkUncarried(plan); uncarriedError != nil {
 		return uncarriedError
-	}
-	// Failing closed on purpose: the command tests a tree the runner lays from the job's work, and a steward built from
-	// the base judges a candidate it lays in a tree of its own, so on such a run the command's tree is not the tree the
-	// step judges, and refusing is the right failure.
-	if stepContext.Inputs.BuiltFrom == steward.BuiltFromBase && stepContext.Inputs.Candidate != nil {
-		return steward.Refuse("the tests are handed a runner's go-test command, which tests the runner's copy of " +
-			"the job's work, and this steward, built from the base, judges a candidate it lays in a tree of its own, " +
-			"so the command's verdicts would be another tree's")
 	}
 	if programError := commandProgramHeld(command.Program); programError != nil {
 		return steward.Refuse(programError.Error() + ", so no test runs")

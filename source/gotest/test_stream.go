@@ -53,8 +53,8 @@ type packageAccount struct {
 	// timed are the top-level tests with budgets that ended, kept until the package reports, when they are judged
 	// only if it ran and passed.
 	timed []timedUnit
-	// ended are the package's tests that ended so far, counted into the run's once the package reports, unless its
-	// result was replayed.
+	// ended are the package's tests that ended so far, counted into the run's once the package reports, its passes as
+	// replayed when its result was replayed.
 	ended testsEnded
 }
 

@@ -318,12 +318,12 @@ func TestMachineToolchainVersions(t *testing.T) {
 }
 
 // TestMachineBeforeASkippedFirstStep writes the Machine before a step that ends Skipped with no StepStarted, the
-// first step object of a fill that measures nothing, and so judges nothing and is refused.
+// first step object of a Warm run that measures nothing, and so judges nothing and is refused.
 func TestMachineBeforeASkippedFirstStep(t *testing.T) {
 	t.Parallel()
 	fake := &fakeMachine{system: "darwin", commands: macCommands()}
 	project := verifyProject(steward.Step{Name: "Speed", Phase: report.PhaseMeasure, Run: func(*steward.Context) error { return nil }})
-	exit, objects, _, _ := runOnMachine(t, project, fake, map[string]string{steward.VariableEvent: "Fill"})
+	exit, objects, _, _ := runOnMachine(t, project, fake, map[string]string{steward.VariableRunReason: "Warm"})
 	if exit != 2 {
 		t.Fatalf("exit %d, want 2", exit)
 	}
@@ -332,33 +332,33 @@ func TestMachineBeforeASkippedFirstStep(t *testing.T) {
 	}
 }
 
-// TestMachineNotReadWhenNothingRuns writes no Machine for a run refused before any step, nor for explain, which
+// TestMachineNotReadWhenNothingRuns writes no Machine for a run refused before any step, nor for describe, which
 // runs no step.
 func TestMachineNotReadWhenNothingRuns(t *testing.T) {
 	t.Parallel()
 	fake := &fakeMachine{system: "darwin", commands: macCommands()}
-	exit, objects, machine, _ := runOnMachine(t, passingProject(nil, nil), fake, map[string]string{steward.VariableEvent: "Sometime"})
+	exit, objects, machine, _ := runOnMachine(t, passingProject(nil, nil), fake, map[string]string{steward.VariableRunReason: "Sometime"})
 	if exit != 2 || machine != nil {
 		t.Errorf("exit %d and report %v, want 2 and no Machine", exit, objects)
 	}
 
 	var stdout bytes.Buffer
-	explained := &fakeMachine{system: "darwin", commands: macCommands()}
-	steward.Run(passingProject(nil, nil), []string{"explain", "--report", "Log"}, steward.Environment{
+	described := &fakeMachine{system: "darwin", commands: macCommands()}
+	steward.Run(passingProject(nil, nil), []string{"describe", "--report", "Log"}, steward.Environment{
 		StandardOutput:   &stdout,
 		WorkingDirectory: t.TempDir(),
 		Now:              fakeClock(),
-		Machine:          explained.reader(t),
+		Machine:          described.reader(t),
 	})
 	for _, object := range describe(readLog(t, ran{exit: 0, stdout: stdout.String()})) {
 		if object == "Machine" {
-			t.Errorf("explain wrote a Machine")
+			t.Errorf("describe wrote a Machine")
 		}
 	}
-	explained.mutex.Lock()
-	defer explained.mutex.Unlock()
-	if len(explained.asked) != 0 {
-		t.Errorf("explain read the machine: %v", explained.asked)
+	described.mutex.Lock()
+	defer described.mutex.Unlock()
+	if len(described.asked) != 0 {
+		t.Errorf("describe read the machine: %v", described.asked)
 	}
 }
 

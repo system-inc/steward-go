@@ -1,5 +1,5 @@
 {
-    "description": "STEWARD_BASE that isn't 40 lowercase hex digits is refused, never read as unset or as a commit to find, exit 2.",
+    "description": "STEWARD_BASE_COMMIT that isn't 40 lowercase hex digits is refused, never read as unset or as a commit to find, exit 2.",
     "project": {
         "name": "example",
         "toolchains": {},
@@ -23,7 +23,7 @@
         "verify"
     ],
     "variables": {
-        "STEWARD_BASE": "HEAD^"
+        "STEWARD_BASE_COMMIT": "HEAD^"
     },
     "terminal": false,
     "files": {}
