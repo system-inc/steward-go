@@ -1,7 +1,7 @@
 #!/bin/sh
 # steward is steward-go's own steward as a runner runs it: the house's one spelling, the same in every repository, run
 # from the tree it stands in with the standard command and its flags, and only the contract's `STEWARD_` variables set
-# (nexus, source/steward/contract/Commands.md, The entry):
+# (nexus, source/steward/contract/Commands.md, Launching a steward):
 #
 #	STEWARD_RUN_REASON=Integrate STEWARD_BASE_COMMIT=<sha> ./steward verify --report Log
 #	./steward describe --report Log

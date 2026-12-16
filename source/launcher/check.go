@@ -1,4 +1,4 @@
-package entry
+package launcher
 
 // Check names which of the launch's promises a problem says it broke.
 type Check string
@@ -9,7 +9,7 @@ const (
 	// is no folder, no TypeScript steward beside the tool line, and a go.mod and package.json that read.
 	CheckPresent Check = "Present"
 	// CheckScript is package.json's `steward` script, when the root holds a package.json, being the one door a
-	// TypeScript steward is launched by: exactly `node <entry>`, with no top-level `steward` field beside it, and no
+	// TypeScript steward is launched by: exactly `node <steward file>`, with no top-level `steward` field beside it, and no
 	// Steward.ts at the root that no script launches.
 	CheckScript Check = "Script"
 	// CheckHelp is `go tool steward --help` exiting 0 and saying something on standard output.

@@ -1,6 +1,6 @@
-package entry
+package launcher
 
-// Problem is one promise the entry broke.
+// Problem is one promise the launch broke.
 type Problem struct {
 	// Check is the promise broken.
 	Check Check
