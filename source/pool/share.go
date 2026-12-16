@@ -7,9 +7,11 @@ import (
 	"io"
 	"os"
 	"os/user"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
@@ -84,6 +86,9 @@ type Request struct {
 	// InsideShare says the run was started inside a share another run holds, with VariableTokenHeld set: it takes no
 	// token, joins no line, borrows nothing and leaves its niceness as it is.
 	InsideShare bool
+	// CoresNamed says VariableCores is set, whether or not it reads. Inside a share that names no cores the run takes
+	// the processors it is given (TakeShare); one that names them, even ones that don't read, is run as it says.
+	CoresNamed bool
 	// Directory is STEWARD_POOL_DIRECTORY's absolute path, empty when it names none.
 	Directory string
 	// Tokens are STEWARD_POOL_TOKENS's, 0 when it names none.
@@ -93,7 +98,10 @@ type Request struct {
 // Share is a share of the pool held: its tokens, borrowed ones included, and the cores they are worth, until Release.
 type Share struct {
 	held []*HeldToken
-	// Cores are the cores the share's tokens are worth, 0 for a share inside its parent's, which holds none of its own.
+	// insideParent says the share is inside a share another run holds, whose held mark is set already.
+	insideParent bool
+	// Cores are the cores the share's tokens are worth. Inside its parent's share, which holds none of its own, they are
+	// the processors the run is given when the parent names no cores, and 0 when it names them.
 	Cores int
 	// HoldsEveryToken says the share holds every token of the pool, borrowed ones included, as a run alone does: it
 	// shares the machine with nothing, so a go it starts takes no -p or `GOMAXPROCS` from it (GoShare). False for a
@@ -102,10 +110,14 @@ type Share struct {
 }
 
 // Variables are the variables every command the share starts runs with beside its own: the held mark and the cores
-// the share is worth. A share inside its parent's adds none, since the parent's are set already.
+// the share is worth. A share inside its parent's adds only the cores, and only when the parent names none, since the
+// parent's mark is set already.
 func (share *Share) Variables() map[string]string {
-	if share.Cores == 0 {
+	switch {
+	case share.Cores == 0:
 		return nil
+	case share.insideParent:
+		return map[string]string{VariableCores: strconv.Itoa(share.Cores)}
 	}
 	return map[string]string{VariableTokenHeld: TokenHeldValue, VariableCores: strconv.Itoa(share.Cores)}
 }
@@ -119,13 +131,14 @@ func (share *Share) Release() {
 
 // TakeShare takes a share of the machine's pool for request: it waits in line for a token at the request's rung, or for
 // every token alone, borrows what the rung lets it, and sets the process's niceness to the rung's, saying on said when
-// it has to wait and who holds the tokens. Inside a parent's share it takes nothing. An error is the pool that can't be
-// used here, and waiting ends with one when waiting is done. Every token goes with the process however it ends.
+// it has to wait and who holds the tokens. Inside a parent's share it takes nothing (insideShare). An error is the pool
+// that can't be used here, and waiting ends with one when waiting is done. Every token goes with the process however it
+// ends.
 func TakeShare(waiting context.Context, host Host, request Request, said io.Writer) (*Share, error) {
 	// Inside a parent's share: the parent holds the tokens and the niceness, and a token taken here could deadlock a
 	// pool the parent already filled.
 	if request.InsideShare {
-		return &Share{}, nil
+		return insideShare(host, request, said), nil
 	}
 	if host.Cores == nil || host.SetNiceness == nil || host.Now == nil {
 		return nil, errors.New("this steward has no pool to wait in here")
@@ -196,6 +209,48 @@ func TakeShare(waiting context.Context, host Host, request Request, said io.Writ
 	share.HoldsEveryToken = len(share.held) == pool.Tokens
 	taken = true
 	return share, nil
+}
+
+// widthSaid are the writers a run inside a share that names no cores has said its width on, so each run says it once
+// however many shares it takes. A writer whose value can't be compared, which no process's standard error is, is said
+// on every time.
+var widthSaid = struct {
+	sync.Mutex
+	writers map[io.Writer]bool
+}{writers: map[io.Writer]bool{}}
+
+// insideShare is the share of a run inside a share another run holds, which takes nothing of the pool. A parent that
+// names no cores leaves the run to take the machine, so it runs as wide as the processors host gives it, names them in
+// its variables for what it starts, and says so once on said. A host with no cores reader says so without a number,
+// and names none.
+func insideShare(host Host, request Request, said io.Writer) *Share {
+	share := &Share{insideParent: true}
+	if request.CoresNamed {
+		return share
+	}
+	processors := ""
+	if host.Cores != nil {
+		share.Cores = host.Cores()
+		processors = strconv.Itoa(share.Cores) + " "
+	}
+	if firstWidthSaid(said) {
+		fmt.Fprintf(said, "%s: runs inside a share another run holds, which names no cores (%s is unset), so as wide as the %sprocessors it is given\n", request.Subject, VariableCores, processors)
+	}
+	return share
+}
+
+// firstWidthSaid says whether said has yet to be told a run's width, marking it told.
+func firstWidthSaid(said io.Writer) bool {
+	if !reflect.ValueOf(said).Comparable() {
+		return true
+	}
+	widthSaid.Lock()
+	defer widthSaid.Unlock()
+	if widthSaid.writers[said] {
+		return false
+	}
+	widthSaid.writers[said] = true
+	return true
 }
 
 // waitForTokens waits in line until the run holds its tokens: one, or every token for a run alone. It says on said when

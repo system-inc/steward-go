@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -438,6 +439,38 @@ func TestAProjectCommandTakesThePoolAtThePersonsRung(t *testing.T) {
 				t.Errorf("inside a parent's share the work ran with %v", handed)
 			}
 		})
+	}
+}
+
+// TestAProjectCommandInsideAShareThatNamesNoCoresTakesItsProcessors hands a command's heavy work, inside a parent's
+// share that names no cores, the processors the steward is given as its cores beside the parent's held mark, for each
+// share it takes, and says so once on standard error, taking nothing of the pool.
+func TestAProjectCommandInsideAShareThatNamesNoCoresTakesItsProcessors(t *testing.T) {
+	t.Parallel()
+	shared := newPoolRun(t)
+	var handed []map[string]string
+	build := steward.ProjectCommand{Name: "build", Description: "builds everything", Run: func(commandContext *steward.ProjectCommandContext) int {
+		for _, what := range []string{"go build ./...", "go install ./..."} {
+			if code := commandContext.WithPoolShare(what, func(environment steward.Environment) int {
+				handed = append(handed, environment.Variables)
+				return 0
+			}); code != 0 {
+				return code
+			}
+		}
+		return 0
+	}}
+	result := runCommandOnPool(t, holding(build), []string{"build"}, map[string]string{pool.VariableTokenHeld: "Held"}, false, shared.host)
+	expectExit(t, result, 0)
+	want := map[string]string{pool.VariableTokenHeld: "Held", pool.VariableCores: "4"}
+	if len(handed) != 2 || !maps.Equal(handed[0], want) || !maps.Equal(handed[1], want) {
+		t.Errorf("the work ran with %v, want %v twice", handed, want)
+	}
+	if says := "steward build: runs inside a share another run holds, which names no cores (STEWARD_POOL_CORES is unset), so as wide as the 4 processors it is given\n"; result.stderr != says {
+		t.Errorf("it said %q, want %q", result.stderr, says)
+	}
+	if _, failure := os.Stat(shared.host.Directory); !os.IsNotExist(failure) || len(shared.niceness.list()) != 0 {
+		t.Errorf("the pool was made (%v) or niceness asked for (%v)", failure, shared.niceness.list())
 	}
 }
 

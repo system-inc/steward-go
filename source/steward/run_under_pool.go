@@ -157,8 +157,8 @@ func readPriorityVariable(environment Environment) (pool.Priority, error) {
 }
 
 // readPoolRequest reads the pool's variables into a request for a share: where the pool is, how many tokens it holds,
-// and whether the run is inside a share another run holds. A pool variable set to anything its grammar doesn't read is
-// refused, naming it.
+// whether the run is inside a share another run holds, and whether that share names its cores. A pool variable set to
+// anything its grammar doesn't read is refused, naming it.
 func readPoolRequest(environment Environment) (pool.Request, error) {
 	request := pool.Request{}
 	if directory, set := environment.variable(pool.VariableDirectory); set {
@@ -176,6 +176,9 @@ func readPoolRequest(environment Environment) (pool.Request, error) {
 	}
 	// Its readers ask only whether it is set.
 	_, request.InsideShare = environment.variable(pool.VariableTokenHeld)
+	// Set but unreadable still names the cores: the run sets none of its own and says nothing of its width, and a go it
+	// starts runs at go's own (parentCores).
+	_, request.CoresNamed = environment.variable(pool.VariableCores)
 	return request, nil
 }
 

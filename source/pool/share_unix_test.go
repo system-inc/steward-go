@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -253,8 +254,20 @@ func TestTheLineIsServedByRungThenArrival(t *testing.T) {
 	}
 }
 
+// shareInLineLongest is how long TestAShareWaitsForATokenAnotherProcessHolds waits for its share to join the line, and
+// then to be taken, and how long its host lets the share wait: generous, since the share is taken beside a process of
+// its own and every other package's tests, and on a loaded machine joining the line has taken past waitLongest.
+const shareInLineLongest = 2 * time.Minute
+
+// shareTaken is what a TakeShare run in a test's goroutine answered.
+type shareTaken struct {
+	share   *Share
+	failure error
+}
+
 // TestAShareWaitsForATokenAnotherProcessHolds shares one pool with a run in another process, waiting for the token it
-// holds, naming it, and taking it once that process ends.
+// holds, naming it, and taking it once that process ends. The share is taken in a goroutine that reports only through
+// a channel and that the test waits for however it ends, so nothing it reports lands after the test has ended.
 func TestAShareWaitsForATokenAnotherProcessHolds(t *testing.T) {
 	t.Parallel()
 	directory := filepath.Join(t.TempDir(), "pool")
@@ -265,41 +278,86 @@ func TestAShareWaitsForATokenAnotherProcessHolds(t *testing.T) {
 	pool := &Pool{Directory: directory, Tokens: 1}
 	var niceness []int
 	var mutex sync.Mutex
+	host := testHost(&niceness, &mutex)
+	host.WaitLongest = shareInLineLongest
 	said := &lockedBuffer{}
-	taken := make(chan *Share, 1)
+	waiting, stopWaiting := context.WithCancel(context.Background())
+	taken := make(chan shareTaken, 1)
+	ended := make(chan struct{})
 	go func() {
-		share, failure := TakeShare(context.Background(), testHost(&niceness, &mutex), Request{Subject: "steward run", Priority: PriorityMust, What: "true", Directory: directory, Tokens: 1}, said)
-		if failure != nil {
-			t.Error(failure)
-		}
-		taken <- share
+		defer close(ended)
+		share, failure := TakeShare(waiting, host, Request{Subject: "steward run", Priority: PriorityMust, What: "true", Directory: directory, Tokens: 1}, said)
+		taken <- shareTaken{share: share, failure: failure}
 	}()
-	lineHolds(t, pool, 1)
+	// However the test ends, its wait is stopped and the goroutine waited for, and a share it took but the test never
+	// read is given back.
+	defer func() {
+		stopWaiting()
+		<-ended
+		select {
+		case unread := <-taken:
+			if unread.share != nil {
+				unread.share.Release()
+			}
+		default:
+		}
+	}()
+	// Waits for the share's ticket in the line, and fails at once if the share answered before it got there.
+	deadline := time.Now().Add(shareInLineLongest)
+	for {
+		line, failure := pool.Line()
+		if failure == nil && len(line) == 1 {
+			break
+		}
+		select {
+		case early := <-taken:
+			if early.share != nil {
+				early.share.Release()
+			}
+			t.Fatalf("the share answered %v before its ticket was seen in the line, while another process held the token", early.failure)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("waited %s for the share's ticket in the line, which held %v (%v)", shareInLineLongest, line, failure)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
 	time.Sleep(40 * time.Millisecond)
 	select {
-	case <-taken:
-		t.Fatal("the share was taken while another process held the token")
+	case early := <-taken:
+		if early.share != nil {
+			early.share.Release()
+		}
+		t.Fatalf("the share answered %v while another process held the token", early.failure)
 	default:
 	}
 	other.stop()
-	share := within(t, "the share once the other process ended", taken)
-	if share == nil {
-		t.FailNow()
+	timer := time.NewTimer(shareInLineLongest)
+	defer timer.Stop()
+	var result shareTaken
+	select {
+	case result = <-taken:
+	case <-timer.C:
+		t.Fatalf("waited %s for the share once the other process ended, which never came", shareInLineLongest)
 	}
-	share.Release()
+	if result.failure != nil {
+		t.Fatal(result.failure)
+	}
+	result.share.Release()
 	if !strings.Contains(said.String(), "token 1: a run in another process") {
 		t.Errorf("it said:\n%s\nwhich names no holder", said.String())
 	}
 }
 
 // TestInsideAShareTakesNothing runs inside its parent's share: it takes no token, joins no line, makes no directory and
-// leaves its niceness, and adds no variable, since its parent's are set.
+// leaves its niceness, and adds no variable and says nothing, since its parent's are set.
 func TestInsideAShareTakesNothing(t *testing.T) {
 	t.Parallel()
 	directory := filepath.Join(t.TempDir(), "pool")
 	var niceness []int
 	var mutex sync.Mutex
-	share, failure := TakeShare(context.Background(), testHost(&niceness, &mutex), Request{Subject: "steward run", Priority: PriorityIdea, Alone: true, InsideShare: true, Directory: directory, Tokens: 1}, &lockedBuffer{})
+	said := &lockedBuffer{}
+	share, failure := TakeShare(context.Background(), testHost(&niceness, &mutex), Request{Subject: "steward run", Priority: PriorityIdea, Alone: true, InsideShare: true, CoresNamed: true, Directory: directory, Tokens: 1}, said)
 	if failure != nil {
 		t.Fatal(failure)
 	}
@@ -307,8 +365,47 @@ func TestInsideAShareTakesNothing(t *testing.T) {
 	if _, failure := os.Stat(directory); !os.IsNotExist(failure) {
 		t.Errorf("the pool's directory was made: %v", failure)
 	}
-	if len(niceness) != 0 || share.Variables() != nil {
-		t.Errorf("it asked for niceness %v and set %v", niceness, share.Variables())
+	if len(niceness) != 0 || share.Variables() != nil || share.Cores != 0 || said.String() != "" {
+		t.Errorf("it asked for niceness %v, set %v, is worth %d cores and said %q", niceness, share.Variables(), share.Cores, said.String())
+	}
+}
+
+// TestInsideAShareThatNamesNoCoresTakesItsProcessors runs inside a parent's share that names no cores as wide as the
+// processors its host gives it, names them for what it starts beside the parent's held mark, and says so once however
+// many shares it takes, still taking nothing of the pool. A host with no cores reader says so without a number and
+// names none.
+func TestInsideAShareThatNamesNoCoresTakesItsProcessors(t *testing.T) {
+	t.Parallel()
+	directory := filepath.Join(t.TempDir(), "pool")
+	var niceness []int
+	var mutex sync.Mutex
+	said := &lockedBuffer{}
+	request := Request{Subject: "steward verify", Priority: PriorityShould, InsideShare: true, Directory: directory, Tokens: 1}
+	for range 2 {
+		share, failure := TakeShare(context.Background(), testHost(&niceness, &mutex), request, said)
+		if failure != nil {
+			t.Fatal(failure)
+		}
+		share.Release()
+		if want := map[string]string{VariableCores: "16"}; share.Cores != 16 || share.HoldsEveryToken || !maps.Equal(share.Variables(), want) {
+			t.Errorf("the share is worth %d cores holding every token %t and sets %v, want 16, not every token, and %v", share.Cores, share.HoldsEveryToken, share.Variables(), want)
+		}
+	}
+	if want := "steward verify: runs inside a share another run holds, which names no cores (STEWARD_POOL_CORES is unset), so as wide as the 16 processors it is given\n"; said.String() != want {
+		t.Errorf("it said %q, want %q", said.String(), want)
+	}
+	if _, failure := os.Stat(directory); !os.IsNotExist(failure) || len(niceness) != 0 {
+		t.Errorf("the pool's directory was made (%v) or niceness asked for (%v)", failure, niceness)
+	}
+	host := testHost(&niceness, &mutex)
+	host.Cores = nil
+	unread := &lockedBuffer{}
+	share, failure := TakeShare(context.Background(), host, request, unread)
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	if want := "steward verify: runs inside a share another run holds, which names no cores (STEWARD_POOL_CORES is unset), so as wide as the processors it is given\n"; unread.String() != want || share.Variables() != nil {
+		t.Errorf("a host with no cores reader said %q and set %v, want %q and none", unread.String(), share.Variables(), want)
 	}
 }
 
