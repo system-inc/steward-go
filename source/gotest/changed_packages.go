@@ -228,8 +228,9 @@ func selectPackages(stepContext *steward.Context, changed steward.ChangedPaths, 
 
 // listScope lists every package of the plan's modules with its test variants, each module's as
 // `go list -e -json -test ./...` finds them run from the module's own directory in the checkout, as
-// ListPackages runs its listing. A go list that fails answers an error naming the module, one that answers a pattern
-// in place of a package is refused, and a module that lists no package is refused, as ListPackages refuses them.
+// ListPackages runs its listing. A go list that fails answers an error naming the module, or steward.NotNow when it
+// failed only for a module the box's module cache lacks, one that answers a pattern in place of a package is refused,
+// and a module that lists no package is refused, as ListPackages answers and refuses them.
 func listScope(stepContext *steward.Context, plan ModulesPlan) (*scopeListing, error) {
 	modules := plan.Modules
 	if len(modules) == 0 {
@@ -271,6 +272,9 @@ func listScope(stepContext *steward.Context, plan ModulesPlan) (*scopeListing, e
 		})
 		if failure != nil {
 			return nil, failure
+		}
+		if missing := moduleMissingFrom(result); missing != "" {
+			return nil, moduleMissingNotNow("go list in "+module, missing)
 		}
 		if result.Failed() {
 			return nil, fmt.Errorf("go list couldn't list the packages of %s, exiting %d: %s", module, result.ExitCode,

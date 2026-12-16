@@ -205,9 +205,20 @@ func (red stoppedAtRed) Error() string {
 // each run read apart runs them as two steps. A step that ran no test writes four zeros, and so does a plan that
 // doesn't read.
 //
+// A package whose build failed only because go couldn't fetch a module the box's module cache lacks, as moduleMissing
+// reads what go said building it, and a go test that failed only for one its module graph needs, judged nothing of the
+// change: the first stops the run as a red does and answers steward.NotNow, the box's gap, writing no Failure, and the
+// package is Skipped. One read after a red is Skipped too, and the red stands, so a red is never answered as NotNow.
+//
 // The step's own Context bounds everything: at its deadline every go test is stopped, and RunTests answers the
 // deadline's error. A red answers an error saying it, beside its Failures. A plan that doesn't read answers an error
-// and runs nothing.
+// and runs nothing. A run whose every test Go's test cache replayed, at least one test replayed and no unit run, a
+// package with no test files counting as neither, answers steward.Replayed, so the step that answers it as its own ends
+// Replayed, as a step whose every unit replayed does (Commands.md, verify, Verdicts kept step by step), naming no run it
+// replayed from, since Go's test cache names none. RunChecks fails a check that answers Replayed, since only a whole
+// step's verdict is kept, so a check that runs tests beside others answers nil in its place. A run of no test, or of
+// packages with no test files alone, answers nil, and its step passes. Under STEWARD_REPLAY None, and on Warm and
+// ReleaseCandidate, every go test runs -count=1, so Go's test cache replays nothing and the run never answers Replayed.
 func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 	if stepContext.Replay() == steward.ReplayNone {
 		plan = plan.replaysNothing()
@@ -306,8 +317,24 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 		return ran, budgetsJudged
 	case runner.red != "":
 		return ran, stoppedAtRed{reason: runner.red}
+	case runner.unwritten != nil:
+		return ran, runner.unwritten
+	case ran.everyTestReplayed():
+		return ran, steward.Replayed()
 	}
-	return ran, runner.unwritten
+	return ran, nil
+}
+
+// everyTestReplayed says whether Go's test cache replayed the whole run: at least one test replayed, and no unit ran,
+// Passed or Failed, so no test ran either, and a package that passed running no test, as `[no tests to run]` says,
+// still ran its binary. A package with no test files is Skipped, and counts as neither.
+func (ran TestsRan) everyTestReplayed() bool {
+	if ran.Replayed == 0 {
+		return false
+	}
+	return !slices.ContainsFunc(ran.Units, func(held TestUnit) bool {
+		return held.Unit.Outcome == report.StepPassed || held.Unit.Outcome == report.StepFailed
+	})
 }
 
 // testsRunner is one RunTests: its shared stop and what every job has reported, behind one mutex, since jobs side by
@@ -321,7 +348,8 @@ type testsRunner struct {
 	mutex sync.Mutex
 	// red is why the run stopped at its first red, empty until one did.
 	red string
-	// halted is an error that ended the run without a red: a go test that couldn't be started, or a refusal.
+	// halted is an error that ended the run without a red: a go test that couldn't be started, a refusal, or the
+	// NotNow of a module the box's cache lacks.
 	halted error
 	// units are every unit read, in the order read, and held every one of them by its name and its shard, so each is
 	// held once.
@@ -432,6 +460,13 @@ func (runner *testsRunner) runInvocation(job testJob, invocation *testInvocation
 	if refusal := commandRefusal(result.Output); invocation.throughCommand && result.Failed() && refusal != "" {
 		runner.halted = steward.Refuse(fmt.Sprintf("the runner's go-test command didn't run the %s run's go test: %s",
 			job.name, refusal))
+		runner.stopAll(runner.halted)
+		return
+	}
+	// A go test that failed only because go couldn't fetch a module the box's module cache lacks, as its module graph
+	// needs one, said so in place of any package's result and judged nothing of the change: the box's gap.
+	if missing := moduleMissingFrom(result); missing != "" && !stream.unread {
+		runner.halted = moduleMissingNotNow(fmt.Sprintf("the %s run's go test", job.name), missing)
 		runner.stopAll(runner.halted)
 		return
 	}
@@ -650,6 +685,9 @@ func (stream *invocationStream) readLine(line []byte) {
 	if afterRed && event.Test == "" && slices.Contains([]string{"pass", "skip"}, event.Action) {
 		return
 	}
+	if event.Test == "" && event.Action == "fail" && stream.holdForModule(event) {
+		return
+	}
 	// A shard's top-level tests are kept for its package's coverage, and its package's end is one shard's, which the
 	// package's one unit is read from in its place.
 	if sharded := stream.invocation.sharded; sharded != nil && stream.invocation.shard > 0 &&
@@ -700,6 +738,30 @@ func (stream *invocationStream) readLine(line []byte) {
 			stream.writeRed(unit.Name, event, account)
 		}
 	}
+}
+
+// holdForModule reads a package's fail, or a shard's, whose build failed only because go couldn't fetch a module the
+// box's module cache lacks, as moduleMissing reads what go said building it, and answers whether it was one. Such a
+// package judged nothing of the change, so it is held no unit, and stays Skipped. The first ends the run NotNow, the
+// box's gap, stopping every go test as a red does; one read after a red is judged no further, since the red stands. The
+// runner's mutex is held.
+func (stream *invocationStream) holdForModule(event testEvent) bool {
+	if event.FailedBuild == "" {
+		return false
+	}
+	missing := moduleMissing(stream.buildOutput[event.FailedBuild])
+	if missing == "" {
+		return false
+	}
+	stream.reported[event.Package] = true
+	delete(stream.accounts, event.Package)
+	runner := stream.runner
+	if runner.isStoppedHeld() {
+		return true
+	}
+	runner.halted = moduleMissingNotNow("go test of "+stream.invocation.unitName(event.Package), missing)
+	runner.stopAll(runner.halted)
+	return true
 }
 
 // countTests counts a package's tests among the run's as it reports. A package whose result Go's test cache replayed

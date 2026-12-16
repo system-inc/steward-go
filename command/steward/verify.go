@@ -12,9 +12,11 @@ import (
 	"github.com/system-inc/steward-go/source/steward"
 )
 
-// checkToolchain refuses the run unless the go on the path is the version the project declares, since a verdict
-// from another toolchain would be a different judge's. gofmt comes with go, and the Format step that runs it is
-// refused, naming it, when it isn't on the path.
+// checkToolchain holds the run unless the go on the path is the version the project declares, since a verdict from
+// another toolchain would be a different judge's. A go of another version is the box's gap, since another box may hold
+// the declared one, so the run is NotNow rather than refused (libraries/nexus/source/steward/contract/Commands.md,
+// describe, The install). gofmt comes with go, and the Format step that runs it is held, naming it, when it isn't on
+// the path.
 func checkToolchain(stepContext *steward.Context) error {
 	var standardOutput bytes.Buffer
 	result, failure := stepContext.RunTool(steward.Tool{Name: "go", Arguments: []string{"env", "GOVERSION"}, StandardOutput: &standardOutput})
@@ -26,7 +28,7 @@ func checkToolchain(stepContext *steward.Context) error {
 	}
 	reported := strings.TrimSpace(standardOutput.String())
 	if reported != "go"+goVersion {
-		return steward.Refuse(fmt.Sprintf("this steward judges with go %s, and the go on the path reports %s", goVersion, reported))
+		return steward.NotNow(fmt.Sprintf("this steward judges with go %s, and the go on the path reports %s: the box's gap", goVersion, reported))
 	}
 	return nil
 }
