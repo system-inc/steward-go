@@ -205,6 +205,26 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
+// TestWriterNamesARunByItsEarlierEvent holds Begin to the name every runner's reader takes today: each run reason is
+// written as the event it maps to, never as runReason, so a reader of the earlier standard reads every Go report.
+func TestWriterNamesARunByItsEarlierEvent(t *testing.T) {
+	t.Parallel()
+	for _, mapping := range runReasonsByEvent {
+		t.Run(string(mapping.runReason), func(t *testing.T) {
+			t.Parallel()
+			encoded, failed := encodeObject(Begin{Command: CommandVerify, Project: "example", RunReason: new(mapping.runReason)}, nil)
+			if failed != nil {
+				t.Fatal(failed.reason)
+			}
+			want := `{"type":"Begin","format":"StewardReport","version":1,"command":"Verify","project":"example","event":"` +
+				mapping.event + `"}`
+			if string(encoded) != want {
+				t.Errorf("wrote %s, want %s", encoded, want)
+			}
+		})
+	}
+}
+
 // TestWriterTakesPointersToObjects lets a steward hand the writer a pointer, as it may keep one to fill in.
 func TestWriterTakesPointersToObjects(t *testing.T) {
 	t.Parallel()

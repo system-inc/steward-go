@@ -12,7 +12,7 @@
                 "command": "Verify",
                 "project": "example",
                 "base": "fedcba9876543210fedcba9876543210fedcba98",
-                "runReason": "Integrated"
+                "event": "Push"
             },
             {
                 "type": "StepStarted",

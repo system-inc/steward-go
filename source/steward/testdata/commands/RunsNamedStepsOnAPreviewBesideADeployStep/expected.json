@@ -14,7 +14,7 @@
                 "steps": [
                     "Tests"
                 ],
-                "runReason": "Preview"
+                "event": "Proof"
             },
             {
                 "type": "StepStarted",

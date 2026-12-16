@@ -298,7 +298,14 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 			builder.texts("steps", value.Steps, TextBound)
 		}
 		if value.RunReason != nil {
-			builder.exact("runReason", string(*value.RunReason))
+			// Written as the earlier standard's event, the name every reader takes, until the runners' readers take
+			// runReason (#v5ts8gm). A run reason no event maps to is written as itself, so a reader refuses it by
+			// its own name.
+			if event, mapped := earlierEventOf(*value.RunReason); mapped {
+				builder.exact("event", event)
+			} else {
+				builder.exact("runReason", string(*value.RunReason))
+			}
 		}
 	case Machine:
 		builder.optionalText("model", value.Model, TextBound)

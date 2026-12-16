@@ -11,7 +11,7 @@
                 "version": 1,
                 "command": "Release",
                 "project": "example",
-                "runReason": "Preview"
+                "event": "Proof"
             },
             {
                 "type": "End",
