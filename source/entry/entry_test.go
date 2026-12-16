@@ -362,6 +362,14 @@ var refusedRows = []refusedRow{
 		goMod: "module example.com/project\n\ntool (\n\texample.com/project/steward\n\texample.com/project/steward/v2\n)\n",
 		check: CheckPresent, part: "example.com/project/steward and example.com/project/steward/v2 both name the tool steward",
 	},
+	// nexus's own case: two packages in different folders, one past a major version, refused as ambiguous, naming both.
+	{
+		name: "TwoToolsBothNamedStewardInDifferentFolders",
+		goMod: "module example.com/project\n\ntool (\n\texample.com/project/steward\n" +
+			"\texample.com/project/tools/steward/v2\n)\n",
+		check: CheckPresent, part: "example.com/project/steward and example.com/project/tools/steward/v2 both name " +
+			"the tool steward, which go refuses as ambiguous",
+	},
 	// go names a tool by a version element only from v2 up, so a steward at `/v1`, `/v0` or `/v02` is the tool `v1`,
 	// `v0` or `v02`, and `go tool steward` runs none of them.
 	{
