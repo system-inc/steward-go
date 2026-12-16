@@ -355,6 +355,13 @@ var refusedRows = []refusedRow{
 		name: "AToolInsideAStewardFolder", goMod: "module example.com/project\n\ntool example.com/project/steward/lint\n",
 		check: CheckPresent, part: "nothing at the root launches a steward",
 	},
+	// go refuses `go tool steward` when two tool lines both name the tool `steward`, so the root gives a runner no one
+	// way to launch it.
+	{
+		name:  "TwoToolsBothNamedSteward",
+		goMod: "module example.com/project\n\ntool (\n\texample.com/project/steward\n\texample.com/project/steward/v2\n)\n",
+		check: CheckPresent, part: "example.com/project/steward and example.com/project/steward/v2 both name the tool steward",
+	},
 	// go names a tool by a version element only from v2 up, so a steward at `/v1`, `/v0` or `/v02` is the tool `v1`,
 	// `v0` or `v02`, and `go tool steward` runs none of them.
 	{

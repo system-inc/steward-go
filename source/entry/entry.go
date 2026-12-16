@@ -29,7 +29,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -198,9 +197,9 @@ func checkArguments(ran launchRun) []Problem {
 
 // goStewardTool says whether the go.mod at root names a steward on a `tool` line, alone or in a block: a package go
 // names the tool `steward`, which `go tool steward` runs, its last path element `steward` or, past a major version
-// element of `/v2` or above, the one before it. A root holding no go.mod names none. A go.mod that is
-// there and can't be read, or that the go command's grammar refuses, is a problem of the Present check, since a runner
-// launching through it would find no tool either.
+// element of `/v2` or above, the one before it. A root holding no go.mod names none. A go.mod that is there and can't
+// be read, that the go command's grammar refuses, or whose tool lines name the tool `steward` more than once, is a
+// problem of the Present check, since a runner launching through it would find no one tool either.
 func goStewardTool(root string) (bool, *Problem) {
 	content, failure := os.ReadFile(filepath.Join(root, "go.mod"))
 	if errors.Is(failure, fs.ErrNotExist) {
@@ -217,7 +216,19 @@ func goStewardTool(root string) (bool, *Problem) {
 	if failure != nil {
 		return false, &Problem{Check: CheckPresent, Message: fmt.Sprintf("the go.mod at the root doesn't read: %v", failure)}
 	}
-	return slices.ContainsFunc(tools, func(tool gomodule.Tool) bool { return tool.Name() == stewardName }), nil
+	var stewards []string
+	for _, tool := range tools {
+		if tool.Name() == stewardName {
+			stewards = append(stewards, tool.Package)
+		}
+	}
+	// go refuses `go tool steward` as ambiguous when two packages both name the tool, so such a root has no one way
+	// to launch its steward.
+	if len(stewards) > 1 {
+		named := strings.Join(stewards[:len(stewards)-1], ", ") + " and " + stewards[len(stewards)-1]
+		return false, &Problem{Check: CheckPresent, Message: fmt.Sprintf("the go.mod at the root holds tool lines that name one tool twice: %s both name the tool %s, which go refuses as ambiguous, so keep one", named, stewardName)}
+	}
+	return len(stewards) == 1, nil
 }
 
 // launchProblem is the problem that leaves a runner no one way to launch the steward at root through `go tool`, nil
