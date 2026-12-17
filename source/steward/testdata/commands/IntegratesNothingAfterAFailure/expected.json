@@ -11,7 +11,7 @@
                 "version": 1,
                 "command": "Verify",
                 "project": "example",
-                "event": "Land"
+                "runReason": "Integrate"
             },
             {
                 "type": "StepStarted",

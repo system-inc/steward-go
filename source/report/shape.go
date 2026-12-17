@@ -787,9 +787,9 @@ func stepReasonScopeAndReplayedFromAsOutcome(scopeAllowed bool) func(object *jso
 }
 
 // runReasonsByEvent are the run reason each `event` of the earlier standard names, in the order that standard listed
-// them, the order a refusal names them in. A version-1 Begin from a writer of that standard names its run by event in
-// runReason's place, and a reader takes it as the run reason it maps to here, so no caller sees an event. steward-go's
-// own writer names it that way too (earlierEventOf), until the runners' readers take runReason.
+// them, the order a refusal names them in. A version-1 Begin from a writer of that standard, steward-go's own before it
+// wrote runReason, names its run by event in runReason's place, and a reader takes it as the run reason it maps to here,
+// so no caller sees an event.
 var runReasonsByEvent = []earlierEvent{
 	{event: "Land", runReason: RunReasonIntegrate},
 	{event: "Proof", runReason: RunReasonPreview},
@@ -803,17 +803,6 @@ var runReasonsByEvent = []earlierEvent{
 type earlierEvent struct {
 	event     string
 	runReason RunReason
-}
-
-// earlierEventOf is the earlier standard's event a run reason maps to, the name a Begin is written with while the
-// runners' readers take only event, and whether one does.
-func earlierEventOf(runReason RunReason) (string, bool) {
-	for _, mapping := range runReasonsByEvent {
-		if mapping.runReason == runReason {
-			return mapping.event, true
-		}
-	}
-	return "", false
 }
 
 // earlierEvents are the earlier standard's events, in the order it listed them.

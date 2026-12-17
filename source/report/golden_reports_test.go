@@ -353,9 +353,9 @@ func readingAgrees(t *testing.T, form string, input []byte, options ReadOptions,
 	return agrees
 }
 
-// asThisStandardWrites gives an object's JSON value as steward-go's writer writes it: a Begin names its run by the
-// earlier standard's event, the one its runReason maps to, and holds no builtFrom, which a reader hands no caller. A
-// run reason that maps to no event stays as it is, so the comparison names it.
+// asThisStandardWrites gives an object's JSON value as this standard writes it: a Begin of the earlier standard names
+// its run by runReason in event's place, the run reason the event maps to, and holds no builtFrom, which a reader hands
+// no caller. An event that maps to none stays as it is, so the comparison names it.
 func asThisStandardWrites(value any) any {
 	object, isObject := value.(map[string]any)
 	if !isObject || object["type"] != string(TypeBegin) {
@@ -365,16 +365,14 @@ func asThisStandardWrites(value any) any {
 	for key, member := range object {
 		switch key {
 		case "builtFrom":
-		case "runReason":
-			runReason, isText := member.(string)
-			index := slices.IndexFunc(runReasonsByEvent, func(mapping earlierEvent) bool {
-				return string(mapping.runReason) == runReason
-			})
+		case "event":
+			event, isText := member.(string)
+			index := slices.IndexFunc(runReasonsByEvent, func(mapping earlierEvent) bool { return mapping.event == event })
 			if !isText || index < 0 {
 				written[key] = member
 				continue
 			}
-			written["event"] = runReasonsByEvent[index].event
+			written["runReason"] = string(runReasonsByEvent[index].runReason)
 		default:
 			written[key] = member
 		}

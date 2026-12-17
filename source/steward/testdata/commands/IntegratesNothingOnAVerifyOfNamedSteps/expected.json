@@ -15,7 +15,7 @@
                     "Stamp",
                     "Tests"
                 ],
-                "event": "Land"
+                "runReason": "Integrate"
             },
             {
                 "type": "StepStarted",

@@ -117,8 +117,7 @@ const (
 	MeasurementNotQuiet Measurement = "NotQuiet"
 )
 
-// RunReason is why a steward ran, as a runner says it in STEWARD_RUN_REASON. A Begin names it by runReason or by the
-// earlier standard's event it maps to, the name steward-go's writer gives it.
+// RunReason is why a steward ran, as a runner says it in STEWARD_RUN_REASON and Begin's runReason names it.
 type RunReason string
 
 // The run reasons of libraries/nexus/source/steward/contract/Commands.md, Inputs, in the order it lists them.

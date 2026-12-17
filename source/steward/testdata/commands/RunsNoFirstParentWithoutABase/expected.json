@@ -12,7 +12,7 @@
                 "command": "Verify",
                 "project": "example",
                 "commit": "0123456789abcdef0123456789abcdef01234567",
-                "event": "Land"
+                "runReason": "Integrate"
             },
             {
                 "type": "StepStarted",
