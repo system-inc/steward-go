@@ -29,12 +29,21 @@ jobs:
           persist-credentials: false
           submodules: false
 
-      # Report's tests read nexus's golden reports, pinned at libraries/nexus. Nexus is public, so it is fetched over
-      # https with no secret: .gitmodules names it by ssh for people who push, and this one command reads that address
-      # as https. It is checked out at the commit this repository pins, and verify's Fixtures step holds it there.
+      # Report's tests read nexus's golden reports, pinned at libraries/nexus. Nexus is private, so it is fetched over
+      # ssh, the address .gitmodules names, with this repository's own read-only deploy key on nexus, offered alone and
+      # to GitHub's pinned ed25519 host key, never one first seen. The key file goes once the fetch is done. Nexus is
+      # checked out at the commit this repository pins, and verify's Fixtures step holds it there.
       - name: nexus
+        env:
+          GH_DEPLOY_KEY_SYSTEM_NEXUS: ${{ secrets.GH_DEPLOY_KEY_SYSTEM_NEXUS }}
         run: |
-          git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init libraries/nexus
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$GH_DEPLOY_KEY_SYSTEM_NEXUS" > ~/.ssh/system-nexus
+          chmod 600 ~/.ssh/system-nexus
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' >> ~/.ssh/known_hosts
+          GIT_SSH_COMMAND="ssh -i $HOME/.ssh/system-nexus -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes" \
+            git submodule update --init libraries/nexus
+          rm ~/.ssh/system-nexus
 
       # The versions are command/steward/main.go's goVersion and nodeVersion, which the Toolchain step holds the
       # machine to; a different one here fails that step by name. Node runs only release's npm launcher's tests.
