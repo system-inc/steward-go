@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,21 +27,19 @@ import (
 // Every run that can name the commit it judges keeps the verdicts of what it ran green: Integrate, Preview, Local and
 // Integrated runs replay what was kept, a Warm and a ReleaseCandidate run run every step and keep what they ran, a Warm
 // run looking for what replay would have answered so a step that fails fresh where a kept verdict would have replayed
-// names its key too small, and under STEWARD_REPLAY=None nothing kept is read. A step replayed is never kept again, so
-// its week counts from the run that ran it, and a step that ends red keeps nothing.
+// names its key too small, and under STEWARD_REPLAY=None nothing kept is read. A verdict replays however long ago it
+// was kept, since tests are sealed and time is never an input, and the Warm run is the honesty check. A step replayed
+// is never kept again; its replay sets its verdict's file's modification time to now instead. A step that ends red
+// keeps nothing.
 //
 // The store is STEWARD_VERDICTS_DIRECTORY, or .cache/steward/verdicts/steps of the main checkout of the project's
 // repository, kept only where git ignores it. Each verdict is its own file, `<key>.json`, holding the line
 // `sha256 <digest>` and then the verdict's JSON whose digest that is, checked on every read, so a damaged verdict is a
-// miss. It is written whole and renamed into place, and a run that kept one removes every verdict past its week as it
-// ends, at most once a day, judging each by its file's modification time.
+// miss. It is written whole and renamed into place, and a run that kept one removes every verdict no run has replayed
+// in 30 days as it ends, at most once a day, judging each by its file's modification time, which is its last use.
 //
 // This store is apart from the whole-verify verdict a Local run keeps (verdicts.go): on a Local verify of the checkout
 // that one is looked up first, and when it answers, every step replays from it and no step verdict is read or kept.
-
-// stepVerdictLifetime is how long a step's kept verdict answers for from when it was kept: a week, 604,800,000
-// milliseconds, so even an untouched file is judged fresh weekly.
-const stepVerdictLifetime = 7 * 24 * time.Hour
 
 // stepVerdictsDirectoryPath is where step verdicts are kept below the store's root when STEWARD_VERDICTS_DIRECTORY is
 // unset, beside the whole-verify verdicts in a folder of their own, since each kind prunes what isn't its own.
@@ -54,15 +51,12 @@ const commitReadName = "commit"
 // stepVerdictDigestPrefix starts a kept step verdict's first line, before the sha256 of the JSON that follows it.
 const stepVerdictDigestPrefix = "sha256 "
 
-// stepVerdictFilePattern is a step verdict's file name, its key and `.json`.
-var stepVerdictFilePattern = regexp.MustCompile(`^([0-9a-f]{64})\.json$`)
-
 // stepVerdictsPrunedFileName is the prune's stamp beside the verdicts in a store: when a prune last went through the
 // whole store, in milliseconds since 1970, as text. Every reader of the store passes over it by this name.
 const stepVerdictsPrunedFileName = "pruned"
 
-// stepVerdictsPruneInterval is how often a prune goes through the whole store: once a day, since a verdict past its
-// week is already a miss at lookup, and what waits on the prune is only the store's size.
+// stepVerdictsPruneInterval is how often a prune goes through the whole store: once a day, since what waits on the
+// prune is only the store's size.
 const stepVerdictsPruneInterval = 24 * time.Hour
 
 // stepVerdict is one kept step verdict as the contract spells it.
@@ -282,10 +276,10 @@ func (run *commandRun) runValue(name string) *string {
 	return nil
 }
 
-// findStepVerdict is the kept verdict at key in directory that answers this run, within its week and every value of
-// the run it read reading the same now, or nil and why none does.
+// findStepVerdict is the kept verdict at key in directory that answers this run, every value of the run it read
+// reading the same now, or nil and why none does.
 func (run *commandRun) findStepVerdict(directory string, key string) (*stepVerdict, string) {
-	found, reason := findStepVerdict(directory, key, run.environment.Now())
+	found, reason := findStepVerdict(directory, key)
 	if found == nil {
 		return nil, reason
 	}
@@ -308,11 +302,26 @@ func readText(value *string) string {
 
 // endReplayedStep ends a step its kept verdict answered: Replayed, standing alone, its seconds what deciding took,
 // naming the run the verdict came from and whether its tree held uncommitted changes, and saying so on standard output.
+// The verdict's file is marked as used now first, so the prune counts its 30 days from this run.
 func (run *commandRun) endReplayedStep(step Step, verdict *stepVerdictOfRun, seconds float64) {
 	from := verdict.found
+	run.markStepVerdictReplayed(from.Key)
 	run.endStepWith(report.StepEnded{Name: step.Name, Phase: step.Phase, Outcome: report.StepReplayed, Seconds: seconds,
 		ReplayedFrom: &report.ReplayedFrom{Commit: from.Run.Commit, RunReason: from.Run.RunReason, RecordedAtInMilliseconds: uint64(from.RecordedAtInMilliseconds)}},
 		keptRunText(from.Run))
+}
+
+// markStepVerdictReplayed marks the kept step verdict at key replayed now, so the prune counts its 30 days from this
+// run, saying on standard error when it can't be: a mark left unmade costs at most a rerun once the prune removes the
+// verdict, so it changes no outcome.
+func (run *commandRun) markStepVerdictReplayed(key string) {
+	// A verdict is found only through the run's policy, so a run without one has nothing to mark.
+	if run.stepVerdicts == nil {
+		return
+	}
+	if failure := markVerdictReplayed(run.stepVerdicts.directory, key, run.environment.Now()); failure != nil {
+		fmt.Fprintf(run.environment.StandardError, "steward %s: the replayed step verdict's use can't be marked: %s\n", run.invocation.word, run.relative(failure.Error()))
+	}
 }
 
 // keyTooSmall is the Failure a step that failed fresh records where a kept green verdict would have replayed it, on a
@@ -366,21 +375,21 @@ func (run *commandRun) keepStepVerdict(stepContext *Context) {
 	run.keptStepVerdicts = true
 }
 
-// pruneStepVerdicts removes every kept step verdict whose file is past its week, at most once a day, once a run has
+// pruneStepVerdicts removes every kept step verdict no run has replayed in 30 days, at most once a day, once a run has
 // kept one, saying on standard error what couldn't be removed.
 func (run *commandRun) pruneStepVerdicts() {
 	if !run.keptStepVerdicts || run.stepVerdicts == nil {
 		return
 	}
 	if failure := pruneStepVerdicts(run.stepVerdicts.directory, run.environment.Now()); failure != nil {
-		fmt.Fprintf(run.environment.StandardError, "steward %s: the step verdicts past their week can't be removed: %s\n", run.invocation.word, run.relative(failure.Error()))
+		fmt.Fprintf(run.environment.StandardError, "steward %s: the step verdicts no run has replayed in 30 days can't be removed: %s\n", run.invocation.word, run.relative(failure.Error()))
 	}
 }
 
 // findStepVerdict is the verdict directory keeps for key when it is there, its digest is its JSON's, it reads whole,
-// names the same key, and was kept no more than a week before now and not after it, or nil and why it doesn't answer.
-// Why names the entry by its key, never by the store's path, which is the machine's own.
-func findStepVerdict(directory string, key string, now time.Time) (*stepVerdict, string) {
+// and names the same key, or nil and why it doesn't answer. When it was kept is a fact a reader shows and never a
+// reason to refuse it. Why names the entry by its key, never by the store's path, which is the machine's own.
+func findStepVerdict(directory string, key string) (*stepVerdict, string) {
 	if !verdictKeyPattern.MatchString(key) {
 		return nil, key + " is no verdict key"
 	}
@@ -397,10 +406,6 @@ func findStepVerdict(directory string, key string, now time.Time) (*stepVerdict,
 	}
 	if found.Key != key {
 		return nil, fmt.Sprintf("the kept verdict %s holds the verdict of another key", key[:12])
-	}
-	age := now.Sub(time.UnixMilli(found.RecordedAtInMilliseconds))
-	if age < 0 || age > stepVerdictLifetime {
-		return nil, fmt.Sprintf("the green run of these inputs kept at %s is past its week", time.UnixMilli(found.RecordedAtInMilliseconds).UTC().Format("2006-01-02T15:04:05.000Z"))
 	}
 	return found, ""
 }
@@ -490,43 +495,22 @@ func stepVerdictsPrunedAt(directory string) (time.Time, bool) {
 	return time.UnixMilli(milliseconds), true
 }
 
-// pruneStepVerdicts removes every step verdict in directory whose file is past its week at now, so the store holds
-// about a week of green runs, at most once a day: a store whose stamp says it was pruned within the day before now is
-// left as it is, and a stamp that is missing, doesn't read or is after now prunes, then is written anew. Each verdict's
-// age is its file's modification time, read without reading the file: a verdict is written whole and renamed into
-// place after its run recorded it, so its file is never older than its verdict. A verdict whose file is newer, as a
-// copy makes it, or which is damaged, stays until its file's week passes, a miss at every lookup meanwhile. A directory
-// that isn't there holds none to remove.
+// pruneStepVerdicts removes every step verdict in directory no run has replayed in 30 days before now, at most once a
+// day: a store whose stamp says it was pruned within the day before now is left as it is, and a stamp that is missing,
+// doesn't read or is after now prunes, then is written anew. Each verdict's last use is its file's modification time,
+// read without reading the file (pruneUnusedVerdicts): its run wrote it whole and renamed it into place, and each
+// replay sets its time since. A damaged verdict is a miss at every lookup, so no replay marks it, and it goes once its
+// file's 30 days pass. A directory that isn't there holds none to remove, and is never made for the stamp.
 func pruneStepVerdicts(directory string, now time.Time) error {
 	if prunedAt, stamped := stepVerdictsPrunedAt(directory); stamped && !prunedAt.After(now) && now.Sub(prunedAt) < stepVerdictsPruneInterval {
 		return nil
 	}
-	entries, failure := os.ReadDir(directory)
-	if errors.Is(failure, os.ErrNotExist) {
+	if _, failure := os.Lstat(directory); errors.Is(failure, os.ErrNotExist) {
 		return nil
 	}
-	if failure != nil {
-		return unwrapPath(failure)
-	}
-	for _, entry := range entries {
-		// The stamp is passed over by its name, and anything else whose name is no key's is no verdict of the store's.
-		if entry.Name() == stepVerdictsPrunedFileName || !stepVerdictFilePattern.MatchString(entry.Name()) {
-			continue
-		}
-		place := filepath.Join(directory, entry.Name())
-		information, failure := os.Lstat(place)
-		if errors.Is(failure, os.ErrNotExist) {
-			continue
-		}
-		if failure != nil {
-			return unwrapPath(failure)
-		}
-		if now.Sub(information.ModTime()) <= stepVerdictLifetime {
-			continue
-		}
-		if failure := os.Remove(place); failure != nil && !errors.Is(failure, os.ErrNotExist) {
-			return unwrapPath(failure)
-		}
+	// The stamp's name is no key's, so the prune passes over it as no verdict of the store's.
+	if failure := pruneUnusedVerdicts(directory, now); failure != nil {
+		return failure
 	}
 	return writeFileWhole(directory, stepVerdictsPrunedFileName, []byte(strconv.FormatInt(now.UnixMilli(), 10)+"\n"))
 }

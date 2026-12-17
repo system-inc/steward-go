@@ -13,7 +13,7 @@ import (
 	"unicode"
 )
 
-// What a TypeScript project's root holds of its steward, read as nexus's source/steward/launcher/StewardEntry.ts
+// What a TypeScript project's root holds of its steward, read as nexus's source/steward/launcher/StewardScript.ts
 // reads it, so a Go project's root is refused for a TypeScript steward beside its tool line exactly where nexus's check
 // refuses it.
 const (

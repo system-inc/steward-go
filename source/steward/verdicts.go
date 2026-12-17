@@ -26,17 +26,22 @@ import (
 // A person's own verify keeps what it found green, so running it again on the same exact inputs costs nothing
 // (libraries/nexus/source/steward/contract/Commands.md, verify, Verdicts a local run keeps). A verify a Local run makes
 // on the checkout itself, with no change commit, base commit or git repository set, that ends Passed keeps a verdict
-// under the sha256 of its exact inputs, and the next such verify of the same key within a day replays it: every step it
-// would run ends Replayed and every Measure step Skipped. No other run reason, and no other command, reads or writes
-// these verdicts. Replaying is safe only because tests are sealed: a step whose verdict a file git ignores decides is a
-// bug in that step.
+// under the sha256 of its exact inputs, and the next such verify of the same key replays it, however long after: every
+// step it would run ends Replayed and every Measure step Skipped. No other run reason, and no other command, reads or
+// writes these verdicts. Replaying is safe only because tests are sealed: a step whose verdict a file git ignores
+// decides is a bug in that step, and time is never an input. A replay sets its verdict's file's modification time to
+// now, and keeping a verdict removes every one no run has replayed in 30 days, which keeps the store small and says
+// nothing about trust.
 
 // verdictContractVersion is the contract version a verdict's key names first, so a verdict kept under one version's
 // key never answers another's.
 const verdictContractVersion = 1
 
-// verdictLifetime is how long a verdict answers for from when it was kept: a day, 86,400,000 milliseconds.
-const verdictLifetime = 24 * time.Hour
+// verdictUnusedLifetime is how long a kept verdict no run replays stays on disk: 30 days, 2,592,000,000 milliseconds,
+// from its last use, which its file's modification time says, since a replay sets it. It bounds the store's size and
+// never refuses a replay, since a verdict's inputs hold no time. Both stores, this one and the step verdicts', prune by
+// it.
+const verdictUnusedLifetime = 30 * 24 * time.Hour
 
 // verdictDirectoryPath is where verdicts are kept below the outermost repository's root, which that repository must
 // ignore.
@@ -143,9 +148,13 @@ func (run *commandRun) lookUpVerdict(commandContext context.Context, steps []Ste
 		return
 	}
 	if run.inputs.Replay == ReplayKept {
-		found, reason := findVerdict(kept.directory, kept.key, run.environment.Now())
+		found, reason := findVerdict(kept.directory, kept.key)
 		if found != nil {
 			run.replayedFrom = "from " + kept.key[:12]
+			// A mark left unmade costs at most a rerun once the prune removes the verdict, so it changes no outcome.
+			if failure := markVerdictReplayed(kept.directory, kept.key, run.environment.Now()); failure != nil {
+				fmt.Fprintf(run.environment.StandardError, "steward %s: the replayed verdict's use can't be marked: %s\n", run.invocation.word, run.relative(failure.Error()))
+			}
 			run.say("replayed: these exact inputs were green at %s, recorded by %s at %s; %s=None runs every step",
 				kept.key[:12], plain(found.RecordedBy), time.UnixMilli(found.RecordedAtInMilliseconds).UTC().Format("2006-01-02T15:04:05.000Z"), VariableReplay)
 			return
@@ -231,9 +240,9 @@ func (run *commandRun) keepVerdict() {
 	run.say("kept: these exact inputs are green at %s", kept.key[:12])
 }
 
-// findVerdict is the verdict directory holds for key when it is there, reads whole, names the same key, and was kept
-// no more than a day before now and not after it, or nil and why it doesn't answer.
-func findVerdict(directory string, key string, now time.Time) (*verdict, string) {
+// findVerdict is the verdict directory holds for key when it is there, reads whole and names the same key, or nil and
+// why it doesn't answer. When it was kept is a fact a reader shows and never a reason to refuse it.
+func findVerdict(directory string, key string) (*verdict, string) {
 	if !verdictKeyPattern.MatchString(key) {
 		return nil, key + " is no verdict key"
 	}
@@ -251,10 +260,6 @@ func findVerdict(directory string, key string, now time.Time) (*verdict, string)
 	}
 	if found.Key != key {
 		return nil, path + " holds the verdict of another key"
-	}
-	age := now.Sub(time.UnixMilli(found.RecordedAtInMilliseconds))
-	if age < 0 || age > verdictLifetime {
-		return nil, fmt.Sprintf("the green run of these inputs from %s is past its day", time.UnixMilli(found.RecordedAtInMilliseconds).UTC().Format("2006-01-02T15:04:05.000Z"))
 	}
 	return found, ""
 }
@@ -283,8 +288,7 @@ func readVerdict(text []byte) (*verdict, error) {
 }
 
 // recordVerdict keeps kept in directory under its key, written whole to a file of its own beside it and renamed over
-// it, then removes every verdict there that no longer answers at now, past its day among them, so the directory holds
-// about a day of green runs.
+// it, then removes every verdict there no run has replayed in 30 days before now.
 func recordVerdict(directory string, kept verdict, now time.Time) error {
 	if !verdictKeyPattern.MatchString(kept.Key) {
 		return fmt.Errorf("%s is no verdict key", kept.Key)
@@ -298,19 +302,52 @@ func recordVerdict(directory string, kept verdict, now time.Time) error {
 	if failure := writeFileWhole(directory, kept.Key+".json", text.Bytes()); failure != nil {
 		return failure
 	}
+	return pruneUnusedVerdicts(directory, now)
+}
+
+// markVerdictReplayed says the verdict kept in directory under key was replayed at now, by setting its file's
+// modification time to now, so a prune, which judges a verdict by its last use, keeps it 30 days more. Both stores file
+// a verdict as `<key>.json`, so this marks either's. A verdict already gone, as one a prune in another lane removed, is
+// nothing to mark.
+func markVerdictReplayed(directory string, key string, now time.Time) error {
+	if !verdictKeyPattern.MatchString(key) {
+		return fmt.Errorf("%s is no verdict key", key)
+	}
+	if failure := os.Chtimes(filepath.Join(directory, key+".json"), now, now); failure != nil && !errors.Is(failure, os.ErrNotExist) {
+		return unwrapPath(failure)
+	}
+	return nil
+}
+
+// pruneUnusedVerdicts removes every verdict in directory no run has replayed in 30 days before now, judged by its
+// file's modification time and never by reading it: a verdict is written whole and renamed into place after its run
+// kept it, and each replay sets its file's time since, so the file's time is the verdict's last use. A file whose time
+// is after now, as a clock set back leaves one, stays. Anything whose name is no key's, a store's stamp or a folder
+// beside the verdicts, is no verdict and stays. A directory that isn't there holds none to remove.
+func pruneUnusedVerdicts(directory string, now time.Time) error {
 	entries, failure := os.ReadDir(directory)
+	if errors.Is(failure, os.ErrNotExist) {
+		return nil
+	}
 	if failure != nil {
 		return unwrapPath(failure)
 	}
 	for _, entry := range entries {
-		match := verdictFilePattern.FindStringSubmatch(entry.Name())
-		if match == nil || match[1] == kept.Key {
+		if !verdictFilePattern.MatchString(entry.Name()) {
 			continue
 		}
-		if found, _ := findVerdict(directory, match[1], now); found != nil {
+		place := filepath.Join(directory, entry.Name())
+		information, failure := os.Lstat(place)
+		if errors.Is(failure, os.ErrNotExist) {
 			continue
 		}
-		if failure := os.Remove(filepath.Join(directory, entry.Name())); failure != nil && !errors.Is(failure, os.ErrNotExist) {
+		if failure != nil {
+			return unwrapPath(failure)
+		}
+		if now.Sub(information.ModTime()) <= verdictUnusedLifetime {
+			continue
+		}
+		if failure := os.Remove(place); failure != nil && !errors.Is(failure, os.ErrNotExist) {
 			return unwrapPath(failure)
 		}
 	}
