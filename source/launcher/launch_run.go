@@ -55,8 +55,9 @@ func programOnPath(name string, environment []string) (string, error) {
 
 // runLaunch launches the steward from the root as `go tool steward` with the arguments, the go the environment's
 // `PATH` finds started directly with no shell between, its input empty and its variables environment. Once the bound
-// passes it is stopped by the process its own start made, with `SIGKILL`, so a launch that ignores a gentler signal
-// still ends within the bound.
+// passes, the process its own start made is asked to stop (stoppedGently), which on Unix is `SIGTERM`, the signal
+// `go tool` passes on to the steward it runs, so the steward ends with go rather than outliving it. A launch still
+// running heldOutputBound later is stopped with `SIGKILL`, so one that ignores the gentler signal still ends.
 func runLaunch(root string, environment []string, arguments []string, bound time.Duration) launchRun {
 	program, failure := programOnPath(launchProgram, environment)
 	if failure != nil {
@@ -71,7 +72,10 @@ func runLaunch(root string, environment []string, arguments []string, bound time
 	var standardOutput bytes.Buffer
 	var standardError bytes.Buffer
 	command.Stdout, command.Stderr = &standardOutput, &standardError
+	// Once the bound passes, Wait waits this long for the launch to end after stoppedGently, then kills it; once the
+	// launch has exited, it waits this long for output a program it started holds open.
 	command.WaitDelay = heldOutputBound
+	stoppedGently(command)
 	failure = command.Run()
 	if errors.Is(deadline.Err(), context.DeadlineExceeded) {
 		return launchRun{saying: fmt.Sprintf("%s didn't end within %s seconds, and was stopped",
