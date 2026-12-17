@@ -16,7 +16,7 @@ A steward knows its project and nothing about where it runs. A terminal, a conti
 
 ## This repository
 
-This repository is steward's Go implementation. The contract is the steward, and it lives in nexus with the TypeScript implementation: the report format in `source/steward/contract/Report.md` and the standard commands' rules in `source/steward/contract/Commands.md`. Nexus is public, at github.com/system-inc/nexus, and pinned here as a git submodule at libraries/nexus.
+This repository is steward's Go implementation. The contract is the steward, and it lives in nexus with the TypeScript implementation: the report format in `source/steward/contract/Report.md` and the standard commands' rules in `source/steward/contract/Commands.md`. Nexus is private, at github.com/system-inc/nexus, and pinned here as a git submodule at libraries/nexus, which CI fetches with this repository's read-only deploy key.
 
 ```
 ./                the Go module at the root, github.com/system-inc/steward-go

@@ -205,9 +205,9 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
-// TestWriterNamesARunByItsEarlierEvent holds Begin to the name every runner's reader takes today: each run reason is
-// written as the event it maps to, never as runReason, so a reader of the earlier standard reads every Go report.
-func TestWriterNamesARunByItsEarlierEvent(t *testing.T) {
+// TestWriterNamesARunByItsRunReason holds Begin to this standard's name: each run reason is written as runReason,
+// never as the earlier standard's event it maps to, which the reader still takes from a report an older writer wrote.
+func TestWriterNamesARunByItsRunReason(t *testing.T) {
 	t.Parallel()
 	for _, mapping := range runReasonsByEvent {
 		t.Run(string(mapping.runReason), func(t *testing.T) {
@@ -216,8 +216,8 @@ func TestWriterNamesARunByItsEarlierEvent(t *testing.T) {
 			if failed != nil {
 				t.Fatal(failed.reason)
 			}
-			want := `{"type":"Begin","format":"StewardReport","version":1,"command":"Verify","project":"example","event":"` +
-				mapping.event + `"}`
+			want := `{"type":"Begin","format":"StewardReport","version":1,"command":"Verify","project":"example",` +
+				`"runReason":"` + string(mapping.runReason) + `"}`
 			if string(encoded) != want {
 				t.Errorf("wrote %s, want %s", encoded, want)
 			}

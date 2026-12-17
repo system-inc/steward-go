@@ -11,7 +11,7 @@
                 "version": 1,
                 "command": "Release",
                 "project": "example",
-                "event": "Proof"
+                "runReason": "Preview"
             },
             {
                 "type": "StepStarted",
