@@ -125,7 +125,7 @@ func writeFakeRepository(test *testing.T, launch string, goMod string) fakeRepos
 			test.Fatal(failure)
 		}
 	}
-	for _, program := range []string{"sh", "cat", "dirname", "env", "grep", "mkdir"} {
+	for _, program := range []string{"sh", "cat", "dirname", "env", "grep", "mkdir", "sleep"} {
 		found, failure := exec.LookPath(program)
 		if failure != nil {
 			test.Fatalf("%s isn't on this machine's PATH: %v", program, failure)
@@ -563,9 +563,11 @@ func TestAStewardKeepsItsCachesInTheRootsCache(test *testing.T) {
 	}
 }
 
+// A launch that doesn't end within the bound is stopped and said to be. It sleeps rather than spins, so a launch left
+// running, if the test binary itself were killed mid-launch, ends on its own and holds no core meanwhile.
 func TestALaunchThatNeverEndsIsStoppedAtTheBound(test *testing.T) {
 	test.Parallel()
-	repository := writeFakeRepository(test, "while :; do :; done", toolGoMod)
+	repository := writeFakeRepository(test, "exec sleep 120", toolGoMod)
 	problems := repository.check(test, Options{RunBound: 300 * time.Millisecond})
 	checks := []Check{}
 	for _, problem := range problems {
