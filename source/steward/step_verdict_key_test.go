@@ -137,6 +137,51 @@ func TestEveryGoVerdictCaseKeysAsNexusSays(t *testing.T) {
 	}
 }
 
+// TestAGoModNamingNoOneStewardToolKeysNothing holds a Go steward's build lines to the go.mod's steward tool line alone: a
+// root holding steward/main.go whose go.mod names no steward tool, or names two different packages the tool steward,
+// keeps and replays nothing and says why, while one naming the tool once is keyed.
+func TestAGoModNamingNoOneStewardToolKeysNothing(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		name    string
+		goMod   string
+		refused string
+	}{
+		{"NoToolLine", "module example.com/example\n\ngo 1.25.5\n", "names no steward tool"},
+		{"AnotherTool", "module example.com/example\n\ngo 1.25.5\n\ntool example.com/example/lint\n", "names no steward tool"},
+		{"TwoStewards", "module example.com/example\n\ngo 1.25.5\n\ntool (\n\texample.com/example/steward\n\texample.com/example/go/command/steward\n)\n", "which go refuses as ambiguous"},
+		{"OneSteward", "module example.com/example\n\ngo 1.25.5\n\ntool example.com/example/steward\n", ""},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			for name, content := range map[string]string{"go.mod": row.goMod, "steward/main.go": "package main\n\nfunc main() {}\n"} {
+				place := filepath.Join(root, filepath.FromSlash(name))
+				if failure := os.MkdirAll(filepath.Dir(place), 0o755); failure != nil {
+					t.Fatal(failure)
+				}
+				if failure := os.WriteFile(place, []byte(content), 0o644); failure != nil {
+					t.Fatal(failure)
+				}
+			}
+			packages := []GoPackage{{Directory: "steward", Module: new("."), Files: []string{"main.go"}}}
+			lines, failure := goBuildLines(packages, "", newTreeDigests(root))
+			if row.refused == "" {
+				if failure != nil {
+					t.Fatalf("the go.mod names one steward tool, and the steward keyed nothing: %v", failure)
+				}
+				return
+			}
+			if failure == nil {
+				t.Fatalf("the go.mod names no one steward tool, and the steward keyed it:\n  %s", strings.Join(lines, "\n  "))
+			}
+			if !strings.Contains(failure.Error(), row.refused) {
+				t.Errorf("the steward refused the key saying %q, which doesn't say %q", failure, row.refused)
+			}
+		})
+	}
+}
+
 // TestAGlobOverWholeFoldersMatchesAsNodeDoes holds globMatches to Node's path.matchesGlob for the globs a step may
 // declare: `**` crosses any number of folders but none starting with a dot, `*` and an ending match a name in one
 // folder, braces offer each choice, and `.*` alone names a folder's dot files.

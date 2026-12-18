@@ -28,6 +28,10 @@ import (
 // text, so nothing reads the machine's git or go; TestAStepVerdictIsSharedByEveryWorktree reads both, sealed from the
 // machine's own setup.
 
+// stewardGoMod is a test project's go.mod, whose tool line names its steward at steward/, the package a step verdict's
+// key walks the build of.
+const stewardGoMod = "module example.com/example\n\ngo 1.27\n\ntool example.com/example/steward\n"
+
 // stepVerdictTree is one test's project: its root, holding a detached HEAD at exampleCommit, a go.mod, steward/main.go
 // and source/, the store root whose .cache keeps its step verdicts, which git ignores unless ignored is false, and what
 // its keeper says the tree holds beside its commits, Committed unless tree says otherwise.
@@ -46,7 +50,7 @@ func newStepVerdictTree(t *testing.T) *stepVerdictTree {
 	t.Helper()
 	tree := &stepVerdictTree{t: t, root: t.TempDir(), storeRoot: t.TempDir(), ignored: true, tree: steward.StepVerdictTreeCommitted}
 	tree.write(".git/HEAD", exampleCommit+"\n")
-	tree.write("go.mod", "module example.com/example\n\ngo 1.27\n")
+	tree.write("go.mod", stewardGoMod)
 	tree.write("steward/main.go", "package main\n\nfunc main() {}\n")
 	tree.write("source/lint.go", "package source\n")
 	tree.write("source/rules/quotes.go", "package rules\n")
@@ -217,7 +221,7 @@ func TestAGreenStepIsKeptAndTheNextVerifyReplaysIt(t *testing.T) {
 		"contract 1", `project "example"`, "command Verify",
 		"runtime go go1.27.4", `variable CGO_ENABLED "0"`, `variable GOEXPERIMENT ""`, `variable GOFLAGS ""`, `variable GOARM64 "v8.0"`,
 		`variable GO111MODULE ""`, `variable GOWORK ""`, "platform darwin arm64 25.2.0",
-		`build "go.mod" ` + digestOf("module example.com/example\n\ngo 1.27\n"),
+		`build "go.mod" ` + digestOf(stewardGoMod),
 		`build "go.sum" missing`,
 		`build "steward/main.go" ` + digestOf("package main\n\nfunc main() {}\n"),
 		`settings "steward/main.go" ` + digestOf("package main\n\nfunc main() {}\n"),
@@ -891,9 +895,8 @@ func TestNoToolIsHandedTheVerdictsDirectory(t *testing.T) {
 
 // TestAStepVerdictIsSharedByEveryWorktree keys and keeps a step's verdict through the machine's own git and go, sealed
 // from the machine's setup: a verify in a linked worktree keeps it in the main checkout's .cache, which the tree
-// ignores, keyed by the steward's build as go list names it from steward/main.go, its tree Committed since the
-// worktree holds what its HEAD commits; a verify of the same tree in the main
-// checkout replays it; and once the whole-verify verdict a Local run keeps answers too, every step replays from that,
+// ignores, keyed by the steward's build as go list names it for the package go.mod's steward tool line names, its tree
+// Committed since the worktree holds what its HEAD commits; a verify of the same tree in the main checkout replays it; and once the whole-verify verdict a Local run keeps answers too, every step replays from that,
 // naming no run, and no step verdict is read.
 func TestAStepVerdictIsSharedByEveryWorktree(t *testing.T) {
 	checkout := newVerdictCheckout(t, "/.cache/\n")
@@ -902,7 +905,7 @@ func TestAStepVerdictIsSharedByEveryWorktree(t *testing.T) {
 	}
 	checkout.variables["GOPROXY"] = "off"
 	checkout.variables["GOFLAGS"] = "-mod=mod"
-	checkout.write(checkout.directory, "go.mod", "module example.com/example\n\ngo 1.27\n")
+	checkout.write(checkout.directory, "go.mod", stewardGoMod)
 	checkout.write(checkout.directory, "steward/main.go", "package main\n\nimport \"example.com/example/internal/checks\"\n\nfunc main() { checks.Run() }\n")
 	checkout.write(checkout.directory, "internal/checks/checks.go", "package checks\n\nfunc Run() {}\n")
 	checkout.write(checkout.directory, "source/lint.go", "package source\n")
@@ -933,7 +936,7 @@ func TestAStepVerdictIsSharedByEveryWorktree(t *testing.T) {
 			t.Errorf("a worktree at its HEAD keeps the tree %q, want Committed", verdict.Run.Tree)
 		}
 		for _, want := range []string{
-			`build "go.mod" ` + digestOf("module example.com/example\n\ngo 1.27\n"),
+			`build "go.mod" ` + digestOf(stewardGoMod),
 			`build "go.sum" missing`,
 			`build "internal/checks/checks.go" ` + digestOf("package checks\n\nfunc Run() {}\n"),
 			`settings "steward/main.go" `,
@@ -969,5 +972,38 @@ func TestAStepVerdictIsSharedByEveryWorktree(t *testing.T) {
 	expectExit(t, broken, 0)
 	if !strings.Contains(broken.stdout, "no step verdict is kept or replayed: the steward's build can't be named: go list") {
 		t.Errorf("a steward go list can't name isn't said:\n%s", broken.stdout)
+	}
+}
+
+// TestTheStewardsBuildIsTheToolLinesPackage reads a step verdict's sources through the machine's own git and go, sealed
+// from the machine's setup, for a steward at go/command/steward, the package go.mod's steward tool line names: go list
+// walks that package and what it imports, and never the root's steward/ folder, which here holds a settings file and
+// a stray main.go of its own.
+func TestTheStewardsBuildIsTheToolLinesPackage(t *testing.T) {
+	checkout := newVerdictCheckout(t, "/.cache/\n")
+	if _, failure := exec.LookPath("go"); failure != nil {
+		t.Skipf("a step verdict's build is read by the machine's own go, and it has none: %v", failure)
+	}
+	checkout.variables["GOPROXY"] = "off"
+	checkout.variables["GOFLAGS"] = "-mod=mod"
+	checkout.write(checkout.directory, "go.mod", "module example.com/example\n\ngo 1.27\n\ntool example.com/example/go/command/steward\n")
+	checkout.write(checkout.directory, "go/command/steward/main.go", "package main\n\nimport \"example.com/example/internal/checks\"\n\nfunc main() { checks.Run() }\n")
+	checkout.write(checkout.directory, "internal/checks/checks.go", "package checks\n\nfunc Run() {}\n")
+	checkout.write(checkout.directory, "steward/Verify.jsonc", "{}\n")
+	checkout.write(checkout.directory, "steward/main.go", "package main\n\nimport \"example.com/example/internal/stray\"\n\nfunc main() { stray.Run() }\n")
+	checkout.write(checkout.directory, "internal/stray/stray.go", "package stray\n\nfunc Run() {}\n")
+	checkout.commit(checkout.directory)
+
+	read, failure := steward.ReadStepVerdictSources(t.Context(), checkout.directory, checkout.variables)
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	var directories []string
+	for _, built := range read.Packages {
+		directories = append(directories, built.Directory)
+	}
+	slices.Sort(directories)
+	if want := []string{"go/command/steward", "internal/checks"}; !slices.Equal(directories, want) {
+		t.Errorf("go list named the packages %v, want %v", directories, want)
 	}
 }
