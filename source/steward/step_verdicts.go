@@ -30,7 +30,8 @@ import (
 // names its key too small, and under STEWARD_REPLAY=None nothing kept is read. A verdict replays however long ago it
 // was kept, since tests are sealed and time is never an input, and the Warm run is the honesty check. A step replayed
 // is never kept again; its replay sets its verdict's file's modification time to now instead. A step that ends red
-// keeps nothing.
+// keeps nothing, and so does one green while a file its globs match no longer holds what its key read, as a test told
+// to update its goldens passes by writing them and judges neither the tree before nor the one after.
 //
 // The store is STEWARD_VERDICTS_DIRECTORY, or .cache/steward/verdicts/steps of the main checkout of the project's
 // repository, kept only where git ignores it. Each verdict is its own file, `<key>.json`, holding the line
@@ -222,7 +223,11 @@ func (run *commandRun) stepVerdictOf(commandContext context.Context, step Step) 
 }
 
 // stepVerdictLines are step's key lines, the base's and then its own, or nil and why its own inputs can't be named now.
+// The lines it declares are named first, even when its own can't be, so the files its globs match are read before it
+// runs even when it names its own only after, and its keep holds those files to what was read then
+// (filesChangedSinceKeyed).
 func (run *commandRun) stepVerdictLines(step Step, policy *stepVerdictPolicy) ([]string, string) {
+	declared := stepKeyLines(step, policy.sources, run.projectVariable, nil)
 	var own []string
 	if step.Reads.Lines != nil {
 		named, failure := step.Reads.Lines(run.environment.WorkingDirectory)
@@ -231,7 +236,7 @@ func (run *commandRun) stepVerdictLines(step Step, policy *stepVerdictPolicy) ([
 		}
 		own = named
 	}
-	return append(slices.Clone(policy.base), stepKeyLines(step, policy.sources, run.projectVariable, own)...), policy.why
+	return slices.Concat(policy.base, declared, own), policy.why
 }
 
 // projectVariable reads one of the project's own variables by its name, as a step's key and its kept reads hold it.
@@ -331,9 +336,14 @@ func keyTooSmall(step Step, verdict *stepVerdictOfRun) string {
 		step.Name, verdict.found.Run.RunReason, verdict.found.Run.Commit[:12])
 }
 
+// stepFilesChangedNamedMost bounds how many paths the line saying a step's verdict isn't kept for its files names, the
+// rest counted: the first few are what a person reads to find what wrote them.
+const stepFilesChangedNamedMost = 3
+
 // keepStepVerdict keeps the verdict of a step that ended Passed on a run that keeps, with what it read of the run. A
-// step whose own inputs couldn't be named before it ran is asked again now, and kept under the key they make. A
-// verdict that can't be kept is said on standard error and changes no outcome.
+// step whose own inputs couldn't be named before it ran is asked again now, and kept under the key they make. One
+// whose files no longer hold what its key read keeps nothing (filesChangedSinceKeyed). A verdict that isn't kept is
+// said, and changes no outcome.
 func (run *commandRun) keepStepVerdict(stepContext *Context) {
 	verdict := stepContext.verdict
 	policy := run.stepVerdicts
@@ -349,6 +359,10 @@ func (run *commandRun) keepStepVerdict(stepContext *Context) {
 			run.say("%s's green verdict isn't kept: %s", plain(step.Name), why)
 			return
 		}
+	}
+	if why := run.filesChangedSinceKeyed(stepContext, step, policy); why != "" {
+		run.say("%s's green verdict isn't kept: %s", plain(step.Name), why)
+		return
 	}
 	reads := stepContext.readsNow()
 	if reads == nil {
@@ -373,6 +387,56 @@ func (run *commandRun) keepStepVerdict(stepContext *Context) {
 		return
 	}
 	run.keptStepVerdicts = true
+}
+
+/*
+ * filesChangedSinceKeyed is why step's green verdict isn't kept when the tree its globs match no longer holds what its
+ * key read, empty when it does: a step may write what it judges, as a test told to update its goldens passes by writing
+ * them, and that pass certifies neither tree. Each file of the run's listing its globs match is read fresh and held to
+ * the entry and digest its key line was read with (treeDigests.changeOf), so a write by the step, by a step that ran
+ * before it once its key was read, or by one running alongside it, each keeps nothing. The tree's files are then listed
+ * again, so a file its globs match that the run's listing didn't hold is one added. A tree whose files can't be listed
+ * again keeps nothing, since an added file can't be seen. A step that declares no globs reads no file of the tree.
+ */
+func (run *commandRun) filesChangedSinceKeyed(bounded context.Context, step Step, policy *stepVerdictPolicy) string {
+	if len(step.Reads.Files) == 0 {
+		return ""
+	}
+	matches := func(file string) bool {
+		return slices.ContainsFunc(step.Reads.Files, func(glob string) bool { return globMatches(glob, file) })
+	}
+	// A tree that can't be opened holds no bytes to compare, so every file whose size or a time moved counts as changed.
+	root, failure := os.OpenRoot(run.environment.WorkingDirectory)
+	if failure == nil {
+		defer root.Close()
+	}
+	var changes []string
+	for _, file := range policy.sources.read.Files {
+		if !matches(file) {
+			continue
+		}
+		if change := policy.sources.digests.changeOf(file, root); change != "" {
+			changes = append(changes, file+" "+change)
+		}
+	}
+	if policy.sources.read.ListFiles == nil {
+		return "the tree's files can't be listed again, so a file added under its globs can't be seen"
+	}
+	listed, failure := policy.sources.read.ListFiles(bounded)
+	if failure != nil {
+		return "the tree's files can't be listed again, so a file added under its globs can't be seen: " + run.relative(failure.Error())
+	}
+	for _, file := range listed {
+		// The run's listing is sorted by code point, which is how Go orders strings.
+		if _, listedBefore := slices.BinarySearch(policy.sources.read.Files, file); !listedBefore && matches(file) {
+			changes = append(changes, file+" added")
+		}
+	}
+	if len(changes) == 0 {
+		return ""
+	}
+	slices.Sort(changes)
+	return "the files its globs match changed since its key read them: " + plain(namedAtMost(changes, stepFilesChangedNamedMost))
 }
 
 // pruneStepVerdicts removes every kept step verdict no run has replayed in 30 days, at most once a day, once a run has

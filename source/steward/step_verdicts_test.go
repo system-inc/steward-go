@@ -70,29 +70,37 @@ func (tree *stepVerdictTree) write(path string, content string) {
 	}
 }
 
-// keeper reads the tree as a checkout's would: every file under the root but .git's and .cache's, the tree beside its
-// commits as tree.tree says, go's facts for a darwin arm64 machine with cgo off and no workspace, steward/main.go's
-// package as its build, and git found on the path at a fixed digest.
+// walkedFiles are every file under root but .git's and .cache's, as a checkout's listing would hold them, relative to
+// root with forward slashes, sorted.
+func walkedFiles(root string) ([]string, error) {
+	var files []string
+	walked := filepath.WalkDir(root, func(place string, entry fs.DirEntry, failure error) error {
+		if failure != nil {
+			return failure
+		}
+		relative, _ := filepath.Rel(root, place)
+		if entry.IsDir() && (relative == ".git" || relative == ".cache") {
+			return filepath.SkipDir
+		}
+		if !entry.IsDir() {
+			files = append(files, filepath.ToSlash(relative))
+		}
+		return nil
+	})
+	slices.Sort(files)
+	return files, walked
+}
+
+// keeper reads the tree as a checkout's would: every file under the root but .git's and .cache's, listed again the
+// same way, the tree beside its commits as tree.tree says, go's facts for a darwin arm64 machine with cgo off and no
+// workspace, steward/main.go's package as its build, and git found on the path at a fixed digest.
 func (tree *stepVerdictTree) keeper() steward.StepVerdictKeeper {
 	return steward.StepVerdictKeeper{Read: func(_ context.Context, root string, _ map[string]string) (steward.StepVerdictSources, error) {
-		var files []string
-		walked := filepath.WalkDir(root, func(place string, entry fs.DirEntry, failure error) error {
-			if failure != nil {
-				return failure
-			}
-			relative, _ := filepath.Rel(root, place)
-			if entry.IsDir() && (relative == ".git" || relative == ".cache") {
-				return filepath.SkipDir
-			}
-			if !entry.IsDir() {
-				files = append(files, filepath.ToSlash(relative))
-			}
-			return nil
-		})
-		slices.Sort(files)
+		files, walked := walkedFiles(root)
 		module := "."
 		return steward.StepVerdictSources{
-			Files: files, StoreRoot: tree.storeRoot, StoreIgnored: tree.ignored, Tree: tree.tree, Roots: []string{root}, Release: "25.2.0",
+			Files: files, ListFiles: func(context.Context) ([]string, error) { return walkedFiles(root) },
+			StoreRoot: tree.storeRoot, StoreIgnored: tree.ignored, Tree: tree.tree, Roots: []string{root}, Release: "25.2.0",
 			GoEnvironment: map[string]string{
 				"GOVERSION": "go1.27.4", "GOOS": "darwin", "GOARCH": "arm64", "CGO_ENABLED": "0", "GOARM64": "v8.0",
 			},
@@ -302,6 +310,169 @@ func TestAFileTheStepReadsChangingRunsItAgain(t *testing.T) {
 	expectExit(t, tree.verify(lintProject(kept, nil), nil, time.Time{}), 0)
 	if got := kept.list(); len(got) != 7 || got[5] != "Lint" {
 		t.Errorf("a changed steward didn't rerun Lint: %v", got)
+	}
+}
+
+// goldenProject is a project whose verify compares testdata/'s golden files, declaring that it reads testdata/, the
+// step noting in kept that it ran and doing what golden does.
+func goldenProject(kept *journal, golden func(*steward.Context) error) steward.Project {
+	goldenStep := step(kept, "Golden", report.PhaseTest, golden)
+	goldenStep.Reads = &steward.StepReads{Files: []string{"testdata/**"}}
+	return verifyProject(goldenStep)
+}
+
+// writeGolden writes testdata/golden.txt in the step's root, as a test told to update its goldens does.
+func writeGolden(content string) func(*steward.Context) error {
+	return func(stepContext *steward.Context) error {
+		return os.WriteFile(filepath.Join(stepContext.WorkingDirectory, "testdata", "golden.txt"), []byte(content), 0o644)
+	}
+}
+
+// TestAStepThatRewritesAFileItReadsKeepsNoVerdict has a step rewrite the golden file its globs match and pass, as a
+// test run told to update its goldens passes by writing them: that pass judged neither the golden before it nor the
+// one after, so it keeps no verdict, and once the golden is put back as it was, the next verify runs the step rather
+// than replaying it.
+func TestAStepThatRewritesAFileItReadsKeepsNoVerdict(t *testing.T) {
+	t.Parallel()
+	tree := newStepVerdictTree(t)
+	tree.write("testdata/golden.txt", "want 1\n")
+	kept := &journal{}
+	updated := tree.verify(goldenProject(kept, writeGolden("want 2\n")), nil, time.Time{})
+	expectExit(t, updated, 0)
+	if !strings.Contains(updated.stdout, "Golden's green verdict isn't kept: the files its globs match changed since its key read them: testdata/golden.txt changed\n") {
+		t.Errorf("the updating run doesn't say why Golden's verdict isn't kept:\n%s", updated.stdout)
+	}
+	tree.write("testdata/golden.txt", "want 1\n")
+	compared := tree.verify(goldenProject(kept, nil), nil, time.Time{})
+	expectExit(t, compared, 0)
+	if got := kept.list(); !slices.Equal(got, []string{"Golden", "Golden"}) {
+		t.Errorf("the steps ran %v, want Golden run again on the golden put back:\n%s", got, compared.stdout)
+	}
+}
+
+// TestAStepKeepsNothingOnceWhatItsGlobsMatchMoved has a step change testdata/, which its globs match, as it runs: a
+// file rewritten, removed or added, and one rewritten at its size with its modification time set back, each keeps
+// nothing and names the path, while a step that changes nothing there, or writes only outside its globs, keeps its
+// verdict and the next verify replays it.
+func TestAStepKeepsNothingOnceWhatItsGlobsMatchMoved(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		name string
+		// change changes the tree at root as the step runs, nil for none.
+		change func(root string) error
+		// says is how the run names the file that moved, empty for a step that keeps its verdict.
+		says string
+	}{
+		{"Untouched", nil, ""},
+		{"WrittenOutsideItsGlobs", func(root string) error {
+			return os.WriteFile(filepath.Join(root, "other", "new.md"), []byte("new\n"), 0o644)
+		}, ""},
+		{"Rewritten", func(root string) error {
+			return os.WriteFile(filepath.Join(root, "testdata", "golden.txt"), []byte("want 22\n"), 0o644)
+		}, "testdata/golden.txt changed"},
+		{"Removed", func(root string) error {
+			return os.Remove(filepath.Join(root, "testdata", "golden.txt"))
+		}, "testdata/golden.txt removed"},
+		{"Added", func(root string) error {
+			return os.WriteFile(filepath.Join(root, "testdata", "nested", "extra.txt"), []byte("want 3\n"), 0o644)
+		}, "testdata/nested/extra.txt added"},
+		// The same size and modification time leave the status change time, which the disk moves on every write.
+		{"RewrittenWithItsTimeSetBack", func(root string) error {
+			golden := filepath.Join(root, "testdata", "golden.txt")
+			before, failure := os.Stat(golden)
+			if failure != nil {
+				return failure
+			}
+			if failure := os.WriteFile(golden, []byte("want 2\n"), 0o644); failure != nil {
+				return failure
+			}
+			return os.Chtimes(golden, before.ModTime(), before.ModTime())
+		}, "testdata/golden.txt changed"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			tree := newStepVerdictTree(t)
+			tree.write("testdata/golden.txt", "want 1\n")
+			makeDirectory(t, filepath.Join(tree.root, "testdata", "nested"))
+			kept := &journal{}
+			changing := goldenProject(kept, func(stepContext *steward.Context) error {
+				if row.change == nil {
+					return nil
+				}
+				return row.change(stepContext.WorkingDirectory)
+			})
+			first := tree.verify(changing, nil, time.Time{})
+			expectExit(t, first, 0)
+			verdicts := keptStepVerdicts(t, tree.store())
+			if row.says != "" {
+				want := "Golden's green verdict isn't kept: the files its globs match changed since its key read them: " + row.says + "\n"
+				if len(verdicts) != 0 || !strings.Contains(first.stdout, want) {
+					t.Errorf("the run kept %d verdicts, and doesn't say %q:\n%s", len(verdicts), want, first.stdout)
+				}
+				return
+			}
+			if len(verdicts) != 1 || strings.Contains(first.stdout, "isn't kept") {
+				t.Fatalf("the run kept %d verdicts, want Golden's:\n%s", len(verdicts), first.stdout)
+			}
+			second := tree.verify(goldenProject(kept, nil), nil, time.Time{})
+			expectExit(t, second, 0)
+			if from := replayedFrom(t, second, "Golden"); from == nil {
+				t.Errorf("Golden didn't replay its kept verdict:\n%s", second.stdout)
+			}
+		})
+	}
+}
+
+// TestAStepNamingItsOwnInputsAfterItRunsIsHeldToTheFilesBeforeIt has a step whose own lines can't be named until it
+// has run rewrite the golden file its globs match: the files its globs match are read before it runs all the same, so
+// it keeps nothing, rather than a verdict keyed by the golden it wrote.
+func TestAStepNamingItsOwnInputsAfterItRunsIsHeldToTheFilesBeforeIt(t *testing.T) {
+	t.Parallel()
+	tree := newStepVerdictTree(t)
+	tree.write("testdata/golden.txt", "want 1\n")
+	project := goldenProject(&journal{}, writeGolden("want 2\n"))
+	asked := 0
+	project.Verify.Steps[0].Reads.Lines = func(string) ([]string, error) {
+		asked++
+		if asked == 1 {
+			return nil, errors.New("the tool's version is read as it runs")
+		}
+		return []string{`tool "1.0"`}, nil
+	}
+	ran := tree.verify(project, nil, time.Time{})
+	expectExit(t, ran, 0)
+	want := "Golden's green verdict isn't kept: the files its globs match changed since its key read them: testdata/golden.txt changed\n"
+	if verdicts := keptStepVerdicts(t, tree.store()); len(verdicts) != 0 || asked != 2 || !strings.Contains(ran.stdout, want) {
+		t.Errorf("the run kept %d verdicts, asked its lines %d times, and doesn't say %q:\n%s", len(verdicts), asked, want, ran.stdout)
+	}
+}
+
+// TestAStepAlongsideAnotherThatWritesItsFilesKeepsNothing runs Vet, which reads source/, beside Writer, which declares
+// nothing and rewrites a file under source/ while Vet runs: Vet ends green and keeps nothing, since what it judged may
+// not be what its key read.
+func TestAStepAlongsideAnotherThatWritesItsFilesKeepsNothing(t *testing.T) {
+	t.Parallel()
+	tree := newStepVerdictTree(t)
+	written := make(chan struct{})
+	vet := step(&journal{}, "Vet", report.PhaseCheck, func(stepContext *steward.Context) error {
+		select {
+		case <-written:
+			return nil
+		case <-stepContext.Done():
+			return stepContext.Err()
+		}
+	})
+	vet.Alongside, vet.Reads = true, &steward.StepReads{Files: []string{"source/**"}}
+	writer := step(&journal{}, "Writer", report.PhaseCheck, func(stepContext *steward.Context) error {
+		defer close(written)
+		return os.WriteFile(filepath.Join(stepContext.WorkingDirectory, "source", "lint.go"), []byte("package source // rewritten\n"), 0o644)
+	})
+	writer.Alongside = true
+	ran := tree.verify(verifyProject(vet, writer), nil, time.Time{})
+	expectExit(t, ran, 0)
+	want := "Vet's green verdict isn't kept: the files its globs match changed since its key read them: source/lint.go changed\n"
+	if verdicts := keptStepVerdicts(t, tree.store()); len(verdicts) != 0 || !strings.Contains(ran.stdout, want) {
+		t.Errorf("the run kept %d verdicts, and doesn't say %q:\n%s", len(verdicts), want, ran.stdout)
 	}
 }
 
