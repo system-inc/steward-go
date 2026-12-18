@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/system-inc/steward-go/source/gomodule"
 	"github.com/system-inc/steward-go/source/report"
 )
 
@@ -28,12 +30,12 @@ import (
 // Nexus's source/steward/verdicts/tests/VerdictCases.json holds a few steps' inputs with the exact lines and key each
 // yields, and step_verdict_key_test.go holds every Go case to them.
 
-// stewardFolderPath is the folder of a Go steward's own code and settings: `go list -deps -json ./steward` names its
-// build, and every file of the tree under it is a settings line.
+// stewardFolderPath is the root's folder of the steward's settings and checks, which holds a Go steward's own code too
+// when its go.mod's tool line names it there: every file of the tree under it is a settings line.
 const stewardFolderPath = "steward"
 
-// stewardMainPath is the file a root must hold for its steward's build to be keyed.
-const stewardMainPath = stewardFolderPath + "/main.go"
+// stewardToolName is the name go gives the tool a Go steward's go.mod `tool` line names, which `go tool steward` runs.
+const stewardToolName = "steward"
 
 // missingDigest is the digest written for a file git tracks that the disk lost, a go.sum a module lacks, or a program
 // the path finds nowhere.
@@ -75,7 +77,8 @@ type StepVerdictSources struct {
 	// Release is the operating system's release, as `uname -r` says it.
 	Release string
 	// Packages are each package of the steward's build outside the standard library and the module cache, as
-	// `go list -deps -json ./steward` names them, run from the root. Empty when the root holds no steward/main.go.
+	// `go list -deps -json <package>` names them, run from the root, the package the root's go.mod names on its steward
+	// tool line (goStewardPackage). Empty when the go.mod names no steward tool.
 	Packages []GoPackage
 	// ProgramDigest is the sha256 of the file a program's name finds on the run's path, or the file itself when the
 	// name holds a slash, or missing. Nil finds none.
@@ -276,11 +279,12 @@ func goWorkspace(said string, roots []string) (workspace string, written string,
  * module that has them in the tree, a go.sum that isn't there written missing; vendor/modules.txt when the root holds
  * it; and, when go builds with a workspace file, that file and the .sum beside it; each path once, in code point order.
  * A package of the standard library or the module cache is keyed by the runtime line and go.sum, and is never among
- * packages. A root holding no steward/main.go, or a package or module outside the root, keeps and replays nothing.
+ * packages. A root whose go.mod names no steward tool (goStewardPackage), or a package or module outside the root, keeps
+ * and replays nothing.
  */
 func goBuildLines(packages []GoPackage, workspace string, digests *treeDigests) ([]string, error) {
-	if digests.digest(stewardMainPath) == missingDigest {
-		return nil, fmt.Errorf("the root holds no %s, so the steward's build can't be keyed", stewardMainPath)
+	if _, failure := goStewardPackage(digests.root); failure != nil {
+		return nil, failure
 	}
 	paths := map[string]bool{}
 	for _, built := range packages {
@@ -312,6 +316,45 @@ func goBuildLines(packages []GoPackage, workspace string, digests *treeDigests) 
 		lines = append(lines, "build "+jsonText(file)+" "+digests.digest(file))
 	}
 	return lines, nil
+}
+
+/*
+ * goStewardPackage is the package path the go.mod at root names on the `tool` line whose tool name is steward, alone
+ * or in a block, the Go steward's own package wherever it sits in the module (Where it lives), which `go list -deps
+ * -json` walks for the key. It refuses a root holding no go.mod, a go.mod that can't be read, that the go command's
+ * grammar refuses or that names no steward tool, and one whose tool lines name two different packages the tool
+ * steward, which go refuses as ambiguous, so each keeps and replays nothing and says why.
+ */
+func goStewardPackage(root string) (string, error) {
+	content, failure := os.ReadFile(filepath.Join(root, goModName))
+	if errors.Is(failure, fs.ErrNotExist) {
+		return "", fmt.Errorf("the root holds no %s naming a steward tool, so the steward's build can't be keyed", goModName)
+	}
+	if failure != nil {
+		return "", fmt.Errorf("the root's %s can't be read, so the steward's build can't be keyed: %v", goModName, failure)
+	}
+	goMod, failure := gomodule.ParseMod(goModName, content)
+	if failure != nil {
+		return "", fmt.Errorf("the root's %s doesn't read, so the steward's build can't be keyed: %v", goModName, failure)
+	}
+	tools, failure := goMod.Tools()
+	if failure != nil {
+		return "", fmt.Errorf("the root's %s doesn't read, so the steward's build can't be keyed: %v", goModName, failure)
+	}
+	// One package written on two tool lines is one tool, as go keeps a module's tools by package path.
+	var stewards []string
+	for _, tool := range tools {
+		if tool.Name() == stewardToolName && !slices.Contains(stewards, tool.Package) {
+			stewards = append(stewards, tool.Package)
+		}
+	}
+	switch len(stewards) {
+	case 0:
+		return "", fmt.Errorf("the root's %s names no %s tool, so the steward's build can't be keyed", goModName, stewardToolName)
+	case 1:
+		return stewards[0], nil
+	}
+	return "", fmt.Errorf("the root's %s names the tool %s by %s, which go refuses as ambiguous, so the steward's build can't be keyed", goModName, stewardToolName, strings.Join(stewards, " and "))
 }
 
 // isInsideRoot says whether a path relative to the root, with forward slashes, lies inside it.
@@ -492,7 +535,8 @@ func stepReadsProblem(project Project, word string, step Step) error {
 // ReadStepVerdictSources reads what a step verdict's key and store need from outside the steward, as FromProcess's
 // keeper does: the tree's files (listTreeFiles), where the store is kept and whether git ignores it there, what the
 // tree holds beside its commits (treeAgainstHead), what go env says, the release as `uname -r` says it, and the
-// steward's build as `go list -deps -json ./steward` names it from the root. Every program it runs is handed
+// steward's build as `go list -deps -json <package>` names it from the root for the package the root's go.mod names
+// on its steward tool line (goStewardPackage). Every program it runs is handed
 // variables, and nothing else of the process's, so go reads what the steps' go reads.
 func ReadStepVerdictSources(bounded context.Context, root string, variables map[string]string) (StepVerdictSources, error) {
 	files, failure := listTreeFiles(bounded, root, variables)
@@ -517,11 +561,12 @@ func ReadStepVerdictSources(bounded context.Context, root string, variables map[
 		Files: files, StoreRoot: storeRoot, StoreIgnored: treeIgnores(bounded, storeRoot, variables, stepVerdictsDirectoryPath), Tree: treeAgainstHead(bounded, root, variables),
 		GoEnvironment: goEnvironment, Roots: roots, Release: release, ProgramDigest: pathProgramDigest(root, variables["PATH"]),
 	}
-	// A root holding no steward has no build to list, and its key says so.
-	if _, failure := os.Stat(filepath.Join(root, filepath.FromSlash(stewardMainPath))); failure != nil {
+	// A root whose go.mod names no one steward tool has no build to list, and its key says why (goBuildLines).
+	stewardPackage, failure := goStewardPackage(root)
+	if failure != nil {
 		return sources, nil
 	}
-	sources.Packages, failure = listStewardPackages(bounded, root, variables, roots, goEnvironment["GOMODCACHE"])
+	sources.Packages, failure = listStewardPackages(bounded, root, variables, roots, goEnvironment["GOMODCACHE"], stewardPackage)
 	if failure != nil {
 		return StepVerdictSources{}, fmt.Errorf("the steward's build can't be named: %w", failure)
 	}
@@ -539,10 +584,11 @@ type listedPackage struct {
 	EmbedFiles, IgnoredGoFiles, IgnoredOtherFiles                                                           []string
 }
 
-// listStewardPackages are the packages `go list -deps -json ./steward` names from root outside the standard library
-// and the module cache, each directory relative to the first of roots holding it, a vendored package's module nil.
-func listStewardPackages(bounded context.Context, root string, variables map[string]string, roots []string, moduleCache string) ([]GoPackage, error) {
-	said, failure := runVerdictProgram(bounded, root, variables, "go", "list", "-deps", "-json", "./"+stewardFolderPath)
+// listStewardPackages are the packages `go list -deps -json <stewardPackage>` names from root outside the standard
+// library and the module cache, each directory relative to the first of roots holding it, a vendored package's module
+// nil. stewardPackage is an import path, as the go.mod's tool line writes it, which go list takes as it is.
+func listStewardPackages(bounded context.Context, root string, variables map[string]string, roots []string, moduleCache string, stewardPackage string) ([]GoPackage, error) {
+	said, failure := runVerdictProgram(bounded, root, variables, "go", "list", "-deps", "-json", stewardPackage)
 	if failure != nil {
 		return nil, failure
 	}

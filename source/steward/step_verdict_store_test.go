@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -259,6 +260,48 @@ func writeFiles(t *testing.T, directory string, files map[string]string) {
 		if failure := os.WriteFile(place, []byte(content), 0o644); failure != nil {
 			t.Fatal(failure)
 		}
+	}
+}
+
+// TestATrackedFileTheDiskLostIsKeyedMissing deletes a file git tracks without committing the deletion: the tree's
+// listing still names it, its digest is missing, and reading it fails nothing, so a key names the deletion and never
+// replays a verdict kept for the tree before it. Once the deletion is committed the listing no longer names it.
+// Nexus's case of #3d1dkkw holds its kit to the same.
+func TestATrackedFileTheDiskLostIsKeyedMissing(t *testing.T) {
+	t.Parallel()
+	git := newSealedGit(t)
+	variables := sealedVariables(git)
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{"kept.go": "package kept\n", "gone.go": "package kept // gone\n"})
+	git.run(root, "init", "--quiet")
+	git.run(root, "add", "--all")
+	git.run(root, "commit", "--quiet", "--message", "both")
+	if failure := os.Remove(filepath.Join(root, "gone.go")); failure != nil {
+		t.Fatal(failure)
+	}
+
+	listed, failure := listTreeFiles(context.Background(), root, variables)
+	if failure != nil {
+		t.Fatalf("a tree with a tracked file the disk lost can't be listed: %v", failure)
+	}
+	if want := []string{"gone.go", "kept.go"}; !slices.Equal(listed, want) {
+		t.Errorf("the deletion not committed lists %q, want %q", listed, want)
+	}
+	digests := newTreeDigests(root)
+	if got := digests.digest("gone.go"); got != missingDigest {
+		t.Errorf("the lost file's digest is %q, want %q", got, missingDigest)
+	}
+	if got := digests.digest("kept.go"); got == missingDigest {
+		t.Error("the file still on disk reads as missing")
+	}
+
+	git.run(root, "commit", "--quiet", "--all", "--message", "gone")
+	listed, failure = listTreeFiles(context.Background(), root, variables)
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	if want := []string{"kept.go"}; !slices.Equal(listed, want) {
+		t.Errorf("the deletion committed lists %q, want %q", listed, want)
 	}
 }
 
