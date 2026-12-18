@@ -117,6 +117,11 @@ func checkTestCommand(stepContext *steward.Context, plan Plan) error {
 	case len(plan.Flags) > 0:
 		return fmt.Errorf("gotest: the plan hands go test the flags %s, and a runner's go-test command carries "+
 			"-race and -run alone", strings.Join(plan.Flags, " "))
+	case len(plan.Tags) > 0:
+		// Handed through the environment, the tags would reach only the account's own go, and the runner's go would
+		// build without them, leaving their tests out of the run with nothing said.
+		return fmt.Errorf("gotest: the plan builds with the tags %s, and a runner's go-test command carries -race "+
+			"and -run alone", strings.Join(slices.Sorted(slices.Values(plan.Tags)), ","))
 	case plan.TestLogBound > 0:
 		return errors.New("gotest: the plan bounds its test logs, and a runner's go-test command keeps no work " +
 			"directory to read them from")

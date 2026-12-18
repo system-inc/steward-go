@@ -33,7 +33,20 @@ type ModulesPlan struct {
 	// when its module's go failed, whichever package go complained about, and Passed only when it passed; empty, each
 	// module is one Unit, by its directory. ListPackages lists every package of its modules and reads none of these.
 	Packages []string
-	// Flags are handed to go after its subcommand and before `./...` or the packages, such as `-tags integration`.
+	// Tags are the build tags every go is handed, as one word, `-tags=<tag>,<tag>`, sorted, after its subcommand and
+	// before Flags, IntegrationTag for verify's (tags.go): so ListPackages lists a package whose only test files are
+	// the tier's, the scope of Importers and Readers maps the tier's test files to their package, and VetModules and
+	// BuildModules build them. Empty builds with no tag.
+	Tags []string
+	// VetTags are further tag sets VetModules vets every module under, after Tags, one go vet each, such as
+	// {WebBrowserTag} and {DeployedTag} for the tiers verify never runs: their files are then type-checked and vetted
+	// on every verify, though no go test of it builds them, so they can't go stale unseen. Each set is vetted alone, as
+	// `steward test` builds its tier, so a file leaning on another tier's file is found. A set's units are each module's
+	// or package's with the set's tags after it, `<module> -tags=web_browser`. An empty set, one that is Tags, and one
+	// named twice are refused. BuildModules, ListPackages, Importers and Readers read none of them.
+	VetTags [][]string
+	// Flags are handed to go after its subcommand and its tags and before `./...` or the packages, such as -mod=mod.
+	// A -tags among them is refused, since a build's tags are given as Tags.
 	Flags []string
 	// Variables are set for each go over the run's own, and Unset are the run's that each go runs without, as a
 	// steward.Tool's are.
@@ -66,12 +79,20 @@ var positionPattern = regexp.MustCompile(`^(?:vet: )?(?:\./)?([^\s:]+\.go):(\d+)
 //
 // A place go vet replays from its cache, naming the same file in another checkout, names this tree's file when exactly
 // one can be said, as replayedFile says.
+//
+// Every module is vetted with the plan's Tags, then once more for each of its VetTags, so the files of a tier verify
+// never runs are type-checked and vetted too. Before its go vet, each module's test files, or those of the packages it
+// holds when Packages are named, are read for a build constraint that negates a tier's tag (tags.go), such as
+// `//go:build !integration`: a file built only without the tag drops out of verify, whose go tests are built with it,
+// so each is a Finding with the rule TierTag at its constraint's line, and its module a Failure, though go vet passes.
 func VetModules(stepContext *steward.Context, plan ModulesPlan) error {
 	return runInModules(stepContext, plan, moduleCommand{
-		subcommand: "vet",
-		rule:       "Vet",
-		failed:     "go vet found problems in ",
-		replays:    true,
+		subcommand:     "vet",
+		rule:           "Vet",
+		failed:         "go vet found problems in ",
+		replays:        true,
+		vetsTagSets:    true,
+		checksTierTags: true,
 	})
 }
 
@@ -99,13 +120,17 @@ func BuildModules(stepContext *steward.Context, plan ModulesPlan) error {
 // moduleCommand is one go subcommand run in each module: its own arguments before the plan's flags, the rule its
 // Findings carry, the start of the message a module it failed in is said with, and whether go replays what it said
 // about the same files in another checkout. go vet saves what its analyzers found beside the package's result, so it
-// replays, while go caches no compile that failed, so go build's errors always name the tree it ran in.
+// replays, while go caches no compile that failed, so go build's errors always name the tree it ran in. vetsTagSets
+// runs it once more under each of the plan's VetTags, and checksTierTags reads each module's test files for a negated
+// tier tag first, both VetModules' alone.
 type moduleCommand struct {
-	subcommand string
-	arguments  []string
-	rule       string
-	failed     string
-	replays    bool
+	subcommand     string
+	arguments      []string
+	rule           string
+	failed         string
+	replays        bool
+	vetsTagSets    bool
+	checksTierTags bool
 }
 
 // runInModules runs command in each of the plan's modules, recording what VetModules and BuildModules say they do. A
@@ -114,7 +139,14 @@ type moduleCommand struct {
 // Failed for every one when that go failed, so a Unit marked Passed never stands for code go complained about, and the
 // Findings and the Failure say exactly where, or Skipped when it failed only for a module the box's cache lacks and
 // go.sum holds a line for.
+//
+// Each module runs with the plan's Tags, and when command vets tag sets, once more under each of the plan's VetTags,
+// a go each, whose units carry the set's tags after their names. A plan whose tags or flags go can't be handed as it
+// says is an error before any go runs (checkModulesPlan).
 func runInModules(stepContext *steward.Context, plan ModulesPlan, command moduleCommand) error {
+	if planError := checkModulesPlan(plan); planError != nil {
+		return planError
+	}
 	modules := plan.Modules
 	// The modules judged are read when the plan names none, and when it names packages, since which module holds a
 	// package is decided among every module judged, not only those the plan runs in.
@@ -149,6 +181,10 @@ func runInModules(stepContext *steward.Context, plan ModulesPlan, command module
 	anyFailed := false
 	// heldBack is the first module's go that failed only for a module the box's cache lacks, nil while none has.
 	var heldBack error
+	tagSets := [][]string{plan.Tags}
+	if command.vetsTagSets {
+		tagSets = append(tagSets, plan.VetTags...)
+	}
 	for _, module := range modules {
 		named := []string{"./..."}
 		if len(plan.Packages) > 0 {
@@ -157,84 +193,104 @@ func runInModules(stepContext *steward.Context, plan ModulesPlan, command module
 				continue
 			}
 		}
-		arguments := slices.Concat([]string{command.subcommand}, command.arguments, plan.Flags, named)
+		if command.checksTierTags {
+			negated, failure := checkTierTagsIn(stepContext, tree, module, held[module].directories)
+			if failure != nil {
+				return failure
+			}
+			anyFailed = anyFailed || negated
+		}
 		// A tool's directory is relative to the root with no `.` segment, so the root's own module runs in the root.
 		directory := module
 		if module == RootModule {
 			directory = ""
 		}
-		result, failure := stepContext.RunTool(steward.Tool{
-			Name:      "go",
-			UnderTest: true,
-			Arguments: arguments,
-			Directory: directory,
-			Variables: plan.Variables,
-			Unset:     plan.Unset,
-		})
-		if failure != nil {
-			return failure
-		}
-		outcome := report.StepPassed
-		message := command.failed + module
-		// A go that failed only for a module it couldn't fetch is judged by go.sum: a module no line names is the
-		// change's red, its Failure naming it, and otherwise the box's cache lacks it, which judged nothing of the
-		// change, so its Units are Skipped and it writes no Finding and no Failure. The box's gap is held until every
-		// module has run, so a red in another module still fails the step.
-		if missing := moduleMissingFrom(result); missing != "" {
-			verdict, failure := judgeModuleMissing(stepContext, "go "+command.subcommand+" in "+module, module, missing,
-				outputLines(result))
+		for setIndex, tags := range tagSets {
+			arguments := slices.Concat([]string{command.subcommand}, command.arguments, tagsArguments(tags), plan.Flags,
+				named)
+			// A further tag set's units, and its Failure, carry its tags after their names, so they are told apart from
+			// the run with the plan's own Tags.
+			suffix := ""
+			if setIndex > 0 {
+				suffix = " " + strings.Join(tagsArguments(tags), " ")
+			}
+			result, failure := stepContext.RunTool(steward.Tool{
+				Name:      "go",
+				UnderTest: true,
+				Arguments: arguments,
+				Directory: directory,
+				Variables: plan.Variables,
+				Unset:     plan.Unset,
+			})
 			if failure != nil {
 				return failure
 			}
-			var unsummed *unsummedModules
-			if errors.As(verdict, &unsummed) {
-				message = unsummed.Error()
-			} else {
-				outcome = report.StepSkipped
-				if heldBack == nil {
-					heldBack = verdict
+			outcome := report.StepPassed
+			message := command.failed + module
+			if suffix != "" {
+				message += " with" + suffix
+			}
+			// A go that failed only for a module it couldn't fetch is judged by go.sum: a module no line names is the
+			// change's red, its Failure naming it, and otherwise the box's cache lacks it, which judged nothing of the
+			// change, so its Units are Skipped and it writes no Finding and no Failure. The box's gap is held until
+			// every module has run, so a red in another module still fails the step.
+			if missing := moduleMissingFrom(result); missing != "" {
+				verdict, failure := judgeModuleMissing(stepContext, "go "+command.subcommand+" in "+module, module,
+					missing, outputLines(result))
+				if failure != nil {
+					return failure
+				}
+				var unsummed *unsummedModules
+				if errors.As(verdict, &unsummed) {
+					message = unsummed.Error()
+				} else {
+					outcome = report.StepSkipped
+					if heldBack == nil {
+						heldBack = verdict
+					}
 				}
 			}
-		}
-		if result.Failed() && outcome != report.StepSkipped {
-			outcome = report.StepFailed
-		}
-		// Named packages are each their own Unit, so the report names what was judged, each carrying the outcome
-		// and seconds of the one go that judged them all. A Unit Passed never stands for code go complained about.
-		units := []string{module}
-		if len(plan.Packages) > 0 {
-			units = named
-		}
-		for _, unit := range units {
-			if failure := stepContext.Unit(report.UnitEnded{Name: unit, Outcome: outcome, Seconds: result.Seconds}); failure != nil {
+			if result.Failed() && outcome != report.StepSkipped {
+				outcome = report.StepFailed
+			}
+			// Named packages are each their own Unit, so the report names what was judged, each carrying the outcome
+			// and seconds of the one go that judged them all. A Unit Passed never stands for code go complained about.
+			units := []string{module}
+			if len(plan.Packages) > 0 {
+				units = named
+			}
+			for _, unit := range units {
+				if failure := stepContext.Unit(report.UnitEnded{Name: unit + suffix, Outcome: outcome,
+					Seconds: result.Seconds}); failure != nil {
+					return failure
+				}
+			}
+			if outcome != report.StepFailed {
+				continue
+			}
+			anyFailed = true
+			// A place go replays from another checkout is read against the packages this go ran over: the ones named,
+			// or with none named, every package of the module.
+			replayed := func(named string) (string, bool) { return "", false }
+			if command.replays {
+				replayed = func(named string) (string, bool) {
+					return replayedFile(module, held[module].directories, named, exists)
+				}
+			}
+			for _, finding := range positionsIn(module, string(result.Output), exists, replayed) {
+				finding.Rule = command.rule
+				if failure := stepContext.Finding(finding); failure != nil {
+					return failure
+				}
+			}
+			if failure := stepContext.Failure(report.Failure{
+				Where:   new(module + suffix),
+				Message: message,
+				Lines:   result.Lines(),
+				Rerun:   new(rerunCommand(module, arguments, plan)),
+			}); failure != nil {
 				return failure
 			}
-		}
-		if outcome != report.StepFailed {
-			continue
-		}
-		anyFailed = true
-		// A place go replays from another checkout is read against the packages this go ran over: the ones named,
-		// or with none named, every package of the module.
-		replayed := func(named string) (string, bool) { return "", false }
-		if command.replays {
-			replayed = func(named string) (string, bool) {
-				return replayedFile(module, held[module].directories, named, exists)
-			}
-		}
-		for _, finding := range positionsIn(module, string(result.Output), exists, replayed) {
-			finding.Rule = command.rule
-			if failure := stepContext.Finding(finding); failure != nil {
-				return failure
-			}
-		}
-		if failure := stepContext.Failure(report.Failure{
-			Where:   new(module),
-			Message: message,
-			Lines:   result.Lines(),
-			Rerun:   new(rerunCommand(module, arguments, plan)),
-		}); failure != nil {
-			return failure
 		}
 	}
 	if anyFailed {

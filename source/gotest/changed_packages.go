@@ -37,8 +37,9 @@ func Changed(stepContext *steward.Context) steward.ChangedPaths {
 // Scope is what Importers and Readers select over.
 type Scope struct {
 	// Plan is the modules whose packages are listed, and the flags and environment each go list runs with, as
-	// ListPackages reads them: empty Modules is every module judged, GOOS among Variables chooses the platform, and a
-	// -tags among Flags the tags. Its Packages aren't read.
+	// ListPackages reads them: empty Modules is every module judged, GOOS among Variables chooses the platform, and Tags
+	// the tags, so a tier's test file is listed with its package when the tier's tag is among them. Its Packages and
+	// VetTags aren't read.
 	Plan ModulesPlan
 	// Reads name the paths a package reads that none of its file lists hold, such as its tests' testdata, so a change
 	// to one reaches that package rather than making the selection whole.
@@ -232,6 +233,9 @@ func selectPackages(stepContext *steward.Context, changed steward.ChangedPaths, 
 // a module it couldn't fetch, what judgeModuleMissing answers, one that answers a pattern in place of a package is refused,
 // and a module that lists no package is refused, as ListPackages answers and refuses them.
 func listScope(stepContext *steward.Context, plan ModulesPlan) (*scopeListing, error) {
+	if planError := checkModulesPlan(plan); planError != nil {
+		return nil, planError
+	}
 	modules := plan.Modules
 	if len(modules) == 0 {
 		listed, failure := modulesUnderTest(stepContext)
@@ -247,7 +251,7 @@ func listScope(stepContext *steward.Context, plan ModulesPlan) (*scopeListing, e
 		treeRoots = append(treeRoots, resolved)
 	}
 	arguments := slices.Concat([]string{"list", "-e", "-json=" + strings.Join(scopeListedFields, ","), "-test"},
-		plan.Flags, []string{"./..."})
+		tagsArguments(plan.Tags), plan.Flags, []string{"./..."})
 	listing := &scopeListing{
 		packages:     map[string]buildPackage{},
 		modules:      map[string]string{},

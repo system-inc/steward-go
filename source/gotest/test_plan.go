@@ -106,6 +106,13 @@ type Plan struct {
 	// which RunTests holds to -count=1 too, as Plan.replaysNothing says, or its run reason is Warm or ReleaseCandidate,
 	// which RunTests holds to -count=1 alone, as RunsEveryTest says.
 	CountOnce bool
+	// Tags are the build tags every go test of the plan is built with, IntegrationTag for verify's, which builds the
+	// Unit and Integration tiers' files (tags.go). Each go test is handed them as one word, `-tags=<tag>,<tag>`, sorted,
+	// after its timeout and count and before Flags: the plain run, the race runs, each pass, each test job before the
+	// job's own flags, a sharded package's listing and each of its shards, and each Failure's rerun, so a person's rerun
+	// builds the test it names. A -tags among Flags or a job's Flags is refused, since a second -tags replaces the first,
+	// and so are Tags under a TestCommand, which carries -race and -run alone. Empty builds with no tag.
+	Tags []string
 	// Flags are any other flags every go test gets, after the plan's own and before the packages, such as -work.
 	Flags []string
 	// TestLogBound is how many bytes a tested package's test log may hold as go wrote it, before any trim, which
@@ -124,7 +131,7 @@ type Plan struct {
 	// read as go test's own, so units, counts, Failures and budgets read as without it, and every go test runs one
 	// after another, shards among them, since the runner runs one at a time. The runner's own flags and environment
 	// rule its go, so Timeout, CountOnce, Variables, Unset and a shard's thread count reach only the account's own go;
-	// a plan that asks what the command can't carry, a Directory, Flags, a pass's Skip, the Flags or Variables of a
+	// a plan that asks what the command can't carry, a Directory, Tags, Flags, a pass's Skip, the Flags or Variables of a
 	// test job not marked Uncarried, a TestLogBound, or tests it can't carry that can't be told apart from the rest, is
 	// refused, and so is a program or an end that can't be used (checkTestCommand). An Uncarried job runs on the
 	// account's own go. Nil runs every go test on the account's own go.
@@ -225,6 +232,9 @@ func testPasses(plan Plan) ([][]testJob, error) {
 		if token.Package == "" {
 			return nil, fmt.Errorf("gotest: the race token %q names no package", token.String())
 		}
+	}
+	if tagsError := checkPlanTags(plan); tagsError != nil {
+		return nil, tagsError
 	}
 	if rowsError := checkShardRows(plan.Shards); rowsError != nil {
 		return nil, rowsError

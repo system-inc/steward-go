@@ -282,7 +282,9 @@ func TestAnUnshardedJobRunsAShardedPackageWhole(t *testing.T) {
 
 // TestJobsThatCantRunAsDeclaredAreRefused refuses a plan's jobs before any go test: a job with no name, one opening
 // with a dash, two of one name, one with no package, an empty one or a pattern, a -run that doesn't compile, a -run
-// beside a sharded package, or a unit a pass already names; and shards on fewer than no threads.
+// beside a sharded package, or a unit a pass already names; shards on fewer than no threads; and tags go can't be
+// handed as one word, an empty one, one with a dash, one twice, or a -tags among the plan's flags or a job's, which
+// would replace the plan's own Tags.
 func TestJobsThatCantRunAsDeclaredAreRefused(t *testing.T) {
 	t.Parallel()
 	job := func(name string, packages ...string) TestJob { return TestJob{Name: name, Packages: packages} }
@@ -311,6 +313,14 @@ func TestJobsThatCantRunAsDeclaredAreRefused(t *testing.T) {
 			Packages: []string{alphaPackage, manyPackage}, Run: "^TestAlpha$"}}},
 			`runs ` + manyPackage + `, which is sharded, with the -run "^TestAlpha$"`},
 		{"shards on fewer than no threads", Plan{ShardGoMaxProcs: -1}, "GOMAXPROCS -1"},
+		{"a test job's own tags", Plan{Tags: []string{IntegrationTag}, Jobs: []TestJob{{Name: "tagged",
+			Packages: []string{alphaPackage}, Flags: []string{"-tags", "planted"}}}},
+			`the test job "tagged"'s flags hand go -tags`},
+		{"tags among the plan's flags", Plan{Flags: []string{"-work", "--tags=planted"}},
+			"the plan's flags hand go --tags=planted"},
+		{"a tag with a dash", Plan{Tags: []string{"web-browser"}}, `the plan's tag "web-browser" isn't a build tag`},
+		{"an empty tag", Plan{Tags: []string{IntegrationTag, ""}}, "the plan's tags hold an empty one"},
+		{"a tag twice", Plan{Tags: []string{IntegrationTag, IntegrationTag}}, "the plan's tags name integration twice"},
 	} {
 		t.Run(given.name, func(t *testing.T) {
 			t.Parallel()

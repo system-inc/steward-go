@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -117,6 +118,80 @@ func (commandContext *ProjectCommandContext) WithPoolShare(what string, work fun
 	}
 	maps.Copy(shared.Variables, share.Variables())
 	return work(shared)
+}
+
+// RunTool runs an outside program for the command in environment, the command's own or the one WithPoolShare hands
+// its work, from the project's root, or tool.Directory under it, with environment's variables and the tool's set over
+// them, as a step's tool runs. A go marked UnderTest is handed -trimpath, as a step's is, so it reads the caches a verify
+// of the same code wrote, and a go that builds or tests runs as wide as the cores of the share it runs in. What the tool
+// writes on standard output goes to tool.StandardOutput when set, for a command that reads it, and otherwise to
+// environment's, and its standard error always to environment's, each as it comes, so a person reads the tool as
+// though they had run it. It reads no standard input but tool.StandardInput.
+//
+// It answers the tool's exit code, and 128 plus the signal's number when a signal stopped it, as a shell says it. A
+// tool it couldn't run is said on standard error under the command's words, and answers NotNow, 75, for a program not
+// on the path, the box's gap, as a step's tool does; 126 for one that couldn't be started, as `steward run` answers;
+// and Refused, 2, for a Directory that isn't relative or variables no program can be handed.
+func (commandContext *ProjectCommandContext) RunTool(environment Environment, tool Tool) int {
+	subject := typedWords(commandContext.Words)
+	if environment.Tools.Find == nil || environment.Tools.Run == nil {
+		fmt.Fprintf(environment.StandardError, "%s: not now: this steward has no way to start %s here\n", subject, plain(tool.Name))
+		return exitCodes[report.OutcomeNotNow]
+	}
+	if tool.Directory != "" && !isRelativePath(tool.Directory) {
+		fmt.Fprintf(environment.StandardError, "%s: refused: %s runs in a directory relative to the project's root, and was given %q\n", subject, plain(tool.Name), tool.Directory)
+		return exitCodes[report.OutcomeRefused]
+	}
+	tool = sharedGoTool(tool, parentCores(environment), false)
+	variables, failure := toolVariables(environment.Variables, tool)
+	if failure != nil {
+		fmt.Fprintf(environment.StandardError, "%s: refused: %s\n", subject, plain(failure.Error()))
+		return exitCodes[report.OutcomeRefused]
+	}
+	program, failure := environment.Tools.Find(tool.Name)
+	if failure != nil {
+		fmt.Fprintf(environment.StandardError, "%s: not now: %s isn't on the path, and this command needs it: the box's gap\n", subject, plain(tool.Name))
+		return exitCodes[report.OutcomeNotNow]
+	}
+	if tool.UnderTest {
+		tool.Arguments = trimmedGoArguments(tool.Name, tool.Arguments)
+	}
+	directory := environment.WorkingDirectory
+	if tool.Directory != "" {
+		directory = filepath.Join(directory, filepath.FromSlash(tool.Directory))
+	}
+	command := ToolCommand{
+		Path:           program,
+		Arguments:      slices.Clone(tool.Arguments),
+		Directory:      directory,
+		Variables:      variables,
+		StandardInput:  tool.StandardInput,
+		StandardOutput: environment.StandardOutput,
+		StandardError:  environment.StandardError,
+		Files:          slices.Clone(tool.Files),
+	}
+	if command.StandardInput == nil {
+		command.StandardInput = strings.NewReader("")
+	}
+	if tool.StandardOutput != nil {
+		command.StandardOutput = tool.StandardOutput
+	}
+	bound := tool.HeldOutputBound
+	if bound <= 0 {
+		bound = DefaultHeldOutputBound
+	}
+	exit, failure := environment.Tools.Run(context.Background(), command)
+	if awaitOutput(exit, bound) {
+		fmt.Fprintf(environment.StandardError, "%s: %s\n", subject, plain(ToolResult{Tool: tool.Name, HeldOutput: true}.HeldOutputMessage()))
+	}
+	switch {
+	case failure != nil:
+		fmt.Fprintf(environment.StandardError, "%s: %s can't be started: %s\n", subject, plain(tool.Name), plain(failure.Error()))
+		return runCouldNotStartCode
+	case exit.Code >= 0:
+		return exit.Code
+	}
+	return runStoppedBySignalCode + exit.Signal
 }
 
 // projectCommandGrammar is the grammar the project's own commands keep, the one its generators keep.

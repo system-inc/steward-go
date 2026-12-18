@@ -20,10 +20,11 @@ type ModulePackages struct {
 // ListPackages lists every package of the plan's modules, each module's as `go list -e ./...` finds them run from the
 // module's own directory, so a step hands RunTests import paths without listing them itself. Empty Modules is every
 // module judged, as VetModules reads them. Each go list runs through stepContext.RunTool, in that tree,
-// with the plan's Flags before `./...` and its Variables and Unset over the run's own environment, as VetModules and
-// BuildModules run theirs, so the packages are
-// those the tests will build: GOOS among Variables chooses the platform whose build constraints decide them, and a
-// -tags among Flags the tags. Each is listed by `-f {{.ImportPath}}`, one a line, and -e keeps a package that doesn't
+// with the plan's Tags and Flags before `./...` and its Variables and Unset over the run's own environment, as
+// VetModules and BuildModules run theirs, so the packages are
+// those the tests will build: GOOS among Variables chooses the platform whose build constraints decide them, and Tags
+// the tags, so a package whose only test files are a tier's is listed when the tier's tag is among them, and never
+// when it isn't. Each is listed by `-f {{.ImportPath}}`, one a line, and -e keeps a package that doesn't
 // load among them, so the go test that runs it reports why rather than a listing leaving it out unseen. A directory
 // with test files alone is a package go test runs, and is listed; testdata, vendor and a directory whose every file
 // another platform's constraints leave out are none, as `./...` matches none of them.
@@ -46,7 +47,11 @@ func ListPackages(stepContext *steward.Context, plan ModulesPlan) ([]ModulePacka
 		}
 		modules = listed
 	}
-	arguments := slices.Concat([]string{"list", "-e", "-f", "{{.ImportPath}}"}, plan.Flags, []string{"./..."})
+	if planError := checkModulesPlan(plan); planError != nil {
+		return nil, planError
+	}
+	arguments := slices.Concat([]string{"list", "-e", "-f", "{{.ImportPath}}"}, tagsArguments(plan.Tags), plan.Flags,
+		[]string{"./..."})
 	listed := []ModulePackages{}
 	for _, module := range modules {
 		// A tool's directory is relative to the root with no `.` segment, so the root's own module runs in the root.
@@ -109,7 +114,7 @@ func isPackagePattern(line string) bool {
 // refuseEmptyModule is the refusal for a module whose listing found no package, since go only warns that `./...`
 // matched none and exits 0, and tests run over nothing would pass having judged nothing. It names the module, the
 // platform as go reads it under the plan's environment, asked of `go env GOOS GOARCH` the way the listing ran, and the
-// plan's flags, the three that decide which packages there are.
+// plan's tags and flags, the three that decide which packages there are.
 func refuseEmptyModule(stepContext *steward.Context, plan ModulesPlan, module string, directory string) error {
 	platform := "a platform go env couldn't say"
 	var output bytes.Buffer
@@ -127,9 +132,10 @@ func refuseEmptyModule(stepContext *steward.Context, plan ModulesPlan, module st
 			platform = "GOOS=" + words[0] + " GOARCH=" + words[1]
 		}
 	}
+	given := slices.Concat(tagsArguments(plan.Tags), plan.Flags)
 	flags := "no flags"
-	if len(plan.Flags) > 0 {
-		flags = "the flags " + strings.Join(plan.Flags, " ")
+	if len(given) > 0 {
+		flags = "the flags " + strings.Join(given, " ")
 	}
 	return steward.Refuse(fmt.Sprintf("go list found no package in %s under %s with %s, so its tests would judge nothing", module, platform, flags))
 }

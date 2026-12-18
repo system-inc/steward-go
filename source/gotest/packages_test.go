@@ -94,7 +94,7 @@ func TestListPackagesListsEveryModulesPackages(t *testing.T) {
 		"clean": {listed: "example.com/fixture/clean\n"},
 	}}
 	listed, asked, failure := listPackagesIn(t, root, fake, ModulesPlan{
-		Flags:     []string{"-tags", "integration"},
+		Tags:      []string{IntegrationTag},
 		Variables: map[string]string{"GOOS": "linux"},
 		Unset:     []string{"GOFLAGS"},
 	})
@@ -112,7 +112,7 @@ func TestListPackagesListsEveryModulesPackages(t *testing.T) {
 		t.Errorf("listed %+v, want %+v", listed, want)
 	}
 	for _, command := range asked {
-		if strings.Join(command.Arguments, " ") != "list -e -f {{.ImportPath}} -tags integration ./..." {
+		if strings.Join(command.Arguments, " ") != "list -e -f {{.ImportPath}} -tags=integration ./..." {
 			t.Errorf("go was handed %q", command.Arguments)
 		}
 		if !slices.Contains(command.Variables, "GOOS=linux") || slices.ContainsFunc(command.Variables, func(variable string) bool { return strings.HasPrefix(variable, "GOFLAGS=") }) {
@@ -158,8 +158,8 @@ func TestListPackagesRefusesAModuleWithNoPackage(t *testing.T) {
 		plan ModulesPlan
 		says string
 	}{
-		{ModulesPlan{Variables: map[string]string{"GOOS": "plan9"}, Flags: []string{"-tags", "integration"}},
-			"go list found no package in clean under GOOS=plan9 GOARCH=amd64 with the flags -tags integration, so its tests would judge nothing"},
+		{ModulesPlan{Variables: map[string]string{"GOOS": "plan9"}, Tags: []string{IntegrationTag}, Flags: []string{"-mod=mod"}},
+			"go list found no package in clean under GOOS=plan9 GOARCH=amd64 with the flags -tags=integration -mod=mod, so its tests would judge nothing"},
 		{ModulesPlan{}, "go list found no package in clean under GOOS=darwin GOARCH=amd64 with no flags"},
 	} {
 		listed, _, failure := listPackagesIn(t, root, &fakeListingGo{root: root, answers: fake.answers}, row.plan)

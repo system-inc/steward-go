@@ -174,9 +174,11 @@ func selected(t *testing.T, selecting func(*steward.Context, steward.ChangedPath
 		selection, answered = selecting(stepContext, changed, scope)
 		return answered
 	})
+	want := slices.Concat([]string{"list", "-e", "-json=" + strings.Join(scopeListedFields, ","), "-test"},
+		tagsArguments(scope.Plan.Tags), []string{"./..."})
 	for _, arguments := range asked {
-		if !slices.Equal(arguments[:5], []string{"list", "-e", "-json=" + strings.Join(scopeListedFields, ","), "-test", "./..."}) {
-			t.Errorf("go was asked %v, want a listing of every package with its tests", arguments)
+		if len(arguments) < len(want) || !slices.Equal(arguments[:len(want)], want) {
+			t.Errorf("go was asked %v, want a listing of every package with its tests, built with the scope's tags", arguments)
 		}
 	}
 	return selection, answered, ran, said
@@ -263,7 +265,8 @@ func TestImportersAndReadersFollowTheGraph(t *testing.T) {
 
 // TestAChangedFileReachesItsPackage reaches core from each of its files beyond what it compiles: a Go file and an
 // assembly file a build constraint leaves out here, a file it embeds, one its tests embed, its test file, and a Go
-// file deleted from its directory, which no list names; and reaches api from a path the scope names as api's read.
+// file deleted from its directory, which no list names; reaches api from a path the scope names as api's read; and
+// reaches core from its test file under a scope built with the Integration tier's tag, whose listing is handed it.
 func TestAChangedFileReachesItsPackage(t *testing.T) {
 	t.Parallel()
 	for _, changedPath := range []string{"core/core_windows.go", "core/core_windows.s", "core/schema.json", "core/testdata/golden.txt",
@@ -274,6 +277,10 @@ func TestAChangedFileReachesItsPackage(t *testing.T) {
 	reads := []PackageReads{{Pattern: "fixtures/", Packages: []string{"example.com/fixture/api"}}}
 	selection, answered, _, _ := selected(t, Importers, known("fixtures/answer.json"), Scope{Reads: reads}, nil)
 	expectSelection(t, "a named read", selection, answered, "api", "tool")
+	// A scope built with the Integration tier's tag lists with it, so the tier's test files are listed as its package's.
+	tagged := Scope{Plan: ModulesPlan{Tags: []string{IntegrationTag}}}
+	selection, answered, _, _ = selected(t, Readers, known("core/core_test.go"), tagged, nil)
+	expectSelection(t, "a scope with tags", selection, answered, "api", "core", "service")
 }
 
 // TestASelectionIsWholeWhenItCantBeSure judges the whole tree, saying why, for a change read whole, a change of no

@@ -1158,3 +1158,67 @@ func TestThePlanOrdersItsPasses(t *testing.T) {
 		t.Errorf("the token reads as %+v and writes as %q", token, token.String())
 	}
 }
+
+// TestEveryGoTestOfAPlanCarriesItsTags runs a plan built with two tags, given out of order, through every kind of go
+// test it starts: alpha's plain run, its whole-package race run, a test job over alpha, and manyPackage's listing and
+// its three shards. Each is handed the tags once, as the one word -tags=integration,planted, sorted, after its count
+// and before the job's own flags, so a test file of the Unit tier, which no tag leaves out, and one of the Integration
+// tier both run in every go test verify starts.
+func TestEveryGoTestOfAPlanCarriesItsTags(t *testing.T) {
+	t.Parallel()
+	fake := shardFake(t, map[string]string{pinnedRun: "pinned.jsonl", secondRun: "second.jsonl", thirdRun: "third.jsonl"},
+		map[string]fakeAnswer{"": {stream: streamOf(t, "plain.jsonl", alphaPackage)}})
+	result := runPlan(t, Plan{
+		Module:    fixtureModule,
+		Packages:  []string{alphaPackage, manyPackage},
+		Races:     []RaceToken{{Package: alphaPackage}},
+		Shards:    []ShardRow{manyRow},
+		Cores:     4,
+		CountOnce: true,
+		Tags:      []string{"planted", IntegrationTag},
+		Jobs:      []TestJob{{Name: "under exec", Packages: []string{alphaPackage}, Flags: []string{"-exec", "/wrap/run"}}},
+	}, fake)
+	if result.exit != 0 {
+		t.Fatalf("the run exited %d, want 0:\n%s", result.exit, result.stderr)
+	}
+	if len(fake.commands) != 7 {
+		t.Fatalf("the run started %d go tests, want alpha's plain and race runs, the job's, and manyPackage's listing "+
+			"and three shards", len(fake.commands))
+	}
+	for _, command := range fake.commands {
+		tagged := slices.DeleteFunc(slices.Clone(command.Arguments), func(word string) bool {
+			return !strings.HasPrefix(word, "-tags")
+		})
+		if !slices.Equal(tagged, []string{"-tags=integration,planted"}) {
+			t.Errorf("%q was handed the tags %q, want -tags=integration,planted once", command.Arguments, tagged)
+		}
+		if wrapped := slices.Index(command.Arguments, "-exec"); wrapped >= 0 &&
+			wrapped < slices.Index(command.Arguments, "-tags=integration,planted") {
+			t.Errorf("%q was handed the job's flags before the plan's tags", command.Arguments)
+		}
+	}
+}
+
+// TestAFailuresRerunCarriesThePlansTags fails beta in a plan built with the Integration tier's tag: each Failure's
+// rerun hands go the tag, so a person's rerun builds the file that holds the test it names, rather than building
+// without it, finding no test to run, and passing.
+func TestAFailuresRerunCarriesThePlansTags(t *testing.T) {
+	t.Parallel()
+	fake := &fakeTestGo{answer: func([]string) fakeAnswer {
+		return fakeAnswer{stream: streamOf(t, "plain.jsonl", betaPackage), exit: 1}
+	}}
+	result := runPlan(t, Plan{Module: fixtureModule, Packages: []string{betaPackage}, Tags: []string{IntegrationTag}}, fake)
+	expectEqual(t, "the go tests", fake.notes(), []string{
+		"start test -json -tags=integration " + betaPackage,
+		"ended test -json -tags=integration " + betaPackage,
+	})
+	failures := result.failures()
+	if len(failures) == 0 {
+		t.Fatalf("the run wrote no Failure, want beta's")
+	}
+	for _, failure := range failures {
+		if failure.Rerun == nil || !strings.HasPrefix(*failure.Rerun, "go test -tags=integration -run ") {
+			t.Errorf("the Failure %q reruns without the plan's tags", said(failure))
+		}
+	}
+}
