@@ -17,7 +17,8 @@ import (
 // prune, at most once a day as its stamp says, removes a verdict no run has replayed in 30 days by its file's
 // modification time alone; a tree is Committed
 // only while every repository under the root holds what its HEAD commits; and the store's root is the main checkout of
-// the project's repository, a submodule's own among them, and the project's own root wherever none is found. The trees
+// the project's repository, a submodule's own among them, and the project's own root wherever none is found; and each
+// store keeps only where git ignores the store's folder, a store linked to another checkout's among them. The trees
 // are repositories the machine's own git makes in the test's temporary directory, sealed from its own setup
 // (sealedGit).
 
@@ -397,5 +398,68 @@ func TestTheStoreRootIsTheMainCheckoutOfTheRepository(t *testing.T) {
 	git.run(super, "config", "--file", childConfig, "core.worktree", checkout)
 	if got := storeRootOf(childLane); got != childLane {
 		t.Errorf("a submodule whose core.worktree names another repository's checkout keeps its store in %s, want its own root", got)
+	}
+}
+
+// TestAVerdictStoreKeepsOnlyWhereGitIgnoresItsFolder links each store to a folder outside its checkout, as a runner
+// links a commit-verify extract's library stores to their main checkouts', each in a committed repository of its own:
+// the step store at .cache/steward/verdicts/steps, and the store a local verify keeps, .cache/steward/verdicts. git
+// refuses to judge a file past a link, so each is asked of as a folder (treeIgnores): it keeps where the folder is
+// ignored, the link under an ignored .cache/ among them, and never where only a pattern for the link itself or for the
+// files in it would ignore what it holds. Nexus's source/steward/verdicts/StewardStepVerdicts.test.ts holds its own
+// stores to the same cases. A store that is a real folder only its files' pattern would ignore keeps nothing either,
+// since git asked of a file in it would say it is ignored, and the folder holds whatever else is written there.
+func TestAVerdictStoreKeepsOnlyWhereGitIgnoresItsFolder(t *testing.T) {
+	t.Parallel()
+	git := newSealedGit(t)
+	variables := sealedVariables(git)
+	// repositoryHolding makes a committed repository ignoring what gitignore says, its folder, relative to its root, a
+	// link to a folder outside it when linked is set and a real folder when it isn't, and answers its root.
+	repositoryHolding := func(gitignore string, folder string, linked bool) string {
+		t.Helper()
+		root := t.TempDir()
+		writeFiles(t, root, map[string]string{".gitignore": gitignore, "code.go": "package code\n"})
+		git.run(root, "init", "--quiet")
+		git.run(root, "add", "--all")
+		git.run(root, "commit", "--quiet", "--message", "first")
+		store := filepath.Join(root, filepath.FromSlash(folder))
+		if !linked {
+			if failure := os.MkdirAll(store, 0o755); failure != nil {
+				t.Fatal(failure)
+			}
+			return root
+		}
+		if failure := os.MkdirAll(filepath.Dir(store), 0o755); failure != nil {
+			t.Fatal(failure)
+		}
+		if failure := os.Symlink(t.TempDir(), store); failure != nil {
+			t.Fatal(failure)
+		}
+		return root
+	}
+	for _, row := range []struct {
+		name      string
+		gitignore func(folder string) string
+		linked    bool
+		keeps     bool
+	}{
+		{"an ignored .cache/, the store a link", func(string) string { return ".cache/\n" }, true, true},
+		// A pattern ending in a slash matches a real folder and never a link.
+		{"only the store's folder ignored, the store a link", func(folder string) string { return "/" + folder + "/\n" }, true, false},
+		{"only the verdicts ignored, by *.json, the store a link", func(string) string { return "*.json\n" }, true, false},
+		{"only the verdicts ignored, by *.json, the store a real folder", func(string) string { return "*.json\n" }, false, false},
+	} {
+		stepRoot := repositoryHolding(row.gitignore(stepVerdictsDirectoryPath), stepVerdictsDirectoryPath, row.linked)
+		if keeps := treeIgnores(context.Background(), stepRoot, variables, stepVerdictsDirectoryPath); keeps != row.keeps {
+			t.Errorf("%s: the step store keeps %v, want %v", row.name, keeps, row.keeps)
+		}
+		wholeRoot := repositoryHolding(row.gitignore(verdictDirectoryPath), verdictDirectoryPath, row.linked)
+		_, _, failure := readCheckoutTrees(context.Background(), wholeRoot, variables)
+		switch {
+		case row.keeps && failure != nil:
+			t.Errorf("%s: the store a local verify keeps keeps nothing: %v", row.name, failure)
+		case !row.keeps && (failure == nil || !strings.Contains(failure.Error(), "doesn't ignore "+verdictDirectoryPath)):
+			t.Errorf("%s: the store a local verify keeps answers %v, want that the checkout doesn't ignore it", row.name, failure)
+		}
 	}
 }

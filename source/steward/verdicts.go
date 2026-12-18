@@ -379,7 +379,7 @@ func ReadCheckoutInputs(bounded context.Context, root string, variables map[stri
  * neither tracks nor ignores, and no submodule at a commit other than the one its parent's index records. Each is
  * keyed by its index's tree (`git write-tree`) as `tree <path> <tree>`, the outermost as `.`, so a clean checkout is
  * keyed by its commits' trees and a staged one by the trees its commit would hold. The outermost repository must
- * ignore its verdicts' directory, since a verdict there would be a change in its tree.
+ * ignore its verdicts' folder (treeIgnores), since a verdict there would be a change in its tree.
  */
 func readCheckoutTrees(bounded context.Context, root string, variables map[string]string) ([]string, string, error) {
 	top, failure := runVerdictProgram(bounded, root, variables, "git", "rev-parse", "--show-toplevel")
@@ -397,7 +397,7 @@ func readCheckoutTrees(bounded context.Context, root string, variables map[strin
 		}
 		outermost = above
 	}
-	if _, failure := runVerdictProgram(bounded, outermost, variables, "git", "check-ignore", "--quiet", verdictDirectoryPath+"/verdict.json"); failure != nil {
+	if !treeIgnores(bounded, outermost, variables, verdictDirectoryPath) {
 		return nil, "", fmt.Errorf("%s doesn't ignore %s, so a verdict kept there would be a change in its tree", outermost, verdictDirectoryPath)
 	}
 	var lines []string
@@ -443,6 +443,20 @@ func readCheckoutTrees(bounded context.Context, root string, variables map[strin
 		return nil, "", failure
 	}
 	return lines, outermost, nil
+}
+
+/*
+ * treeIgnores says whether git ignores folder, relative to root with forward slashes, in root's checkout: `git
+ * check-ignore --quiet <folder>` exits 0, run with the run's variables. git is asked of the folder and never of a file
+ * in it, which git refuses to judge past a symbolic link, as a store linked to another checkout's is. git never
+ * descends into an ignored folder, so an ignored folder, or one under an ignored folder such as `.cache/`, ignores all
+ * it holds, while a folder only a pattern for its files (`*.json`) or for the link alone (`steps/`, which matches a
+ * real folder and never a link) would ignore reads as not ignored, and a store there keeps nothing. Both stores, the
+ * step verdicts' and a local verify's, are asked this way, so the two agree. A git that fails says nothing is ignored.
+ */
+func treeIgnores(bounded context.Context, root string, variables map[string]string, folder string) bool {
+	_, failure := runVerdictProgram(bounded, root, variables, "git", "check-ignore", "--quiet", folder)
+	return failure == nil
 }
 
 // checkoutChange is why a repository's status, as `git status --porcelain=v1` printed it, holds anything on disk its

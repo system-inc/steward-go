@@ -61,7 +61,8 @@ type StepVerdictSources struct {
 	// the project's own root when the repository's shared directory has no working tree, as a bare repository's
 	// hasn't, or outside any repository.
 	StoreRoot string
-	// StoreIgnored says whether git ignores .cache/steward/verdicts/steps in StoreRoot, as a store there must be.
+	// StoreIgnored says whether git ignores the folder .cache/steward/verdicts/steps in StoreRoot, as a store there
+	// must be (treeIgnores), asked of the folder so a store linked to another checkout's is judged too.
 	StoreIgnored bool
 	// Tree is what the tree held beside each repository's HEAD commit as the run read it (treeAgainstHead), which
 	// every step verdict the run keeps names. Empty is Unknown.
@@ -499,7 +500,6 @@ func ReadStepVerdictSources(bounded context.Context, root string, variables map[
 		return StepVerdictSources{}, fmt.Errorf("the tree's files can't be named: %w", failure)
 	}
 	storeRoot := stepVerdictStoreRoot(bounded, root, variables)
-	_, notIgnored := runVerdictProgram(bounded, storeRoot, variables, "git", "check-ignore", "--quiet", stepVerdictsDirectoryPath+"/verdict.json")
 	said, failure := runVerdictProgram(bounded, root, variables, "go", append([]string{"env", "-json"}, goEnvironmentNames...)...)
 	if failure != nil {
 		return StepVerdictSources{}, failure
@@ -514,7 +514,7 @@ func ReadStepVerdictSources(bounded context.Context, root string, variables map[
 	}
 	roots := rootsOf(root)
 	sources := StepVerdictSources{
-		Files: files, StoreRoot: storeRoot, StoreIgnored: notIgnored == nil, Tree: treeAgainstHead(bounded, root, variables),
+		Files: files, StoreRoot: storeRoot, StoreIgnored: treeIgnores(bounded, storeRoot, variables, stepVerdictsDirectoryPath), Tree: treeAgainstHead(bounded, root, variables),
 		GoEnvironment: goEnvironment, Roots: roots, Release: release, ProgramDigest: pathProgramDigest(root, variables["PATH"]),
 	}
 	// A root holding no steward has no build to list, and its key says so.
