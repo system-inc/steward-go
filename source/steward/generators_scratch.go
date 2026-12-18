@@ -27,8 +27,9 @@ const linkHopsMost = 40
 // against the change's files under Owns, never the disk's, so a working tree that differs from the change reads as no
 // drift; what it writes outside Owns is the scratch's own, and is never read.
 //
-// The change is `STEWARD_CHANGE_COMMIT` or the checkout's `HEAD`, read from the run's History; neither found, or a
-// history that doesn't read whole, is a refusal. A symlink whose target leads outside the scratch tree, directly or
+// The change is the commit judged (commitJudged): `STEWARD_CHANGE_COMMIT`, or on a run that judges the base itself
+// `STEWARD_BASE_COMMIT`, or the checkout's `HEAD`, read from the run's History; none found, or a history that doesn't
+// read whole, is a refusal. A symlink whose target leads outside the scratch tree, directly or
 // through another link, fails the generator before the tool runs, so nothing ever follows it out, and so does an owned
 // path the change records as anything but a file, since a generator makes only regular files. Each gitlink is copied
 // as an empty directory, and the note handed to use, which ends what says the generator failed or drifted, says so,
