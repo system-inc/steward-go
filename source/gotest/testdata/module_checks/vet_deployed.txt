@@ -1,0 +1,3 @@
+# example.com/fixture
+# [example.com/fixture]
+vet: ./checkout_deployed_test.go:9:9: undefined: deploymentAddress

@@ -2,9 +2,13 @@ package steward_test
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -548,6 +552,77 @@ func TestProjectCommandsThatDontReadAreRefused(t *testing.T) {
 				expectExit(t, result, 2)
 				if !strings.Contains(result.stderr, row.says) {
 					t.Errorf("%v's standard error doesn't say %q:\n%s", arguments, row.says, result.stderr)
+				}
+			}
+		})
+	}
+}
+
+// TestAProjectCommandRunsAToolPassedThrough runs a program for one of the project's own commands through
+// ProjectCommandContext.RunTool: from the directory under the root it names, with the steward's variables and its own
+// set over them, its words on the steward's streams as it wrote them, or its standard output to the writer the tool
+// names, and its own exit answered. A signal's stop answers 128 and the signal, a program not on the path is NotNow,
+// one that can't be started 126, and a directory outside the root is refused, each said under the command's words.
+func TestAProjectCommandRunsAToolPassedThrough(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		name      string
+		tool      steward.Tool
+		exit      steward.ToolExit
+		startFail error
+		notFound  bool
+		want      int
+		stdout    string
+		stderr    string
+		kept      string
+	}{
+		{name: "ItsOwnExit", tool: steward.Tool{Name: "go", Arguments: []string{"version"}, Directory: "tools", Variables: map[string]string{"EXTRA": "1"}}, exit: steward.ToolExit{Code: 3}, want: 3, stdout: "said on standard output\n", stderr: "said on standard error\n"},
+		{name: "ItsStandardOutputKept", tool: steward.Tool{Name: "go", Arguments: []string{"version"}, Directory: "tools", Variables: map[string]string{"EXTRA": "1"}}, want: 0, stderr: "said on standard error\n", kept: "said on standard output\n"},
+		{name: "StoppedByASignal", tool: steward.Tool{Name: "go", Arguments: []string{"version"}}, exit: steward.ToolExit{Code: -1, Signal: 9}, want: 137, stdout: "said on standard output\n", stderr: "said on standard error\n"},
+		{name: "NotOnThePath", tool: steward.Tool{Name: "go"}, notFound: true, want: 75, stderr: "steward tool: not now: go isn't on the path, and this command needs it: the box's gap\n"},
+		{name: "NotStarted", tool: steward.Tool{Name: "go"}, startFail: errors.New("exec format error"), want: 126, stderr: "steward tool: go can't be started: exec format error\n"},
+		{name: "OutsideTheRoot", tool: steward.Tool{Name: "go", Directory: "../elsewhere"}, want: 2, stderr: "steward tool: refused: go runs in a directory relative to the project's root, and was given \"../elsewhere\"\n"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			directory := t.TempDir()
+			var handed steward.ToolCommand
+			tools := steward.ToolRunner{
+				Find: func(name string) (string, error) {
+					if row.notFound {
+						return "", exec.ErrNotFound
+					}
+					return "/fake/bin/" + name, nil
+				},
+				Run: func(cancel context.Context, command steward.ToolCommand) (steward.ToolExit, error) {
+					handed = command
+					if row.startFail != nil {
+						return steward.ToolExit{Code: -1}, row.startFail
+					}
+					_, _ = command.StandardOutput.Write([]byte("said on standard output\n"))
+					_, _ = command.StandardError.Write([]byte("said on standard error\n"))
+					return row.exit, nil
+				},
+			}
+			var kept bytes.Buffer
+			tool := row.tool
+			if row.kept != "" {
+				tool.StandardOutput = &kept
+			}
+			command := steward.ProjectCommand{Name: "tool", Description: "runs a tool", Run: func(commandContext *steward.ProjectCommandContext) int {
+				return commandContext.RunTool(commandContext.Environment, tool)
+			}}
+			result := runCommand(t, holding(command), setup{arguments: []string{"tool"}, directory: directory, tools: tools, variables: map[string]string{"FROM_STEWARD": "yes"}})
+			expectExit(t, result, row.want)
+			if result.stdout != row.stdout || result.stderr != row.stderr || kept.String() != row.kept {
+				t.Errorf("said\nstdout %q\nstderr %q\nkept %q\nwant\nstdout %q\nstderr %q\nkept %q", result.stdout, result.stderr, kept.String(), row.stdout, row.stderr, row.kept)
+			}
+			if row.tool.Directory == "tools" {
+				if want := filepath.Join(directory, "tools"); handed.Directory != want {
+					t.Errorf("it ran in %s, want %s", handed.Directory, want)
+				}
+				if !slices.Contains(handed.Variables, "EXTRA=1") || !slices.Contains(handed.Variables, "FROM_STEWARD=yes") {
+					t.Errorf("it ran with %q, want the steward's variables and its own", handed.Variables)
 				}
 			}
 		})

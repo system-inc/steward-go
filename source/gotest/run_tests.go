@@ -933,10 +933,10 @@ func (stream *invocationStream) racesSaid(account *packageAccount) string {
 }
 
 // rerun is the command that runs one package's tests as invocation ran them, those run selects, or every one when
-// run is empty: with -race for a race run, the pass's -skip for a pass that skips some, and a test job's flags and
-// variables for a job's.
+// run is empty: with the plan's tags, so the rerun builds the files that hold the test it names, -race for a race run,
+// the pass's -skip for a pass that skips some, and a test job's flags and variables for a job's.
 func (runner *testsRunner) rerun(invocation *testInvocation, importPath string, run string) string {
-	arguments := []string{"test"}
+	arguments := slices.Concat([]string{"test"}, tagsArguments(runner.plan.Tags))
 	if invocation.job != nil {
 		arguments = append(arguments, invocation.job.Flags...)
 	}

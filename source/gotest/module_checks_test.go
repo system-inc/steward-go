@@ -29,7 +29,9 @@ import (
 // go build ./... in that module's directory. They are written by hand to match go 1.27.4's format, read from its
 // output for a module of the same shape: go vet's findings bare, go build's under a `# package` header, a type error's
 // detail and a redeclaration's other place indented beneath it, a file of a workspace sibling or outside the root
-// reached by `..`, and a dependency's in the module cache by its absolute path.
+// reached by `..`, and a dependency's in the module cache by its absolute path. vet_deployed.txt is go vet -tags=deployed
+// at the root, where a test file of the Deployed tier doesn't compile: go vet says so under `vet: `, beneath the package
+// and its test variant.
 //
 //go:embed testdata/module_checks
 var recordedChecks embed.FS
@@ -41,7 +43,8 @@ type checkAnswer struct {
 }
 
 // fakeModulesGo is a ToolRunner that starts nothing: go is found under /fake/bin, and each go answers what answers
-// holds for its subcommand and the module it runs in, relative to root, noting each command it was handed.
+// holds for its subcommand and the module it runs in, relative to root, or for its subcommand, the tags it was handed
+// and the module, `vet -tags=deployed .`, when answers holds one, noting each command it was handed.
 type fakeModulesGo struct {
 	root    string
 	answers map[string]checkAnswer
@@ -65,7 +68,16 @@ func (fake *fakeModulesGo) runner(t *testing.T) steward.ToolRunner {
 			if failure != nil {
 				return steward.ToolExit{Code: -1}, failure
 			}
+			// An answer for the tags a go was handed, `vet -tags=deployed .`, stands before the subcommand's own.
 			answer, known := fake.answers[command.Arguments[0]+" "+filepath.ToSlash(module)]
+			if tagged := slices.IndexFunc(command.Arguments, func(word string) bool {
+				return strings.HasPrefix(word, "-tags=")
+			}); tagged >= 0 {
+				if taggedAnswer, given := fake.answers[command.Arguments[0]+" "+command.Arguments[tagged]+" "+
+					filepath.ToSlash(module)]; given {
+					answer, known = taggedAnswer, true
+				}
+			}
 			if !known {
 				return steward.ToolExit{}, nil
 			}
@@ -333,12 +345,12 @@ func TestVetRecordsEveryModuleAndGoesOnAfterAFailure(t *testing.T) {
 		"vet tools": {recording: "vet_tools.txt", exit: 1},
 	}}
 	result := runChecksStep(t, root, fake, func(stepContext *steward.Context) error {
-		return VetModules(stepContext, ModulesPlan{Flags: []string{"-tags", "integration"}})
+		return VetModules(stepContext, ModulesPlan{Tags: []string{IntegrationTag}})
 	})
 	expectEqual(t, "the go commands", fake.commands(), []string{
-		".: go vet -tags integration ./...",
-		"clean: go vet -tags integration ./...",
-		"tools: go vet -tags integration ./...",
+		".: go vet -tags=integration ./...",
+		"clean: go vet -tags=integration ./...",
+		"tools: go vet -tags=integration ./...",
 	})
 	expectEqual(t, "the units", result.units(), []string{". Failed", "clean Passed", "tools Failed"})
 	expectEqual(t, "the findings", result.findings(), []string{
@@ -352,8 +364,8 @@ func TestVetRecordsEveryModuleAndGoesOnAfterAFailure(t *testing.T) {
 		saidFailures = append(saidFailures, said(failure))
 	}
 	expectEqual(t, "the Failures", saidFailures, []string{
-		". | - | go vet found problems in . | go vet -tags integration ./...",
-		"tools | - | go vet found problems in tools | go -C tools vet -tags integration ./...",
+		". | - | go vet found problems in . | go vet -tags=integration ./...",
+		"tools | - | go vet found problems in tools | go -C tools vet -tags=integration ./...",
 	})
 	if failures := result.failures(); len(failures) == 2 && !slices.Contains(failures[1].Lines,
 		"linter/linter.go:7:19: Copy passes lock by value: example.com/fixture/tools/linter.Guarded contains sync.Mutex") {
@@ -378,14 +390,14 @@ func TestBuildRecordsCompileErrorsAndWritesNothing(t *testing.T) {
 	}}
 	plan := ModulesPlan{
 		Modules:   []string{".", "tools", "clean"},
-		Flags:     []string{"-tags", "integration"},
+		Tags:      []string{IntegrationTag},
 		Variables: map[string]string{"CGO_ENABLED": "0", "GOFLAGS": "-mod=mod -trimpath"},
 		Unset:     []string{"GOOS"},
 	}
 	result := runChecksStep(t, root, fake, func(stepContext *steward.Context) error {
 		return BuildModules(stepContext, plan)
 	})
-	built := "go build -o " + os.DevNull + " -tags integration ./..."
+	built := "go build -o " + os.DevNull + " -tags=integration ./..."
 	expectEqual(t, "the go commands", fake.commands(), []string{".: " + built, "tools: " + built, "clean: " + built})
 	for _, command := range fake.asked {
 		if !slices.Contains(command.Variables, "CGO_ENABLED=0") || !slices.Contains(command.Variables, "GOFLAGS=-mod=mod -trimpath") {
@@ -408,8 +420,8 @@ func TestBuildRecordsCompileErrorsAndWritesNothing(t *testing.T) {
 		saidFailures = append(saidFailures, said(failure))
 	}
 	expectEqual(t, "the Failures", saidFailures, []string{
-		". | - | go build failed in . | " + rerun + "build -o " + os.DevNull + " -tags integration ./...",
-		"tools | - | go build failed in tools | " + rerun + "-C tools build -o " + os.DevNull + " -tags integration ./...",
+		". | - | go build failed in . | " + rerun + "build -o " + os.DevNull + " -tags=integration ./...",
+		"tools | - | go build failed in tools | " + rerun + "-C tools build -o " + os.DevNull + " -tags=integration ./...",
 	})
 	if result.exit != 1 || !errors.Is(result.answered, steward.ErrStepFailed) {
 		t.Errorf("the run exited %d and BuildModules answered %v, want 1 and ErrStepFailed", result.exit, result.answered)
@@ -481,12 +493,12 @@ func TestNamedPackagesRunOnlyInTheModuleThatHoldsThem(t *testing.T) {
 	fake := &fakeModulesGo{root: root, answers: map[string]checkAnswer{"vet .": {recording: "vet_root.txt", exit: 1}}}
 	result := runChecksStep(t, root, fake, func(stepContext *steward.Context) error {
 		return VetModules(stepContext, ModulesPlan{
-			Flags:    []string{"-tags", "integration"},
+			Tags:     []string{IntegrationTag},
 			Packages: []string{"example.com/fixture/lib", "example.com/fixture", "example.com/fixture/lib"},
 		})
 	})
 	expectEqual(t, "the go commands", fake.commands(), []string{
-		".: go vet -tags integration example.com/fixture/lib example.com/fixture",
+		".: go vet -tags=integration example.com/fixture/lib example.com/fixture",
 	})
 	expectEqual(t, "the units", result.units(), []string{"example.com/fixture/lib Failed", "example.com/fixture Failed"})
 	saidFailures := []string{}
@@ -494,7 +506,7 @@ func TestNamedPackagesRunOnlyInTheModuleThatHoldsThem(t *testing.T) {
 		saidFailures = append(saidFailures, said(failure))
 	}
 	expectEqual(t, "the Failures", saidFailures, []string{
-		". | - | go vet found problems in . | go vet -tags integration example.com/fixture/lib example.com/fixture",
+		". | - | go vet found problems in . | go vet -tags=integration example.com/fixture/lib example.com/fixture",
 	})
 	if result.exit != 1 || !errors.Is(result.answered, steward.ErrStepFailed) {
 		t.Errorf("the run exited %d and VetModules answered %v, want 1 and ErrStepFailed", result.exit, result.answered)
@@ -619,6 +631,127 @@ func TestEmptyPackagesRunEveryPackageOfEachModule(t *testing.T) {
 	expectEqual(t, "the units", result.units(), []string{". Passed", "clean Passed", "tools Passed"})
 	if result.exit != 0 || result.answered != nil {
 		t.Errorf("the run exited %d and VetModules answered %v, want 0 and nil", result.exit, result.answered)
+	}
+}
+
+// TestATierVerifyNeverRunsIsStillVetted vets the root's module with verify's tag, then under each tier verify never
+// runs, a go vet each, as `steward test` builds its tier alone. A test file of the Deployed tier that doesn't compile,
+// which no go test of verify builds, fails the step: a Vet Finding at its line, a Failure of the module under the
+// tier's tags, whose rerun builds with them, and units of each tag set, the plan's own bare and each further set's with
+// its tags after the module's name.
+func TestATierVerifyNeverRunsIsStillVetted(t *testing.T) {
+	t.Parallel()
+	root := fixtureWorkspace(t)
+	writeFixture(t, root, "checkout_deployed_test.go", "//go:build deployed\n\npackage fixture\n\nimport \"testing\"\n\n"+
+		"func TestCheckout(t *testing.T) {\n\t_ = t\n\t_ = deploymentAddress\n}\n")
+	fake := &fakeModulesGo{root: root, answers: map[string]checkAnswer{
+		"vet -tags=deployed .": {recording: "vet_deployed.txt", exit: 1},
+	}}
+	result := runChecksStep(t, root, fake, func(stepContext *steward.Context) error {
+		return VetModules(stepContext, ModulesPlan{Modules: []string{"."}, Tags: []string{IntegrationTag},
+			VetTags: [][]string{{WebBrowserTag}, {DeployedTag}}})
+	})
+	expectEqual(t, "the go commands", fake.commands(), []string{
+		".: go vet -tags=integration ./...",
+		".: go vet -tags=web_browser ./...",
+		".: go vet -tags=deployed ./...",
+	})
+	expectEqual(t, "the units", result.units(), []string{
+		". Passed", ". -tags=web_browser Passed", ". -tags=deployed Failed",
+	})
+	expectEqual(t, "the findings", result.findings(), []string{
+		"checkout_deployed_test.go:9:9 Vet undefined: deploymentAddress",
+	})
+	saidFailures := []string{}
+	for _, failure := range result.failures() {
+		saidFailures = append(saidFailures, said(failure))
+	}
+	expectEqual(t, "the Failures", saidFailures, []string{
+		". -tags=deployed | - | go vet found problems in . with -tags=deployed | go vet -tags=deployed ./...",
+	})
+	if result.exit != 1 || !errors.Is(result.answered, steward.ErrStepFailed) {
+		t.Errorf("the run exited %d and VetModules answered %v, want 1 and ErrStepFailed", result.exit, result.answered)
+	}
+}
+
+// TestATestFileNegatingATierTagIsAFinding reads each judged module's test files for a build constraint that negates a
+// tier's tag, which would drop the file out of verify's go tests, built with it: each is a TierTag Finding at its
+// constraint's line and its module a Failure, though go vet passes, so the step fails. A test file that names a tier's
+// tag beside a platform, a file that isn't a test, and one under testdata are left alone, and a nested module's file is
+// read once, as its own module's.
+func TestATestFileNegatingATierTagIsAFinding(t *testing.T) {
+	t.Parallel()
+	root := packagesWorkspace(t)
+	negating := "// The fast half, built only without the tag.\n\n//go:build !integration\n\npackage lib\n"
+	writeFixture(t, root, "lib/fast_test.go", negating)
+	writeFixture(t, root, "lib/mac_test.go", "//go:build darwin && integration\n\npackage lib\n")
+	writeFixture(t, root, "lib/fast.go", "//go:build !integration\n\npackage lib\n")
+	writeFixture(t, root, "lib/testdata/fixture_test.go", negating)
+	writeFixture(t, root, "tools/linter/browser_test.go", "//go:build !(web_browser || deployed)\n\npackage linter\n")
+	fake := &fakeModulesGo{root: root, answers: map[string]checkAnswer{}}
+	result := runChecksStep(t, root, fake, func(stepContext *steward.Context) error {
+		return VetModules(stepContext, ModulesPlan{Tags: []string{IntegrationTag}})
+	})
+	expectEqual(t, "the findings", result.findings(), []string{
+		`lib/fast_test.go:3:1 TierTag the build constraint "//go:build !integration" negates the tier tag integration, ` +
+			"so this test file drops out of every go built with it, verify's go tests among them, and its tests never " +
+			"run there; a test file of a tier names its tag, and a Unit test file names none",
+		`tools/linter/browser_test.go:1:1 TierTag the build constraint "//go:build !(web_browser || deployed)" negates ` +
+			"the tier tags web_browser and deployed, so this test file drops out of every go built with it, verify's go " +
+			"tests among them, and its tests never run there; a test file of a tier names its tag, and a Unit test " +
+			"file names none",
+	})
+	saidFailures := []string{}
+	for _, failure := range result.failures() {
+		saidFailures = append(saidFailures, said(failure))
+	}
+	expectEqual(t, "the Failures", saidFailures, []string{
+		". | - | . holds test files that negate a tier's tag, so verify, whose go tests are built with it, leaves " +
+			"them out | -",
+		"tools | - | tools holds test files that negate a tier's tag, so verify, whose go tests are built with it, " +
+			"leaves them out | -",
+	})
+	expectEqual(t, "the units", result.units(), []string{". Passed", "tools Passed"})
+	if result.exit != 1 || !errors.Is(result.answered, steward.ErrStepFailed) {
+		t.Errorf("the run exited %d and VetModules answered %v, want 1 and ErrStepFailed", result.exit, result.answered)
+	}
+}
+
+// TestAModulesPlanWhoseTagsGoCantBeHandedIsRefused refuses, before any go runs, a modules plan whose tags go can't be
+// handed as one word, whose flags hand go tags of their own, which would replace its Tags, or whose VetTags name an
+// empty set, the plan's own Tags, or one set twice, in any order.
+func TestAModulesPlanWhoseTagsGoCantBeHandedIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		name string
+		plan ModulesPlan
+		says string
+	}{
+		{"tags among the flags", ModulesPlan{Flags: []string{"-tags", IntegrationTag}}, "the plan's flags hand go -tags"},
+		{"a tag with a dash", ModulesPlan{Tags: []string{"web-browser"}}, `the plan's tag "web-browser" isn't a build tag`},
+		{"an empty set", ModulesPlan{VetTags: [][]string{{}}}, "the plan's VetTags name an empty set"},
+		{"the plan's own tags", ModulesPlan{Tags: []string{IntegrationTag, "planted"},
+			VetTags: [][]string{{"planted", IntegrationTag}}}, "the plan's VetTags name the set integration,planted, " +
+			"which the plan vets with already"},
+		{"a set twice", ModulesPlan{VetTags: [][]string{{DeployedTag}, {DeployedTag}}},
+			"the plan's VetTags name the set deployed, which the plan vets with already"},
+		{"a set's tag twice", ModulesPlan{VetTags: [][]string{{DeployedTag, DeployedTag}}},
+			"a set of the plan's VetTags tags name deployed twice"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			root := fixtureWorkspace(t)
+			fake := &fakeModulesGo{root: root, answers: map[string]checkAnswer{}}
+			result := runChecksStep(t, root, fake, func(stepContext *steward.Context) error {
+				return VetModules(stepContext, row.plan)
+			})
+			if result.answered == nil || !strings.Contains(result.answered.Error(), row.says) {
+				t.Errorf("VetModules answered %v, want a refusal saying %q", result.answered, row.says)
+			}
+			if commands := fake.commands(); len(commands) > 0 {
+				t.Errorf("a plan go can't be handed ran %q", commands)
+			}
+		})
 	}
 }
 

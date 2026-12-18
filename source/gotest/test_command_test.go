@@ -426,7 +426,7 @@ func TestACommandThatCantBeUsedRefusesTheStepBeforeAnyTest(t *testing.T) {
 }
 
 // A plan that asks what the command can't carry answers an error before any go test runs, naming it: a directory to
-// run in, flags of its own, a pass's -skip, a bound on test logs the command keeps no work directory for, an
+// run in, tags, flags of its own, a pass's -skip, a bound on test logs the command keeps no work directory for, an
 // uncarried package that names none, a package told twice, or an empty test. So does a plan naming tests the command
 // can't carry that can't be told apart from the rest: of a package with no shard row, whose listing names nothing,
 // or of one a race token's own run or a pass selects tests of.
@@ -450,6 +450,8 @@ func TestAPlanTheCommandCantCarryRunsNothing(t *testing.T) {
 	}{
 		{"a directory", func(plan *Plan) { plan.Directory = "module" }, 1, "run in module"},
 		{"flags", func(plan *Plan) { plan.Flags = []string{"-work"} }, 1, "the flags -work"},
+		{"tags", func(plan *Plan) { plan.Tags = []string{"planted", IntegrationTag} }, 1,
+			"builds with the tags integration,planted, and a runner's go-test command carries -race and -run alone"},
 		{"a pass's skip", func(plan *Plan) {
 			plan.Passes = []Pass{{Name: "wave 1", Packages: []string{betaPackage}, Skip: "TestHalf"}}
 		}, 1, `"wave 1" skips TestHalf`},

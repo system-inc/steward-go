@@ -400,7 +400,8 @@ func shardIndexes(indexes []int) string {
 	return strings.Join(said[:len(said)-1], ", ") + " and " + said[len(said)-1]
 }
 
-// planFlags are the flags every go test of the plan gets after its subcommand: its timeout, its count, and its own.
+// planFlags are the flags every go test of the plan gets after its subcommand: its timeout, its count, its tags as one
+// word (tagsArguments), and its own. Every go test the plan runs starts from these, so its tags reach each one.
 func planFlags(plan Plan) []string {
 	flags := []string{}
 	if plan.Timeout > 0 {
@@ -409,6 +410,7 @@ func planFlags(plan Plan) []string {
 	if plan.CountOnce {
 		flags = append(flags, "-count=1")
 	}
+	flags = append(flags, tagsArguments(plan.Tags)...)
 	return append(flags, plan.Flags...)
 }
 
