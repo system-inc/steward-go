@@ -14,8 +14,8 @@ import (
 
 // The preflight kit: steps a project adds to its Preflight phase, beside the library's own FirstParent, so a change
 // that can't be integrated stops in seconds, before the slow work. Each reads the change as FirstParent does, from
-// git's own files with no git on the machine: STEWARD_CHANGE_COMMIT, or the checkout's HEAD when that is unset, its
-// history STEWARD_GIT_REPOSITORY's, or the checkout's when that is unset. A history the reader can't read whole is a
+// git's own files with no git on the machine: the commit judged (commitJudged), its history STEWARD_GIT_REPOSITORY's,
+// or the checkout's when that is unset. A history the reader can't read whole is a
 // refusal, never a pass, since the runner handed it; what the change itself records is the change's, and a check it
 // breaks fails.
 
@@ -84,25 +84,49 @@ type changeHistory struct {
 	source string
 }
 
-// readChangeHistory finds the change and its history: STEWARD_CHANGE_COMMIT, or the checkout's HEAD when that is unset,
-// in STEWARD_GIT_REPOSITORY's repository, or the checkout's when that is unset. Either missing is a refusal, but for a
-// change STEWARD_GIT_REPOSITORY's repository is behind on, which holds the run.
+// readChangeHistory finds the change and its history: the commit judged (commitJudged), in STEWARD_GIT_REPOSITORY's
+// repository, or the checkout's when that is unset. Either missing is a refusal, but for a change
+// STEWARD_GIT_REPOSITORY's repository is behind on, which holds the run.
 func readChangeHistory(stepContext *Context) (changeHistory, error) {
-	change := stepContext.changeCommitInput()
-	if change == nil {
-		change = readHead(stepContext.WorkingDirectory)
-	}
-	if change == nil {
-		return changeHistory{}, Refuse(fmt.Sprintf("%s is unset and the checkout's HEAD can't be read, so there is no change to judge", VariableChangeCommit))
+	change, failure := commitJudged(stepContext)
+	if failure != nil {
+		return changeHistory{}, failure
 	}
 	gitDirectory, source, found := stepGitDirectory(stepContext)
 	if !found {
-		return changeHistory{}, Refuse(fmt.Sprintf("the checkout holds no git directory and %s is unset, so the change %s can't be read", VariableGitRepository, *change))
+		return changeHistory{}, Refuse(fmt.Sprintf("the checkout holds no git directory and %s is unset, so the change %s can't be read", VariableGitRepository, change))
 	}
-	if behind := changeBehind(stepContext.WorkingDirectory, stepContext.GitRepository(), *change); behind != nil {
+	if behind := changeBehind(stepContext.WorkingDirectory, stepContext.GitRepository(), change); behind != nil {
 		return changeHistory{}, behind
 	}
-	return changeHistory{change: *change, gitDirectory: gitDirectory, source: source}, nil
+	return changeHistory{change: change, gitDirectory: gitDirectory, source: source}, nil
+}
+
+// commitJudged is the commit a step reads as the change (libraries/nexus/source/steward/contract/Commands.md, Inputs):
+// STEWARD_CHANGE_COMMIT when it is set. Otherwise, on a run that judges the base itself, a Warm, a ReleaseCandidate or
+// a Local run of one commit, it is STEWARD_BASE_COMMIT when that is set, since the runner names the commit there and
+// may lay its tree with no .git to read a HEAD from. Otherwise it is the checkout's HEAD. An Integrate or a Preview
+// never takes its base as the change, since the base is what the change's first parent must be, and an Integrated run
+// judges the checkout it integrated. Finding none is a refusal naming each variable that would have named the commit.
+func commitJudged(stepContext *Context) (string, error) {
+	if change := stepContext.changeCommitInput(); change != nil {
+		return *change, nil
+	}
+	judgesBase := false
+	switch stepContext.RunReason() {
+	case report.RunReasonWarm, report.RunReasonReleaseCandidate, report.RunReasonLocal:
+		judgesBase = true
+		if base := stepContext.BaseCommit(); base != nil {
+			return *base, nil
+		}
+	}
+	if head := readHead(stepContext.WorkingDirectory); head != nil {
+		return *head, nil
+	}
+	if judgesBase {
+		return "", Refuse(fmt.Sprintf("%s and %s are unset and the checkout's HEAD can't be read, so there is no commit to judge", VariableChangeCommit, VariableBaseCommit))
+	}
+	return "", Refuse(fmt.Sprintf("%s is unset and the checkout's HEAD can't be read, so there is no change to judge", VariableChangeCommit))
 }
 
 // stepGitDirectory is the git directory a step reads history from: STEWARD_GIT_REPOSITORY's, or the checkout's when

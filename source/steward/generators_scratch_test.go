@@ -481,16 +481,30 @@ func TestInPlaceGeneratorInScratchFailsAnOwnedLink(t *testing.T) {
 // there is no change to copy or its history doesn't read whole, and the tool never runs.
 func TestInPlaceGeneratorInScratchRefusesWithoutAHistory(t *testing.T) {
 	t.Parallel()
-	t.Run("NoChange", func(t *testing.T) {
-		t.Parallel()
-		root, _ := scratchCheckout(t, changeFiles, changeFiles)
-		fake := &scratchTool{}
-		ran := runGeneratorCommand(t, root, nil, fake.runner(), tablesInScratch())
-		expectScratchRun(t, ran, 2, "Started Generated", "Ended Generated Skipped", "End Refused")
-		if !strings.Contains(ran.stderr, "no change to judge") || len(fake.ran()) != 0 {
-			t.Errorf("ran %q, standard error:\n%s", fake.ran(), ran.stderr)
-		}
-	})
+	// A run that would judge the base names both variables, since either would have named the commit; an Integrate
+	// never takes its base as the change, so it names the change commit alone.
+	for _, given := range []struct {
+		name      string
+		variables map[string]string
+		saying    string
+	}{
+		{name: "NoChangeOnLocal", saying: "STEWARD_CHANGE_COMMIT and STEWARD_BASE_COMMIT are unset and the checkout's HEAD can't be read, so there is no commit to judge"},
+		{name: "NoChangeOnWarm", variables: map[string]string{"STEWARD_RUN_REASON": "Warm"},
+			saying: "STEWARD_CHANGE_COMMIT and STEWARD_BASE_COMMIT are unset and the checkout's HEAD can't be read, so there is no commit to judge"},
+		{name: "NoChangeOnIntegrate", variables: map[string]string{"STEWARD_RUN_REASON": "Integrate"},
+			saying: "STEWARD_CHANGE_COMMIT is unset and the checkout's HEAD can't be read, so there is no change to judge"},
+	} {
+		t.Run(given.name, func(t *testing.T) {
+			t.Parallel()
+			root, _ := scratchCheckout(t, changeFiles, changeFiles)
+			fake := &scratchTool{}
+			ran := runGeneratorCommand(t, root, given.variables, fake.runner(), tablesInScratch())
+			expectScratchRun(t, ran, 2, "Started Generated", "Ended Generated Skipped", "End Refused")
+			if !strings.Contains(ran.stderr, given.saying) || len(fake.ran()) != 0 {
+				t.Errorf("ran %q, want it refused saying %q, standard error:\n%s", fake.ran(), given.saying, ran.stderr)
+			}
+		})
+	}
 	t.Run("MissingBlob", func(t *testing.T) {
 		t.Parallel()
 		root, gitDirectory := writeCheckout(t, "")
@@ -505,6 +519,69 @@ func TestInPlaceGeneratorInScratchRefusesWithoutAHistory(t *testing.T) {
 			t.Errorf("ran %q, standard error:\n%s", fake.ran(), ran.stderr)
 		}
 	})
+}
+
+// TestInPlaceGeneratorInScratchJudgesTheBase judges the base itself on a run that names it with no change commit, a
+// Warm, a ReleaseCandidate and a Local run of one commit, in a checkout laid with no .git, as a runner may lay the
+// base, its history STEWARD_GIT_REPOSITORY's: the tool runs in a tree copied from the base and the step passes, and
+// the checkout is left as it was.
+func TestInPlaceGeneratorInScratchJudgesTheBase(t *testing.T) {
+	t.Parallel()
+	for _, runReason := range []string{"Warm", "ReleaseCandidate", "Local"} {
+		t.Run(runReason, func(t *testing.T) {
+			t.Parallel()
+			history, gitDirectory := writeCheckout(t, "")
+			base := (&objectWriter{t: t, gitDirectory: gitDirectory}).commit("area: tables", changeFiles)
+			root := t.TempDir()
+			var seen string
+			fake := &scratchTool{does: func(directory string) int {
+				content, failure := os.ReadFile(filepath.Join(directory, "tables", "table.txt"))
+				seen = fmt.Sprintf("%q %v", content, failure)
+				return 0
+			}}
+			ran := runGeneratorCommand(t, root, map[string]string{
+				"STEWARD_RUN_REASON": runReason, "STEWARD_BASE_COMMIT": base, "STEWARD_GIT_REPOSITORY": history,
+			}, fake.runner(), tablesInScratch())
+			expectScratchRun(t, ran, 0, "Started Generated", "Ended Generated Passed", "End Passed")
+			if want := `"table\n" <nil>`; seen != want {
+				t.Errorf("the tool read tables/table.txt as %s, want the base's, %s", seen, want)
+			}
+			expectRanInScratch(t, fake, root)
+			if held, failure := os.ReadDir(root); failure != nil || len(held) != 0 {
+				t.Errorf("the checkout holds %v, %v, want it left empty", held, failure)
+			}
+		})
+	}
+}
+
+// TestInPlaceGeneratorInScratchNeverJudgesTheBaseAsTheChange judges the checkout's HEAD on an Integrate or a Preview
+// with a base and no change commit, never the base, since the base is what the change's first parent must be: the
+// tool reads the merge's table, not the base's.
+func TestInPlaceGeneratorInScratchNeverJudgesTheBaseAsTheChange(t *testing.T) {
+	t.Parallel()
+	for _, runReason := range []string{"Integrate", "Preview"} {
+		t.Run(runReason, func(t *testing.T) {
+			t.Parallel()
+			root, gitDirectory := writeCheckout(t, "")
+			writer := &objectWriter{t: t, gitDirectory: gitDirectory}
+			base := writer.commit("The base", withFiles(changeFiles, map[string]committedFile{"tables/table.txt": regular("base\n")}))
+			merge := writer.write(objectCommit, commitOn(writer.tree(changeFiles, ""), "Merge the tables", base))
+			if failure := os.WriteFile(filepath.Join(gitDirectory, "HEAD"), []byte(merge+"\n"), 0o644); failure != nil {
+				t.Fatal(failure)
+			}
+			var seen string
+			fake := &scratchTool{does: func(directory string) int {
+				content, failure := os.ReadFile(filepath.Join(directory, "tables", "table.txt"))
+				seen = fmt.Sprintf("%q %v", content, failure)
+				return 0
+			}}
+			ran := runGeneratorCommand(t, root, map[string]string{"STEWARD_RUN_REASON": runReason, "STEWARD_BASE_COMMIT": base}, fake.runner(), tablesInScratch())
+			expectScratchRun(t, ran, 0, "Started FirstParent", "Ended FirstParent Passed", "Started Generated", "Ended Generated Passed", "End Passed")
+			if want := `"table\n" <nil>`; seen != want {
+				t.Errorf("the tool read tables/table.txt as %s, want the merge's, %s", seen, want)
+			}
+		})
+	}
 }
 
 // TestInPlaceGeneratorGeneratesInTheRoot runs the tool in the real tree on generate, as generate exists to write it,

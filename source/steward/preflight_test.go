@@ -285,6 +285,30 @@ func TestSubmodulesPinnedFailsWhatIsntAGitlink(t *testing.T) {
 	expectFailedSaying(t, runPreflight(t, unreadable, nil, SubmodulesPinned("Check")), "a .gitmodules git can't read", "a quote isn't closed")
 }
 
+// TestSubmodulesPinnedJudgesTheBaseOnWarm reads the base as the change on a Warm with no change commit, in a checkout
+// laid with no .git, its history STEWARD_GIT_REPOSITORY's: a base whose submodules are gitlinks passes, and one
+// recording a submodule as a symlink fails naming it, so the base's own tree was read.
+func TestSubmodulesPinnedJudgesTheBaseOnWarm(t *testing.T) {
+	t.Parallel()
+	pinned := pinnedCheckout(t, func(gitDirectory string) []gitTreeEntry {
+		return withGitmodules(t, gitDirectory, "[submodule \"tools\"]\n\tpath = tools\n", gitTreeEntry{mode: gitlinkMode, name: "tools", object: exampleGitlink})
+	})
+	unpinned := pinnedCheckout(t, func(gitDirectory string) []gitTreeEntry {
+		link := writeLoose(t, gitDirectory, objectBlob, []byte("../elsewhere/tools"))
+		return withGitmodules(t, gitDirectory, "[submodule \"tools\"]\n\tpath = tools\n", gitTreeEntry{mode: "120000", name: "tools", object: link})
+	})
+	warmOn := func(history string) map[string]string {
+		base := readHead(history)
+		if base == nil {
+			t.Fatalf("the history %s holds no HEAD", history)
+			return nil
+		}
+		return map[string]string{"STEWARD_RUN_REASON": "Warm", "STEWARD_BASE_COMMIT": *base, "STEWARD_GIT_REPOSITORY": history}
+	}
+	expectObjects(t, runPreflight(t, t.TempDir(), warmOn(pinned), SubmodulesPinned("Check")), checkPassed...)
+	expectFailedSaying(t, runPreflight(t, t.TempDir(), warmOn(unpinned), SubmodulesPinned("Check")), "tools: recorded as a symlink, mode 120000")
+}
+
 // TestSubmodulesPinnedRefusesATreeItCantRead refuses a change whose tree the history doesn't hold.
 func TestSubmodulesPinnedRefusesATreeItCantRead(t *testing.T) {
 	t.Parallel()
