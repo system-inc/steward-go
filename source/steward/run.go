@@ -111,6 +111,9 @@ type commandRun struct {
 	// changeTree is the change's tree, copied read-only on the first step that asks for it, and removed as the run
 	// ends.
 	changeTree changeTreeCopy
+	// stepsRan are the steps started this run, in the order each started, for the Failure of a copied tree that changed
+	// to name. Only the run's own goroutine reads or writes them.
+	stepsRan []Step
 	// countedMutex guards findings and failures, and is held across the write of a Finding or a Failure, so what is
 	// counted is what the report holds, whichever goroutine writes.
 	countedMutex sync.Mutex
@@ -521,17 +524,32 @@ func (run *commandRun) runSteps(steps []Step) report.Outcome {
 	// run Replayed, and otherwise runs and keeps one once it passes. Its key names the toolchains the Machine read.
 	run.lookUpVerdict(commandContext, steps)
 
+	// The change's copied tree is checked once the last step that judges has ended, before any measurement on a verify
+	// after it, which judges nothing, so what a later step does to the tree changes no verdict, and before the
+	// Integration, which a tree that changed holds back. A command of measurements on a verify alone judges nothing, so
+	// it checks nothing.
+	lastJudging := -1
+	for index, step := range steps {
+		if !run.measuresOnVerify(step.Phase) {
+			lastJudging = index
+		}
+	}
 	outcome := report.OutcomePassed
+	checked := false
 	for index := 0; index < len(steps); {
 		// Steps declared alongside each other run at once only while nothing has ended the run and no verdict answers
 		// it, since otherwise every one of them ends as a step run alone would.
 		if group := alongsideGroup(steps, index); len(group) > 1 && outcome == report.OutcomePassed && commandContext.Err() == nil && run.replayedFrom == "" {
 			outcome = run.runAlongside(commandContext, group)
 			index += len(group)
-			continue
+		} else {
+			outcome = run.stepOrSkip(commandContext, steps[index], outcome)
+			index++
 		}
-		outcome = run.stepOrSkip(commandContext, steps[index], outcome)
-		index++
+		if !checked && lastJudging >= 0 && index > lastJudging {
+			checked = true
+			outcome = run.checkChangeTree(outcome)
+		}
 	}
 	// Every step has ended, so nothing more is counted, and an Integration, which nothing but End may follow, is still
 	// to come.
@@ -746,6 +764,7 @@ func (run *commandRun) startStep(commandContext context.Context, step Step, lane
 		run:              run,
 		lane:             lane,
 	}
+	run.stepsRan = append(run.stepsRan, step)
 	if lane == nil {
 		run.write(report.StepStarted{Name: step.Name, Phase: step.Phase})
 	} else {

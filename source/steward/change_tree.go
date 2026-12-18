@@ -1,6 +1,7 @@
 package steward
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -36,6 +37,9 @@ type changeTreeCopy struct {
 	// files are the paths of every file and link the copy laid, a submodule's under its full path, in the order and
 	// bytes `git ls-files -z --recurse-submodules` lists them for the change, set once the copy is whole.
 	files []string
+	// laid is what the copy held as it was laid, nil until it is whole, for the run to check it against once the last
+	// step that judges has ended (checkChangeTree).
+	laid *copyDigest
 	// manifestAsked is true once a step asked for the list of files written out, and manifest is the file it was
 	// written to, or manifestFailure the hold its write answered, shared by every ask after.
 	manifestAsked   bool
@@ -70,7 +74,9 @@ func (stepContext *Context) ChangeCommit() (string, bool) {
 // folds case and a copy past its bounds (CopiedTreeFilesMost, CopiedTreeBytesMost, CopiedTreePathBytesMost,
 // CopiedTreeDepthMost) among them; and each submodule is copied at its gitlink from objects the history holds, a commit
 // it doesn't hold refused and never fetched. A change the history doesn't hold is refused, naming it, but for one
-// STEWARD_GIT_REPOSITORY's repository is behind on, which holds the run, naming it.
+// STEWARD_GIT_REPOSITORY's repository is behind on, which holds the run, naming it. The run records what the copy holds
+// as it is laid, and once the last step that judges has ended, a path changed, added or removed since, by a tool that
+// gave itself a mode back, fails the run, naming the path (checkChangeTree).
 //
 // A tree that can't be copied answers a refusal (exit 2), and one the machine can't write, a scratch it can't make
 // among them, or a change STEWARD_GIT_REPOSITORY's repository is behind on, answers a hold (NotNow, 75). Either ends
@@ -206,12 +212,14 @@ func (copied *changeTreeCopy) copyOnce(stepContext *Context, change string) erro
 	copied.scratch = scratch
 	directory := filepath.Join(scratch, changeTreeName)
 	// Each file and link is listed as the copy lays it, and a directory or a gitlink, which git lists none of, isn't;
-	// the gitlinks are kept to order the list by.
-	files, gitlinks := []string{}, []string{}
-	listFile := func(entry TreeEntry, _ []byte) error {
+	// the gitlinks are kept to order the list by. Each file's and link's bytes are hashed while the copy holds them,
+	// so the check after the last step that judges reads back only what it finds changed.
+	files, gitlinks, sums := []string{}, []string{}, map[string][sha256.Size]byte{}
+	listFile := func(entry TreeEntry, content []byte) error {
 		switch entry.Mode {
 		case ModeRegular, ModeExecutable, ModeSymlink:
 			files = append(files, entry.Path)
+			sums[entry.Path] = sha256.Sum256(content)
 		case ModeGitlink:
 			gitlinks = append(gitlinks, entry.Path)
 		}
@@ -228,6 +236,11 @@ func (copied *changeTreeCopy) copyOnce(stepContext *Context, change string) erro
 	case failure != nil:
 		return Refuse(fmt.Sprintf("the change %s's tree can't be copied from %s: %v", change, source, failure))
 	}
+	entries, unreadable := readCopiedEntries(directory)
+	if len(unreadable) > 0 {
+		return NotNow(fmt.Sprintf("the change %s's copied tree can't be read back to record what it holds, at %s", change, unreadable[0]))
+	}
+	copied.laid = &copyDigest{entries: entries, sums: sums}
 	// The tree's path is said nowhere, as the project's root isn't, so it comes out of every text.
 	stepContext.run.addCopiedRoots(rootsOf(directory))
 	sortAsGitLists(files, gitlinks)
