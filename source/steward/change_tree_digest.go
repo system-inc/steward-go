@@ -20,9 +20,10 @@ import (
 // message holds.
 const changedPathsNamedMost = 10
 
-// copiedEntry is what one path of the change's copied tree held as the copy was laid, or holds as it is checked: its
-// mode, and the size and times by which a path whose bytes are unchanged is known without reading them.
-type copiedEntry struct {
+// fileEntry is what one path held when it was read, as the change's copied tree held it as the copy was laid or a file
+// of the project's tree as a step's key read it, or holds as it is checked: its mode, and the size and times by which
+// a path whose bytes are unchanged is known without reading them.
+type fileEntry struct {
 	mode     fs.FileMode
 	size     int64
 	modified time.Time
@@ -31,17 +32,33 @@ type copiedEntry struct {
 	statusChanged time.Time
 }
 
+// fileEntryOf is the entry information says of its path.
+func fileEntryOf(information fs.FileInfo) fileEntry {
+	return fileEntry{
+		mode:          information.Mode(),
+		size:          information.Size(),
+		modified:      information.ModTime(),
+		statusChanged: statusChangedAt(information),
+	}
+}
+
+// sameSizeAndTimes says whether entry's size and times are earlier's, so the path still holds the bytes it held then
+// without them being read: a write that sets the modification time back still moves the status change time.
+func (entry fileEntry) sameSizeAndTimes(earlier fileEntry) bool {
+	return entry.size == earlier.size && entry.modified.Equal(earlier.modified) && entry.statusChanged.Equal(earlier.statusChanged)
+}
+
 // copyDigest is what the change's copied tree held as it was laid: the entry of every path, the tree's root as `.`, and
 // the sha256 of each file's and link's bytes, taken as the copy wrote them.
 type copyDigest struct {
-	entries map[string]copiedEntry
+	entries map[string]fileEntry
 	sums    map[string][sha256.Size]byte
 }
 
 // readCopiedEntries reads the entry of every path under directory, the directory itself as `.`, never following a
 // link, and answers too the paths that couldn't be read, in the order the walk met them.
-func readCopiedEntries(directory string) (map[string]copiedEntry, []string) {
-	entries, unreadable := map[string]copiedEntry{}, []string{}
+func readCopiedEntries(directory string) (map[string]fileEntry, []string) {
+	entries, unreadable := map[string]fileEntry{}, []string{}
 	// Ignored: the walk answers nothing of its own, since every failure it meets is kept in unreadable and walked past.
 	_ = filepath.WalkDir(directory, func(place string, entry fs.DirEntry, failure error) error {
 		path := "."
@@ -57,12 +74,7 @@ func readCopiedEntries(directory string) (map[string]copiedEntry, []string) {
 			unreadable = append(unreadable, path)
 			return nil
 		}
-		entries[path] = copiedEntry{
-			mode:          information.Mode(),
-			size:          information.Size(),
-			modified:      information.ModTime(),
-			statusChanged: statusChangedAt(information),
-		}
+		entries[path] = fileEntryOf(information)
 		return nil
 	})
 	return entries, unreadable
@@ -95,7 +107,7 @@ func (copied *changeTreeCopy) changedPaths() []string {
 		case now.mode != laid.mode:
 			changes[path] = "changed"
 		case laid.mode.IsDir():
-		case now.size == laid.size && now.modified.Equal(laid.modified) && now.statusChanged.Equal(laid.statusChanged):
+		case now.sameSizeAndTimes(laid):
 		default:
 			sum, summed := copied.laid.sums[path]
 			if !summed || failure != nil || !holdsBytes(root, path, now, sum) {
@@ -127,7 +139,7 @@ func (copied *changeTreeCopy) changedPaths() []string {
 
 // holdsBytes says whether the file or link at path in the tree root opens, whose entry is now, still holds the bytes
 // whose sha256 is sum.
-func holdsBytes(root *os.Root, path string, now copiedEntry, sum [sha256.Size]byte) bool {
+func holdsBytes(root *os.Root, path string, now fileEntry, sum [sha256.Size]byte) bool {
 	name := filepath.FromSlash(path)
 	switch {
 	case now.mode.Type() == fs.ModeSymlink:
@@ -148,6 +160,15 @@ func holdsBytes(root *os.Root, path string, now copiedEntry, sum [sha256.Size]by
 	return false
 }
 
+// namedAtMost is changes joined by commas, the first most of them named and the rest counted.
+func namedAtMost(changes []string, most int) string {
+	said := changes[:min(len(changes), most)]
+	if len(changes) > most {
+		said = append(slices.Clone(said), fmt.Sprintf("and %d more", len(changes)-most))
+	}
+	return strings.Join(said, ", ")
+}
+
 // checkChangeTree fails a run whose copy of the change's tree no longer holds what was laid, once the last step that
 // judges has ended, with a Failure naming each path that changed, up to changedPathsNamedMost, and the steps that ran,
 // since any of them may have written it and a later step judged what it wrote. It answers what that leaves the run's
@@ -162,17 +183,13 @@ func (run *commandRun) checkChangeTree(outcome report.Outcome) report.Outcome {
 	if len(changes) == 0 {
 		return outcome
 	}
-	said := changes[:min(len(changes), changedPathsNamedMost)]
-	if len(changes) > changedPathsNamedMost {
-		said = append(slices.Clone(said), fmt.Sprintf("and %d more", len(changes)-changedPathsNamedMost))
-	}
 	names := make([]string, 0, len(run.stepsRan))
 	for _, step := range run.stepsRan {
 		names = append(names, step.Name)
 	}
 	message := fmt.Sprintf(
 		"the change's copied tree changed while the run ran, so a step may have judged bytes that aren't the change's: %s; the steps that ran: %s",
-		strings.Join(said, ", "), strings.Join(names, ", "),
+		namedAtMost(changes, changedPathsNamedMost), strings.Join(names, ", "),
 	)
 	fmt.Fprintf(run.environment.StandardError, "steward %s: %s\n", run.invocation.word, run.relative(message))
 	// A Failure names a step of the report, and the copy is laid only by a step that ran, so the last that ran is

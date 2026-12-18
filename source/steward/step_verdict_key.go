@@ -58,6 +58,10 @@ type StepVerdictSources struct {
 	// neither tracks nor ignores, in root's repository and through each submodule checked out under it, relative to the
 	// root with forward slashes, sorted by code point.
 	Files []string
+	// ListFiles lists the tree's files again as Files lists them, bounded ending with the command's deadline. A step
+	// that ran green is held to it before its verdict is kept, so a file the step added under its globs is seen. Nil
+	// lists none, and a step that declares globs keeps nothing.
+	ListFiles func(bounded context.Context) ([]string, error)
 	// StoreRoot is the directory whose .cache/steward/verdicts/steps keeps the step verdicts when
 	// STEWARD_VERDICTS_DIRECTORY is unset: the main checkout of the project's repository (stepVerdictStoreRoot), or
 	// the project's own root when the repository's shared directory has no working tree, as a bare repository's
@@ -363,14 +367,18 @@ func isInsideRoot(relative string) bool {
 	return relative != "" && !path.IsAbs(cleaned) && cleaned != ".." && !strings.HasPrefix(cleaned, "../")
 }
 
-// treeDigests are the digests of files under one root, each read once however many lines hold it.
+// treeDigests are the digests of files under one root, each read once however many lines hold it, with the entry each
+// file had as it was read, by which a later look tells a file that still holds those bytes without reading it again.
 type treeDigests struct {
 	root    string
 	digests map[string]string
+	// entries are each file's entry, taken just before its bytes were read, so a write between the two is seen later
+	// as a moved entry. A file that wasn't there has none.
+	entries map[string]fileEntry
 }
 
 func newTreeDigests(root string) *treeDigests {
-	return &treeDigests{root: root, digests: map[string]string{}}
+	return &treeDigests{root: root, digests: map[string]string{}, entries: map[string]fileEntry{}}
 }
 
 // digest is the sha256 of the file at file, relative to the root with forward slashes, or missing when there is no
@@ -379,12 +387,50 @@ func (digests *treeDigests) digest(file string) string {
 	if known, found := digests.digests[file]; found {
 		return known
 	}
+	place := filepath.Join(digests.root, filepath.FromSlash(file))
+	// The entry is the link's target's, as the read below reads the target.
+	if information, failure := os.Stat(place); failure == nil {
+		digests.entries[file] = fileEntryOf(information)
+	}
 	digest := missingDigest
-	if content, failure := os.ReadFile(filepath.Join(digests.root, filepath.FromSlash(file))); failure == nil {
+	if content, failure := os.ReadFile(place); failure == nil {
 		digest = sha256Text(content)
 	}
 	digests.digests[file] = digest
 	return digest
+}
+
+// changeOf is how file, relative to the root with forward slashes, no longer holds what digest read of it, read fresh
+// from the disk, or empty when it holds the same: removed when it is gone, added when it is there and wasn't, and
+// changed when its mode or its bytes differ or it can't be read. A file whose size and times are as they were holds
+// the same bytes, so only one whose size or a time moved is read again, through root, and with root nil, a tree that
+// couldn't be opened, such a file counts as changed. A file digest never read is read now, and holds what it holds.
+func (digests *treeDigests) changeOf(file string, root *os.Root) string {
+	digest := digests.digest(file)
+	was, present := digests.entries[file]
+	information, failure := os.Stat(filepath.Join(digests.root, filepath.FromSlash(file)))
+	switch {
+	case failure != nil && !present:
+		return ""
+	case errors.Is(failure, fs.ErrNotExist):
+		return "removed"
+	case failure != nil:
+		return "changed"
+	case !present:
+		return "added"
+	}
+	now := fileEntryOf(information)
+	if now.mode != was.mode {
+		return "changed"
+	}
+	if now.sameSizeAndTimes(was) {
+		return ""
+	}
+	sum, failure := hex.DecodeString(digest)
+	if root == nil || failure != nil || len(sum) != sha256.Size || !holdsBytes(root, file, now, [sha256.Size]byte(sum)) {
+		return "changed"
+	}
+	return ""
 }
 
 // sha256Text is the lowercase hex sha256 of content.
@@ -533,10 +579,10 @@ func stepReadsProblem(project Project, word string, step Step) error {
 }
 
 // ReadStepVerdictSources reads what a step verdict's key and store need from outside the steward, as FromProcess's
-// keeper does: the tree's files (listTreeFiles), where the store is kept and whether git ignores it there, what the
-// tree holds beside its commits (treeAgainstHead), what go env says, the release as `uname -r` says it, and the
-// steward's build as `go list -deps -json <package>` names it from the root for the package the root's go.mod names
-// on its steward tool line (goStewardPackage). Every program it runs is handed
+// keeper does: the tree's files (listTreeFiles), and a way to list them again after a step, where the store is kept
+// and whether git ignores it there, what the tree holds beside its commits (treeAgainstHead), what go env says, the
+// release as `uname -r` says it, and the steward's build as `go list -deps -json <package>` names it from the root for
+// the package the root's go.mod names on its steward tool line (goStewardPackage). Every program it runs is handed
 // variables, and nothing else of the process's, so go reads what the steps' go reads.
 func ReadStepVerdictSources(bounded context.Context, root string, variables map[string]string) (StepVerdictSources, error) {
 	files, failure := listTreeFiles(bounded, root, variables)
@@ -560,6 +606,7 @@ func ReadStepVerdictSources(bounded context.Context, root string, variables map[
 	sources := StepVerdictSources{
 		Files: files, StoreRoot: storeRoot, StoreIgnored: treeIgnores(bounded, storeRoot, variables, stepVerdictsDirectoryPath), Tree: treeAgainstHead(bounded, root, variables),
 		GoEnvironment: goEnvironment, Roots: roots, Release: release, ProgramDigest: pathProgramDigest(root, variables["PATH"]),
+		ListFiles: func(bounded context.Context) ([]string, error) { return listTreeFiles(bounded, root, variables) },
 	}
 	// A root whose go.mod names no one steward tool has no build to list, and its key says why (goBuildLines).
 	stewardPackage, failure := goStewardPackage(root)
