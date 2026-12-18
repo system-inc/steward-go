@@ -1,0 +1,2 @@
+# The steward keeps its verdicts here, which must never be a change in the tree it keys.
+/.cache/

@@ -41,6 +41,7 @@ var project = steward.Project{
 		{Name: "Names", Phase: report.PhaseCheck, Run: checkNames, Description: "no file of this repository's own names a project that uses this library"},
 		{Name: "Tests", Phase: report.PhaseTest, Run: runTests, Description: "every module's tests pass with the race detector, the library's and this steward's own, nexus's golden reports among them"},
 		{Name: "Launcher", Phase: report.PhaseTest, Run: runLauncherTests, Description: "release's npm launcher passes its tests under the pinned node"},
+		{Name: "Example", Phase: report.PhaseTest, Run: verifyExample, Description: "the smallest Go project built on this library, example/, passes its own verify, launched as go tool steward verify on this checkout's library"},
 	}},
 }
 
