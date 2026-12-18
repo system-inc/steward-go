@@ -257,6 +257,19 @@ func TestBinaries(directory string, run Go, packages []string, flags ...string) 
 	return binaries, directories, nil
 }
 
+// The causes CauseOfRerun reads from the record and the binaries alone, before any input a test log names: no record,
+// a package the listing left out, a binary new since, a binary changed. A rerun whose test log wasn't found still
+// reads each of these whole (ReadPackageRuns).
+const (
+	causeNoRecord      = "no record of the last run's test binaries, so no cause is read"
+	causeUnlisted      = "it wasn't listed this run, so no cause is read"
+	causeBinaryNew     = "its test binary is new since the last run"
+	causeBinaryChanged = "its test binary changed: its own code or a package it imports"
+)
+
+// causesReadWithoutLog are the causes above, which no test log enters.
+var causesReadWithoutLog = []string{causeNoRecord, causeUnlisted, causeBinaryNew, causeBinaryChanged}
+
 // goCacheVariables are the variables of go's own that move a test's cache lookup whatever the test reads: GOCACHE and
 // GOCACHEPROG choose the cache it is looked up in, and GOFLAGS carries go test's flags, which key the run. A test's log
 // never names them, since the go command reads them, not the test.
@@ -279,19 +292,19 @@ func CauseOfRerun(ran string, binaries map[string]string, last *RerunRecord, env
 	changed []string, read []string,
 ) string {
 	if last == nil {
-		return "no record of the last run's test binaries, so no cause is read"
+		return causeNoRecord
 	}
 	// A package the listing left out has no binary to compare, which isn't a binary that changed.
 	now, listed := binaries[ran]
 	if !listed {
-		return "it wasn't listed this run, so no cause is read"
+		return causeUnlisted
 	}
 	before, known := last.Binaries[ran]
 	if !known {
-		return "its test binary is new since the last run"
+		return causeBinaryNew
 	}
 	if now != before {
-		return "its test binary changed: its own code or a package it imports"
+		return causeBinaryChanged
 	}
 	causes := []string{}
 	if last.Stamp != "" && last.Stamp != tree.StampScheme {

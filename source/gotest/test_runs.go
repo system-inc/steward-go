@@ -73,6 +73,25 @@ func SplitRuns(output []byte) ([]TestRun, error) {
 // it stands, since go test writes a coverage note or `[no tests to run]` after it on some lines. A stream read only in
 // part, a line longer than the reader takes, returns none and why.
 func RanPackages(stream []byte) ([]string, error) {
+	ended, readError := endedPackages(stream)
+	if readError != nil {
+		return nil, readError
+	}
+	ran := []string{}
+	for name, replayed := range ended {
+		if !replayed {
+			ran = append(ran, name)
+		}
+	}
+	slices.Sort(ran)
+	return ran, nil
+}
+
+// endedPackages is each package stream, one go test's `go test -json`, says ended, passed or failed, by whether it was
+// replayed: whether its package output said `(cached)` as a field of its own, as RanPackages reads it. A package that
+// skipped, as one with no test files does, or that never ended isn't there. A stream read only in part, a line longer
+// than the reader takes, returns none and why.
+func endedPackages(stream []byte) (map[string]bool, error) {
 	ended, replayed := map[string]bool{}, map[string]bool{}
 	scanner := bufio.NewScanner(bytes.NewReader(stream))
 	scanner.Buffer(make([]byte, 0, 64*1024), outputLineBound)
@@ -93,14 +112,10 @@ func RanPackages(stream []byte) ([]string, error) {
 	if scanError := scanner.Err(); scanError != nil {
 		return nil, scanError
 	}
-	ran := []string{}
 	for name := range ended {
-		if !replayed[name] {
-			ran = append(ran, name)
-		}
+		ended[name] = replayed[name]
 	}
-	slices.Sort(ran)
-	return ran, nil
+	return ended, nil
 }
 
 // TestReads reads every test log the go tests left in folder, a folder each go test's work directory was moved into
