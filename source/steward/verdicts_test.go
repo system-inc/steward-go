@@ -20,8 +20,8 @@ import (
 
 // Holds a verify to libraries/nexus/source/steward/contract/Commands.md's Verdicts a local run keeps: a Local verify
 // of the checkout itself that ends Passed keeps a verdict in .cache/steward/verdicts under the sha256 of its exact
-// inputs, and the next such verify of the same inputs within a day replays every step it would run, each Measure step
-// Skipped. A red run, a tree with anything on disk its index doesn't hold, STEWARD_REPLAY=None and every other run
+// inputs, and the next such verify of the same inputs, however long after, replays every step it would run, each
+// Measure step Skipped, and marks the verdict's file as used. A red run, a tree with anything on disk its index doesn't hold, STEWARD_REPLAY=None and every other run
 // reason each run the steps, and keep and read what the contract says. Every checkout is a repository the machine's
 // git makes in the test's temporary directory, sealed from the machine's own git setup.
 
@@ -445,25 +445,77 @@ func TestReplayNoneReadsNoVerdictAndStillKeepsAGreenOne(t *testing.T) {
 	}
 }
 
-func TestAVerdictPastItsDayIsNotReplayed(t *testing.T) {
+// TestALocalVerdictReplaysHoweverLongAgoItWasKeptAndOnlyAnUnusedOneIsPruned keeps a verdict of one commit and then
+// of another, both 400 days before the case's moment: the second replays on a run whose clock is before it was kept, and 390
+// days on, each replay setting its file's time to the run's while the first's is left as it was; then keeping a verdict
+// of a third commit prunes the first, unused past 30 days, and keeps the second, kept long ago and replayed within them.
+// Every run's clock is before the machine's own, so a file a run writes reads as after that run's now, which a prune
+// leaves.
+func TestALocalVerdictReplaysHoweverLongAgoItWasKeptAndOnlyAnUnusedOneIsPruned(t *testing.T) {
 	checkout := newVerdictCheckout(t, "/.cache/\n")
-	expectExit(t, checkout.verify(verdictProject(&journal{}, false), nil, time.Time{}), 0)
-	kept := &journal{}
-	result := checkout.verify(verdictProject(kept, false), nil, fakeClockStart.Add(24*time.Hour+time.Minute))
-	expectExit(t, result, 0)
-	if ran := kept.list(); !slices.Equal(ran, []string{"Lint", "Tests", "Speed"}) {
-		t.Errorf("a verdict past its day replayed, and the run ran %v", ran)
+	longAgo := fakeClockStart.Add(-400 * 24 * time.Hour)
+	expectExit(t, checkout.verify(verdictProject(&journal{}, false), nil, longAgo), 0)
+	firstVerdicts := checkout.kept()
+	checkout.write(checkout.directory, "README.md", "second\n")
+	checkout.commit(checkout.directory)
+	expectExit(t, checkout.verify(verdictProject(&journal{}, false), nil, longAgo.Add(time.Minute)), 0)
+	var first, second string
+	for name := range checkout.kept() {
+		if _, isFirst := firstVerdicts[name]; isFirst {
+			first = name
+		} else {
+			second = name
+		}
 	}
-	if !strings.Contains(result.stdout, "is past its day") {
-		t.Errorf("the run doesn't say the verdict is past its day:\n%s", result.stdout)
+	if first == "" || second == "" {
+		t.Fatalf("the two runs kept %v", checkout.kept())
 	}
-	if verdicts := checkout.kept(); len(verdicts) != 1 {
-		t.Errorf("keeping the new verdict leaves %d, want the one past its day removed: %v", len(verdicts), verdicts)
+	// The prune judges each by its file's modification time, so each file is given the moment its run kept it at on the
+	// run's clock.
+	for _, name := range []string{first, second} {
+		if failure := os.Chtimes(filepath.Join(checkout.verdictDirectory(), name), longAgo, longAgo); failure != nil {
+			t.Fatal(failure)
+		}
 	}
-	earlier := &journal{}
-	expectExit(t, checkout.verify(verdictProject(earlier, false), nil, fakeClockStart.Add(-time.Hour)), 0)
-	if ran := earlier.list(); len(ran) == 0 {
-		t.Error("a verdict kept after now replayed")
+	lastUsed := func(name string) time.Time {
+		t.Helper()
+		information, failure := os.Stat(filepath.Join(checkout.verdictDirectory(), name))
+		if failure != nil {
+			t.Fatal(failure)
+		}
+		return information.ModTime()
+	}
+
+	for _, row := range []struct {
+		name string
+		at   time.Time
+	}{
+		{"a clock set back before the verdict was kept", longAgo.Add(-time.Hour)},
+		{"390 days on", longAgo.Add(390 * 24 * time.Hour)},
+	} {
+		kept := &journal{}
+		result := checkout.verify(verdictProject(kept, false), nil, row.at)
+		expectExit(t, result, 0)
+		if ran := kept.list(); len(ran) != 0 || !strings.Contains(result.stdout, "replayed: these exact inputs were green at ") {
+			t.Errorf("on %s the verify ran %v:\n%s", row.name, ran, result.stdout)
+		}
+		if used := lastUsed(second); used.Before(row.at) || used.After(row.at.Add(time.Minute)) {
+			t.Errorf("on %s the replayed verdict's file was last used at %s, want the run's moment, %s", row.name, used, row.at)
+		}
+		if used := lastUsed(first); !used.Equal(longAgo) {
+			t.Errorf("on %s the verdict no run replayed was last used at %s, want %s", row.name, used, longAgo)
+		}
+	}
+
+	checkout.write(checkout.directory, "README.md", "third\n")
+	checkout.commit(checkout.directory)
+	expectExit(t, checkout.verify(verdictProject(&journal{}, false), nil, fakeClockStart), 0)
+	verdicts := checkout.kept()
+	if _, stays := verdicts[second]; !stays || len(verdicts) != 2 {
+		t.Errorf("keeping the third verdict left %v, want the second, replayed 10 days before, and the third", verdicts)
+	}
+	if _, stays := verdicts[first]; stays {
+		t.Error("the verdict no run replayed in 400 days wasn't pruned")
 	}
 }
 

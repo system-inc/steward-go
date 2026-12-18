@@ -22,9 +22,9 @@ import (
 )
 
 // Holds a verify to libraries/nexus/source/steward/contract/Commands.md's Verdicts kept step by step: a step that
-// declares what it reads keeps its green verdict, the next verify whose step reads the same replays it, naming the run
-// it came from, and anything that moves, a file it reads, a value of the run it read, the week, a damaged entry, runs
-// it again. Each tree is a scratch directory whose keeper lists its files by walking it and says go's facts as fixed
+// declares what it reads keeps its green verdict, the next verify whose step reads the same replays it however long
+// after, naming the run it came from and marking its verdict's file as used, and anything that moves, a file it reads,
+// a value of the run it read, a damaged entry, runs it again. Each tree is a scratch directory whose keeper lists its files by walking it and says go's facts as fixed
 // text, so nothing reads the machine's git or go; TestAStepVerdictIsSharedByEveryWorktree reads both, sealed from the
 // machine's own setup.
 
@@ -251,7 +251,7 @@ func TestAGreenStepIsKeptAndTheNextVerifyReplaysIt(t *testing.T) {
 	if got := kept.list(); !slices.Equal(got, []string{"Lint", "Tests", "Tests"}) {
 		t.Errorf("the steps ran %v", got)
 	}
-	// A replayed step is never kept again, so its week counts from the run that ran it.
+	// A replayed step is never kept again; its replay marks the verdict's file instead.
 	if again := keptStepVerdicts(t, tree.store()); !equalVerdicts(again, verdicts) {
 		t.Errorf("the replay kept its verdict again: %v", again)
 	}
@@ -471,38 +471,82 @@ func TestADamagedVerdictIsAMissAndTheStepRuns(t *testing.T) {
 	}
 }
 
-func TestAVerdictAnswersForAWeekAndIsPrunedPastIt(t *testing.T) {
+// lastUsed is when the file of the verdict kept in directory under key was last modified, which is its last use.
+func lastUsed(t *testing.T, directory string, key string) time.Time {
+	t.Helper()
+	information, failure := os.Stat(filepath.Join(directory, key+".json"))
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	return information.ModTime()
+}
+
+// expectMarkedWithin holds the file of the verdict kept in directory under key to a last use set by a run whose clock
+// started at started: at or after it, and within the minute the run's ticking clock reaches.
+func expectMarkedWithin(t *testing.T, directory string, key string, started time.Time, why string) {
+	t.Helper()
+	if used := lastUsed(t, directory, key); used.Before(started) || used.After(started.Add(time.Minute)) {
+		t.Errorf("%s, the verdict's file was last used at %s, want the replaying run's moment, %s", why, used, started)
+	}
+}
+
+// TestAStepVerdictReplaysHoweverLongAgoItWasKeptAndOnlyAnUnusedOneIsPruned keeps Lint's verdict and one of other
+// inputs 400 days before the case's moment: Lint replays 8 days on and 390 days on, each replay setting its verdict's file's time
+// to the run's, and the other's file is left as it was; then a run that keeps a third verdict prunes the other, unused
+// past 30 days, and keeps Lint's, kept long ago and replayed within them. Every run's clock is before the machine's own,
+// so a file a run writes reads as after that run's now, which a prune leaves.
+func TestAStepVerdictReplaysHoweverLongAgoItWasKeptAndOnlyAnUnusedOneIsPruned(t *testing.T) {
 	t.Parallel()
 	tree := newStepVerdictTree(t)
 	kept := &journal{}
-	expectExit(t, tree.verify(lintProject(kept, nil), nil, time.Time{}), 0)
+	longAgo := fakeClockStart.Add(-400 * 24 * time.Hour)
+	expectExit(t, tree.verify(lintProject(kept, nil), nil, longAgo), 0)
 	var first string
 	for each := range keptStepVerdicts(t, tree.store()) {
 		first = each
 	}
-	// A verdict of other inputs kept the same day is past its week too, eight days on. The prune judges each by its
-	// file's modification time, so each file is given the moment its run kept it at on the run's clock.
 	tree.write("source/lint.go", "package source // other\n")
-	expectExit(t, tree.verify(lintProject(kept, nil), nil, time.Time{}), 0)
+	expectExit(t, tree.verify(lintProject(kept, nil), nil, longAgo.Add(time.Minute)), 0)
 	tree.write("source/lint.go", "package source\n")
-	for key := range keptStepVerdicts(t, tree.store()) {
-		if failure := os.Chtimes(filepath.Join(tree.store(), key+".json"), fakeClockStart, fakeClockStart); failure != nil {
+	var other string
+	for each := range keptStepVerdicts(t, tree.store()) {
+		if each != first {
+			other = each
+		}
+	}
+	// The prune judges each by its file's modification time, so each file is given the moment its run kept it at on the
+	// run's clock.
+	for _, key := range []string{first, other} {
+		if failure := os.Chtimes(filepath.Join(tree.store(), key+".json"), longAgo, longAgo); failure != nil {
 			t.Fatal(failure)
 		}
 	}
-	within := tree.verify(lintProject(kept, nil), nil, fakeClockStart.Add(6*24*time.Hour))
-	expectExit(t, within, 0)
-	if from := replayedFrom(t, within, "Lint"); from == nil {
-		t.Errorf("six days on Lint didn't replay:\n%s", within.stdout)
+
+	for _, days := range []int{8, 390} {
+		at := longAgo.Add(time.Duration(days) * 24 * time.Hour)
+		replayed := tree.verify(lintProject(kept, nil), nil, at)
+		expectExit(t, replayed, 0)
+		if from := replayedFrom(t, replayed, "Lint"); from == nil || int64(from.RecordedAtInMilliseconds) >= longAgo.Add(time.Minute).UnixMilli() {
+			t.Errorf("%d days on Lint didn't replay the verdict kept %d days before: %+v\n%s", days, days, from, replayed.stdout)
+		}
+		expectMarkedWithin(t, tree.store(), first, at, strconv.Itoa(days)+" days on")
+		if used := lastUsed(t, tree.store(), other); !used.Equal(longAgo) {
+			t.Errorf("%d days on, the verdict no run replayed was last used at %s, want %s", days, used, longAgo)
+		}
 	}
-	past := tree.verify(lintProject(kept, nil), nil, fakeClockStart.Add(8*24*time.Hour))
-	expectExit(t, past, 0)
-	if !strings.Contains(past.stdout, "Lint runs: the green run of these inputs kept at 2026-12-03T12:00:0") || !strings.Contains(past.stdout, "is past its week") {
-		t.Errorf("eight days on, standard output doesn't say the verdict is past its week:\n%s", past.stdout)
+	// A replayed step is never kept again, so Lint's verdict still says the run that ran it.
+	if verdicts := keptStepVerdicts(t, tree.store()); verdicts[first].RecordedAtInMilliseconds >= longAgo.Add(time.Minute).UnixMilli() {
+		t.Errorf("a replay kept Lint's verdict again: %+v", verdicts[first])
 	}
+
+	tree.write("source/lint.go", "package source // third\n")
+	expectExit(t, tree.verify(lintProject(kept, nil), nil, fakeClockStart), 0)
 	verdicts := keptStepVerdicts(t, tree.store())
-	if len(verdicts) != 1 || verdicts[first].RecordedAtInMilliseconds < fakeClockStart.Add(8*24*time.Hour).UnixMilli() {
-		t.Errorf("the store past the week holds %v, want only the fresh verdict at %s", verdicts, first)
+	if _, stays := verdicts[first]; !stays || len(verdicts) != 2 {
+		t.Errorf("the prune left %v, want Lint's verdict, replayed 10 days before, and the third", verdicts)
+	}
+	if _, stays := verdicts[other]; stays {
+		t.Error("the verdict no run replayed in 400 days wasn't pruned")
 	}
 	// The prune stamped the store with the moment it went through it, in milliseconds since 1970, and a line feed.
 	stamp, failure := os.ReadFile(filepath.Join(tree.store(), "pruned"))
@@ -510,7 +554,7 @@ func TestAVerdictAnswersForAWeekAndIsPrunedPastIt(t *testing.T) {
 		t.Fatal(failure)
 	}
 	if milliseconds, failure := strconv.ParseInt(strings.TrimSuffix(string(stamp), "\n"), 10, 64); failure != nil ||
-		!strings.HasSuffix(string(stamp), "\n") || milliseconds < fakeClockStart.Add(8*24*time.Hour).UnixMilli() {
+		!strings.HasSuffix(string(stamp), "\n") || milliseconds < fakeClockStart.UnixMilli() {
 		t.Errorf("the prune's stamp is %q", stamp)
 	}
 }
