@@ -24,6 +24,8 @@ source/           the library's packages: report/, steward/, gotest/, release/, 
                   and launcher/
 steward           this repository's own steward as every runner runs it
 command/steward/  this repository's own steward, a module of its own built on the root module
+example/          the smallest Go project built on the library, laid out as the standard lays one out, to copy whole;
+                  example.go.work builds it on this tree's library, apart from go.work so its steward tool stays its own
 libraries/nexus/  nexus, pinned: the contract, and the golden reports every reader of the format reads
 ```
 
@@ -39,7 +41,7 @@ This repository is judged by a steward of its own, in command/steward/, built on
 
 ```
 ./steward verify      gofmt, no dashes and the node version, then the build, go vet, nexus at its pin and the names
-                      rule, then the race tests and the npm launcher's tests under node
+                      rule, then the race tests, the npm launcher's tests under node and the example's own verify
 ./steward describe    what it checks and needs
 ./steward explain     a report it wrote, in plain words
 ```
