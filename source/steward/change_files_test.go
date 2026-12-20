@@ -126,6 +126,42 @@ func TestChangeFilesListWhatGitLists(t *testing.T) {
 	}
 }
 
+// TestChangeEntriesListWhatGitLsTreeLists lists the change's entries as `git ls-tree -r` lists its commit in the test's
+// own repository: each file, executable and link with its mode and blob, and the submodule as one gitlink pinning its
+// commit, none of its files among them.
+func TestChangeEntriesListWhatGitLsTreeLists(t *testing.T) {
+	t.Parallel()
+	git := newSealedGit(t)
+	root := filepath.Join(t.TempDir(), "checkout")
+	change, _ := changeFilesCheckout(t, git, root)
+	want := []TreeEntry{}
+	kinds := map[Mode]bool{}
+	for _, listed := range listedTreeEntries(git.run(root, "ls-tree", "-r", "-z", change)) {
+		mode, failure := modeOf(gitTreeEntry{mode: listed.mode, name: listed.path, object: listed.object})
+		if failure != nil {
+			t.Fatal(failure)
+		}
+		want = append(want, TreeEntry{Path: listed.path, Mode: mode, Object: listed.object})
+		kinds[mode] = true
+	}
+	for _, kind := range []Mode{ModeRegular, ModeExecutable, ModeSymlink, ModeGitlink} {
+		if !kinds[kind] {
+			t.Fatalf("git lists %v for the change, with no %s entry, which the test holds the list to", want, kind)
+		}
+	}
+	lists := func(stepContext *Context) error {
+		entries, failure := stepContext.ChangeEntries()
+		if failure != nil {
+			return failure
+		}
+		if !slices.Equal(entries, want) {
+			t.Errorf("ChangeEntries listed %v, want what git lists, %v", entries, want)
+		}
+		return nil
+	}
+	expectScratchRun(t, changeSteps(t, root, change, lists), 0, "Started StepA", "Ended StepA Passed", "End Passed")
+}
+
 // TestChangeFilesOrderATreeWrittenOutOfOrder lists the files of a tree written with its entries out of git's order
 // as git's index holds a checkout of it: bytewise, with a submodule's files where its gitlink sorts, though the copy
 // walks them in the order the tree wrote them.
@@ -215,7 +251,7 @@ func TestChangeFilesManifestIsSaidNowhere(t *testing.T) {
 	}
 }
 
-// TestChangeFilesAnswerTheCheckoutWithoutAChange answers ErrChangeIsCheckout from both asks when
+// TestChangeFilesAnswerTheCheckoutWithoutAChange answers ErrChangeIsCheckout from every ask when
 // STEWARD_CHANGE_COMMIT is unset, holding nothing back, so a step that goes on passes; a change that can't be copied
 // answers the refusal ChangeTree would, and ends the run refused though the step goes on.
 func TestChangeFilesAnswerTheCheckoutWithoutAChange(t *testing.T) {
@@ -224,6 +260,9 @@ func TestChangeFilesAnswerTheCheckoutWithoutAChange(t *testing.T) {
 	asks := func(stepContext *Context) error {
 		if files, failure := stepContext.ChangeFiles(); !errors.Is(failure, ErrChangeIsCheckout) || files != nil {
 			t.Errorf("ChangeFiles answered %q, %v, want ErrChangeIsCheckout", files, failure)
+		}
+		if entries, failure := stepContext.ChangeEntries(); !errors.Is(failure, ErrChangeIsCheckout) || entries != nil {
+			t.Errorf("ChangeEntries answered %v, %v, want ErrChangeIsCheckout", entries, failure)
 		}
 		if manifest, failure := stepContext.ChangeFilesManifest(); !errors.Is(failure, ErrChangeIsCheckout) || manifest != "" {
 			t.Errorf("ChangeFilesManifest answered %q, %v, want ErrChangeIsCheckout", manifest, failure)
@@ -235,6 +274,9 @@ func TestChangeFilesAnswerTheCheckoutWithoutAChange(t *testing.T) {
 	caught := func(stepContext *Context) error {
 		if _, failure := stepContext.ChangeFiles(); failure == nil || errors.Is(failure, ErrChangeIsCheckout) {
 			t.Errorf("a change that can't be copied listed its files: %v", failure)
+		}
+		if _, failure := stepContext.ChangeEntries(); failure == nil || errors.Is(failure, ErrChangeIsCheckout) {
+			t.Errorf("a change that can't be copied listed its entries: %v", failure)
 		}
 		if _, failure := stepContext.ChangeFilesManifest(); failure == nil || errors.Is(failure, ErrChangeIsCheckout) {
 			t.Errorf("a change that can't be copied wrote its manifest: %v", failure)
