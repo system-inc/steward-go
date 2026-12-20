@@ -226,6 +226,7 @@ type scriptedStep struct {
 	Name        string                       `json:"name"`
 	Phase       report.Phase                 `json:"phase"`
 	Description string                       `json:"description"`
+	Tier        steward.Tier                 `json:"tier"`
 	Does        []map[string]json.RawMessage `json:"does"`
 }
 
@@ -364,7 +365,7 @@ func buildProject(script scriptedProject, variables map[string]string) (steward.
 	}
 	for word, scripted := range script.Commands {
 		place, known := commandsByWord[word]
-		if !known {
+		if !known && word != testStepsWord {
 			return steward.Project{}, fmt.Errorf("the script holds %q, which is no command a project holds", word)
 		}
 		command := &steward.Command{Flags: scripted.Flags, Deadline: time.Duration(scripted.DeadlineMilliseconds) * time.Millisecond}
@@ -373,7 +374,7 @@ func buildProject(script scriptedProject, variables map[string]string) (steward.
 			if failure != nil {
 				return steward.Project{}, fmt.Errorf("%s step %s: %w", word, scriptedStep.Name, failure)
 			}
-			command.Steps = append(command.Steps, steward.Step{Name: scriptedStep.Name, Phase: scriptedStep.Phase, Description: scriptedStep.Description, Run: func(stepContext *steward.Context) error {
+			command.Steps = append(command.Steps, steward.Step{Name: scriptedStep.Name, Phase: scriptedStep.Phase, Description: scriptedStep.Description, Tier: scriptedStep.Tier, Run: func(stepContext *steward.Context) error {
 				for _, action := range actions {
 					if failure := action(stepContext); failure != nil {
 						return failure
@@ -382,10 +383,22 @@ func buildProject(script scriptedProject, variables map[string]string) (steward.
 				return nil
 			}})
 		}
+		// Test holds verify's tiered steps and the project's own, which take verify's flags and deadline, so a script's
+		// test names steps alone.
+		if word == testStepsWord {
+			if len(scripted.Flags) > 0 || scripted.DeadlineMilliseconds != 0 {
+				return steward.Project{}, errors.New("the script's test names flags or a deadline, and test takes verify's")
+			}
+			project.TestSteps = command.Steps
+			continue
+		}
 		*place(&project) = command
 	}
 	return project, nil
 }
+
+// testStepsWord is the word under which a script names the project's TestSteps, the steps only test runs.
+const testStepsWord = "test"
 
 // stepAction is one action a scripted step does, answering an error that ends the step with it.
 type stepAction func(*steward.Context) error

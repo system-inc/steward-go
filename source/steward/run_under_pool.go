@@ -325,35 +325,46 @@ func writeRunHelp(destination io.Writer) {
 	}
 }
 
-// measurePoolProblem refuses a measure that can't run alone on the machine's pool (libraries/nexus/source/steward/
-// contract/Commands.md, run, Alone): one started inside a share another run holds, where its numbers would be taken
-// beside that run's work, and one whose STEWARD_PRIORITY or pool variables don't read.
-func (run *commandRun) measurePoolProblem() error {
-	if run.command != report.CommandMeasure {
+// takesShare says whether the run takes a share of the machine's pool before its first step: a measure, which takes
+// every token, and a test of the WebBrowser or Deployed tier, since a browser and a deployment are heavy
+// (libraries/nexus/source/steward/contract/Commands.md, test). A bare test and a test of the Unit or Integration tier
+// run what verify runs, and take none, as verify takes none.
+func (run *commandRun) takesShare() bool {
+	return run.command == report.CommandMeasure || (run.command == report.CommandTest && run.invocation.tier.runsOnlyWhenNamed())
+}
+
+// poolProblem refuses a run that takes a share of the machine's pool (takesShare) whose STEWARD_PRIORITY or pool
+// variables don't read, and a measure that can't run alone on the pool (libraries/nexus/source/steward/contract/
+// Commands.md, run, Alone): one started inside a share another run holds, where its numbers would be taken beside that
+// run's work. A test started inside a share runs inside it, as any heavy work of a run already holding one does.
+func (run *commandRun) poolProblem() error {
+	if !run.takesShare() {
 		return nil
 	}
 	request, failure := readPoolRequest(run.environment)
 	if failure != nil {
 		return failure
 	}
-	if request.InsideShare {
+	if request.InsideShare && run.command == report.CommandMeasure {
 		return fmt.Errorf("measure runs alone on the machine's pool, and was started inside a share another run holds (%s is set), where its numbers would be taken beside that run's work", pool.VariableTokenHeld)
 	}
 	_, failure = readPriorityVariable(run.environment)
 	return failure
 }
 
-// takeMeasureShare takes every token of the machine's pool for a measure's steps, at STEWARD_PRIORITY's rung or
-// Should, and sets the share's variables among the run's, so every tool a step runs runs inside it. A pool that can't
-// be used holds the run, NotNow, answered with no share.
-func (run *commandRun) takeMeasureShare() (*pool.Share, report.Outcome) {
-	// Both were read before Begin, and a run whose either didn't read was refused there (measurePoolProblem).
+// takeShare takes a share of the machine's pool for the run's steps, at STEWARD_PRIORITY's rung or Should: every token
+// for a measure, and a share at its rung for a test, nothing more inside a parent's share. It sets the share's variables
+// among the run's, so every tool a step runs runs inside it. A pool that can't be used holds the run, NotNow, answered
+// with no share.
+func (run *commandRun) takeShare() (*pool.Share, report.Outcome) {
+	// Both were read before Begin, and a run whose either didn't read was refused there (poolProblem).
 	request, _ := readPoolRequest(run.environment)
 	priority, _ := readPriorityVariable(run.environment)
 	if priority == "" {
 		priority = pool.DefaultPriority
 	}
-	request.Subject, request.Priority, request.Alone, request.What = "steward "+run.invocation.word, priority, true, run.project.Name+" measure"
+	alone := run.command == report.CommandMeasure
+	request.Subject, request.Priority, request.Alone, request.What = "steward "+run.invocation.word, priority, alone, run.project.Name+" "+run.invocation.word
 	share, failure := pool.TakeShare(context.Background(), run.environment.Pool, request, run.environment.StandardError)
 	if failure != nil {
 		reason := "the pool can't be used: " + failure.Error()

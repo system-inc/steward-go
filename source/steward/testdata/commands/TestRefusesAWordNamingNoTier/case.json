@@ -1,0 +1,30 @@
+{
+    "description": "A word after test that names no tier the project holds is refused before any step runs, its report naming no steps, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "UnitTests",
+                        "phase": "Test",
+                        "tier": "Unit",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "test",
+        "web-browser"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

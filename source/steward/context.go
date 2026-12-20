@@ -2,6 +2,7 @@ package steward
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,9 +12,11 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/system-inc/steward-go/source/report"
 )
@@ -34,6 +37,8 @@ type Context struct {
 
 	step Step
 	run  *commandRun
+	// began is when the step started, for the seconds TestsEnded says.
+	began time.Time
 	// inputs are the STEWARD_ variables, already read by their grammar, which a step reads through the method named
 	// for each, so each one it reads is noted in reads.
 	inputs Inputs
@@ -401,30 +406,152 @@ func (stepContext *Context) Unit(unit report.UnitEnded) error {
 }
 
 // Count records a number the step counted, under a name of the project's own. A step's tests are counted under the
-// standard names by CountTests.
+// standard names by TestsEnded.
 func (stepContext *Context) Count(name string, value uint64) error {
 	return stepContext.write(report.Count{Name: name, Value: value, Step: new(stepContext.step.Name)})
 }
 
-// CountTests records the step's tests under the four standard names, one of each, so a runner reads how many ran
+// TestsEnded are a test step's tests by how each ended, and the units it ran, as the step says them once it ends
+// (Context.TestsEnded).
+type TestsEnded struct {
+	// Passed, Failed and Skipped are the tests the step ran by how each ended, and Replayed the tests a kept green run
+	// passed that the step replayed rather than ran, which none of the first three counts.
+	Passed   uint64
+	Failed   uint64
+	Skipped  uint64
+	Replayed uint64
+	// Units are the units the step ran, a Go package's tests each, with the seconds each took, from which the ten
+	// slowest are said. A unit replayed or skipped ran nothing, and isn't among them.
+	Units []TimedUnit
+}
+
+// TimedUnit is one unit a test step ran, by its name, and the seconds it took.
+type TimedUnit struct {
+	Name    string
+	Seconds float64
+}
+
+// slowestUnitsSaid is how many of a test step's units it names as it ends, the slowest first.
+const slowestUnitsSaid = 10
+
+// The seconds past which a slow unit is said in yellow, and past which in red, on a terminal; below the first it is
+// gray.
+const (
+	slowUnitSeconds     = 5
+	verySlowUnitSeconds = 30
+)
+
+// TestsEnded records the step's tests under the four standard count names, one of each, so a runner reads how many ran
 // knowing nothing of the project: TestsPassed, TestsFailed and TestsSkipped, the tests the step ran by how each ended,
-// and TestsReplayed, the tests a kept green run passed that the step replayed rather than ran, which none of the first
-// three counts (Report.md, Count). A step that runs tests calls it once, as it ends, zeros and all when no test ran or
-// none replayed. Each count is written though one is refused, and the first refusal is answered.
-func (stepContext *Context) CountTests(passed uint64, failed uint64, skipped uint64, replayed uint64) error {
+// and TestsReplayed, the tests a kept green run passed that the step replayed rather than ran (Report.md, Count). It
+// then says the step's end for a person on its standard output: one line of its counts, the tests replayed and the
+// seconds since it started, then the ten slowest units it ran, each with its seconds, gray on a terminal, yellow past 5
+// seconds and red past 30 (libraries/nexus/source/steward/contract/Commands.md, Output). A step that runs tests calls
+// it once, as it ends, zeros and all when no test ran or none replayed. Each count is written though one is refused,
+// and the first refusal is answered.
+func (stepContext *Context) TestsEnded(ended TestsEnded) error {
 	var unwritten error
 	for _, count := range []struct {
 		name  string
 		value uint64
 	}{
-		{report.CountTestsPassed, passed}, {report.CountTestsFailed, failed}, {report.CountTestsSkipped, skipped},
-		{report.CountTestsReplayed, replayed},
+		{report.CountTestsPassed, ended.Passed}, {report.CountTestsFailed, ended.Failed}, {report.CountTestsSkipped, ended.Skipped},
+		{report.CountTestsReplayed, ended.Replayed},
 	} {
 		if written := stepContext.Count(count.name, count.value); written != nil && unwritten == nil {
 			unwritten = written
 		}
 	}
+	run := stepContext.run
+	var said strings.Builder
+	fmt.Fprintf(&said, "%s: %d passed, %d failed, %d skipped, %d replayed in %.1fs\n", plain(stepContext.step.Name),
+		ended.Passed, ended.Failed, ended.Skipped, ended.Replayed, run.secondsSince(stepContext.began))
+	slowest := slices.Clone(ended.Units)
+	slices.SortStableFunc(slowest, func(first TimedUnit, second TimedUnit) int {
+		return cmp.Compare(second.Seconds, first.Seconds)
+	})
+	for _, unit := range slowest[:min(len(slowest), slowestUnitsSaid)] {
+		line := fmt.Sprintf("  %7.2fs %s", unit.Seconds, run.relative(unit.Name))
+		if run.environment.StandardOutputIsTerminal {
+			color := terminalGray
+			switch {
+			case unit.Seconds > verySlowUnitSeconds:
+				color = terminalRed
+			case unit.Seconds > slowUnitSeconds:
+				color = terminalYellow
+			}
+			line = color + line + terminalPlain
+		}
+		said.WriteString(line + "\n")
+	}
+	// Ignored: standard output is a person's view of the run, and the counts are in the report whatever it takes.
+	_, _ = io.WriteString(stepContext.StandardOutput, said.String())
 	return unwritten
+}
+
+// The terminal's escapes for the colors a slow unit is said in, and the one that ends a color.
+const (
+	terminalGray   = "\x1b[90m"
+	terminalYellow = "\x1b[33m"
+	terminalRed    = "\x1b[31m"
+	terminalPlain  = "\x1b[0m"
+)
+
+// Tier is the tier the step declares, empty for a step that runs no tests by tier.
+func (stepContext *Context) Tier() Tier {
+	return stepContext.step.Tier
+}
+
+// Packages are the packages `steward test <tier> <package>...` asked the step to run alone, each a directory relative
+// to the root, as `./source/report`, or `.` for the root's own, a `_test.go` file named read as its directory, in the
+// order given; nil runs every package. A step asked for packages keeps and replays no verdict, since a person who names
+// one asked for it to run, and refuses one that holds none of its tier's tests, naming it.
+func (stepContext *Context) Packages() []string {
+	return slices.Clone(stepContext.run.invocation.packages)
+}
+
+// DeployedEnvironment is the deployment a Deployed step reaches, as `--environment` named it: Test when none was
+// named, or Staging. Every program the step runs reads it in VariableDeployedEnvironment. A step of any other tier
+// reaches none, and answers empty.
+func (stepContext *Context) DeployedEnvironment() string {
+	if stepContext.step.Tier != TierDeployed {
+		return ""
+	}
+	if stepContext.run.invocation.environment == "" {
+		return DeployedEnvironmentTest
+	}
+	return stepContext.run.invocation.environment
+}
+
+// TestRerun is the line a person types at the project's root to run one package of the step's tier again alone, as a
+// failure's rerun says it: `go tool steward test unit ./source/report`, Project.Launch's words in place of
+// `go tool steward` when it names them, each word quoted as a shell needs. packageDirectory is the package's directory
+// relative to the root, as Packages names one. A step with no tier has no such line, and answers empty.
+func (stepContext *Context) TestRerun(packageDirectory string) string {
+	if stepContext.step.Tier.Word() == "" {
+		return ""
+	}
+	launch := stepContext.run.project.Launch
+	if launch == nil {
+		launch = []string{"go", "tool", "steward"}
+	}
+	words := slices.Concat(launch, []string{"test", stepContext.step.Tier.Word(), packageDirectory})
+	quoted := make([]string, len(words))
+	for index, word := range words {
+		quoted[index] = shellQuoted(word)
+	}
+	return strings.Join(quoted, " ")
+}
+
+// shellSafeWord is a word a shell reads as it stands.
+var shellSafeWord = regexp.MustCompile(`^[A-Za-z0-9_./=:,+@-]+$`)
+
+// shellQuoted is one word a shell reads as it is given, quoted when it needs to be.
+func shellQuoted(word string) string {
+	if shellSafeWord.MatchString(word) {
+		return word
+	}
+	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
 }
 
 // Finding records something a check reported about the project's own files. Its Step is filled in. One past the

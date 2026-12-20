@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -23,12 +25,23 @@ const (
 	// flagAll runs every step and every test in each past the first failure, saying every one, the run still ending
 	// Failed. The commands that take it are those takesAll names.
 	flagAll = "all"
+	// flagEnvironment is test's alone, and only beside the deployed tier: the deployment its deployed tests reach.
+	flagEnvironment = "environment"
 )
 
-// takesAll says whether command takes --all: verify, and test once it is a standard command of its own
-// (libraries/nexus/source/steward/contract/Commands.md, Arguments).
+// takesAll says whether command takes --all: verify and test (libraries/nexus/source/steward/contract/Commands.md,
+// Arguments).
 func takesAll(command report.Command) bool {
-	return command == report.CommandVerify
+	return command == report.CommandVerify || command == report.CommandTest
+}
+
+// unheldFlags are the contract's flags this steward doesn't hold, by the command that would take them, each with what
+// it does. Each is refused as any flag a command doesn't take (exit 2), naming it and saying what was asked for
+// (libraries/nexus/source/steward/contract/Commands.md, test, Watching), and no project flag may take its name, so the
+// word keeps the contract's meaning once the steward holds it.
+var unheldFlags = map[report.Command]map[string]string{
+	report.CommandVerify: {"replay-only": "which runs nothing and answers from kept verdicts alone"},
+	report.CommandTest:   {"watch": "which runs the tests again each time a save settles"},
 }
 
 // reportToLog is the --report destination that prints the report framed on standard output.
@@ -42,6 +55,7 @@ var commandWords = []struct {
 	description string
 }{
 	{word: "verify", command: report.CommandVerify, description: "is this change good?"},
+	{word: "test", command: report.CommandTest, description: "does it hold, tier by tier?"},
 	{word: "measure", command: report.CommandMeasure, description: "how fast is it, on the project's named reference?"},
 	{word: "release", command: report.CommandRelease, description: "build, sign, package, publish"},
 	{word: "describe", command: report.CommandDescribe, description: "what this project checks and needs"},
@@ -64,8 +78,18 @@ type invocation struct {
 	reportDestination *string
 	// flags are the flags given, each name to its value, empty for a switch.
 	flags map[string]string
-	// steps are the steps a verify was asked to run alone, through --step, in the order given; nil runs every step.
+	// steps are the steps a verify was asked to run alone, through --step, in the order given, or every step declaring
+	// the tier a test was asked for, in the order test holds them; nil runs every step.
 	steps []string
+	// tier is the tier a test was asked for, its first argument, empty for a bare test, which runs the Unit and
+	// Integration tiers.
+	tier Tier
+	// packages are the packages a test of one tier was asked to run alone, each a directory relative to the root as
+	// `./source/report`, or `.` for the root's own, in the order given; nil runs every one.
+	packages []string
+	// environment is the deployment a test of the deployed tier reaches, as --environment names it; empty when none
+	// was given, which is Test.
+	environment string
 	// all is true when --all was given. It is kept apart from flags, which a key names, since --all is no part of any
 	// key: a green verdict means every test passed either way.
 	all bool
@@ -101,8 +125,62 @@ func heldCommand(project Project, command report.Command) *Command {
 		return project.Measure
 	case report.CommandRelease:
 		return project.Release
+	case report.CommandTest:
+		return testCommandOf(project)
 	}
 	return nil
+}
+
+// testCommandOf is test as the project holds it: every step of Verify that declares a tier, in verify's order, then
+// TestSteps, with verify's flags and deadline, so a step both run is run the same way by each and its kept verdict
+// answers either (libraries/nexus/source/steward/contract/Commands.md, test). Nil when it holds no step.
+func testCommandOf(project Project) *Command {
+	command := &Command{}
+	if project.Verify != nil {
+		command.Flags, command.Deadline = project.Verify.Flags, project.Verify.Deadline
+		for _, step := range project.Verify.Steps {
+			if step.Tier != "" {
+				command.Steps = append(command.Steps, step)
+			}
+		}
+	}
+	command.Steps = append(command.Steps, project.TestSteps...)
+	if len(command.Steps) == 0 {
+		return nil
+	}
+	return command
+}
+
+// tierWords are the tiers held's steps declare, each once as a person types it, in the order the steps hold them.
+func tierWords(held *Command) []string {
+	words := []string{}
+	for _, step := range held.Steps {
+		if word := step.Tier.Word(); word != "" && !slices.Contains(words, word) {
+			words = append(words, word)
+		}
+	}
+	return words
+}
+
+// testPackage is a package a test of one tier was asked to run alone, as a person typed it relative to the root, read
+// as `./<directory>`, or `.` for the root's own: a directory, or a `_test.go` file read as the directory holding it,
+// since a Go test's unit is its package. One outside the root is refused.
+func testPackage(argument string) (string, error) {
+	slashed := filepath.ToSlash(argument)
+	if path.IsAbs(slashed) || filepath.IsAbs(argument) {
+		return "", fmt.Errorf("the package %q is named by its path relative to the project's root, as ./source/report", argument)
+	}
+	cleaned := path.Clean(slashed)
+	if strings.HasSuffix(cleaned, "_test.go") {
+		cleaned = path.Dir(cleaned)
+	}
+	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return "", fmt.Errorf("the package %q is outside the project's root", argument)
+	}
+	if cleaned == "." {
+		return ".", nil
+	}
+	return "./" + cleaned, nil
 }
 
 // parseArguments reads a command and then its flags. Every flag takes --name value or --name=value, a switch
@@ -154,6 +232,13 @@ func parseArguments(project Project, arguments []string) invocation {
 				parsed.path = argument
 				continue
 			}
+			// Test takes the tier it runs, then any of that tier's packages to run alone.
+			if parsed.command == report.CommandTest && parsed.held != nil && argument != "" && !strings.HasPrefix(argument, "-") {
+				if problem := parsed.readTestArgument(argument); problem != nil {
+					refuse(problem)
+				}
+				continue
+			}
 			refuse(fmt.Errorf("%s doesn't take the argument %q", parsed.word, argument))
 			continue
 		}
@@ -163,10 +248,12 @@ func parseArguments(project Project, arguments []string) invocation {
 		namesStep := name == flagStep && parsed.command == report.CommandVerify
 		// --all is a switch of the commands that take it, and an argument like any other on the rest.
 		namesAll := name == flagAll && takesAll(parsed.command)
+		// Test alone takes --environment, read once every argument is, since it belongs to the deployed tier alone.
+		namesEnvironment := name == flagEnvironment && parsed.command == report.CommandTest
 		switch {
 		case name == flagHelp, namesAll:
 			known = true
-		case name == flagReport, namesStep:
+		case name == flagReport, namesStep, namesEnvironment:
 			known, takesValue = true, true
 		default:
 			for _, flag := range flags {
@@ -174,6 +261,10 @@ func parseArguments(project Project, arguments []string) invocation {
 					known, takesValue = true, flag.TakesValue
 				}
 			}
+		}
+		if what, unheld := unheldFlags[parsed.command][name]; unheld && !known {
+			refuse(fmt.Errorf("this steward doesn't hold --%s, %s", name, what))
+			continue
 		}
 		if !known {
 			refuse(fmt.Errorf("%s doesn't take the argument %q", parsed.word, argument))
@@ -223,6 +314,14 @@ func parseArguments(project Project, arguments []string) invocation {
 			parsed.steps = append(parsed.steps, value)
 			continue
 		}
+		if namesEnvironment {
+			if parsed.environment != "" {
+				refuse(fmt.Errorf("--%s was given twice", name))
+				continue
+			}
+			parsed.environment = value
+			continue
+		}
 		if _, given := parsed.flags[name]; given {
 			refuse(fmt.Errorf("--%s was given twice", name))
 			continue
@@ -241,7 +340,45 @@ func parseArguments(project Project, arguments []string) invocation {
 			refuse(errors.New("release needs --version, naming the version it publishes"))
 		}
 	}
+	// A deployed test acts as a person would against a real deployment, so the one it reaches is named before any step
+	// runs, and Production, or any name but the two a deployed test may reach, is refused.
+	if parsed.environment != "" {
+		switch {
+		case parsed.tier != TierDeployed:
+			refuse(fmt.Errorf("--%s names the deployment the deployed tier reaches, and only steward test deployed takes it", flagEnvironment))
+		case parsed.environment != DeployedEnvironmentTest && parsed.environment != DeployedEnvironmentStaging:
+			refuse(fmt.Errorf("--%s %s names no deployment a deployed test may reach: %s, or %s on purpose, never Production", flagEnvironment, parsed.environment, DeployedEnvironmentTest, DeployedEnvironmentStaging))
+		}
+	}
 	return parsed
+}
+
+// readTestArgument reads one argument of test's that isn't a flag: the first is the tier it runs, which every step
+// declaring it runs as a verify of named steps runs those, every other step Skipped, not asked; each after it is a
+// package of that tier to run alone (testPackage). A word naming no tier the project holds is refused, naming those it
+// holds, and so is a package given twice.
+func (parsed *invocation) readTestArgument(argument string) error {
+	if parsed.tier == "" {
+		for _, step := range parsed.held.Steps {
+			if step.Tier.Word() == argument {
+				parsed.tier = step.Tier
+				parsed.steps = append(parsed.steps, step.Name)
+			}
+		}
+		if parsed.tier == "" {
+			return fmt.Errorf("%q names no tier; test holds %s", argument, strings.Join(tierWords(parsed.held), ", "))
+		}
+		return nil
+	}
+	named, problem := testPackage(argument)
+	if problem != nil {
+		return problem
+	}
+	if slices.Contains(parsed.packages, named) {
+		return fmt.Errorf("the package %s was given twice", named)
+	}
+	parsed.packages = append(parsed.packages, named)
+	return nil
 }
 
 // commandList names every command a person may type first: the standard ones, then the project's own by their first
@@ -306,6 +443,12 @@ func validateProject(project Project) error {
 		if known.command == report.CommandRelease {
 			flagNames[flagVersion], flagNames[flagDryRun] = true, true
 		}
+		if known.command == report.CommandTest {
+			flagNames[flagEnvironment] = true
+		}
+		for name := range unheldFlags[known.command] {
+			flagNames[name] = true
+		}
 		for _, flag := range held.Flags {
 			switch {
 			case !wordPattern.MatchString(flag.Name):
@@ -315,6 +458,9 @@ func validateProject(project Project) error {
 			}
 			flagNames[flag.Name] = true
 		}
+	}
+	if problem := tiersProblem(project); problem != nil {
+		return problem
 	}
 	if problem := generatorsProblem(project.Generators); problem != nil {
 		return problem
@@ -329,6 +475,46 @@ func validateProject(project Project) error {
 		return problem
 	}
 	return checkToolchainVersions(project)
+}
+
+// tiersProblem refuses a tier declared where test couldn't run it as the contract says (libraries/nexus/source/steward/
+// contract/Commands.md, test): a tier outside the set, one on a step outside the Test phase or on a command but verify,
+// a WebBrowser or Deployed step in verify, which never runs them, a step of TestSteps declaring no tier or the Unit or
+// Integration tier, which verify runs on every change and so holds, and a Deployed step declaring what it reads, since
+// the network it reaches isn't sealed and it keeps and replays nothing.
+func tiersProblem(project Project) error {
+	for _, known := range commandWords {
+		held := heldCommand(project, known.command)
+		if held == nil || known.command == report.CommandTest {
+			continue
+		}
+		for _, step := range held.Steps {
+			switch {
+			case step.Tier == "":
+			case step.Tier.Word() == "":
+				return fmt.Errorf("the project's %s step %q declares the tier %q, which isn't one of the contract's: %s, %s, %s or %s", known.word, step.Name, step.Tier, TierUnit, TierIntegration, TierWebBrowser, TierDeployed)
+			case known.command != report.CommandVerify:
+				return fmt.Errorf("the project's %s step %q declares the tier %s, and only verify's steps and test's run tests by tier", known.word, step.Name, step.Tier)
+			case step.Tier.runsOnlyWhenNamed():
+				return fmt.Errorf("the project's verify step %q declares the tier %s, which verify never runs, since it runs only when named, as steward test %s; the step belongs in TestSteps", step.Name, step.Tier, step.Tier.Word())
+			case step.Phase != report.PhaseTest:
+				return fmt.Errorf("the project's verify step %q declares the tier %s in the %s phase, and a step runs tests by tier in the Test phase", step.Name, step.Tier, step.Phase)
+			}
+		}
+	}
+	for _, step := range project.TestSteps {
+		switch {
+		case step.Tier.Word() == "":
+			return fmt.Errorf("the project's test step %q declares no tier of the contract's, and every step of TestSteps runs the %s or the %s tier", step.Name, TierWebBrowser, TierDeployed)
+		case !step.Tier.runsOnlyWhenNamed():
+			return fmt.Errorf("the project's test step %q declares the tier %s, which verify runs on every change, so the step belongs in Verify, whose tiered steps test runs too", step.Name, step.Tier)
+		case step.Phase != report.PhaseTest:
+			return fmt.Errorf("the project's test step %q declares the tier %s in the %s phase, and a step runs tests by tier in the Test phase", step.Name, step.Tier, step.Phase)
+		case step.Tier == TierDeployed && step.Reads != nil:
+			return fmt.Errorf("the project's test step %q declares what it reads, and a deployed step keeps and replays nothing, since the network it reaches isn't sealed", step.Name)
+		}
+	}
+	return nil
 }
 
 // writeHelp says what each standard command the project holds does and, in a list of their own, each of its own
@@ -368,12 +554,18 @@ func writeHelp(destination io.Writer, project Project, parsed invocation) {
 			continue
 		}
 		usage := "steward " + known.word + " [flags]"
-		if known.command == report.CommandExplain {
+		switch known.command {
+		case report.CommandExplain:
 			usage = "steward explain <report> [flags]"
+		case report.CommandTest:
+			usage = "steward test [<tier> [<package>...]] [flags]"
 		}
 		fmt.Fprintf(destination, "%s\n\n%s\n", usage, capitalized(known.description))
 		if known.command == report.CommandExplain {
 			fmt.Fprintf(destination, "\nReads a report, a file or a log holding frames, and says in plain words what ran, what failed and\nwhy, and what was measured.\n")
+		}
+		if known.command == report.CommandTest && parsed.held != nil {
+			fmt.Fprintf(destination, "\nWith no tier it runs what verify runs of the tests, the unit and integration tiers; a tier runs every\nstep declaring it, and a package after it runs that package alone. Tiers it holds: %s.\n", strings.Join(tierWords(parsed.held), ", "))
 		}
 	}
 	// The steps are said as describe's declaration holds them, in the order they run, so help and describe
@@ -396,6 +588,9 @@ func writeHelp(destination io.Writer, project Project, parsed invocation) {
 	}
 	if takesAll(parsed.command) {
 		lines = append(lines, [2]string{"--" + flagAll, "run every step and every test past the first failure, saying every one; the\n" + strings.Repeat(" ", 30) + "run still fails, and a measurement still measures only a run that passed"})
+	}
+	if parsed.command == report.CommandTest && parsed.held != nil && slices.Contains(tierWords(parsed.held), TierDeployed.Word()) {
+		lines = append(lines, [2]string{"--" + flagEnvironment + " <name>", "the deployment the deployed tier reaches: Test, the disposable one and the\n" + strings.Repeat(" ", 30) + "default, or Staging on purpose; Production is refused"})
 	}
 	for _, flag := range commandFlags(parsed.command, parsed.held) {
 		spelled := "--" + flag.Name

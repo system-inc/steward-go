@@ -394,7 +394,7 @@ func (run *commandRun) execute() report.Outcome {
 	problems := []error{
 		retiredVariableProblem(run.environment), run.invocation.commandProblem, run.invocation.argumentProblem,
 		validateProject(run.project), inputProblem,
-		run.askedProblem(steps), run.previewProblem(steps), run.measurePoolProblem(),
+		run.askedProblem(steps), run.previewProblem(steps), run.poolProblem(), run.packagesProblem(),
 	}
 	// Every problem a run is refused for before any step is known before Begin is written, so Begin names the steps
 	// asked, in the order they run, only on a run that goes on to run them: what a refused run was asked may not be a
@@ -477,6 +477,19 @@ func (run *commandRun) askedProblem(steps []Step) error {
 	return nil
 }
 
+// packagesProblem refuses a package a test of one tier was asked to run alone that is no directory under the project's
+// root, naming it. Whether it holds tests of the tier only a step's own listing knows, and the step refuses one that
+// holds none.
+func (run *commandRun) packagesProblem() error {
+	for _, named := range run.invocation.packages {
+		information, failure := os.Stat(filepath.Join(run.environment.WorkingDirectory, filepath.FromSlash(named)))
+		if failure != nil || !information.IsDir() {
+			return fmt.Errorf("the package %s is no directory under the project's root", named)
+		}
+	}
+	return nil
+}
+
 // previewProblem refuses a Preview that would run a step that ships, one of the Publish or Deploy phase, naming the
 // first in the order the steps run: a preview judges a merge that may never be integrated, so it never pushes and never
 // writes the base's history. A step the run won't run refuses nothing: one a verify of named steps didn't ask, or a dry
@@ -511,9 +524,10 @@ func (run *commandRun) publishesNothing(step Step) bool {
 // was never asked whatever the steps before it did. A verify a kept verdict answers runs no step.
 func (run *commandRun) runSteps(steps []Step) report.Outcome {
 	// A measure's steps run alone on the machine's pool, since a number taken beside other work is noise: it waits until
-	// it holds every token before its first step, and its deadline counts from then, since waiting is not running.
-	if run.command == report.CommandMeasure {
-		share, outcome := run.takeMeasureShare()
+	// it holds every token before its first step, and its deadline counts from then, since waiting is not running. A
+	// test of a heavy tier waits for its share the same way, though not alone.
+	if run.takesShare() {
+		share, outcome := run.takeShare()
 		if share == nil {
 			return outcome
 		}
@@ -617,6 +631,9 @@ func (run *commandRun) stepOrSkip(commandContext context.Context, step Step, out
 	switch {
 	case run.notAsked(step):
 		run.skip(step, notAsked, notAsked)
+	case run.runsOnlyWhenNamed(step):
+		reason := "runs only when named, as steward test " + step.Tier.Word()
+		run.skip(step, reason, reason)
 	case stoppedBy != report.OutcomePassed:
 		// A step skipped after one that failed says which, so a person sees why it didn't run. After a refusal, a
 		// hold, or a deadline that passed between steps, nothing failed, and it says nothing.
@@ -660,9 +677,15 @@ func (run *commandRun) stepOrSkip(commandContext context.Context, step Step, out
 	return report.OutcomePassed
 }
 
-// notAsked says whether a verify of named steps left step out.
+// notAsked says whether a verify of named steps, or a test of one tier, left step out.
 func (run *commandRun) notAsked(step Step) bool {
 	return len(run.invocation.steps) > 0 && !slices.Contains(run.invocation.steps, step.Name)
+}
+
+// runsOnlyWhenNamed says whether a bare test leaves step out: a step of the WebBrowser or Deployed tier, which runs only
+// when its tier is named (libraries/nexus/source/steward/contract/Commands.md, test).
+func (run *commandRun) runsOnlyWhenNamed(step Step) bool {
+	return run.command == report.CommandTest && run.invocation.tier == "" && step.Tier.runsOnlyWhenNamed()
 }
 
 // warmMeasures says whether step is a measurement on a Warm run, which measures nothing.
@@ -685,11 +708,11 @@ func alongsideGroup(steps []Step, index int) []Step {
 // runAlongside runs a group of steps declared alongside each other at once, and writes each whole in declared order:
 // a step's turn comes once it has ended and every step before it has been written, its objects and what it said held
 // until then, so the report reads as if they ran one at a time (libraries/nexus/source/steward/contract/Commands.md,
-// Fail fast). A step the run wouldn't run alone, one a verify of named steps didn't ask or a dry run's Publish, isn't
-// started, and is recorded Skipped at its turn. When one fails, refuses, is held or times out, the others already
-// running end on their own and keep their outcomes, and the group leaves the command the first such outcome in
-// declared order, so every step after the group is Skipped, after the run failed at the first step that failed, unless
-// --all runs on past a failure.
+// Fail fast). A step the run wouldn't run alone, one a verify of named steps or a test of one tier didn't ask, a bare
+// test's step of a tier that runs only when named, or a dry run's Publish, isn't started, and is recorded Skipped at its
+// turn. When one fails, refuses, is held or times out, the others already running end on their own and keep their
+// outcomes, and the group leaves the command the first such outcome in declared order, so every step after the group
+// is Skipped, after the run failed at the first step that failed, unless --all runs on past a failure.
 func (run *commandRun) runAlongside(commandContext context.Context, group []Step) report.Outcome {
 	started := make([]*startedStep, len(group))
 	// A step its kept verdict answers isn't started either, and is recorded Replayed at its turn, its seconds what
@@ -697,7 +720,7 @@ func (run *commandRun) runAlongside(commandContext context.Context, group []Step
 	replayed := make([]*stepVerdictOfRun, len(group))
 	replayedSeconds := make([]float64, len(group))
 	for index, step := range group {
-		if !run.notAsked(step) && !run.warmMeasures(step) && !run.publishesNothing(step) {
+		if !run.notAsked(step) && !run.runsOnlyWhenNamed(step) && !run.warmMeasures(step) && !run.publishesNothing(step) {
 			deciding := run.environment.Now()
 			verdict := run.stepVerdictOf(commandContext, step)
 			if verdict != nil && verdict.found != nil && verdict.replays {
@@ -801,6 +824,7 @@ func (run *commandRun) startStep(commandContext context.Context, step Step, lane
 		stepContext.StandardOutput, stepContext.StandardError = lane.writer(laneOutput), lane.writer(laneError)
 	}
 	started := &startedStep{step: step, stepContext: stepContext, began: run.environment.Now(), returned: make(chan stepReturn, 1)}
+	stepContext.began = started.began
 	answer := func(failure error) stepReturn {
 		answered := stepReturn{failure: failure}
 		if lane != nil {
@@ -1001,6 +1025,16 @@ func (run *commandRun) writeFailure(step Step, message string) {
 // step running alongside others holds for its turn, or the run's.
 func (run *commandRun) tellFailure(person io.Writer, failure report.Failure) {
 	fmt.Fprintf(person, "steward %s: %s failed: %s\n", run.invocation.word, plain(failure.Step), run.relative(failure.Message))
+	// A failed test is said in full, since a test step says nothing of a passing one: where it failed and what the case
+	// printed, as its Failure holds them (libraries/nexus/source/steward/contract/Commands.md, Output).
+	if failure.Test != nil {
+		if failure.File != nil && failure.Line != nil {
+			fmt.Fprintf(person, "  at %s:%d\n", run.relative(*failure.File), *failure.Line)
+		}
+		for _, line := range report.FailureLines(failure.Lines) {
+			fmt.Fprintf(person, "    %s\n", run.relative(line))
+		}
+	}
 	if failure.Rerun != nil {
 		fmt.Fprintf(person, "  rerun it alone: %s\n", run.relative(*failure.Rerun))
 	}

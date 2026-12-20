@@ -1,0 +1,23 @@
+{
+    "exit": 2,
+    "report": {
+        "answer": "Read",
+        "outcome": "Refused",
+        "notes": [],
+        "objects": [
+            {
+                "type": "Begin",
+                "format": "StewardReport",
+                "version": 1,
+                "command": "Test",
+                "project": "example"
+            },
+            {
+                "type": "End",
+                "outcome": "Refused",
+                "reason": "\"web-browser\" names no tier; test holds unit"
+            }
+        ]
+    },
+    "framesOnStandardOutput": true
+}

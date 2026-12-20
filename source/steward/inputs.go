@@ -41,6 +41,19 @@ const (
 	VariableReplay             = "STEWARD_REPLAY"
 )
 
+// VariableDeployedEnvironment carries the deployment `steward test deployed --environment` names, Test or Staging, to
+// every program a Deployed step runs, so the project's deployed tests read which deployment to reach and each maps it
+// to its own addresses (libraries/nexus/source/steward/contract/Commands.md, test, Deployed). The steward sets it and
+// never reads it, so no declaration names it, and it reaches no program of any other step.
+const VariableDeployedEnvironment = "STEWARD_DEPLOYED_ENVIRONMENT"
+
+// The deployments a deployed test may reach: Test, the disposable one and the default, and Staging, named on purpose.
+// Production, or any other name, is refused before any step runs, since a deployed test acts as a person would.
+const (
+	DeployedEnvironmentTest    = "Test"
+	DeployedEnvironmentStaging = "Staging"
+)
+
 // stewardVariables are the runner's variables in the order Commands.md lists them, the order a declaration
 // names them in.
 var stewardVariables = []string{

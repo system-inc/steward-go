@@ -182,7 +182,7 @@ var (
 	// standardCommandWords are the standard commands as a person types them, generate and run among them though they
 	// judge nothing. A project's own command or group, and a generator, never takes one's word first, so none can stand
 	// where a runner expects a verdict, the machine's pool or the tree's writer.
-	standardCommandWords = []string{"verify", "measure", "release", "generate", "describe", "explain", "run"}
+	standardCommandWords = []string{"verify", "test", "measure", "release", "generate", "describe", "explain", "run"}
 
 	plainText        = textKind(TextBound)
 	messageText      = textKind(messageBound)

@@ -68,6 +68,16 @@ type Project struct {
 	Verify  *Command
 	Measure *Command
 	Release *Command
+	// TestSteps are the steps only `steward test` runs, each of the Test phase and declaring TierWebBrowser or
+	// TierDeployed, which run only when named, as `steward test web-browser`. Test runs too every step of Verify that
+	// declares a tier, first, in verify's order, so a bare `steward test` runs what verify runs of the tests
+	// (libraries/nexus/source/steward/contract/Commands.md, test). Test takes verify's flags and its deadline, so a step
+	// both run is run the same way by each. The project holds test while Verify holds a step with a tier or TestSteps
+	// holds one; nil holds none of test's own.
+	TestSteps []Step
+	// Launch are the words a person types at the project's root to start this steward, as a test's rerun line says them
+	// (Context.TestRerun). Nil is `go tool steward`, the way every Go project's steward is launched.
+	Launch []string
 	// Generators are the project's generators and groups of them, in the order --help says them and generate runs
 	// them. A project holding none doesn't hold generate.
 	Generators []Generator
@@ -116,6 +126,54 @@ type Step struct {
 	// step). Nil declares nothing, and the step never replays. A step of the Measure phase declares nothing, since a
 	// measurement is taken fresh each time, and a declaration outside the contract's rules refuses every run.
 	Reads *StepReads
+	// Tier says the step runs the project's tests of this tier, so `steward test <tier>` runs it, and its verdict's key
+	// holds no command line, so verify's run of it and test's replay each other (libraries/nexus/source/steward/
+	// contract/Commands.md, verify, The key). A step is a tier's by the tier it declares, never by its name, and a tier
+	// may hold more than one step, as a plain and a race detector pass. Empty runs no tests by tier. A step with a tier
+	// is of the Test phase, a Unit or Integration step is verify's, and a WebBrowser or Deployed one is in TestSteps.
+	Tier Tier
+}
+
+// Tier is the tier a test step's tests belong to, told apart by where the code under test runs
+// (libraries/nexus/source/steward/contract/Commands.md, test). Its values are the contract's kinds; Word spells one as a
+// person types it after `steward test`.
+type Tier string
+
+// The four tiers, in the order a test runs them.
+const (
+	// TierUnit runs in the test's own process, with fakes around it. Verify runs it on every change.
+	TierUnit Tier = "Unit"
+	// TierIntegration runs the project's pieces together, still sealed. Verify runs it on every change.
+	TierIntegration Tier = "Integration"
+	// TierWebBrowser runs a page in a real browser on this machine. Only `steward test web-browser` runs it.
+	TierWebBrowser Tier = "WebBrowser"
+	// TierDeployed reaches a real deployment over the real network. Only `steward test deployed` runs it.
+	TierDeployed Tier = "Deployed"
+)
+
+// tiers are every tier, in the order a test runs them.
+var tiers = []Tier{TierUnit, TierIntegration, TierWebBrowser, TierDeployed}
+
+// Word is the tier as a person types it after `steward test`, in small letters joined by dashes: unit, integration,
+// web-browser, deployed. A tier outside the set has no word, and answers empty.
+func (tier Tier) Word() string {
+	switch tier {
+	case TierUnit:
+		return "unit"
+	case TierIntegration:
+		return "integration"
+	case TierWebBrowser:
+		return "web-browser"
+	case TierDeployed:
+		return "deployed"
+	}
+	return ""
+}
+
+// runsOnlyWhenNamed says whether a tier is test's alone, run only when `steward test` names it, never by verify or a
+// bare test: a browser and a deployment are too heavy or too open for every commit.
+func (tier Tier) runsOnlyWhenNamed() bool {
+	return tier == TierWebBrowser || tier == TierDeployed
 }
 
 // StepReads are the inputs a step declares it reads, each keyed by what it holds on the run, so the step replays only

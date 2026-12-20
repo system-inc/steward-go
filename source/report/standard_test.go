@@ -50,6 +50,7 @@ func TestADeclarationsProjectCommands(t *testing.T) {
 		{name: "AStandardCommandsWord", projectCommands: `[{"name":"verify","description":"x"}]`, reason: ReasonValueNotInSet, field: "projectCommands.0.name"},
 		{name: "AStandardCommandsWordFirst", projectCommands: `[{"name":"verify again","description":"x"}]`, reason: ReasonValueNotInSet, field: "projectCommands.0.name"},
 		{name: "RunFirst", projectCommands: `[{"name":"run tests","description":"x"}]`, reason: ReasonValueNotInSet, field: "projectCommands.0.name"},
+		{name: "TestFirst", projectCommands: `[{"name":"test web-browser","description":"x"}]`, reason: ReasonValueNotInSet, field: "projectCommands.0.name"},
 		{name: "ANameOutsideTheGrammar", projectCommands: `[{"name":"Develop","description":"x"}]`, reason: ReasonValueNotInSet, field: "projectCommands.0.name"},
 		{name: "TwoSpacesBetweenWords", projectCommands: `[{"name":"orm  studio","description":"x"}]`, reason: ReasonValueNotInSet, field: "projectCommands.0.name"},
 		{name: "ASpaceAtTheEnd", projectCommands: `[{"name":"orm ","description":"x"}]`, reason: ReasonValueNotInSet, field: "projectCommands.0.name"},

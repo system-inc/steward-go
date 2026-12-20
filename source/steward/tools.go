@@ -221,6 +221,7 @@ func (stepContext *Context) RunTool(tool Tool) (ToolResult, error) {
 		return ToolResult{}, fmt.Errorf("steward: a tool runs in a directory relative to the project's root, with no empty, . or .. segment, and was given %q", tool.Directory)
 	}
 	tool = sharedGoTool(tool, run.poolCores, run.poolHoldsEveryToken)
+	tool = stepContext.deployedEnvironmentTool(tool)
 	variables, failure := toolVariables(run.environment.Variables, tool)
 	if failure != nil {
 		return ToolResult{}, failure
@@ -299,6 +300,28 @@ func (stepContext *Context) runProgram(tool Tool, program string, variables []st
 		return result, fmt.Errorf("%s couldn't be run: %v", tool.Name, failure)
 	}
 	return result, nil
+}
+
+// deployedEnvironmentTool is tool as the step runs it with the deployment it reaches: a Deployed step's program is
+// handed VariableDeployedEnvironment, the deployment --environment named, over whatever the tool or the run says, so a
+// deployed test reads which one to reach from the steward alone; any other step's program is handed none the run's own
+// environment holds, so no test of another tier reaches a deployment the box named.
+func (stepContext *Context) deployedEnvironmentTool(tool Tool) Tool {
+	deployed := stepContext.DeployedEnvironment()
+	if deployed == "" {
+		if _, set := tool.Variables[VariableDeployedEnvironment]; !set && !slices.Contains(tool.Unset, VariableDeployedEnvironment) {
+			tool.Unset = append(slices.Clone(tool.Unset), VariableDeployedEnvironment)
+		}
+		return tool
+	}
+	variables := maps.Clone(tool.Variables)
+	if variables == nil {
+		variables = map[string]string{}
+	}
+	variables[VariableDeployedEnvironment] = deployed
+	tool.Variables = variables
+	tool.Unset = slices.DeleteFunc(slices.Clone(tool.Unset), func(name string) bool { return name == VariableDeployedEnvironment })
+	return tool
 }
 
 // toolVariables are the variables a tool runs with: the run's own, with the tool's set over them and its unset

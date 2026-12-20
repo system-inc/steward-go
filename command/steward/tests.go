@@ -71,7 +71,7 @@ func (ended *testsEnded) add(other testsEnded) {
 // Build and Vet judge, and each module's tests run from its own directory, as theirs do. The run stops at the first
 // module whose tests failed, each package of every module after it a Skipped Unit saying so, unless it was given --all,
 // which tests every module, so one run says all there is to fix. Its tests are counted under the four standard counts
-// (steward.Context.CountTests) as gotest.RunTests counts them: every test that passed, failed or was skipped, a subtest
+// (steward.Context.TestsEnded) as gotest.RunTests counts them: every test that passed, failed or was skipped, a subtest
 // and the test holding it each one, of every package that ran, and of every package go's test cache replayed each test
 // its kept run passed as replayed.
 func runTests(stepContext *steward.Context) error {
@@ -99,7 +99,7 @@ func runTests(stepContext *steward.Context) error {
 		ran.add(moduleRan)
 		stopped = failed && !stepContext.All()
 	}
-	return stepContext.CountTests(ran.passed, ran.failed, ran.skipped, ran.replayed)
+	return stepContext.TestsEnded(steward.TestsEnded{Passed: ran.passed, Failed: ran.failed, Skipped: ran.skipped, Replayed: ran.replayed})
 }
 
 // skipModule records each package of a module the run stopped before as a Skipped Unit, saying the run stopped at its

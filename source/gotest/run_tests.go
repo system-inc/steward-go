@@ -246,7 +246,7 @@ func (red stoppedAtRed) Error() string {
 // the tree it runs in: the checkout, or the tree steward.Context.InTree names while its work runs.
 //
 // As it ends, however it ends, RunTests writes the step's tests under the four standard counts
-// (steward.Context.CountTests), so a runner reads how many ran knowing nothing of the project: every test whose pass,
+// (steward.Context.TestsEnded), so a runner reads how many ran knowing nothing of the project: every test whose pass,
 // fail or skip go test's events say, a subtest and the test holding it each one, as nexus's node:test kit counts, of
 // every package that reported having run, Passed or Failed. A package replayed from Go's test cache ran none of its
 // tests, and go's stream replays each test's end as its kept run said it, so each test that passed there counts as
@@ -288,7 +288,7 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 	}
 	if planError != nil {
 		// The plan's error is the answer; a count the report refused beside it would only hide it.
-		_ = stepContext.CountTests(0, 0, 0, 0)
+		_ = stepContext.TestsEnded(steward.TestsEnded{})
 		return TestsRan{Runs: []TestRun{}, Units: []TestUnit{}, written: &atomic.Bool{}, logBound: plan.TestLogBound,
 			logsJudged: &atomic.Bool{}}, planError
 	}
@@ -354,7 +354,8 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 	ran := TestsRan{Runs: runs, Units: []TestUnit{}, Red: runner.red, Passed: runner.tests.passed,
 		Failed: runner.tests.failed, Skipped: runner.tests.skipped, Replayed: runner.testsReplayed,
 		written: &atomic.Bool{}, logBound: plan.TestLogBound, logsJudged: &atomic.Bool{}}
-	runner.keepUnwritten(stepContext.CountTests(ran.Passed, ran.Failed, ran.Skipped, ran.Replayed))
+	runner.keepUnwritten(stepContext.TestsEnded(steward.TestsEnded{Passed: ran.Passed, Failed: ran.Failed,
+		Skipped: ran.Skipped, Replayed: ran.Replayed}))
 	for _, held := range runner.units {
 		run, started := runIndexes[held.invocation]
 		if !started {

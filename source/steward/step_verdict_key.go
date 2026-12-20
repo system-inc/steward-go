@@ -140,6 +140,21 @@ type stepKeySources struct {
 	digests    *treeDigests
 }
 
+// commandKeyLine is the line of a step's key naming its command, which a step that runs tests by tier holds none of
+// (stepKeyBaseOf).
+const commandKeyLine = "command Verify"
+
+// stepKeyBaseOf is base, stepKeyBase's lines, as step's key holds them: a step that declares its tier holds no command
+// line, so verify's run of it and test's answer each other, since it runs the same way under both, and every flag and
+// variable it reads stays in its key (libraries/nexus/source/steward/contract/Commands.md, verify, The key). A step that
+// runs no tests by tier holds base whole.
+func stepKeyBaseOf(step Step, base []string) []string {
+	if step.Tier == "" {
+		return base
+	}
+	return slices.DeleteFunc(slices.Clone(base), func(line string) bool { return line == commandKeyLine })
+}
+
 // stepKeyBase is what every step's key holds that the step needn't say, in the contract's order: the contract's
 // version, the project, the command, the project's own flags given sorted by name, each toolchain the declaration names
 // sorted by name at the version the Machine read, Go's own toolchain lines (goToolchainLines), the steward's build
@@ -149,7 +164,7 @@ func stepKeyBase(sources stepKeySources) ([]string, error) {
 	lines := []string{
 		"contract " + strconv.Itoa(verdictContractVersion),
 		"project " + jsonText(sources.project),
-		"command Verify",
+		commandKeyLine,
 	}
 	for _, name := range slices.Sorted(maps.Keys(sources.flags)) {
 		lines = append(lines, "flag "+name+" "+jsonText(sources.flags[name]))
