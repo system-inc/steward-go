@@ -50,6 +50,8 @@ type verdictCase struct {
 	Programs  map[string]string `json:"programs"`
 	Lines     []string          `json:"lines"`
 	Key       *string           `json:"key"`
+	// Keying is the keying number the case's lines and key are computed with, each steward's own.
+	Keying int `json:"keying"`
 }
 
 // TestEveryGoVerdictCaseKeysAsNexusSays holds the key of a step's verdict to every Go case of Nexus's VerdictCases.json:
@@ -75,6 +77,11 @@ func TestEveryGoVerdictCaseKeysAsNexusSays(t *testing.T) {
 		goCases++
 		t.Run(each.Name, func(t *testing.T) {
 			t.Parallel()
+			// A case computed with another keying number keys another steward's way, so the case is moved in the same
+			// change that raises verdictKeyingVersion.
+			if each.Keying != verdictKeyingVersion {
+				t.Fatalf("the case is computed with keying %d, and this steward keys with %d", each.Keying, verdictKeyingVersion)
+			}
 			root := t.TempDir()
 			for name, content := range each.Files {
 				place := filepath.Join(root, filepath.FromSlash(name))

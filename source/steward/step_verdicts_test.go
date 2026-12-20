@@ -226,7 +226,7 @@ func TestAGreenStepIsKeptAndTheNextVerifyReplaysIt(t *testing.T) {
 		t.Fatalf("%d step verdicts kept, want Lint's alone: %v", len(verdicts), verdicts)
 	}
 	want := []string{
-		"contract 1", `project "example"`, "command Verify",
+		"contract 1", "keying 1", `project "example"`, "command Verify",
 		"runtime go go1.27.4", `variable CGO_ENABLED "0"`, `variable GOEXPERIMENT ""`, `variable GOFLAGS ""`, `variable GOARM64 "v8.0"`,
 		`variable GO111MODULE ""`, `variable GOWORK ""`, "platform darwin arm64 25.2.0",
 		`build "go.mod" ` + digestOf(stewardGoMod),
