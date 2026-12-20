@@ -240,6 +240,7 @@ func TestAVerdictsKeyIsTheSha256OfTheLinesTheContractSpells(t *testing.T) {
 		"GO111MODULE", "GOWORK", "CC", "CXX", "CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_LDFLAGS")
 	want := []string{
 		"contract 1",
+		"keying 1",
 		`project "example"`,
 		"command Verify",
 		`step Check "Lint"`,

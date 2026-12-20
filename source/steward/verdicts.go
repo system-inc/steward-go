@@ -38,6 +38,13 @@ import (
 // key never answers another's.
 const verdictContractVersion = 1
 
+// verdictKeyingVersion is how this steward makes keys, the key's second line after the contract's version
+// (libraries/nexus/source/steward/contract/Commands.md, verify, The key). The code that names a key is in no key, so a
+// fix to how keys are made would leave every verdict kept before it standing: any change that widens a key or tightens
+// what is kept raises it in the same commit, saying why, and every verdict kept before it misses. It is this steward's
+// own number, apart from the TypeScript kit's.
+const verdictKeyingVersion = 1
+
 // verdictUnusedLifetime is how long a kept verdict no run replays stays on disk: 30 days, 2,592,000,000 milliseconds,
 // from its last use, which its file's modification time says, since a replay sets it. It bounds the store's size and
 // never refuses a replay, since a verdict's inputs hold no time. Both stores, this one and the step verdicts', prune by
@@ -178,6 +185,7 @@ func (run *commandRun) verdictInputs(commandContext context.Context, steps []Ste
 	}
 	lines := []string{
 		"contract " + strconv.Itoa(verdictContractVersion),
+		"keying " + strconv.Itoa(verdictKeyingVersion),
 		"project " + jsonText(run.project.Name),
 		"command " + string(run.command),
 	}

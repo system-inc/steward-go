@@ -156,13 +156,14 @@ func stepKeyBaseOf(step Step, base []string) []string {
 }
 
 // stepKeyBase is what every step's key holds that the step needn't say, in the contract's order: the contract's
-// version, the project, the command, the project's own flags given sorted by name, each toolchain the declaration names
-// sorted by name at the version the Machine read, Go's own toolchain lines (goToolchainLines), the steward's build
-// (goBuildLines), and a settings line for each file of the tree under steward/. It answers why none can be named: a
+// version, the keying version (verdictKeyingVersion), the project, the command, the project's own flags given sorted
+// by name, each toolchain the declaration names sorted by name at the version the Machine read, Go's own toolchain
+// lines (goToolchainLines), the steward's build (goBuildLines), and a settings line for each file of the tree under steward/. It answers why none can be named: a
 // toolchain whose version wasn't read, a workspace file outside the root, or a build that can't be keyed.
 func stepKeyBase(sources stepKeySources) ([]string, error) {
 	lines := []string{
 		"contract " + strconv.Itoa(verdictContractVersion),
+		"keying " + strconv.Itoa(verdictKeyingVersion),
 		"project " + jsonText(sources.project),
 		commandKeyLine,
 	}
