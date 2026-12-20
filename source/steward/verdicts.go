@@ -3,6 +3,7 @@ package steward
 import (
 	"bytes"
 	"context"
+	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -377,9 +378,11 @@ func ReadCheckoutInputs(bounded context.Context, root string, variables map[stri
  * disk only what its index holds: `git status --porcelain=v1 --untracked-files=all --ignore-submodules=dirty` prints
  * only entries whose second column is a space, so no change git hasn't staged, no merge left unresolved, no file git
  * neither tracks nor ignores, and no submodule at a commit other than the one its parent's index records. Each is
- * keyed by its index's tree (`git write-tree`) as `tree <path> <tree>`, the outermost as `.`, so a clean checkout is
- * keyed by its commits' trees and a staged one by the trees its commit would hold. The outermost repository must
- * ignore its verdicts' folder (treeIgnores), since a verdict there would be a change in its tree.
+ * keyed by its index's tree (`git write-tree`) with every gitlink's commit written as zeros (gitlinkFreeTree) as `tree
+ * <path> <tree>`, the outermost as `.`, so a clean checkout is keyed by its commits' trees and a staged one by the
+ * trees its commit would hold, and a lane and an extract of the same files, whose gitlinks name different commits,
+ * key alike. Each gitlink is keyed by its own repository's line instead. The outermost repository must ignore its
+ * verdicts' folder (treeIgnores), since a verdict there would be a change in its tree.
  */
 func readCheckoutTrees(bounded context.Context, root string, variables map[string]string) ([]string, string, error) {
 	top, failure := runVerdictProgram(bounded, root, variables, "git", "rev-parse", "--show-toplevel")
@@ -418,22 +421,25 @@ func readCheckoutTrees(bounded context.Context, root string, variables map[strin
 		if failure != nil {
 			return failure
 		}
-		lines = append(lines, "tree "+relative+" "+tree)
-		listed, failure := runVerdictProgram(bounded, directory, variables, "git", "ls-tree", "-r", "-z", tree)
+		listed, failure := runVerdictProgram(bounded, directory, variables, "git", "ls-tree", "-r", "-t", "-z", tree)
 		if failure != nil {
 			return failure
 		}
-		for entry := range strings.SplitSeq(listed, "\x00") {
-			// An entry is `<mode> <type> <object>\t<path>`, and a gitlink's type is commit.
-			meta, path, found := strings.Cut(entry, "\t")
-			if fields := strings.Fields(meta); !found || len(fields) != 3 || fields[1] != "commit" {
+		entries := listedTreeEntries(listed)
+		named, failure := gitlinkFreeTree(bounded, directory, variables, tree, entries)
+		if failure != nil {
+			return failure
+		}
+		lines = append(lines, "tree "+relative+" "+named)
+		for _, entry := range entries {
+			if entry.kind != "commit" {
 				continue
 			}
-			entryPath := path
+			entryPath := entry.path
 			if relative != "." {
-				entryPath = relative + "/" + path
+				entryPath = relative + "/" + entry.path
 			}
-			if failure := walk(filepath.Join(directory, filepath.FromSlash(path)), entryPath); failure != nil {
+			if failure := walk(filepath.Join(directory, filepath.FromSlash(entry.path)), entryPath); failure != nil {
 				return failure
 			}
 		}
@@ -443,6 +449,117 @@ func readCheckoutTrees(bounded context.Context, root string, variables map[strin
 		return nil, "", failure
 	}
 	return lines, outermost, nil
+}
+
+// listedTreeEntry is one entry of a tree's recursive listing, as `git ls-tree -r -t` prints it: its mode as git
+// prints it, its type (blob, tree or commit, a gitlink's), its object's name in hex, and its path from the listed
+// tree's root with forward slashes.
+type listedTreeEntry struct {
+	mode   string
+	kind   string
+	object string
+	path   string
+}
+
+// listedTreeEntries reads what `git ls-tree -r -t -z` printed, each entry `<mode> <type> <object>\t<path>` ended by a
+// NUL, in the order git lists them: each tree's entries in the order it holds them, a subtree's right after it.
+func listedTreeEntries(listed string) []listedTreeEntry {
+	var entries []listedTreeEntry
+	for record := range strings.SplitSeq(listed, "\x00") {
+		meta, path, found := strings.Cut(record, "\t")
+		fields := strings.Fields(meta)
+		if !found || len(fields) != 3 {
+			continue
+		}
+		entries = append(entries, listedTreeEntry{mode: fields[0], kind: fields[1], object: fields[2], path: path})
+	}
+	return entries
+}
+
+// entryFolder is the folder holding the entry at path in a tree's listing, the empty string for the tree itself, and
+// the entry's own name.
+func entryFolder(path string) (folder string, name string) {
+	slash := strings.LastIndexByte(path, '/')
+	if slash < 0 {
+		return "", path
+	}
+	return path[:slash], path[slash+1:]
+}
+
+/*
+ * gitlinkFreeTree is the name a checkout's key gives tree, whose recursive listing is entries: the tree with every
+ * gitlink's commit written as the all-zero object name, its path and mode kept, so the key holds where each submodule
+ * is and not which commit of it, since the submodule's own `tree` line keys its content. A tree that holds no gitlink
+ * at any depth keeps its name. Every other tree is named again, deepest first, as git names a tree object: the hash of
+ * `tree <length>`, a NUL and its body, each entry in the order the tree holds it as its mode in octal without leading
+ * zeros, a space, its name, a NUL and its object's name as raw bytes, a gitlink's all zeros and a renamed tree's its
+ * new name. The hash is the repository's own object format, as `git rev-parse --show-object-format` says it, SHA-1 or
+ * SHA-256. Nothing is written to the object store.
+ */
+func gitlinkFreeTree(bounded context.Context, directory string, variables map[string]string, tree string, entries []listedTreeEntry) (string, error) {
+	// Each folder holding a gitlink at any depth, by its path, the empty string for the tree itself.
+	holders := map[string]bool{}
+	for _, entry := range entries {
+		if entry.kind != "commit" {
+			continue
+		}
+		for folder := entry.path; folder != ""; {
+			folder, _ = entryFolder(folder)
+			holders[folder] = true
+		}
+	}
+	if len(holders) == 0 {
+		return tree, nil
+	}
+	format, failure := runVerdictProgram(bounded, directory, variables, "git", "rev-parse", "--show-object-format")
+	if failure != nil {
+		return "", failure
+	}
+	newHash := sha1.New
+	switch format {
+	case "sha1":
+	case "sha256":
+		newHash = sha256.New
+	default:
+		return "", fmt.Errorf("git names %s's object format %q, which is neither sha1 nor sha256, so its trees can't be named", directory, format)
+	}
+	zero := make([]byte, newHash().Size())
+	held := map[string][]listedTreeEntry{}
+	for _, entry := range entries {
+		folder, _ := entryFolder(entry.path)
+		held[folder] = append(held[folder], entry)
+	}
+	var named func(folder string) ([]byte, error)
+	named = func(folder string) ([]byte, error) {
+		var body bytes.Buffer
+		for _, entry := range held[folder] {
+			object := zero
+			if entry.kind != "commit" {
+				var failure error
+				if entry.kind == "tree" && holders[entry.path] {
+					object, failure = named(entry.path)
+				} else {
+					object, failure = hex.DecodeString(entry.object)
+				}
+				if failure != nil || len(object) != len(zero) {
+					return nil, fmt.Errorf("git listed %s in %s as %q, which is no %s object name", entry.path, directory, entry.object, format)
+				}
+			}
+			_, name := entryFolder(entry.path)
+			body.WriteString(strings.TrimLeft(entry.mode, "0") + " " + name + "\x00")
+			body.Write(object)
+		}
+		hashed := newHash()
+		// Ignored: a hash's Write never fails.
+		_, _ = fmt.Fprintf(hashed, "tree %d\x00", body.Len())
+		_, _ = hashed.Write(body.Bytes())
+		return hashed.Sum(nil), nil
+	}
+	renamed, failure := named("")
+	if failure != nil {
+		return "", failure
+	}
+	return hex.EncodeToString(renamed), nil
 }
 
 /*
