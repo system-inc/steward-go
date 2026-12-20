@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/system-inc/steward-go/source/report"
 	"github.com/system-inc/steward-go/source/steward"
 )
 
@@ -75,6 +76,15 @@ func RunTier(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 		}
 		if selected, failure = taggedPackages(plan, untagged, tagged); failure != nil {
 			return none, failure
+		}
+		// A test named both in the tier's files and in the untagged files beside it, its internal and external test
+		// packages building into one binary, can't be selected exactly: -run would run the untagged one too, under the
+		// tier's name. So the step fails, naming each, and runs neither.
+		if clashes := sameNamedTests(selected); len(clashes) > 0 {
+			return none, stepContext.Fail(report.Failure{Message: fmt.Sprintf(
+				"%s can't run exactly: each is a test the tier's files define and an untagged file beside them defines "+
+					"too, in one test binary, so -run would run the untagged one as the tier's; rename one",
+				strings.Join(clashes, ", "))})
 		}
 		tested = len(selected) > 0
 	}
