@@ -18,10 +18,10 @@ const (
 	changeFilesName = "change-files"
 )
 
-// ErrChangeIsCheckout is what ChangeFiles and ChangeFilesManifest answer when STEWARD_CHANGE_COMMIT is unset: the
-// tree to judge is then the checkout itself and nothing is copied, so the steward holds no list of its files, and a
-// step that wants one lists the checkout's as it would any checkout's. It holds nothing back, so a step that checks
-// for it with errors.Is goes on.
+// ErrChangeIsCheckout is what ChangeFiles, ChangeEntries and ChangeFilesManifest answer when STEWARD_CHANGE_COMMIT is
+// unset: the tree to judge is then the checkout itself and nothing is copied, so the steward holds no list of its
+// files, and a step that wants one lists the checkout's as it would any checkout's. It holds nothing back, so a step
+// that checks for it with errors.Is goes on.
 var ErrChangeIsCheckout = errors.New("steward: STEWARD_CHANGE_COMMIT is unset, so the tree to judge is the checkout, and no copy of it lists its files")
 
 // changeTreeCopy is the run's read-only copy of the change's tree, holding no git: made once, on the first step that
@@ -37,6 +37,9 @@ type changeTreeCopy struct {
 	// files are the paths of every file and link the copy laid, a submodule's under its full path, in the order and
 	// bytes `git ls-files -z --recurse-submodules` lists them for the change, set once the copy is whole.
 	files []string
+	// treeEntries are the change's own repository's files, links and gitlinks, each with its mode and object, in the
+	// order `git ls-tree -r` lists the change, set once the copy is whole; a submodule's own entries aren't among them.
+	treeEntries []TreeEntry
 	// laid is what the copy held as it was laid, nil until it is whole, for the run to check it against once the last
 	// step that judges has ended (checkChangeTree).
 	laid *copyDigest
@@ -114,6 +117,28 @@ func (stepContext *Context) ChangeFiles() ([]string, error) {
 	copied.mutex.Lock()
 	defer copied.mutex.Unlock()
 	return slices.Clone(copied.files), nil
+}
+
+// ChangeEntries answers the change's tree as `git ls-tree -r` lists the change's commit: every file and link of the
+// change's own repository with its Mode and the blob it names, and each submodule as one ModeGitlink entry at its
+// path, whose Object is the commit it pins, in the order the tree holds them, which is the order git lists them.
+// Where ChangeFiles lists a submodule's files under its full path and no gitlink, this lists the gitlink and none of
+// its files, and no directory; a step reads a submodule's files through ChangeTree, where the copy lays them. The
+// entries are gathered as the copy lays the tree, never by a second read of the history. It copies the tree when no
+// step has yet, as ChangeTree does, and a copy that failed answers the refusal or hold ChangeTree would, ending the run
+// that way. With STEWARD_CHANGE_COMMIT unset it answers ErrChangeIsCheckout and holds nothing back. The slice is the
+// step's own to change.
+func (stepContext *Context) ChangeEntries() ([]TreeEntry, error) {
+	if stepContext.changeCommitInput() == nil {
+		return nil, ErrChangeIsCheckout
+	}
+	if _, failure := stepContext.changeDirectory(); failure != nil {
+		return nil, failure
+	}
+	copied := &stepContext.run.changeTree
+	copied.mutex.Lock()
+	defer copied.mutex.Unlock()
+	return slices.Clone(copied.treeEntries), nil
 }
 
 // ChangeFilesManifest answers the absolute path of a file holding ChangeFiles' list, each path followed by a NUL byte
@@ -213,15 +238,24 @@ func (copied *changeTreeCopy) copyOnce(stepContext *Context, change string) erro
 	directory := filepath.Join(scratch, changeTreeName)
 	// Each file and link is listed as the copy lays it, and a directory or a gitlink, which git lists none of, isn't;
 	// the gitlinks are kept to order the list by. Each file's and link's bytes are hashed while the copy holds them,
-	// so the check after the last step that judges reads back only what it finds changed.
-	files, gitlinks, sums := []string{}, []string{}, map[string][sha256.Size]byte{}
+	// so the check after the last step that judges reads back only what it finds changed. The tree's entries are
+	// listed beside them as `git ls-tree -r` lists them, each gitlink in place of its submodule's own entries.
+	files, gitlinks, sums, treeEntries := []string{}, []string{}, map[string][sha256.Size]byte{}, []TreeEntry{}
 	listFile := func(entry TreeEntry, content []byte) error {
 		switch entry.Mode {
 		case ModeRegular, ModeExecutable, ModeSymlink:
 			files = append(files, entry.Path)
 			sums[entry.Path] = sha256.Sum256(content)
+			treeEntries = append(treeEntries, entry)
 		case ModeGitlink:
 			gitlinks = append(gitlinks, entry.Path)
+			// The copy tells of a gitlink once its submodule's tree is laid, so the submodule's entries, its own
+			// submodules' among them, are the last ones listed, and the gitlink takes their place.
+			within := entry.Path + "/"
+			for len(treeEntries) > 0 && strings.HasPrefix(treeEntries[len(treeEntries)-1].Path, within) {
+				treeEntries = treeEntries[:len(treeEntries)-1]
+			}
+			treeEntries = append(treeEntries, entry)
 		}
 		return nil
 	}
@@ -245,6 +279,7 @@ func (copied *changeTreeCopy) copyOnce(stepContext *Context, change string) erro
 	stepContext.run.addCopiedRoots(rootsOf(directory))
 	sortAsGitLists(files, gitlinks)
 	copied.files = files
+	copied.treeEntries = treeEntries
 	copied.directory = directory
 	return nil
 }
