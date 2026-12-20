@@ -121,6 +121,69 @@ func TestExplainSaysTheRunReason(t *testing.T) {
 	}
 }
 
+// TestExplainSaysAReplayOnlyVerifyAndWhyItsRunEnded says a replay-only verify as one, so its answer is never read as a
+// run's, and End's reason beside the outcome, on a run that judged nothing and on a Failed run with no step to fail.
+// The reports are written here by the writer, since this steward writes neither field yet.
+func TestExplainSaysAReplayOnlyVerifyAndWhyItsRunEnded(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		name    string
+		objects []report.Object
+		says    []string
+	}{
+		{
+			name: "AReplayOnlyVerify",
+			objects: []report.Object{
+				report.Begin{Command: report.CommandVerify, Project: "example", ReplayOnly: true},
+				report.StepEnded{Name: "Tests", Phase: report.PhaseTest, Outcome: report.StepSkipped, Reason: new("no kept verdict answers this tree")},
+				report.End{Outcome: report.OutcomeNotNow, Seconds: 0.3, Reason: new("no kept verdict answers this tree, for Tests first")},
+			},
+			says: []string{
+				"Verify of example, replaying only: NotNow in 0.3s.\n",
+				"Why it ended NotNow: no kept verdict answers this tree, for Tests first\n",
+			},
+		},
+		{
+			name: "AVerifyPastItsLinesMost",
+			objects: []report.Object{
+				report.Begin{Command: report.CommandVerify, Project: "example"},
+				report.StepStarted{Name: "Tests", Phase: report.PhaseTest},
+				report.StepEnded{Name: "Tests", Phase: report.PhaseTest, Outcome: report.StepPassed, Seconds: 3},
+				report.End{Outcome: report.OutcomeFailed, Seconds: 3.2, Reason: new("the run printed 241 lines, past its linesMost of 200")},
+			},
+			says: []string{"Why it ended Failed: the run printed 241 lines, past its linesMost of 200\n"},
+		},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			directory := t.TempDir()
+			file, failure := os.Create(filepath.Join(directory, "run.jsonl"))
+			if failure != nil {
+				t.Fatal(failure)
+			}
+			writer := report.NewFileWriter(file)
+			for _, object := range row.objects {
+				if failure := writer.Write(object); failure != nil {
+					t.Fatalf("writing %s: %v", object.Type(), failure)
+				}
+			}
+			if failure := writer.Close(); failure != nil {
+				t.Fatal(failure)
+			}
+			if failure := file.Close(); failure != nil {
+				t.Fatal(failure)
+			}
+			explained := runCommand(t, declaredProject(), setup{arguments: []string{"explain", "run.jsonl"}, directory: directory})
+			expectExit(t, explained, 0)
+			for _, words := range row.says {
+				if !strings.Contains(explained.stdout, words) {
+					t.Errorf("explain doesn't say %q:\n%s", words, explained.stdout)
+				}
+			}
+		})
+	}
+}
+
 // TestExplainRefusesAReportThatDoesntRead exits 2 for a report that doesn't read, or can't be read,
 // saying why, and its own report says Refused.
 func TestExplainRefusesAReportThatDoesntRead(t *testing.T) {

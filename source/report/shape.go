@@ -103,6 +103,8 @@ type kind struct {
 	// key is a map's key, and item an array's item or a map's value.
 	key  *kind
 	item *kind
+	// keyedItems are a map's values whose grammar their key decides, each taking item's place under its key.
+	keyedItems map[string]*kind
 	// fields are a shape's, in its table's order.
 	fields []field
 	// relation checks what lies between a shape's fields once each has passed alone.
@@ -286,6 +288,15 @@ var (
 			return index == 0 || compareModules(items[index-1], items[index]) < 0
 		},
 	}
+
+	// declaredCommandsKind is a declaration's commands, each to its steps in order, a Test command's steps taking
+	// `gates` and every other command's refusing it.
+	declaredCommandsKind = &kind{
+		form:       formMap,
+		key:        enumerationKind("Verify", "Test", "Measure", "Release"),
+		item:       declaredStepsKind(false),
+		keyedItems: map[string]*kind{string(CommandTest): declaredStepsKind(true)},
+	}
 )
 
 // objectShapes are every type's fields, in its table's order.
@@ -293,12 +304,14 @@ var objectShapes = map[ObjectType]*kind{
 	TypeBegin: shapeKind(
 		field{name: "format", kind: &kind{form: formFormat}},
 		field{name: "version", kind: &kind{form: formVersion}},
-		field{name: "command", kind: enumerationKind("Verify", "Measure", "Release", "Describe", "Explain")},
+		field{name: "command", kind: enumerationKind("Verify", "Test", "Measure", "Release", "Describe", "Explain")},
 		field{name: "project", kind: plainText},
 		field{name: "commit", kind: commitKind, presence: optional},
 		field{name: "base", kind: commitKind, presence: optional},
 		field{name: "steps", kind: stepsAskedKind, presence: optional},
 		field{name: "runReason", kind: runReasonKind, presence: optional, after: beginEarlierFieldsAsRunReason},
+		// Written only on a verify --replay-only, and only as true, so false is outside its set.
+		field{name: "replayOnly", kind: &kind{form: formTrueOnly}, presence: optional},
 		// The earlier standard's, which a reader checks and hands no caller: event as the run reason it maps to,
 		// builtFrom not at all.
 		field{name: "event", kind: earlierEventKind, presence: dependent},
@@ -326,7 +339,8 @@ var objectShapes = map[ObjectType]*kind{
 		field{name: "name", kind: plainText},
 		field{name: "outcome", kind: stepOutcomeKind},
 		field{name: "seconds", kind: secondsKind},
-		field{name: "why", kind: textKind(whyBound), presence: optional},
+		field{name: "why", kind: textKind(whyBound), presence: optional, after: skippedReasonAsOutcome},
+		field{name: "reason", kind: lineKind, presence: dependent},
 		field{name: "shard", presence: optional, kind: &kind{
 			form: formShape,
 			fields: []field{
@@ -387,15 +401,7 @@ var objectShapes = map[ObjectType]*kind{
 		field{name: "fields", kind: mapKind(eventFieldKind, &kind{form: formEventFieldValue}, eventFieldsBound)},
 	),
 	TypeDeclaration: shapeKind(
-		field{name: "commands", kind: mapKind(
-			enumerationKind("Verify", "Measure", "Release"),
-			shapeKind(field{name: "steps", kind: arrayKind(shapeKind(
-				field{name: "name", kind: plainText},
-				field{name: "phase", kind: phaseKind},
-				field{name: "description", kind: plainText, presence: optional},
-			), 0)}),
-			0,
-		)},
+		field{name: "commands", kind: declaredCommandsKind},
 		field{name: "projectCommands", kind: namedByWordsKind(ProjectCommandsBound), presence: optional},
 		field{name: "generators", kind: namedByWordsKind(GeneratorsBound), presence: optional},
 		field{name: "toolchains", kind: textToText},
@@ -443,6 +449,32 @@ func stepEndedShape(scopeAllowed bool) *kind {
 		field{name: "scope", kind: lineKind, presence: dependent},
 		field{name: "replayedFrom", kind: replayedFromKind, presence: dependent},
 	)
+}
+
+// declaredStepsKind is one declared command's steps, in its table's order, with `gates` taken or not: only a Test
+// command's step says its tier gates, as `true` alone, and on any other command's step `gates` is refused where the
+// table lists it, right after `description`.
+func declaredStepsKind(gatesTaken bool) *kind {
+	description := field{name: "description", kind: plainText, presence: optional}
+	gates := field{name: "gates", kind: &kind{form: formTrueOnly}, presence: optional}
+	if !gatesTaken {
+		description.after = gatesAbsent
+		gates.presence = dependent
+	}
+	return shapeKind(field{name: "steps", kind: arrayKind(shapeKind(
+		field{name: "name", kind: plainText},
+		field{name: "phase", kind: phaseKind},
+		description,
+		gates,
+	), 0)})
+}
+
+// gatesAbsent refuses `gates` on a step of a command other than Test, which never gates.
+func gatesAbsent(object *jsonValue, path string) *finding {
+	if object.member("gates") != nil {
+		return fieldFinding(ReasonFieldUnknown, joinPath(path, "gates"))
+	}
+	return nil
 }
 
 // stepEndedScopedShape is StepEnded's shape in a report whose Begin names Preview or Local, or no run reason, where a
@@ -639,7 +671,11 @@ func checkValue(expected *kind, value *jsonValue, path string) *finding {
 			if failed := checkValue(expected.key, &jsonValue{kind: jsonString, text: member.key}, memberPath); failed != nil {
 				return failed
 			}
-			if failed := checkValue(expected.item, member.value, memberPath); failed != nil {
+			item := expected.item
+			if keyed, isKeyed := expected.keyedItems[member.key]; isKeyed {
+				item = keyed
+			}
+			if failed := checkValue(item, member.value, memberPath); failed != nil {
 				return failed
 			}
 		}
@@ -711,7 +747,9 @@ func findingPlaceAsFile(object *jsonValue, path string) *finding {
 }
 
 // endReasonAsOutcome checks an End's reason right after `outcome`, which decides whether it is there: a run that
-// judged nothing (Refused, NotNow, TimedOut) says why, and one that judged has its Failures instead.
+// judged nothing (Refused, NotNow, TimedOut) says why, a Failed run may say why where its one failure belongs to no
+// step, as a verify past its linesMost, and any other has its Failures instead. A reader can't see which failure a
+// Failed run had, so its reason is optional.
 func endReasonAsOutcome(object *jsonValue, path string) *finding {
 	reasonPath := joinPath(path, "reason")
 	reason := object.member("reason")
@@ -721,6 +759,11 @@ func endReasonAsOutcome(object *jsonValue, path string) *finding {
 			return fieldFinding(ReasonFieldMissing, reasonPath)
 		}
 		return checkValue(messageText, reason, reasonPath)
+	case OutcomeFailed:
+		if reason == nil {
+			return nil
+		}
+		return checkValue(messageText, reason, reasonPath)
 	}
 	if reason != nil {
 		return fieldFinding(ReasonFieldUnknown, reasonPath)
@@ -728,9 +771,10 @@ func endReasonAsOutcome(object *jsonValue, path string) *finding {
 	return nil
 }
 
-// stepReasonAsOutcome checks a StepEnded's reason right after `outcome`, which decides whether it may be there: only a
-// Skipped step says why it didn't run, and saying so is optional.
-func stepReasonAsOutcome(object *jsonValue, path string) *finding {
+// skippedReasonAsOutcome checks a StepEnded's or a UnitEnded's reason, which may be there by `outcome` alone: only a
+// Skipped step or unit says why it didn't run, and saying so is optional. A StepEnded checks it right after
+// `outcome`, and a UnitEnded right after `why`, where its table lists it.
+func skippedReasonAsOutcome(object *jsonValue, path string) *finding {
 	reasonPath := joinPath(path, "reason")
 	reason := object.member("reason")
 	if reason == nil {
@@ -776,7 +820,7 @@ func stepReplayedFromAsOutcome(object *jsonValue, path string) *finding {
 // or Local, or no run reason.
 func stepReasonScopeAndReplayedFromAsOutcome(scopeAllowed bool) func(object *jsonValue, path string) *finding {
 	return func(object *jsonValue, path string) *finding {
-		if failed := stepReasonAsOutcome(object, path); failed != nil {
+		if failed := skippedReasonAsOutcome(object, path); failed != nil {
 			return failed
 		}
 		if failed := stepScopeAsOutcome(object, path, scopeAllowed); failed != nil {

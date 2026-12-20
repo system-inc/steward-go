@@ -9,10 +9,11 @@ func decodeObject(objectType ObjectType, object *jsonValue, text []byte) Object 
 	switch objectType {
 	case TypeBegin:
 		begin := Begin{
-			Command: Command(object.member("command").text),
-			Project: object.member("project").text,
-			Commit:  optionalText(object.member("commit")),
-			Base:    optionalText(object.member("base")),
+			Command:    Command(object.member("command").text),
+			Project:    object.member("project").text,
+			Commit:     optionalText(object.member("commit")),
+			Base:       optionalText(object.member("base")),
+			ReplayOnly: object.member("replayOnly") != nil,
 		}
 		if steps := object.member("steps"); steps != nil {
 			begin.Steps = texts(steps)
@@ -69,6 +70,7 @@ func decodeObject(objectType ObjectType, object *jsonValue, text []byte) Object 
 			Outcome: StepOutcome(object.member("outcome").text),
 			Seconds: object.member("seconds").float(),
 			Why:     optionalText(object.member("why")),
+			Reason:  optionalText(object.member("reason")),
 		}
 		if shard := object.member("shard"); shard != nil {
 			unit.Shard = &Shard{Index: count(shard.member("index")), Of: count(shard.member("of"))}
@@ -180,6 +182,7 @@ func decodeDeclaration(object *jsonValue) Declaration {
 				Name:        step.member("name").text,
 				Phase:       Phase(step.member("phase").text),
 				Description: optionalText(step.member("description")),
+				Gates:       step.member("gates") != nil,
 			})
 		}
 		declaration.Commands = append(declaration.Commands, declared)
