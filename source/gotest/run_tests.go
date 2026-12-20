@@ -169,8 +169,9 @@ func (red stoppedAtRed) Error() string {
 // package's result as a unit the moment its stream says it: Passed, Failed, Replayed for a result Go's test cache
 // replayed, Skipped for a package with no tests. A race run's units are named apart from the plain run's (the import
 // path, then `-race` and its run). It writes no unit: each is held in TestsRan.Units, so it can be written once and
-// whole with the why ExplainReruns reads after the run, by WriteUnits. As each package or shard reports, a line says
-// it on the step's standard output, for a person watching the run.
+// whole with the why ExplainReruns reads after the run, by WriteUnits. It says nothing of a package that passes: a red
+// one is said through its Failures, on standard error too, and as the run ends the step says one line of its counts
+// and its ten slowest units (steward.Context.TestsEnded) (libraries/nexus/source/steward/contract/Commands.md, Output).
 //
 // It fails fast. Every go test of the run shares one stop, handed to each as its Tool.Stop, and the first package that
 // fails ends it with its reason, so every go test still running is stopped by the runner's signal to the process its
@@ -246,7 +247,7 @@ func (red stoppedAtRed) Error() string {
 // the tree it runs in: the checkout, or the tree steward.Context.InTree names while its work runs.
 //
 // As it ends, however it ends, RunTests writes the step's tests under the four standard counts
-// (steward.Context.CountTests), so a runner reads how many ran knowing nothing of the project: every test whose pass,
+// (steward.Context.TestsEnded), so a runner reads how many ran knowing nothing of the project: every test whose pass,
 // fail or skip go test's events say, a subtest and the test holding it each one, as nexus's node:test kit counts, of
 // every package that reported having run, Passed or Failed. A package replayed from Go's test cache ran none of its
 // tests, and go's stream replays each test's end as its kept run said it, so each test that passed there counts as
@@ -288,7 +289,7 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 	}
 	if planError != nil {
 		// The plan's error is the answer; a count the report refused beside it would only hide it.
-		_ = stepContext.CountTests(0, 0, 0, 0)
+		_ = stepContext.TestsEnded(steward.TestsEnded{})
 		return TestsRan{Runs: []TestRun{}, Units: []TestUnit{}, written: &atomic.Bool{}, logBound: plan.TestLogBound,
 			logsJudged: &atomic.Bool{}}, planError
 	}
@@ -354,7 +355,8 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 	ran := TestsRan{Runs: runs, Units: []TestUnit{}, Red: runner.red, Passed: runner.tests.passed,
 		Failed: runner.tests.failed, Skipped: runner.tests.skipped, Replayed: runner.testsReplayed,
 		written: &atomic.Bool{}, logBound: plan.TestLogBound, logsJudged: &atomic.Bool{}}
-	runner.keepUnwritten(stepContext.CountTests(ran.Passed, ran.Failed, ran.Skipped, ran.Replayed))
+	runner.keepUnwritten(stepContext.TestsEnded(steward.TestsEnded{Passed: ran.Passed, Failed: ran.Failed,
+		Skipped: ran.Skipped, Replayed: ran.Replayed, Units: runner.timedUnits()}))
 	for _, held := range runner.units {
 		run, started := runIndexes[held.invocation]
 		if !started {
@@ -623,14 +625,23 @@ func shardSaid(unit report.UnitEnded) string {
 	return fmt.Sprintf(" shard %d of %d", unit.Shard.Index, unit.Shard.Of)
 }
 
-// sayReported holds a unit a stream reported and, the first time, says it on the step's standard output, for a
-// person watching the run: no grammar anyone reads. The mutex is held.
-func (stream *invocationStream) sayReported(unit report.UnitEnded, importPath string) {
-	if !stream.runner.holdUnit(unit, importPath, stream.invocation) {
-		return
+// timedUnits are the units the run ran, Passed or Failed, each by its name and its shard, with its seconds, for the step
+// to say the slowest of as it ends. A unit replayed or skipped ran nothing. The mutex is held.
+func (runner *testsRunner) timedUnits() []steward.TimedUnit {
+	timed := []steward.TimedUnit{}
+	for _, held := range runner.units {
+		if held.unit.Outcome == report.StepPassed || held.unit.Outcome == report.StepFailed {
+			timed = append(timed, steward.TimedUnit{Name: held.unit.Name + shardSaid(held.unit), Seconds: held.unit.Seconds})
+		}
 	}
-	_, _ = fmt.Fprintf(stream.runner.stepContext.StandardOutput, "gotest: %s%s %s in %.2fs\n", unit.Name,
-		shardSaid(unit), unit.Outcome, unit.Seconds)
+	return timed
+}
+
+// holdReported holds a unit a stream reported, once. It says nothing as it comes: a test step says nothing of a
+// passing package, a red one is said through its Failures, and the run's slowest units are said as it ends
+// (steward.Context.TestsEnded). The mutex is held.
+func (stream *invocationStream) holdReported(unit report.UnitEnded, importPath string) {
+	stream.runner.holdUnit(unit, importPath, stream.invocation)
 }
 
 // writeFailure writes a Failure to the report. The mutex is held.
@@ -803,7 +814,7 @@ func (stream *invocationStream) readLine(line []byte) {
 		if unit, isEnd := sharded.readEnd(event, stream.invocation.shard, account); isEnd {
 			stream.reported[event.Package] = true
 			delete(stream.accounts, event.Package)
-			stream.sayReported(unit, event.Package)
+			stream.holdReported(unit, event.Package)
 			stream.countTests(account)
 			stream.timeUnit(unit, event.Package, account)
 			if event.Action == "fail" {
@@ -840,7 +851,7 @@ func (stream *invocationStream) readLine(line []byte) {
 		default:
 			unit.Outcome = report.StepPassed
 		}
-		stream.sayReported(unit, event.Package)
+		stream.holdReported(unit, event.Package)
 		stream.countTests(account)
 		stream.timeUnit(unit, event.Package, account)
 		if event.Action == "fail" {
@@ -898,7 +909,7 @@ func (runner *testsRunner) judgeModules(job testJob, invocation *testInvocation,
 		runner.stopAll(failure)
 	case errors.As(verdict, &unsummed):
 		for _, importPath := range stream.modulePackages {
-			stream.sayReported(report.UnitEnded{Name: invocation.unitName(importPath), Outcome: report.StepFailed},
+			stream.holdReported(report.UnitEnded{Name: invocation.unitName(importPath), Outcome: report.StepFailed},
 				importPath)
 		}
 		runner.writeFailure(report.Failure{
@@ -1037,8 +1048,14 @@ func (stream *invocationStream) racesSaid(account *packageAccount) string {
 
 // rerun is the command that runs one package's tests as invocation ran them, those run selects, or every one when
 // run is empty: with the plan's tags, so the rerun builds the files that hold the test it names, -race for a race run,
-// the pass's -skip for a pass that skips some, and a test job's flags and variables for a job's.
+// the pass's -skip for a pass that skips some, and a test job's flags and variables for a job's. A package of a tier's
+// run (RunTier) reruns as `steward test <tier> <package>` in place of go's own command.
 func (runner *testsRunner) rerun(invocation *testInvocation, importPath string, run string) string {
+	// A tier's run reruns a package as the steward runs the tier's, `steward test <tier> <package>`, which builds it
+	// with the tier's tag and runs the tier's tests in it alone.
+	if directory, held := runner.plan.packageDirectories[importPath]; held {
+		return runner.stepContext.TestRerun(directory)
+	}
 	arguments := slices.Concat([]string{"test"}, tagsArguments(runner.plan.Tags))
 	if invocation.job != nil {
 		arguments = append(arguments, invocation.job.Flags...)

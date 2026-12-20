@@ -1,0 +1,52 @@
+{
+    "description": "A test of one tier runs every step declaring it, here two, naming them in Begin in the order they ran, and records every other step of test Skipped, not asked, exit 0.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "UnitTests",
+                        "phase": "Test",
+                        "tier": "Unit",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            },
+            "test": {
+                "steps": [
+                    {
+                        "name": "WebBrowser",
+                        "phase": "Test",
+                        "tier": "WebBrowser",
+                        "does": []
+                    },
+                    {
+                        "name": "WebBrowserSlow",
+                        "phase": "Test",
+                        "tier": "WebBrowser",
+                        "does": []
+                    },
+                    {
+                        "name": "Deployed",
+                        "phase": "Test",
+                        "tier": "Deployed",
+                        "does": []
+                    }
+                ]
+            }
+        }
+    },
+    "arguments": [
+        "test",
+        "web-browser"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

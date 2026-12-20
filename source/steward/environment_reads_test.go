@@ -22,7 +22,7 @@ const libraryModule = "github.com/system-inc/steward-go"
 // FromProcess builds the Environment from the process's, RunTool hands a tool the run's variables, the machine's reads
 // and gotest's RunGoWithVariables start a program with the process's own, submit's Command and preflightCheck hand the author's to the preflight kit's own run, and
 // entry's Problems hands the process's own, every STEWARD_ variable left out, to the entry it runs, run hands its
-// command the steward's own beside its share's, a measure sets its share's among the run's, a project's own command
+// command the steward's own beside its share's, a measure or a test of a heavy tier sets its share's among the run's, a project's own command
 // hands its heavy work the steward's own beside its share's and its tools the variables it runs with, and a verify's
 // verdict keys each variable the project
 // declares, as Context.Variable reads them, and hands its keeper the run's own for the programs it runs, as the step
@@ -31,7 +31,7 @@ const libraryModule = "github.com/system-inc/steward-go"
 // read none.
 var wholesaleReaders = []string{
 	"FromProcess", "runMachineCommand", "Context.RunTool", "RunGoWithVariables", "Command",
-	"preflightCheck", "Problems", "runCommandHeld", "commandRun.takeMeasureShare", "ProjectCommandContext.WithPoolShare",
+	"preflightCheck", "Problems", "runCommandHeld", "commandRun.takeShare", "ProjectCommandContext.WithPoolShare",
 	"ProjectCommandContext.RunTool",
 	"commandRun.verdictInputs", "commandRun.readStepVerdictPolicy", "commandRun.projectVariable",
 }

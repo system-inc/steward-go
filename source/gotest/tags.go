@@ -25,9 +25,11 @@ import (
 //
 // In Go a test file's tier is its build tag: a Unit file has none, and each other tier's file is built only under its
 // tag, as `//go:build integration`, beside any platform it is built for, as `//go:build darwin && integration`. A file
-// with no tag is built under every tag set, so verify's go tests, handed IntegrationTag (Plan.Tags), run Unit and
-// Integration both. Each tag is nexus's word for its tier in a test file's name wherever Go allows it, and a dash, which
-// no build tag holds, is written as an underscore, so a tier's command word is its tag with each underscore a dash.
+// with no tag is built under every tag set, so a tier's step runs through RunTier, which builds Unit with no tag and
+// runs every other tier with its tag and an exact -run of the tests its own files define, so each step runs its tier's
+// tests and no other's. Each tag is nexus's word for its tier in a test file's name wherever Go allows it, and a dash,
+// which no build tag holds, is written as an underscore, so a tier's command word is its tag with each underscore a
+// dash.
 
 // The build tags of every tier but Unit, whose files carry none.
 const (
@@ -129,8 +131,9 @@ func checkModulesPlan(plan ModulesPlan) error {
 // packages to read alone; none reads every package of the module as `./...` finds them (moduleDirectories). A file
 // that can't be read answers an error.
 //
-// A file built only without a tier's tag drops out of every go built with it: verify's go tests, built with
-// IntegrationTag, would leave out a file that says `//go:build !integration`, and its tests would never run there.
+// A file built only without a tier's tag drops out of every go built with it: a file that says `//go:build
+// !integration` runs in the Unit step and never in the Integration step, and verify's build and vet, built with
+// IntegrationTag, never see it.
 func checkTierTagsIn(stepContext *steward.Context, tree *os.Root, module string, directories []string) (bool, error) {
 	if len(directories) == 0 {
 		walked, failure := moduleDirectories(tree, module)
@@ -167,8 +170,8 @@ func checkTierTagsIn(stepContext *steward.Context, tree *os.Root, module string,
 				named = "the tier tags " + strings.Join(negated, " and ")
 			}
 			message := fmt.Sprintf("the build constraint %q negates %s, so this test file drops out of every go "+
-				"built with it, verify's go tests among them, and its tests never run there; a test file of a tier "+
-				"names its tag, and a Unit test file names none", constraintLine, named)
+				"built with the tag: verify's build and vet never see it, and the tier's step never runs it; a test "+
+				"file of a tier names its tag, and a Unit test file names none", constraintLine, named)
 			if failure := stepContext.Finding(report.Finding{File: new(file), Line: new(line), Column: new(uint64(1)),
 				Rule: "TierTag", Message: message}); failure != nil {
 				return false, failure
@@ -181,8 +184,8 @@ func checkTierTagsIn(stepContext *steward.Context, tree *os.Root, module string,
 	}
 	return true, stepContext.Failure(report.Failure{
 		Where: new(module),
-		Message: fmt.Sprintf("%s holds test files that negate a tier's tag, so verify, whose go tests are built "+
-			"with it, leaves them out", module),
+		Message: fmt.Sprintf("%s holds test files that negate a tier's tag, so verify's build and vet, built with "+
+			"it, leave them out", module),
 		Lines: report.FailureLines(said),
 	})
 }

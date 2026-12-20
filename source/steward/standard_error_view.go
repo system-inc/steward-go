@@ -6,8 +6,8 @@ type standardErrorView struct {
 	guard *lineGuard
 }
 
-// Write writes text to standard error as it is given, and keeps where its last line stands. An empty write leaves
-// that as it was.
+// Write writes text to standard error as it is given, keeps where its last line stands, and counts its lines as printed
+// for a person. An empty write leaves that as it was.
 func (view standardErrorView) Write(text []byte) (int, error) {
 	view.guard.mutex.Lock()
 	defer view.guard.mutex.Unlock()
@@ -15,5 +15,6 @@ func (view standardErrorView) Write(text []byte) (int, error) {
 	if written > 0 {
 		view.guard.errorMidLine = text[written-1] != '\n'
 	}
+	view.guard.count(text[:written])
 	return written, failure
 }

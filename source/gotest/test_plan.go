@@ -106,8 +106,9 @@ type Plan struct {
 	// which RunTests holds to -count=1 too, as Plan.replaysNothing says, or its run reason is Warm or ReleaseCandidate,
 	// which RunTests holds to -count=1 alone, as RunsEveryTest says.
 	CountOnce bool
-	// Tags are the build tags every go test of the plan is built with, IntegrationTag for verify's, which builds the
-	// Unit and Integration tiers' files (tags.go). Each go test is handed them as one word, `-tags=<tag>,<tag>`, sorted,
+	// Tags are the build tags every go test of the plan is built with (tags.go). A tier's step leaves them empty and
+	// runs its plan through RunTier, which builds each tier with its own tag, and refuses Tags of the plan's. Each go
+	// test is handed them as one word, `-tags=<tag>,<tag>`, sorted,
 	// after its timeout and count and before Flags: the plain run, the race runs, each pass, each test job before the
 	// job's own flags, a sharded package's listing and each of its shards, and each Failure's rerun, so a person's rerun
 	// builds the test it names. A -tags among Flags or a job's Flags is refused, since a second -tags replaces the first,
@@ -136,6 +137,21 @@ type Plan struct {
 	// refused, and so is a program or an end that can't be used (checkTestCommand). An Uncarried job runs on the
 	// account's own go. Nil runs every go test on the account's own go.
 	TestCommand *TestCommand
+
+	// tierRuns are the go tests RunTier runs for a tier with a tag, each its packages and the -run naming exactly the
+	// tier's top-level tests in them, in place of Packages, which it leaves empty; nil for every other plan.
+	tierRuns []tierRun
+	// packageDirectories are the directory of each package a tier's run judges, by its import path, relative to the
+	// root as `./source/report`, from which a Failure's rerun is `steward test <tier> <directory>`
+	// (steward.Context.TestRerun); nil for a plan RunTests is handed, whose reruns are go's own.
+	packageDirectories map[string]string
+}
+
+// tierRun is one go test of a tier's run (RunTier): its packages, and the -run naming exactly the tier's top-level
+// tests in them, so no test of a file without the tier's tag runs beside them.
+type tierRun struct {
+	packages []string
+	run      string
 }
 
 // replaysNothing is the plan as a run whose STEWARD_REPLAY is None runs it, reading nothing kept: every go test given
@@ -182,15 +198,21 @@ type testInvocation struct {
 	throughCommand bool
 	// job is the plan's test job it runs, nil for every other go test.
 	job *TestJob
+	// tiered marks a go test of a tier's run (Plan.tierRuns), whose run selects the tier's tests and whose units are
+	// its packages' own, by their import paths alone.
+	tiered bool
 }
 
 // unitName is a package's unit as one invocation tested it: the import path for the plain run, and after it `-race`
 // and the run's pattern for a race run, so a package's race unit never takes its plain unit's name. A shard's is its
 // package's one unit, whichever tests it ran. A pass's named test is its package and its name, `<package> <Test>`,
 // and a pass's package run with -run or -skip carries them after its import path, so a package two passes run names
-// two units. A test job's is its package and the job's name, `<package> <Name>`.
+// two units. A test job's is its package and the job's name, `<package> <Name>`. A tier's run's is the import path
+// alone, since its run selects the tier's tests and the step is the tier's: the package is the tier's one unit.
 func (invocation testInvocation) unitName(importPath string) string {
 	switch {
+	case invocation.tiered:
+		return importPath
 	case invocation.job != nil:
 		return importPath + " " + invocation.job.Name
 	case invocation.named != "":
@@ -284,7 +306,26 @@ func testPasses(plan Plan) ([][]testJob, error) {
 			passes = append(passes, jobs)
 		}
 	}
+	if jobs := tierJobs(plan); len(jobs) > 0 {
+		passes = append(passes, jobs)
+	}
 	return append(passes, jobPasses(plan)...), nil
+}
+
+// tierJobs are a tier's run's go tests (Plan.tierRuns), one job each, in one pass: each go test its packages under
+// the plan's flags and the run naming the tier's tests in them.
+func tierJobs(plan Plan) []testJob {
+	flags := slices.Concat([]string{"test", "-json"}, planFlags(plan))
+	jobs := []testJob{}
+	for index, each := range plan.tierRuns {
+		jobs = append(jobs, testJob{name: fmt.Sprintf("tier %d", index+1), invocations: []testInvocation{{
+			arguments: slices.Concat(flags, []string{"-run", each.run}, each.packages),
+			packages:  each.packages,
+			run:       each.run,
+			tiered:    true,
+		}}})
+	}
+	return jobs
 }
 
 // passJobs are one pass's jobs: its packages in one go test, each of its sharded packages in a job of its own, its

@@ -15,7 +15,7 @@ import (
 )
 
 // exampleSays is what the example's steward says on standard error when its verify fails, as a fake go answers it.
-const exampleSays = "steward verify: Tests failed: TestHelloGreetsByName failed in example.com/steward-example/greeting"
+const exampleSays = "steward verify: UnitTests failed: TestHelloGreetsByName failed in example.com/steward-example/greeting"
 
 // TestTheExampleStepLaunchesTheExamplesOwnVerify runs the Example step alone against a go that starts nothing and
 // answers as the example's steward would. It launches `go tool steward verify` in example/, the example's report dropped

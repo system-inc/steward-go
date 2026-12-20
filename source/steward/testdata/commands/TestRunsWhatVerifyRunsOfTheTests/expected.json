@@ -1,0 +1,59 @@
+{
+    "exit": 1,
+    "report": {
+        "answer": "Read",
+        "outcome": "Failed",
+        "notes": [],
+        "objects": [
+            {
+                "type": "Begin",
+                "format": "StewardReport",
+                "version": 1,
+                "command": "Test",
+                "project": "example"
+            },
+            {
+                "type": "StepStarted",
+                "name": "UnitTests",
+                "phase": "Test"
+            },
+            {
+                "type": "Failure",
+                "step": "UnitTests",
+                "message": "TestGreets failed in ./greeting"
+            },
+            {
+                "type": "StepEnded",
+                "name": "UnitTests",
+                "phase": "Test",
+                "outcome": "Failed"
+            },
+            {
+                "type": "StepEnded",
+                "name": "IntegrationTests",
+                "phase": "Test",
+                "outcome": "Skipped",
+                "reason": "after the run failed at UnitTests"
+            },
+            {
+                "type": "StepEnded",
+                "name": "WebBrowser",
+                "phase": "Test",
+                "outcome": "Skipped",
+                "reason": "runs only when named, as steward test web-browser"
+            },
+            {
+                "type": "StepEnded",
+                "name": "Deployed",
+                "phase": "Test",
+                "outcome": "Skipped",
+                "reason": "runs only when named, as steward test deployed"
+            },
+            {
+                "type": "End",
+                "outcome": "Failed"
+            }
+        ]
+    },
+    "framesOnStandardOutput": true
+}

@@ -19,7 +19,8 @@ import (
 // project declares a secret pattern, and the generators are named by their full words, in the order generate runs
 // them, when they read, since a declaration names none that don't. The project's own commands are named the same way,
 // by their full words, in the order --help says them, and its caches and secret patterns sorted by code points, as a
-// reader holds them, when they read.
+// reader holds them, when they read. A step of test whose tier the project names in Gates carries `gates`, when they
+// read.
 func declarationOf(project Project) report.Declaration {
 	declaration := report.Declaration{
 		Toolchains: project.Toolchains,
@@ -43,6 +44,13 @@ func declarationOf(project Project) report.Declaration {
 			declaration.ProjectCommands = append(declaration.ProjectCommands, report.DeclaredProjectCommand{Name: listed.words, Description: listed.entry.Description})
 		}
 	}
+	// A step says its tier gates only for a project whose gates read, and only a step of test can: WebBrowser, the one
+	// tier gates may name, is declared by test's own steps alone. A project naming none writes no `gates` for a reader
+	// that doesn't read it yet (libraries/nexus/source/steward/contract/Report.md, Receivers first).
+	var gates []Tier
+	if gatesProblem(project) == nil {
+		gates = project.Gates
+	}
 	for _, known := range commandWords {
 		held := heldCommand(project, known.command)
 		if held == nil {
@@ -56,7 +64,7 @@ func declarationOf(project Project) report.Declaration {
 		steps := orderedSteps(held, true, generators, secrets)
 		declared := report.DeclaredCommand{Command: known.command, Steps: []report.DeclaredStep{}}
 		for _, step := range steps {
-			declaredStep := report.DeclaredStep{Name: step.Name, Phase: step.Phase}
+			declaredStep := report.DeclaredStep{Name: step.Name, Phase: step.Phase, Gates: slices.Contains(gates, step.Tier)}
 			if step.Description != "" {
 				declaredStep.Description = new(step.Description)
 			}
@@ -163,17 +171,25 @@ func describeDeclaration(words *strings.Builder, project string, declaration rep
 }
 
 // describeSteps says each step in the order it runs, its phase, its name and, where the project gives one,
-// what it does, the descriptions lined up after the longest name.
+// what it does, the descriptions lined up after the longest name, and of a step that gates, that its red run at a gate
+// refuses the change.
 func describeSteps(words *strings.Builder, steps []report.DeclaredStep) {
 	nameWidth := 0
 	for _, step := range steps {
 		nameWidth = max(nameWidth, utf8.RuneCountInString(plain(step.Name)))
 	}
 	for _, step := range steps {
-		if step.Description == nil {
+		said := []string{}
+		if step.Description != nil {
+			said = append(said, plain(*step.Description))
+		}
+		if step.Gates {
+			said = append(said, "its red run at a gate refuses the change")
+		}
+		if len(said) == 0 {
 			fmt.Fprintf(words, "  %-10s %s\n", step.Phase, plain(step.Name))
 			continue
 		}
-		fmt.Fprintf(words, "  %-10s %-*s  %s\n", step.Phase, nameWidth, plain(step.Name), plain(*step.Description))
+		fmt.Fprintf(words, "  %-10s %-*s  %s\n", step.Phase, nameWidth, plain(step.Name), strings.Join(said, "; "))
 	}
 }

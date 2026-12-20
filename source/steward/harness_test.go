@@ -40,6 +40,8 @@ type setup struct {
 	// stepVerdicts reads what step verdicts are keyed and kept by, none when zero.
 	stepVerdicts steward.StepVerdictKeeper
 	clock        func() time.Time
+	// countLines writes the LinesPrinted count where a run writes one, as a real process's run does.
+	countLines bool
 }
 
 // testDeadline is a command's deadline that passes when the test calls pass, never on the clock, so a busy machine
@@ -139,6 +141,7 @@ func runCommand(t *testing.T, project steward.Project, given setup) ran {
 		Pool:                     testPool(t, nil),
 		Verdicts:                 given.verdicts,
 		StepVerdicts:             given.stepVerdicts,
+		CountLines:               given.countLines,
 	})
 	return ran{exit: exit, stdout: stdout.String(), stderr: stderr.String(), directory: given.directory}
 }

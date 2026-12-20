@@ -1,0 +1,32 @@
+{
+    "description": "A project whose gates name Unit, which verify runs on every change and so gates already, is refused on every run before any step runs, saying why, exit 2.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "gates": [
+            "Unit"
+        ],
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "UnitTests",
+                        "phase": "Test",
+                        "tier": "Unit",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            }
+        }
+    },
+    "arguments": [
+        "verify"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

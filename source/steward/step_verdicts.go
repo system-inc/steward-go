@@ -125,8 +125,8 @@ type stepVerdictOfRun struct {
 	keeps   bool
 }
 
-// readStepVerdictPolicy is this run's stepVerdictPolicy, read the first time a step asks: only a verify with a keeper
-// keeps step verdicts, in STEWARD_VERDICTS_DIRECTORY or the store root's .cache when git ignores it there; it looks for
+// readStepVerdictPolicy is this run's stepVerdictPolicy, read the first time a step asks: only a verify or a test with a
+// keeper keeps step verdicts, in STEWARD_VERDICTS_DIRECTORY or the store root's .cache when git ignores it there; it looks for
 // kept verdicts unless STEWARD_REPLAY is None or the run is a ReleaseCandidate, which runs every step; one found
 // replays on any run but a Warm one, which runs everything and compares; and a run keeps what it ran green when it can
 // name the commit it judges. What can't be read, a tree or a build that can't be named, keeps and replays nothing, and
@@ -197,10 +197,12 @@ func (run *commandRun) readStepVerdictPolicy(commandContext context.Context) *st
 }
 
 // stepVerdictOf is how step's verdict is kept and replayed on this run, nil for a step that declares nothing, which
-// never replays, and on any command but verify, which alone keeps step verdicts. A step that may replay and doesn't
-// says why on standard output, so a person sees which input moved.
+// never replays, and on any command but verify and test, which alone keep step verdicts: a step test runs is one of
+// verify's or runs only when named, and keeps and replays as verify's do (libraries/nexus/source/steward/contract/
+// Commands.md, test). A test asked for packages alone keeps and replays nothing, since a person who names one asked for
+// it to run. A step that may replay and doesn't says why on standard output, so a person sees which input moved.
 func (run *commandRun) stepVerdictOf(commandContext context.Context, step Step) *stepVerdictOfRun {
-	if step.Reads == nil || run.command != report.CommandVerify {
+	if step.Reads == nil || (run.command != report.CommandVerify && run.command != report.CommandTest) || len(run.invocation.packages) > 0 {
 		return nil
 	}
 	policy := run.readStepVerdictPolicy(commandContext)
@@ -236,7 +238,7 @@ func (run *commandRun) stepVerdictLines(step Step, policy *stepVerdictPolicy) ([
 		}
 		own = named
 	}
-	return slices.Concat(policy.base, declared, own), policy.why
+	return slices.Concat(stepKeyBaseOf(step, policy.base), declared, own), policy.why
 }
 
 // projectVariable reads one of the project's own variables by its name, as a step's key and its kept reads hold it.

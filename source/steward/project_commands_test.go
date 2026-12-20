@@ -333,7 +333,7 @@ func TestHelpListsTheProjectsOwnCommandsApart(t *testing.T) {
 	}
 	unknown := runCommand(t, project, setup{arguments: []string{"nope"}})
 	expectExit(t, unknown, 2)
-	if want := `"nope" is no command; name one of verify, measure, release, describe, explain, generate, run, or one of the project's own: develop, orm`; !strings.Contains(unknown.stderr, want) {
+	if want := `"nope" is no command; name one of verify, test, measure, release, describe, explain, generate, run, or one of the project's own: develop, orm`; !strings.Contains(unknown.stderr, want) {
 		t.Errorf("standard error doesn't say %q:\n%s", want, unknown.stderr)
 	}
 }

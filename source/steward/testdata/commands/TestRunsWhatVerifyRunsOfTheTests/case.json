@@ -1,0 +1,62 @@
+{
+    "description": "A bare test runs verify's Unit and Integration steps under the command word Test, never verify's other steps, failing fast among them: the Integration step after a failed Unit step is Skipped after the run failed at it, while WebBrowser and Deployed say they run only when named, exit 1.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Build",
+                        "phase": "Build",
+                        "does": []
+                    },
+                    {
+                        "name": "UnitTests",
+                        "phase": "Test",
+                        "tier": "Unit",
+                        "does": [
+                            {
+                                "Fail": {
+                                    "message": "TestGreets failed in ./greeting"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "name": "IntegrationTests",
+                        "phase": "Test",
+                        "tier": "Integration",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            },
+            "test": {
+                "steps": [
+                    {
+                        "name": "WebBrowser",
+                        "phase": "Test",
+                        "tier": "WebBrowser",
+                        "does": []
+                    },
+                    {
+                        "name": "Deployed",
+                        "phase": "Test",
+                        "tier": "Deployed",
+                        "does": []
+                    }
+                ]
+            }
+        }
+    },
+    "arguments": [
+        "test"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

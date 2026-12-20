@@ -4,6 +4,9 @@
 //
 //	go run ./command/steward verify
 //	go run ./command/steward describe
+//
+// Its Tests and Launcher steps run the unit tier, so `./steward test unit` runs them alone, and `./steward test unit
+// ./source/report` runs one package's tests. It holds no other tier: no test file here carries a tier's build tag.
 package main
 
 import (
@@ -39,10 +42,13 @@ var project = steward.Project{
 		{Name: "Vet", Phase: report.PhaseCheck, Run: vetModules, Description: "go vet finds nothing in any module"},
 		{Name: "Fixtures", Phase: report.PhaseCheck, Run: checkFixtures, Description: "libraries/nexus is checked out at the commit this repository pins, the contract and the golden reports as that commit holds them"},
 		{Name: "Names", Phase: report.PhaseCheck, Run: checkNames, Description: "no file of this repository's own names a project that uses this library"},
-		{Name: "Tests", Phase: report.PhaseTest, Run: runTests, Description: "every module's tests pass with the race detector, the library's and this steward's own, nexus's golden reports among them"},
-		{Name: "Launcher", Phase: report.PhaseTest, Run: runLauncherTests, Description: "release's npm launcher passes its tests under the pinned node"},
+		{Name: "Tests", Phase: report.PhaseTest, Tier: steward.TierUnit, Run: runTests, Description: "every module's tests pass with the race detector, the library's and this steward's own, nexus's golden reports among them"},
+		{Name: "Launcher", Phase: report.PhaseTest, Tier: steward.TierUnit, Run: runLauncherTests, Description: "release's npm launcher passes its tests under the pinned node"},
 		{Name: "Example", Phase: report.PhaseTest, Run: verifyExample, Description: "the smallest Go project built on this library, example/, passes its own verify, launched as go tool steward verify on this checkout's library"},
 	}},
+	// Every runner and person starts this steward as ./steward from the root, which builds it from the tree, since it
+	// isn't on the module's tool line, so a test's rerun line says ./steward test unit <package>.
+	Launch: []string{"./steward"},
 }
 
 // buildModules builds every Go module of the workspace, writing nothing into the tree.
