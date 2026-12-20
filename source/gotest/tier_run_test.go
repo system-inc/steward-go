@@ -362,3 +362,33 @@ func TestRunTierRefusesAPlanItCantRunAsTheTierSays(t *testing.T) {
 		t.Errorf("the Unit tier refused races: %v", failure)
 	}
 }
+
+// TestATierTestNamedInAnUntaggedFileBesideItIsRefused holds the case the review reproduced: an untagged `a_test.go` of
+// package dup and a tagged `b_integration_test.go` of package dup_test both define TestX. They are two test packages
+// but one test binary, so -run ^(TestX)$ would run the untagged TestX as the Integration tier's, red in the integration
+// build here. IntegrationTests fails instead, naming the package and the test, and runs neither.
+func TestATierTestNamedInAnUntaggedFileBesideItIsRefused(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeFixtures(t, root, map[string]string{
+		"go.mod":     "module " + tiersModule + "\n\ngo 1.27\n",
+		"dup/dup.go": "package dup\n\n// Tagged says the integration build holds the tagged file.\nvar Tagged bool\n",
+		"dup/a_test.go": "package dup\n\nimport \"testing\"\n\n" +
+			"func TestX(t *testing.T) {\n\tif Tagged {\n\t\tt.Fatal(\"the untagged TestX ran in the integration build\")\n\t}\n}\n",
+		"dup/b_integration_test.go": "//go:build integration\n\npackage dup_test\n\nimport (\n\t\"testing\"\n\n\t\"" +
+			tiersModule + "/dup\"\n)\n\nfunc init() { dup.Tagged = true }\n\nfunc TestX(t *testing.T) {}\n",
+	})
+	ran := runTiers(t, root, t.TempDir(), tiersProject(nil), "test", "integration")
+	if ran.exit != 1 {
+		t.Fatalf("the test exited %d, want 1\n%s", ran.exit, ran.stderr)
+	}
+	said := ran.stepSaid()["IntegrationTests"]
+	if !slices.ContainsFunc(said, func(line string) bool {
+		return strings.HasPrefix(line, "failure "+tiersModule+"/dup TestX can't run exactly")
+	}) {
+		t.Errorf("IntegrationTests doesn't fail naming dup's TestX: %v", said)
+	}
+	if slices.ContainsFunc(said, func(line string) bool { return strings.HasPrefix(line, "unit ") }) {
+		t.Errorf("IntegrationTests ran a package: %v", said)
+	}
+}

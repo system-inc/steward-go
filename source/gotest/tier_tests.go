@@ -178,6 +178,22 @@ func taggedPackages(plan Plan, untagged map[string]listedTierPackage, tagged map
 	return selected, nil
 }
 
+// sameNamedTests are the tests, each as `<import path> <name>`, that a package's tier files define and the untagged
+// test files beside them define too, in the order selected holds the packages and each package's names sorted. go
+// builds a package's internal and external test packages into one binary, so -run selects a name in both, and no
+// pattern runs the tier's alone.
+func sameNamedTests(selected []tierPackage) []string {
+	clashes := []string{}
+	for _, held := range selected {
+		for _, test := range held.tierTests {
+			if slices.Contains(held.plainTests, test) {
+				clashes = append(clashes, held.importPath+" "+test)
+			}
+		}
+	}
+	return clashes
+}
+
 // testPrefixes are the prefixes go test runs a top-level function by under -run: a test, a fuzz target, whose seed
 // corpus runs, and an example. A benchmark runs only under -bench, which a tier's run never gives.
 var testPrefixes = []string{"Test", "Fuzz", "Example"}
