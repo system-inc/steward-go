@@ -41,10 +41,11 @@ type Object interface {
 // Command is the standard command a report was printed by.
 type Command string
 
-// The standard commands of libraries/nexus/source/steward/contract/Commands.md that print a report. Generate and run
-// judge nothing and print none.
+// The standard commands of libraries/nexus/source/steward/contract/Commands.md that print a report, in the order
+// Report.md's Begin lists them. Generate and run judge nothing and print none.
 const (
 	CommandVerify   Command = "Verify"
+	CommandTest     Command = "Test"
 	CommandMeasure  Command = "Measure"
 	CommandRelease  Command = "Release"
 	CommandDescribe Command = "Describe"
@@ -165,9 +166,9 @@ type Begin struct {
 	// Base is STEWARD_BASE_COMMIT, the commit the change is judged against, as 40 lowercase hex digits. Nil when the
 	// runner set none.
 	Base *string
-	// Steps are, on a Verify run of named steps, the steps asked in the order they ran: at least one, at most 256, none
-	// twice. Nil on a run of every step, so a report of some steps never reads as a whole verify. The reader and the
-	// writer hold them to their shape.
+	// Steps are, on a Verify run of named steps, the steps asked in the order they ran, and on a Test run of one tier,
+	// every step declaring it in the order they ran: at least one, at most 256, none twice. Nil on a run of every step,
+	// so a report of some steps never reads as a whole verify. The reader and the writer hold them to their shape.
 	Steps []string
 	// RunReason is STEWARD_RUN_REASON, why the steward ran. Nil when the runner set none, or when the run was refused
 	// for an input it couldn't read. A Preview and a ReleaseCandidate name themselves here, so no reader mistakes either
@@ -175,6 +176,9 @@ type Begin struct {
 	// writer does while the runners read only that, is read here as the run reason it maps to; a `builtFrom` beside it
 	// reaches no caller.
 	RunReason *RunReason
+	// ReplayOnly is true on a verify --replay-only, which ran nothing and answered from kept verdicts alone, and written
+	// only then. A report naming it is never one a runner stitches or lands on.
+	ReplayOnly bool
 }
 
 // Machine is what the steward read from the machine it ran on, never what it was told. A fact it
@@ -249,7 +253,10 @@ type UnitEnded struct {
 	Outcome StepOutcome
 	Seconds float64
 	// Why says in words why the unit ran rather than replayed.
-	Why     *string
+	Why *string
+	// Reason is why a Skipped unit didn't run, in words for a person, one line, as a skipped step's reason. Nil on any
+	// other outcome, and on a skip that gives none.
+	Reason  *string
 	Shard   *Shard
 	Slowest *Slowest
 }
@@ -461,6 +468,9 @@ type DeclaredStep struct {
 	// Description says in words what the step checks or does, for --help and describe. Nil when the project
 	// gives none.
 	Description *string
+	// Gates is true on a Test command's step whose tier the project names in its gates, its red run at a gate refusing
+	// the change, and written only then. A step of any other command never gates, and the writer refuses one that does.
+	Gates bool
 }
 
 // DeclaredProjectCommand is one of the project's own commands, which gives no verdict
@@ -529,8 +539,9 @@ type End struct {
 	Outcome Outcome
 	// Seconds is the command's whole time.
 	Seconds float64
-	// Reason says why in words, and is there exactly when Outcome is Refused, NotNow or TimedOut, since those runs
-	// judged nothing and have no Failure to say it.
+	// Reason says why in words. It is there when Outcome is Refused, NotNow or TimedOut, since those runs judged nothing
+	// and have no Failure to say it, and on a Failed run whose one failure belongs to no step, as a verify past its
+	// linesMost. Nil on any other run.
 	Reason *string
 }
 

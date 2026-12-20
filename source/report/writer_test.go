@@ -139,6 +139,10 @@ func describeReport() []Object {
 					{Name: "Build", Phase: PhaseBuild, Description: new("compile every package")},
 					{Name: "Tests", Phase: PhaseTest},
 				}},
+				{Command: CommandTest, Steps: []DeclaredStep{
+					{Name: "Tests", Phase: PhaseTest},
+					{Name: "WebBrowser", Phase: PhaseTest, Description: new("runs the web browser tests"), Gates: true},
+				}},
 				{Command: CommandMeasure, Steps: []DeclaredStep{{Name: "Speed", Phase: PhaseMeasure}}},
 			},
 			Generators: []DeclaredGenerator{
@@ -165,6 +169,42 @@ func describeReport() []Object {
 	}
 }
 
+// redTestReport is a test run of one tier that failed, its unit after the failed one Skipped with a reason, and the
+// tier not asked Skipped saying so.
+func redTestReport() []Object {
+	return []Object{
+		Begin{Command: CommandTest, Project: "example", Commit: new(exampleCommit), Steps: []string{"WebBrowser"}},
+		StepStarted{Name: "WebBrowser", Phase: PhaseTest},
+		UnitEnded{Step: "WebBrowser", Name: "./menus", Outcome: StepFailed, Seconds: 4.1},
+		UnitEnded{Step: "WebBrowser", Name: "./dialogs", Outcome: StepSkipped, Reason: new("not run: the run stopped at its first failure")},
+		Failure{Step: "WebBrowser", Where: new("./menus"), Message: "the menu item Copy isn't visible"},
+		StepEnded{Name: "WebBrowser", Phase: PhaseTest, Outcome: StepFailed, Seconds: 4.3},
+		StepEnded{Name: "Deployed", Phase: PhaseTest, Outcome: StepSkipped, Reason: new("not asked")},
+		End{Outcome: OutcomeFailed, Seconds: 4.5},
+	}
+}
+
+// replayOnlyVerifyReport is a verify --replay-only that found a kept verdict for every step asked.
+func replayOnlyVerifyReport() []Object {
+	return []Object{
+		Begin{Command: CommandVerify, Project: "example", Commit: new(exampleCommit), Steps: []string{"Lint"}, RunReason: new(RunReasonLocal), ReplayOnly: true},
+		StepEnded{Name: "Lint", Phase: PhaseCheck, Outcome: StepReplayed, Seconds: 0.1},
+		End{Outcome: OutcomePassed, Seconds: 0.2},
+	}
+}
+
+// linesPastTheirMostReport is a verify whose every step passed and which printed more lines than its project allows,
+// so it ends Failed with a reason and no Failure.
+func linesPastTheirMostReport() []Object {
+	return []Object{
+		Begin{Command: CommandVerify, Project: "example", Commit: new(exampleCommit)},
+		StepStarted{Name: "Tests", Phase: PhaseTest},
+		StepEnded{Name: "Tests", Phase: PhaseTest, Outcome: StepPassed, Seconds: 3},
+		Count{Name: "LinesPrinted", Value: 241},
+		End{Outcome: OutcomeFailed, Seconds: 3.2, Reason: new("the run printed 241 lines, past its linesMost of 200")},
+	}
+}
+
 // explainReport is explain's own report: Begin and End, with nothing between.
 func explainReport() []Object {
 	return []Object{
@@ -188,6 +228,9 @@ func TestRoundTrip(t *testing.T) {
 		{name: "RedRelease", objects: redReleaseReport(), exit: 1, outcome: OutcomeFailed, notes: []Note{}},
 		{name: "Describe", objects: describeReport(), exit: 0, outcome: OutcomePassed, notes: []Note{}},
 		{name: "Explain", objects: explainReport(), exit: 0, outcome: OutcomePassed, notes: []Note{}},
+		{name: "RedTest", objects: redTestReport(), exit: 1, outcome: OutcomeFailed, notes: []Note{}},
+		{name: "ReplayOnlyVerify", objects: replayOnlyVerifyReport(), exit: 0, outcome: OutcomePassed, notes: []Note{}},
+		{name: "LinesPastTheirMost", objects: linesPastTheirMostReport(), exit: 1, outcome: OutcomeFailed, notes: []Note{}},
 	}
 	for _, report := range reports {
 		for _, reportForm := range forms {
@@ -669,6 +712,12 @@ func TestWriterRefusesWhatAReaderWould(t *testing.T) {
 			object: Integration{Tree: exampleCommit, Message: "m"}, reason: ReasonObjectMisplaced},
 		{name: "RunReasonOutsideItsSet", object: Begin{Command: CommandVerify, Project: "example", RunReason: new(RunReason("Merge"))}, reason: ReasonValueNotInSet, field: "runReason"},
 		{name: "DeclarationOutsideDescribe", before: []Object{begin}, object: Declaration{}, reason: ReasonObjectMisplaced},
+		{name: "ReasonOnAUnitThatPassed", before: []Object{begin, started},
+			object: UnitEnded{Step: "Tests", Name: "u", Outcome: StepPassed, Reason: new("not run")},
+			reason: ReasonFieldUnknown, field: "reason"},
+		{name: "GatesOnAVerifyStep", before: []Object{Begin{Command: CommandDescribe, Project: "example"}},
+			object: Declaration{Commands: []DeclaredCommand{{Command: CommandVerify, Steps: []DeclaredStep{{Name: "Tests", Phase: PhaseTest, Gates: true}}}}},
+			reason: ReasonFieldUnknown, field: "commands.Verify.steps.0.gates"},
 		{name: "ObjectAfterEnd", before: []Object{begin, End{Outcome: OutcomePassed, Seconds: 1}}, object: Count{Name: "c"}, reason: ReasonObjectMisplaced},
 	}
 	for _, refused := range cases {

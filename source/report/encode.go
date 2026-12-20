@@ -104,6 +104,15 @@ func (builder *objectBuilder) optionalCount(name string, value *uint64) {
 	}
 }
 
+// trueOnly writes a field held to `true` alone when value is true, and nothing when it is false, since false is
+// outside such a field's set.
+func (builder *objectBuilder) trueOnly(name string, value bool) {
+	if value {
+		builder.key(name)
+		builder.buffer = append(builder.buffer, "true"...)
+	}
+}
+
 func (builder *objectBuilder) number(name string, value float64) {
 	builder.key(name)
 	builder.buffer = builder.appendNumber(builder.buffer, value, joinPath(builder.path, name))
@@ -300,6 +309,7 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 		if value.RunReason != nil {
 			builder.exact("runReason", string(*value.RunReason))
 		}
+		builder.trueOnly("replayOnly", value.ReplayOnly)
 	case Machine:
 		builder.optionalText("model", value.Model, TextBound)
 		builder.optionalText("chip", value.Chip, TextBound)
@@ -323,10 +333,7 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 			builder.objects("parts", len(value.Parts), func(index int, child *objectBuilder) {
 				child.text("name", value.Parts[index].Name, TextBound)
 				child.number("seconds", value.Parts[index].Seconds)
-				if value.Parts[index].Beside {
-					child.key("beside")
-					child.buffer = append(child.buffer, "true"...)
-				}
+				child.trueOnly("beside", value.Parts[index].Beside)
 			})
 		}
 		builder.optionalLine("reason", value.Reason)
@@ -344,6 +351,8 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 		builder.exact("outcome", string(value.Outcome))
 		builder.number("seconds", value.Seconds)
 		builder.optionalText("why", value.Why, whyBound)
+		// Written as a StepEnded's reason is, so a skipped unit's reason reads as a skipped step's.
+		builder.optionalLine("reason", value.Reason)
 		if value.Shard != nil {
 			shard := builder.child("shard")
 			shard.count("index", value.Shard.Index)
@@ -428,6 +437,7 @@ func encodeObject(object Object, roots []string) ([]byte, *finding) {
 				step.text("name", declared.Steps[index].Name, TextBound)
 				step.exact("phase", string(declared.Steps[index].Phase))
 				step.optionalText("description", declared.Steps[index].Description, TextBound)
+				step.trueOnly("gates", declared.Steps[index].Gates)
 			})
 			commands.nested(string(declared.Command), command)
 		}
