@@ -206,6 +206,21 @@ func (result checksRan) units() []string {
 	return units
 }
 
+// skippedReasons are the report's Skipped units, each its name and its reason, `-` for none, in the order written.
+func (result checksRan) skippedReasons() []string {
+	skipped := []string{}
+	for _, read := range result.report.Objects {
+		if unit, isUnit := read.Object.(report.UnitEnded); isUnit && unit.Outcome == report.StepSkipped {
+			reason := "-"
+			if unit.Reason != nil {
+				reason = *unit.Reason
+			}
+			skipped = append(skipped, unit.Name+": "+reason)
+		}
+	}
+	return skipped
+}
+
 // findings are the report's Findings, each its file, line, column, rule and message, in the order written.
 func (result checksRan) findings() []string {
 	findings := []string{}

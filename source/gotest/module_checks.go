@@ -259,9 +259,14 @@ func runInModules(stepContext *steward.Context, plan ModulesPlan, command module
 			if len(plan.Packages) > 0 {
 				units = named
 			}
+			// A unit Skipped for the module the box lacks says so.
+			var reason *string
+			if outcome == report.StepSkipped {
+				reason = new(NotRunModuleMissing)
+			}
 			for _, unit := range units {
 				if failure := stepContext.Unit(report.UnitEnded{Name: unit + suffix, Outcome: outcome,
-					Seconds: result.Seconds}); failure != nil {
+					Seconds: result.Seconds, Reason: reason}); failure != nil {
 					return failure
 				}
 			}

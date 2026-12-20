@@ -18,17 +18,18 @@ import (
 )
 
 // moduleTools is a ToolRunner that starts nothing: go list answers the packages of the module whose directory it runs
-// in, and go test answers the events of that module's packages, a test failing where failing names one and a
-// package's result replayed from go's test cache where replayed names it. It notes each go test's directory, relative
-// to the root, and the arguments it was handed.
+// in, and go test answers the events of that module's packages, a test failing where failing names one, a package's
+// result replayed from go's test cache where replayed names it, and a package skipped for holding no test file where
+// withoutTests names it. It notes each go test's directory, relative to the root, and the arguments it was handed.
 type moduleTools struct {
-	root      string
-	packages  map[string][]string
-	failing   map[string]string
-	replayed  map[string]bool
-	mutex     sync.Mutex
-	tested    []string
-	arguments [][]string
+	root         string
+	packages     map[string][]string
+	failing      map[string]string
+	replayed     map[string]bool
+	withoutTests map[string]bool
+	mutex        sync.Mutex
+	tested       []string
+	arguments    [][]string
 }
 
 func (tools *moduleTools) runner() steward.ToolRunner {
@@ -63,6 +64,10 @@ func (tools *moduleTools) runner() steward.ToolRunner {
 func (tools *moduleTools) test(module string, output io.Writer) steward.ToolExit {
 	exit := steward.ToolExit{}
 	for _, importPath := range tools.packages[module] {
+		if tools.withoutTests[importPath] {
+			_, _ = fmt.Fprintf(output, `{"Action":"skip","Package":%q,"Elapsed":0}`+"\n", importPath)
+			continue
+		}
 		action := "pass"
 		test := "TestHolds"
 		if failing, found := tools.failing[importPath]; found {

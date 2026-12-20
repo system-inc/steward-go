@@ -185,12 +185,16 @@ func TestAModuleTheBoxLacksIsNotNow(t *testing.T) {
 				if check.units {
 					expectEqual(t, check.name+"'s units", result.units(), moduleUnits[check.want])
 				}
+				if check.units && check.want == notNow {
+					expectEqual(t, check.name+"'s reasons", result.skippedReasons(), []string{".: " + NotRunModuleMissing})
+				}
 			}
 			tested := runPlanWith(t, Plan{Module: consumerModule, Packages: []string{consumerModule}, Variables: variables},
 				&fakeTestGo{}, planOptions{tools: tools, root: root})
 			expectHeldOrRed(t, "go test", tested.exit, tested.err, tested.failures(), row.test, row.names)
 			if row.test == notNow {
 				expectEqual(t, "go test's units", tested.units(), []string{consumerModule + " Skipped"})
+				expectEqual(t, "go test's reasons", tested.skippedReasons(), []string{consumerModule + ": " + NotRunModuleMissing})
 				if tested.stepOutcome() != report.StepSkipped {
 					t.Errorf("go test's step ended %s, want Skipped", tested.stepOutcome())
 				}

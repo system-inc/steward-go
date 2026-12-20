@@ -274,6 +274,11 @@ func TestARedShardStopsItsSiblingsAndEveryOtherJob(t *testing.T) {
 	}
 	expectEqual(t, "the units", result.units(), append(manyShards(manyPackage, "Skipped", "Failed", "Skipped"),
 		racyPackage+" -race Skipped"))
+	expectEqual(t, "the Skipped units", result.skippedReasons(), []string{
+		manyPackage + " shard 1 of 3: " + NotRunAtFirstFailure,
+		manyPackage + " shard 3 of 3: " + NotRunAtFirstFailure,
+		racyPackage + " -race: " + NotRunAtFirstFailure,
+	})
 	expectEqual(t, "the Failures", result.saidFailures(), []string{
 		manyPackage + " | TestCharlie | TestCharlie failed in " + manyPackage + " | go test -run '^TestCharlie$' ./many",
 	})

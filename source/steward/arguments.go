@@ -20,7 +20,16 @@ const (
 	flagDryRun  = "dry-run"
 	// flagStep is verify's alone, naming one step to run, given once a step.
 	flagStep = "step"
+	// flagAll runs every step and every test in each past the first failure, saying every one, the run still ending
+	// Failed. The commands that take it are those takesAll names.
+	flagAll = "all"
 )
+
+// takesAll says whether command takes --all: verify, and test once it is a standard command of its own
+// (libraries/nexus/source/steward/contract/Commands.md, Arguments).
+func takesAll(command report.Command) bool {
+	return command == report.CommandVerify
+}
 
 // reportToLog is the --report destination that prints the report framed on standard output.
 const reportToLog = "Log"
@@ -57,6 +66,9 @@ type invocation struct {
 	flags map[string]string
 	// steps are the steps a verify was asked to run alone, through --step, in the order given; nil runs every step.
 	steps []string
+	// all is true when --all was given. It is kept apart from flags, which a key names, since --all is no part of any
+	// key: a green verdict means every test passed either way.
+	all bool
 	// path is explain's argument, the report to read; empty when none was given.
 	path string
 	// commandProblem is why the command can't run at all; argumentProblem is the first argument refused.
@@ -149,8 +161,10 @@ func parseArguments(project Project, arguments []string) invocation {
 		takesValue, known := false, false
 		// Verify alone takes --step, so on another command it is an argument like any the command doesn't know.
 		namesStep := name == flagStep && parsed.command == report.CommandVerify
+		// --all is a switch of the commands that take it, and an argument like any other on the rest.
+		namesAll := name == flagAll && takesAll(parsed.command)
 		switch {
-		case name == flagHelp:
+		case name == flagHelp, namesAll:
 			known = true
 		case name == flagReport, namesStep:
 			known, takesValue = true, true
@@ -183,6 +197,14 @@ func parseArguments(project Project, arguments []string) invocation {
 		}
 		if name == flagHelp {
 			parsed.help = true
+			continue
+		}
+		if namesAll {
+			if parsed.all {
+				refuse(fmt.Errorf("--%s was given twice", name))
+				continue
+			}
+			parsed.all = true
 			continue
 		}
 		if name == flagReport {
@@ -278,6 +300,9 @@ func validateProject(project Project) error {
 		if known.command == report.CommandVerify {
 			flagNames[flagStep] = true
 		}
+		if takesAll(known.command) {
+			flagNames[flagAll] = true
+		}
 		if known.command == report.CommandRelease {
 			flagNames[flagVersion], flagNames[flagDryRun] = true, true
 		}
@@ -368,6 +393,9 @@ func writeHelp(destination io.Writer, project Project, parsed invocation) {
 	lines := [][2]string{{"--report <destination>", "where the report goes: Log prints it framed on standard output, a path writes\n" + strings.Repeat(" ", 30) + "it to that file; with none, framed when standard output isn't a terminal"}}
 	if parsed.command == report.CommandVerify {
 		lines = append(lines, [2]string{"--" + flagStep + " <name>", "run only the step named, given once a step; every other is Skipped, not asked"})
+	}
+	if takesAll(parsed.command) {
+		lines = append(lines, [2]string{"--" + flagAll, "run every step and every test past the first failure, saying every one; the\n" + strings.Repeat(" ", 30) + "run still fails, and a measurement still measures only a run that passed"})
 	}
 	for _, flag := range commandFlags(parsed.command, parsed.held) {
 		spelled := "--" + flag.Name

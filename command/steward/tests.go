@@ -68,8 +68,9 @@ func (ended *testsEnded) add(other testsEnded) {
 // runTests runs the tests of every module the run judges with the race detector, the library's at the root and this
 // steward's own beside it, and records a Unit for each package and a Failure for each test that failed, with the
 // command that runs that test alone. The modules and their packages are those gotest.ListPackages lists, the modules
-// Build and Vet judge, and each module's tests run from its own directory, as theirs do. Every module is tested even
-// after one fails, so one run says all there is to fix. Its tests are counted under the four standard counts
+// Build and Vet judge, and each module's tests run from its own directory, as theirs do. The run stops at the first
+// module whose tests failed, each package of every module after it a Skipped Unit saying so, unless it was given --all,
+// which tests every module, so one run says all there is to fix. Its tests are counted under the four standard counts
 // (steward.Context.CountTests) as gotest.RunTests counts them: every test that passed, failed or was skipped, a subtest
 // and the test holding it each one, of every package that ran, and of every package go's test cache replayed each test
 // its kept run passed as replayed.
@@ -83,22 +84,46 @@ func runTests(stepContext *steward.Context) error {
 		return failure
 	}
 	ran := testsEnded{}
+	stopped := false
 	for _, module := range listed {
-		moduleRan, failure := testModule(stepContext, root, module)
+		if stopped {
+			if failure := skipModule(stepContext, root, module); failure != nil {
+				return failure
+			}
+			continue
+		}
+		moduleRan, failed, failure := testModule(stepContext, root, module)
 		if failure != nil {
 			return failure
 		}
 		ran.add(moduleRan)
+		stopped = failed && !stepContext.All()
 	}
 	return stepContext.CountTests(ran.passed, ran.failed, ran.skipped, ran.replayed)
 }
 
-// testModule runs one module's tests from the module's own directory and records what runTests says it does for them,
-// answering the tests of its packages that ran, by how each ended.
-func testModule(stepContext *steward.Context, root string, module gotest.ModulePackages) (testsEnded, error) {
+// skipModule records each package of a module the run stopped before as a Skipped Unit, saying the run stopped at its
+// first failure.
+func skipModule(stepContext *steward.Context, root string, module gotest.ModulePackages) error {
 	modulePath, failure := modulePathOf(root, module.Module)
 	if failure != nil {
-		return testsEnded{}, failure
+		return failure
+	}
+	for _, importPath := range module.Packages {
+		if failure := stepContext.Unit(report.UnitEnded{Name: rootRelative(module.Module, modulePath, importPath),
+			Outcome: report.StepSkipped, Reason: new(gotest.NotRunAtFirstFailure)}); failure != nil {
+			return failure
+		}
+	}
+	return nil
+}
+
+// testModule runs one module's tests from the module's own directory and records what runTests says it does for them,
+// answering the tests of its packages that ran, by how each ended, and whether its go test failed.
+func testModule(stepContext *steward.Context, root string, module gotest.ModulePackages) (testsEnded, bool, error) {
+	modulePath, failure := modulePathOf(root, module.Module)
+	if failure != nil {
+		return testsEnded{}, false, failure
 	}
 	// A tool's directory is relative to the root with no `.` segment, so the root's own module runs in the root.
 	directory := module.Module
@@ -123,7 +148,7 @@ func testModule(stepContext *steward.Context, root string, module gotest.ModuleP
 	}
 	result, failure := stepContext.RunTool(steward.Tool{Name: "go", UnderTest: true, Arguments: append(arguments, module.Packages...), Directory: directory, Variables: variables, StandardOutput: &events})
 	if failure != nil {
-		return testsEnded{}, failure
+		return testsEnded{}, false, failure
 	}
 
 	var packages []packageResult
@@ -163,25 +188,27 @@ func testModule(stepContext *steward.Context, root string, module gotest.ModuleP
 		}
 	}
 	if failure := scanner.Err(); failure != nil {
-		return testsEnded{}, fmt.Errorf("go test's output in %s couldn't be read: %v", module.Module, failure)
+		return testsEnded{}, false, fmt.Errorf("go test's output in %s couldn't be read: %v", module.Module, failure)
 	}
 
 	ran := testsEnded{}
 	for _, tested := range packages {
 		outcome := report.StepPassed
+		var reason *string
 		switch {
 		case tested.action == "fail":
 			outcome = report.StepFailed
 		case tested.action == "skip":
 			// A package with no test files is skipped: it ran nothing, and says so.
 			outcome = report.StepSkipped
+			reason = new(gotest.NotRunWithoutTestFiles)
 		case slices.ContainsFunc(packageOutput[tested.name], func(line string) bool { return strings.Contains(line, "(cached)") }):
 			// go's test cache replays a verdict only when every input it depends on is the same.
 			outcome = report.StepReplayed
 		}
-		unit := report.UnitEnded{Name: rootRelative(module.Module, modulePath, tested.name), Outcome: outcome, Seconds: tested.seconds}
+		unit := report.UnitEnded{Name: rootRelative(module.Module, modulePath, tested.name), Outcome: outcome, Seconds: tested.seconds, Reason: reason}
 		if failure := stepContext.Unit(unit); failure != nil {
-			return testsEnded{}, failure
+			return testsEnded{}, false, failure
 		}
 		if packageRan, found := ended[tested.name]; found {
 			if outcome == report.StepReplayed {
@@ -210,7 +237,7 @@ func testModule(stepContext *steward.Context, root string, module gotest.ModuleP
 			Lines:   testOutput[failed],
 			Rerun:   new(goInModule(module.Module, "test", "-race", "-run", runPattern(failed.test), packageArgument(modulePath, failed.importPath))),
 		}); failure != nil {
-			return testsEnded{}, failure
+			return testsEnded{}, false, failure
 		}
 	}
 	for _, tested := range packages {
@@ -226,11 +253,11 @@ func testModule(stepContext *steward.Context, root string, module gotest.ModuleP
 			Lines:   packageOutput[tested.name],
 			Rerun:   new(goInModule(module.Module, "test", "-race", packageArgument(modulePath, tested.name))),
 		}); failure != nil {
-			return testsEnded{}, failure
+			return testsEnded{}, false, failure
 		}
 	}
 	// go test failed and named nothing that did, so its own words are all there is. It is recorded rather than
-	// answered, so the next module's tests still run.
+	// answered, so the step ends Failed as for any red module, and under --all the next module's tests still run.
 	if result.Failed() && !recorded {
 		if failure := stepContext.Failure(report.Failure{
 			Where:   new(module.Module),
@@ -238,10 +265,10 @@ func testModule(stepContext *steward.Context, root string, module gotest.ModuleP
 			Lines:   result.Lines(),
 			Rerun:   new(goInModule(module.Module, "test", "-race", "./...")),
 		}); failure != nil {
-			return testsEnded{}, failure
+			return testsEnded{}, false, failure
 		}
 	}
-	return ran, nil
+	return ran, result.Failed(), nil
 }
 
 // packageEnded is the count of a package's tests in ended, made the first time the package is named.
