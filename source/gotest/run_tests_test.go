@@ -1082,9 +1082,9 @@ func TestAUnitGetsNoWhyFromAnotherGoTest(t *testing.T) {
 	})
 }
 
-// TestUnitsAreWrittenOnceAndOnlyByWriteUnits runs alpha and empty, then alpha's race run, in series. Each package is
-// said on the step's standard output as it reports, before the next go test starts, and no unit is in the report
-// until WriteUnits writes them, after RunTests answered. A second WriteUnits writes nothing and says why, and with no
+// TestUnitsAreWrittenOnceAndOnlyByWriteUnits runs alpha and empty, then alpha's race run, in series. No package is
+// said on the step's standard output as it reports; the units that ran are said among the slowest as the run ends, and
+// empty, which ran nothing, isn't. No unit is in the report until WriteUnits writes them, after RunTests answered. A second WriteUnits writes nothing and says why, and with no
 // RerunReport no unit has a Why.
 func TestUnitsAreWrittenOnceAndOnlyByWriteUnits(t *testing.T) {
 	t.Parallel()
@@ -1106,13 +1106,17 @@ func TestUnitsAreWrittenOnceAndOnlyByWriteUnits(t *testing.T) {
 		Packages: []string{alphaPackage, emptyPackage},
 		Races:    []RaceToken{{Package: alphaPackage}},
 	}, fake, planOptions{output: output})
-	for _, line := range []string{"gotest: " + alphaPackage + " Passed in ", "gotest: " + emptyPackage + " Skipped in "} {
-		if !strings.Contains(raceStarted, line) {
-			t.Errorf("the standard output didn't say %q before the race run started:\n%s", line, raceStarted)
+	// A passing package is said nowhere as it reports; the step says its units that ran, the slowest first, as it ends.
+	if strings.Contains(raceStarted, alphaPackage) || strings.Contains(raceStarted, emptyPackage) {
+		t.Errorf("the standard output said a package before the race run started:\n%s", raceStarted)
+	}
+	for _, line := range []string{"s " + alphaPackage + " -race\n", "s " + alphaPackage + "\n"} {
+		if !strings.Contains(result.beforeUnits, line) {
+			t.Errorf("the step's end didn't say %q before RunTests answered:\n%s", line, result.beforeUnits)
 		}
 	}
-	if line := "gotest: " + alphaPackage + " -race Passed in "; !strings.Contains(result.beforeUnits, line) {
-		t.Errorf("the standard output didn't say %q before RunTests answered:\n%s", line, result.beforeUnits)
+	if strings.Contains(result.beforeUnits, emptyPackage) {
+		t.Errorf("the step's end says %s, which ran nothing:\n%s", emptyPackage, result.beforeUnits)
 	}
 	// The objects RunTests' step wrote before WriteUnits are the frames its standard output held then.
 	writtenBefore := 0

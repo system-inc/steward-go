@@ -690,7 +690,7 @@ func TestATierVerifyNeverRunsIsStillVetted(t *testing.T) {
 }
 
 // TestATestFileNegatingATierTagIsAFinding reads each judged module's test files for a build constraint that negates a
-// tier's tag, which would drop the file out of verify's go tests, built with it: each is a TierTag Finding at its
+// tier's tag, which would drop the file out of verify's build and vet and its tier's step, each built with it: each is a TierTag Finding at its
 // constraint's line and its module a Failure, though go vet passes, so the step fails. A test file that names a tier's
 // tag beside a platform, a file that isn't a test, and one under testdata are left alone, and a nested module's file is
 // read once, as its own module's.
@@ -709,22 +709,22 @@ func TestATestFileNegatingATierTagIsAFinding(t *testing.T) {
 	})
 	expectEqual(t, "the findings", result.findings(), []string{
 		`lib/fast_test.go:3:1 TierTag the build constraint "//go:build !integration" negates the tier tag integration, ` +
-			"so this test file drops out of every go built with it, verify's go tests among them, and its tests never " +
-			"run there; a test file of a tier names its tag, and a Unit test file names none",
+			"so this test file drops out of every go built with the tag: verify's build and vet never see it, and the " +
+			"tier's step never runs it; a test file of a tier names its tag, and a Unit test file names none",
 		`tools/linter/browser_test.go:1:1 TierTag the build constraint "//go:build !(web_browser || deployed)" negates ` +
-			"the tier tags web_browser and deployed, so this test file drops out of every go built with it, verify's go " +
-			"tests among them, and its tests never run there; a test file of a tier names its tag, and a Unit test " +
-			"file names none",
+			"the tier tags web_browser and deployed, so this test file drops out of every go built with the tag: " +
+			"verify's build and vet never see it, and the tier's step never runs it; a test file of a tier names its " +
+			"tag, and a Unit test file names none",
 	})
 	saidFailures := []string{}
 	for _, failure := range result.failures() {
 		saidFailures = append(saidFailures, said(failure))
 	}
 	expectEqual(t, "the Failures", saidFailures, []string{
-		". | - | . holds test files that negate a tier's tag, so verify, whose go tests are built with it, leaves " +
-			"them out | -",
-		"tools | - | tools holds test files that negate a tier's tag, so verify, whose go tests are built with it, " +
-			"leaves them out | -",
+		". | - | . holds test files that negate a tier's tag, so verify's build and vet, built with it, leave them " +
+			"out | -",
+		"tools | - | tools holds test files that negate a tier's tag, so verify's build and vet, built with it, " +
+			"leave them out | -",
 	})
 	expectEqual(t, "the units", result.units(), []string{". Passed", "tools Passed"})
 	if result.exit != 1 || !errors.Is(result.answered, steward.ErrStepFailed) {
