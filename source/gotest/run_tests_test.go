@@ -221,6 +221,8 @@ type planOptions struct {
 	tools steward.ToolRunner
 	// root is the project's root the run is in, a directory of the test's own when empty.
 	root string
+	// all gives the verify --all.
+	all bool
 }
 
 // runPlan runs plan as the one Test step of a verify, its go tests through fake, writes its units with no RerunReport,
@@ -269,7 +271,11 @@ func runPlanWith(t *testing.T, plan Plan, fake *fakeTestGo, options planOptions)
 	if root == "" {
 		root = t.TempDir()
 	}
-	result.exit = steward.Run(project, []string{"verify"}, steward.Environment{
+	arguments := []string{"verify"}
+	if options.all {
+		arguments = append(arguments, "--all")
+	}
+	result.exit = steward.Run(project, arguments, steward.Environment{
 		StandardOutput:   standardOutput,
 		StandardError:    &standardError,
 		Variables:        variables,
@@ -334,6 +340,23 @@ func (result planRan) units() []string {
 	}
 	slices.Sort(units)
 	return units
+}
+
+// skippedReasons are the report's Skipped units, each its name, the shard it ran as, and its reason, `-` for none, in
+// name order.
+func (result planRan) skippedReasons() []string {
+	skipped := []string{}
+	for _, read := range result.report.Objects {
+		if unit, isUnit := read.Object.(report.UnitEnded); isUnit && unit.Outcome == report.StepSkipped {
+			reason := "-"
+			if unit.Reason != nil {
+				reason = *unit.Reason
+			}
+			skipped = append(skipped, unit.Name+shardSaid(unit)+": "+reason)
+		}
+	}
+	slices.Sort(skipped)
+	return skipped
 }
 
 // failures are the report's Failures, in the order written, each read whole.
@@ -942,16 +965,22 @@ func TestTheStepCountsItsTests(t *testing.T) {
 }
 
 // TestAGoTestThatFailsUnsaidIsARed fails a go test that ended without a result for a package it was handed, or exited
-// with another code than 0 when every package it tested passed, in go's own words, and stops the run there.
+// with another code than 0 when every package it tested passed, in go's own words, and stops the run there. A package
+// unreported is Skipped saying its go test ended without reporting it, since it is the red itself, and the race run the
+// red stopped says the run stopped at its first failure.
 func TestAGoTestThatFailsUnsaidIsARed(t *testing.T) {
 	t.Parallel()
 	for _, row := range []struct {
 		name    string
 		stream  string
 		message string
+		skipped []string
 	}{
-		{"a package unreported", "", "the tests run's go test ended without a result for " + alphaPackage},
-		{"an exit unexplained", "alpha", "the tests run's go test exited 2, and no package it tested said it failed"},
+		{"a package unreported", "", "the tests run's go test ended without a result for " + alphaPackage, []string{
+			alphaPackage + ": " + NotRunGoTestUnreported, racyPackage + " -race: " + NotRunAtFirstFailure,
+		}},
+		{"an exit unexplained", "alpha", "the tests run's go test exited 2, and no package it tested said it failed",
+			[]string{racyPackage + " -race: " + NotRunAtFirstFailure}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
@@ -978,6 +1007,7 @@ func TestAGoTestThatFailsUnsaidIsARed(t *testing.T) {
 			if len(fake.notes()) != 2 {
 				t.Errorf("the red didn't stop the race run before it started: %q", fake.notes())
 			}
+			expectEqual(t, "the Skipped units", result.skippedReasons(), row.skipped)
 		})
 	}
 }

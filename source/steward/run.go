@@ -504,9 +504,11 @@ func (run *commandRun) publishesNothing(step Step) bool {
 }
 
 // runSteps runs the command's steps, already in phase order, failing fast: once a step fails, refuses, is held or
-// times out, every later step is recorded Skipped, standing alone. On a verify of named steps, the steps asked run in
-// phase order, failing fast among themselves, and every other is Skipped, not asked, wherever it falls, since it was
-// never asked whatever the steps before it did. A verify a kept verdict answers runs no step.
+// times out, every later step is recorded Skipped, standing alone. Under --all a failed step stops nothing: every step
+// after it runs but a measurement on a verify, which measures only a run whose every step that judges passed, and the
+// run still ends Failed; a refusal, a hold or a deadline still stops it. On a verify of named steps, the steps asked
+// run in phase order, failing fast among themselves, and every other is Skipped, not asked, wherever it falls, since it
+// was never asked whatever the steps before it did. A verify a kept verdict answers runs no step.
 func (run *commandRun) runSteps(steps []Step) report.Outcome {
 	// A measure's steps run alone on the machine's pool, since a number taken beside other work is noise: it waits until
 	// it holds every token before its first step, and its deadline counts from then, since waiting is not running.
@@ -534,21 +536,25 @@ func (run *commandRun) runSteps(steps []Step) report.Outcome {
 			lastJudging = index
 		}
 	}
-	outcome := report.OutcomePassed
+	// outcome is the command's, the first a step left other than Passed, and stoppedBy the outcome that stopped the run,
+	// Passed while it runs on: the same, but for a failure under --all, which stops nothing.
+	outcome, stoppedBy := report.OutcomePassed, report.OutcomePassed
 	checked := false
 	for index := 0; index < len(steps); {
-		// Steps declared alongside each other run at once only while nothing has ended the run and no verdict answers
+		// Steps declared alongside each other run at once only while nothing has stopped the run and no verdict answers
 		// it, since otherwise every one of them ends as a step run alone would.
-		if group := alongsideGroup(steps, index); len(group) > 1 && outcome == report.OutcomePassed && commandContext.Err() == nil && run.replayedFrom == "" {
-			outcome = run.runAlongside(commandContext, group)
+		var left report.Outcome
+		if group := alongsideGroup(steps, index); len(group) > 1 && stoppedBy == report.OutcomePassed && commandContext.Err() == nil && run.replayedFrom == "" {
+			left = run.runAlongside(commandContext, group)
 			index += len(group)
 		} else {
-			outcome = run.stepOrSkip(commandContext, steps[index], outcome)
+			left = run.stepOrSkip(commandContext, steps[index], outcome, stoppedBy)
 			index++
 		}
+		outcome, stoppedBy = run.afterStep(outcome, stoppedBy, left)
 		if !checked && lastJudging >= 0 && index > lastJudging {
 			checked = true
-			outcome = run.checkChangeTree(outcome)
+			outcome, stoppedBy = run.afterStep(outcome, stoppedBy, run.checkChangeTree(outcome))
 		}
 	}
 	// Every step has ended, so nothing more is counted, and an Integration, which nothing but End may follow, is still
@@ -590,20 +596,43 @@ func (run *commandRun) runSteps(steps []Step) report.Outcome {
 	return outcome
 }
 
-// stepOrSkip runs one step, or records it Skipped when the run won't run it, answering what it leaves the command's
-// outcome as, given the outcome before it.
-func (run *commandRun) stepOrSkip(commandContext context.Context, step Step, outcome report.Outcome) report.Outcome {
+// afterStep is the command's outcome and the outcome that stopped the run once a step, or the check of the change's
+// tree, left left, given both before it. The first outcome other than Passed is the command's, so a run that failed
+// under --all still ends Failed whatever a later step leaves. The run stops at that outcome, or at a later refusal, hold
+// or deadline under --all, but never at a failure under --all.
+func (run *commandRun) afterStep(outcome report.Outcome, stoppedBy report.Outcome, left report.Outcome) (report.Outcome, report.Outcome) {
+	if outcome == report.OutcomePassed {
+		outcome = left
+	}
+	if stoppedBy == report.OutcomePassed && left != report.OutcomePassed && (left != report.OutcomeFailed || !run.invocation.all) {
+		stoppedBy = left
+	}
+	return outcome, stoppedBy
+}
+
+// stepOrSkip runs one step, or records it Skipped when the run won't run it, answering what the step leaves the
+// command's outcome as, Passed for one skipped, given the command's outcome before it and the outcome that stopped the
+// run, Passed while it runs on.
+func (run *commandRun) stepOrSkip(commandContext context.Context, step Step, outcome report.Outcome, stoppedBy report.Outcome) report.Outcome {
 	switch {
 	case run.notAsked(step):
 		run.skip(step, notAsked, notAsked)
-	case outcome != report.OutcomePassed:
+	case stoppedBy != report.OutcomePassed:
 		// A step skipped after one that failed says which, so a person sees why it didn't run. After a refusal, a
 		// hold, or a deadline that passed between steps, nothing failed, and it says nothing.
 		recorded := ""
-		if (outcome == report.OutcomeFailed || outcome == report.OutcomeTimedOut) && run.failedAt != "" {
+		if (stoppedBy == report.OutcomeFailed || stoppedBy == report.OutcomeTimedOut) && run.failedAt != "" {
 			recorded = "after the run failed at " + run.failedAt
 		}
 		run.skip(step, "an earlier step ended the run", recorded)
+	case outcome == report.OutcomeFailed && run.measuresOnVerify(step.Phase):
+		// Under --all the run goes on past a failure, and a measurement still measures only a run whose every step that
+		// judges passed. A failure no step holds, the change's tree that changed, names no step to say.
+		recorded := ""
+		if run.failedAt != "" {
+			recorded = "after the run failed at " + run.failedAt
+		}
+		run.skip(step, "a measurement measures only a run that passed", recorded)
 	case run.warmMeasures(step):
 		run.skip(step, "a warm run measures nothing", "")
 	case run.publishesNothing(step):
@@ -624,11 +653,11 @@ func (run *commandRun) stepOrSkip(commandContext context.Context, step Step, out
 		verdict := run.stepVerdictOf(commandContext, step)
 		if verdict != nil && verdict.found != nil && verdict.replays {
 			run.endReplayedStep(step, verdict, run.secondsSince(deciding))
-			return outcome
+			return report.OutcomePassed
 		}
 		return run.finishStep(commandContext, run.startStep(commandContext, step, nil, verdict))
 	}
-	return outcome
+	return report.OutcomePassed
 }
 
 // notAsked says whether a verify of named steps left step out.
@@ -659,7 +688,8 @@ func alongsideGroup(steps []Step, index int) []Step {
 // Fail fast). A step the run wouldn't run alone, one a verify of named steps didn't ask or a dry run's Publish, isn't
 // started, and is recorded Skipped at its turn. When one fails, refuses, is held or times out, the others already
 // running end on their own and keep their outcomes, and the group leaves the command the first such outcome in
-// declared order, so every step after the group is Skipped, after the run failed at the first step that failed.
+// declared order, so every step after the group is Skipped, after the run failed at the first step that failed, unless
+// --all runs on past a failure.
 func (run *commandRun) runAlongside(commandContext context.Context, group []Step) report.Outcome {
 	started := make([]*startedStep, len(group))
 	// A step its kept verdict answers isn't started either, and is recorded Replayed at its turn, its seconds what
@@ -684,7 +714,7 @@ func (run *commandRun) runAlongside(commandContext context.Context, group []Step
 		case replayed[index] != nil:
 			run.endReplayedStep(step, replayed[index], replayedSeconds[index])
 		case started[index] == nil:
-			ended = run.stepOrSkip(commandContext, step, report.OutcomePassed)
+			ended = run.stepOrSkip(commandContext, step, report.OutcomePassed, report.OutcomePassed)
 		default:
 			ended = run.finishStep(commandContext, started[index])
 		}

@@ -378,6 +378,8 @@ func TestARefusalOfTheCommandRefusesTheStepAndIsNoRed(t *testing.T) {
 	}
 	expectEqual(t, "the units", result.units(), []string{alphaPackage + " Skipped", betaPackage + " Skipped",
 		racyPackage + " -race Skipped"})
+	expectEqual(t, "the Skipped units", result.skippedReasons(), []string{alphaPackage + ": " + NotRunRefused,
+		betaPackage + ": " + NotRunRefused, racyPackage + " -race: " + NotRunRefused})
 	expectEqual(t, "the calls", stand.callsMade(t), []string{"runner go-test " + alphaPackage + " " + betaPackage})
 }
 

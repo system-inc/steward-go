@@ -24,6 +24,9 @@ const exampleWorkspace = "example.go.work"
 // (libraries/nexus/source/steward/contract/Commands.md, Exit codes), which `go tool` passes through unchanged.
 const exampleNotNowExit = 75
 
+// exampleHeld is why the example's Unit is Skipped when its verify answers NotNow: it judged nothing, and holds this run.
+const exampleHeld = "not run: the example's verify was held"
+
 // exampleRunnerVariables are the runner's variables this run was handed that the example's verify runs without. Each
 // names this repository's run: its commits, its task, its caches and where its artifacts go. Without them the example's
 // steward judges the checkout as a person's Local run does, which is the change's tree, since a step's tools run in
@@ -42,6 +45,8 @@ var exampleRunnerVariables = []string{
 // library in this same tree, offline: `GOPROXY` is off, `GOWORK` names that workspace whatever the box's environment
 // names, and `GOFLAGS` is unset, as ./steward unsets it.
 //
+// It hands --all on to the example's verify when this run was given it, and the command that reruns it carries it too.
+//
 // The example's verify replays only what this run may: under STEWARD_REPLAY None, and on Warm and ReleaseCandidate,
 // which judge everything whole (gotest.RunsEveryTest), its STEWARD_REPLAY is None, and Kept otherwise. Its report is
 // written to its standard output and dropped, so its frames never stand beside this run's own report, and what it says
@@ -57,6 +62,11 @@ func verifyExample(stepContext *steward.Context) error {
 	// go takes only a whole path in GOWORK.
 	workspace := filepath.Join(stepContext.WorkingDirectory, exampleWorkspace)
 	arguments := []string{"tool", "steward", "verify"}
+	// A library's verify is launched with --all when its project's run was given it
+	// (libraries/nexus/source/steward/contract/Commands.md, Arguments).
+	if stepContext.All() {
+		arguments = append(arguments, "--all")
+	}
 	result, failure := stepContext.RunTool(steward.Tool{
 		Name:           "go",
 		UnderTest:      true,
@@ -70,13 +80,15 @@ func verifyExample(stepContext *steward.Context) error {
 		return failure
 	}
 	outcome := report.StepPassed
+	var reason *string
 	if result.Failed() {
 		outcome = report.StepFailed
 	}
 	if result.ExitCode == exampleNotNowExit {
 		outcome = report.StepSkipped
+		reason = new(exampleHeld)
 	}
-	if failure := stepContext.Unit(report.UnitEnded{Name: exampleDirectory, Outcome: outcome, Seconds: result.Seconds}); failure != nil {
+	if failure := stepContext.Unit(report.UnitEnded{Name: exampleDirectory, Outcome: outcome, Seconds: result.Seconds, Reason: reason}); failure != nil {
 		return failure
 	}
 	switch {

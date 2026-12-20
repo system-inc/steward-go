@@ -21,7 +21,8 @@ const exampleSays = "steward verify: Tests failed: TestHelloGreetsByName failed 
 // answers as the example's steward would. It launches `go tool steward verify` in example/, the example's report dropped
 // so it never stands beside this run's own, offline on this tree's go.work, with no `GOFLAGS` and none of this run's runner variables but
 // STEWARD_REPLAY, which reads None when this run's does and Kept otherwise. The example's exit decides the step: 0
-// passes, 75 holds the run NotNow, and any other fails it with the example's own last lines and a rerun.
+// passes, 75 holds the run NotNow, its unit Skipped saying the example's verify was held, and any other fails it with
+// the example's own last lines and a rerun.
 func TestTheExampleStepLaunchesTheExamplesOwnVerify(t *testing.T) {
 	t.Parallel()
 	for _, row := range []struct {
@@ -103,6 +104,7 @@ func TestTheExampleStepLaunchesTheExamplesOwnVerify(t *testing.T) {
 			}
 
 			var outcome, unit report.StepOutcome
+			var unitReason *string
 			var failures []report.Failure
 			for _, object := range read.Objects {
 				switch typed := object.Object.(type) {
@@ -110,7 +112,7 @@ func TestTheExampleStepLaunchesTheExamplesOwnVerify(t *testing.T) {
 					outcome = typed.Outcome
 				case report.UnitEnded:
 					if typed.Name == exampleDirectory {
-						unit = typed.Outcome
+						unit, unitReason = typed.Outcome, typed.Reason
 					}
 				case report.Failure:
 					failures = append(failures, typed)
@@ -118,6 +120,11 @@ func TestTheExampleStepLaunchesTheExamplesOwnVerify(t *testing.T) {
 			}
 			if outcome != row.outcome || unit != row.outcome {
 				t.Errorf("the step ended %q and its unit %q, want %s", outcome, unit, row.outcome)
+			}
+			// A held example's unit says so, and no other carries a reason.
+			if wantHeld := row.outcome == report.StepSkipped; (unitReason != nil) != wantHeld ||
+				(wantHeld && *unitReason != "not run: the example's verify was held") {
+				t.Errorf("the example's unit gives the reason %v", unitReason)
 			}
 			if row.outcome == report.StepFailed {
 				if len(failures) != 1 {

@@ -320,7 +320,8 @@ func (sharded *shardedPackage) shard(index int) *report.Shard {
 }
 
 // holdSkipped holds every unit of the package no shard reported as Skipped, never judged: each shard's, or the
-// package's one when it was never dealt, since its listing never ran or the plan was wrong. The mutex is held.
+// package's one when it was never dealt, since its listing never ran or the plan was wrong, each with the reason the
+// run stopped (cutReason). The mutex is held.
 func (runner *testsRunner) holdSkipped(sharded *shardedPackage) {
 	importPath := sharded.row.Package
 	if len(sharded.dealt) == 0 {
@@ -329,12 +330,13 @@ func (runner *testsRunner) holdSkipped(sharded *shardedPackage) {
 		if len(sharded.invocations) > 0 {
 			invocation = &sharded.invocations[0]
 		}
-		runner.holdUnit(report.UnitEnded{Name: sharded.unitName(), Outcome: report.StepSkipped}, importPath, invocation)
+		runner.holdUnit(report.UnitEnded{Name: sharded.unitName(), Outcome: report.StepSkipped,
+			Reason: runner.cutReason()}, importPath, invocation)
 		return
 	}
 	for index := range sharded.dealt {
 		runner.holdUnit(report.UnitEnded{Name: sharded.unitName(), Outcome: report.StepSkipped,
-			Shard: sharded.shard(index + 1)}, importPath, &sharded.invocations[index])
+			Shard: sharded.shard(index + 1), Reason: runner.cutReason()}, importPath, &sharded.invocations[index])
 	}
 }
 
@@ -514,6 +516,7 @@ func (runner *testsRunner) runShardedJob(job testJob) {
 		return
 	}
 	if runError != nil {
+		runner.cutBy(haltedReason(runError))
 		runner.halted = runError
 		runner.stopAll(runError)
 		runner.mutex.Unlock()

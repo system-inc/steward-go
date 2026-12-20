@@ -29,6 +29,19 @@ func Refuse(reason string) error {
 	return &refusal{reason: reason}
 }
 
+// IsRefusal says whether failure is, or wraps, a refusal Refuse made, as the run reads a step's answer, so work that
+// stopped on one can say why what it never ran didn't run.
+func IsRefusal(failure error) bool {
+	var refused *refusal
+	return errors.As(failure, &refused)
+}
+
+// IsNotNow says whether failure is, or wraps, a hold NotNow made, as the run reads a step's answer.
+func IsNotNow(failure error) bool {
+	var held *notNow
+	return errors.As(failure, &held)
+}
+
 // notNow ends the command NotNow, exit 75: the machine can't run it now, and the same run may pass later.
 type notNow struct {
 	reason string

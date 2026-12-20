@@ -27,6 +27,40 @@ const failedTestsShown = 20
 // one Failure more.
 const redFailuresBound = 50
 
+// The reasons a Skipped unit gives for not running (libraries/nexus/source/steward/contract/Commands.md, Arguments,
+// `--all`), each written only on a Local run, as steward.Context.Unit writes them.
+const (
+	// NotRunAtFirstFailure is a unit the run's stop at its first failure kept from running.
+	NotRunAtFirstFailure = "not run: the run stopped at its first failure"
+	// NotRunWithoutTestFiles is a package with no test files, which go test skips.
+	NotRunWithoutTestFiles = "not run: the package has no test files"
+	// NotRunModuleMissing is a unit that didn't run because the box's module cache lacks a module the run needs, the
+	// box's gap and never the change's.
+	NotRunModuleMissing = "not run: a module the run needs is missing from this box"
+	// NotRunRefused is a unit a refusal kept from running, such as the runner's go-test command refusing a go test.
+	NotRunRefused = "not run: the run was refused"
+	// NotRunHeld is a unit a hold kept from running, such as a tool the box lacks.
+	NotRunHeld = "not run: the run was held"
+	// NotRunDeadlinePassed is a unit the command's deadline kept from running.
+	NotRunDeadlinePassed = "not run: the run's deadline passed"
+	// NotRunGoTestNotStarted is a unit a go test that couldn't be started kept from running.
+	NotRunGoTestNotStarted = "not run: its go test couldn't start"
+	// NotRunGoTestUnreported is a package its go test was handed and ended without reporting, a red of its own.
+	NotRunGoTestUnreported = "not run: its go test ended without reporting it"
+)
+
+// haltedReason is the reason a unit is Skipped with when failure, a go test's that wasn't a red, stopped the run: a
+// refusal, a hold, or a go test that couldn't be started.
+func haltedReason(failure error) string {
+	switch {
+	case steward.IsRefusal(failure):
+		return NotRunRefused
+	case steward.IsNotNow(failure):
+		return NotRunHeld
+	}
+	return NotRunGoTestNotStarted
+}
+
 // TestsRan is what RunTests ran, beside how it ended, with its units held for WriteUnits to write.
 type TestsRan struct {
 	// Runs are each go test that started, in the plan's order, with what it printed on standard output, a race run's
@@ -36,7 +70,8 @@ type TestsRan struct {
 	// Units are every unit the run read, in the order it read them, then every unit never judged, Skipped: held
 	// unwritten, so each is written once and whole, with its Why, by WriteUnits.
 	Units []TestUnit
-	// Red is why the run stopped at its first red, empty when nothing went red.
+	// Red is why the run went red at its first red, where it stopped unless --all ran it on, empty when nothing went
+	// red.
 	Red string
 	// Passed, Failed and Skipped are the tests the run ran, by how each ended, and Replayed the tests Go's test cache
 	// replayed that its kept run passed, as RunTests wrote them under the standard count names.
@@ -116,12 +151,17 @@ func RunsEveryTest(runReason report.RunReason) bool {
 	return runReason == report.RunReasonWarm || runReason == report.RunReasonReleaseCandidate
 }
 
-// stoppedAtRed is the cause a red hands the run's shared stop, so every go test it stops answers it.
+// stoppedAtRed is the cause a red hands the run's shared stop, so every go test it stops answers it, and what a red
+// run answers. ranOn is true for a run --all ran on past its first red, which stopped nothing.
 type stoppedAtRed struct {
 	reason string
+	ranOn  bool
 }
 
 func (red stoppedAtRed) Error() string {
+	if red.ranOn {
+		return "went red, and ran every test on past it as --all asks: " + red.reason
+	}
 	return "stopped at the first red: " + red.reason
 }
 
@@ -144,6 +184,17 @@ func (red stoppedAtRed) Error() string {
 // reported by then, in the red's go test or in one it stopped, is recorded Skipped, never Passed. The reds together
 // write at most redFailuresBound Failures, and one more naming what passed it. A go test that fails without a package
 // saying so, or ends without reporting a package it was handed, is a red of its own, with a Failure in go's words.
+//
+// Under --all (steward.Context.All) a red stops nothing: every go test runs to its end, the passes and jobs after the
+// red start, every package and shard is judged as it reports, each red writing its Failures, and the run answers its
+// first red. A refusal, a module the box lacks, a go test that couldn't start and the deadline still stop it.
+//
+// A unit never judged is Skipped, with the reason the run stopped: NotRunAtFirstFailure after a red,
+// NotRunModuleMissing after a module go couldn't fetch, NotRunRefused after a refusal, NotRunHeld after a hold,
+// NotRunGoTestNotStarted after a go test that couldn't be started, and NotRunDeadlinePassed after the deadline. A
+// package a go test ended without reporting is the red itself, NotRunGoTestUnreported. A
+// package with no test files is Skipped, NotRunWithoutTestFiles. steward.Context.Unit writes a reason only on a Local
+// run.
 //
 // A plan's test jobs (Plan.Jobs) run after the rest, each a go test of its own with its own flags and variables over
 // the plan's, one after another, side by side or not, so a red anywhere before stops every job before it starts. Each
@@ -248,8 +299,8 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 	}
 	stop, stopAll := context.WithCancelCause(stepContext)
 	defer stopAll(nil)
-	runner := &testsRunner{stepContext: stepContext, plan: plan, stop: stop, stopAll: stopAll, held: map[string]bool{},
-		streams: map[*testInvocation]*invocationStream{}, budgets: budgetsHeld(plan)}
+	runner := &testsRunner{stepContext: stepContext, plan: plan, stop: stop, stopAll: stopAll, all: stepContext.All(),
+		held: map[string]bool{}, streams: map[*testInvocation]*invocationStream{}, budgets: budgetsHeld(plan)}
 	if said := budgetsSaid(plan); said != "" {
 		_, _ = fmt.Fprint(stepContext.StandardOutput, said)
 	}
@@ -286,16 +337,17 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 			for index := range job.invocations {
 				invocation := &job.invocations[index]
 				for _, importPath := range invocation.packages {
-					runner.holdUnit(report.UnitEnded{Name: invocation.unitName(importPath), Outcome: report.StepSkipped},
-						importPath, invocation)
+					runner.holdUnit(report.UnitEnded{Name: invocation.unitName(importPath), Outcome: report.StepSkipped,
+						Reason: runner.cutReason()}, importPath, invocation)
 				}
 			}
 		}
 	}
 	runner.writeRedFailuresPast()
-	// Budgets are judged only of a run nothing else ended, so a red is red whatever any unit's time.
+	// Budgets are judged only of a run nothing else ended and that went red nowhere, --all running it on past a red, so
+	// a red is red whatever any unit's time.
 	var budgetsJudged error
-	if !runner.isStoppedHeld() {
+	if !runner.isStoppedHeld() && runner.red == "" {
 		budgetsJudged = runner.judgeBudgets(startLoad)
 	}
 	runs, runIndexes := runner.runs(passes)
@@ -318,7 +370,7 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 	case budgetsJudged != nil:
 		return ran, budgetsJudged
 	case runner.red != "":
-		return ran, stoppedAtRed{reason: runner.red}
+		return ran, stoppedAtRed{reason: runner.red, ranOn: runner.all}
 	case runner.unwritten != nil:
 		return ran, runner.unwritten
 	case ran.everyTestReplayed():
@@ -346,13 +398,19 @@ type testsRunner struct {
 	plan        Plan
 	stop        context.Context
 	stopAll     context.CancelCauseFunc
+	// all is the run's --all: a red stops nothing, and every go test runs on past it.
+	all bool
 
 	mutex sync.Mutex
-	// red is why the run stopped at its first red, empty until one did.
+	// red is why the run went red at its first red, empty until one did. It stopped there unless all.
 	red string
 	// halted is an error that ended the run without a red: a go test that couldn't be started, a refusal, or the
 	// NotNow of a module the box's cache lacks.
 	halted error
+	// cut is the reason each unit never judged is Skipped with, said by what first stopped the run: a red, a module the
+	// box lacks, a refusal, a hold or a go test that couldn't start. Empty for a run nothing stopped, or one the deadline
+	// stopped first, which cutReason reads from the step's Context.
+	cut string
 	// units are every unit read, in the order read, and held every one of them by its name and its shard, so each is
 	// held once.
 	units []heldUnit
@@ -390,9 +448,29 @@ func (runner *testsRunner) isStopped() bool {
 	return runner.isStoppedHeld()
 }
 
-// isStoppedHeld is isStopped with the mutex held.
+// isStoppedHeld is isStopped with the mutex held. A red under --all stops nothing.
 func (runner *testsRunner) isStoppedHeld() bool {
-	return runner.red != "" || runner.halted != nil || runner.stepContext.Err() != nil
+	return (runner.red != "" && !runner.all) || runner.halted != nil || runner.stepContext.Err() != nil
+}
+
+// cutBy keeps reason as why the units the run's stop keeps from being judged are Skipped, when nothing stopped it
+// before. The mutex is held.
+func (runner *testsRunner) cutBy(reason string) {
+	if runner.cut == "" && !runner.isStoppedHeld() {
+		runner.cut = reason
+	}
+}
+
+// cutReason is the reason a unit never judged is Skipped with: what first stopped the run, or the command's deadline,
+// which stops it with no word of the runner's, and nil for a run nothing stopped. The mutex is held.
+func (runner *testsRunner) cutReason() *string {
+	switch {
+	case runner.cut != "":
+		return new(runner.cut)
+	case runner.stepContext.Err() != nil:
+		return new(NotRunDeadlinePassed)
+	}
+	return nil
 }
 
 // runJob runs a job's go tests one after another, each only while the run isn't stopped, or a sharded package's
@@ -453,6 +531,7 @@ func (runner *testsRunner) runInvocation(job testJob, invocation *testInvocation
 		return
 	}
 	if runError != nil {
+		runner.cutBy(haltedReason(runError))
 		runner.halted = runError
 		runner.stopAll(runError)
 		return
@@ -460,6 +539,7 @@ func (runner *testsRunner) runInvocation(job testJob, invocation *testInvocation
 	// The runner refusing a go test, or its program failing to ask it, ran no test, so it is the road's refusal and
 	// never a red of the change's, whatever packages it left unreported.
 	if refusal := commandRefusal(result.Output); invocation.throughCommand && result.Failed() && refusal != "" {
+		runner.cutBy(NotRunRefused)
 		runner.halted = steward.Refuse(fmt.Sprintf("the runner's go-test command didn't run the %s run's go test: %s",
 			job.name, refusal))
 		runner.stopAll(runner.halted)
@@ -489,7 +569,12 @@ func (runner *testsRunner) runInvocation(job testJob, invocation *testInvocation
 	case len(unreported) > 0:
 		message = fmt.Sprintf("the %s run's go test ended without a result for %s", job.name,
 			strings.Join(unreported, ", "))
-	case result.Failed():
+		// Each such package is the red itself, never one the red's stop cut, so it is held now with its own reason.
+		for _, importPath := range unreported {
+			runner.holdUnit(report.UnitEnded{Name: invocation.unitName(importPath), Outcome: report.StepSkipped,
+				Reason: new(NotRunGoTestUnreported)}, importPath, invocation)
+		}
+	case result.Failed() && !stream.wentRed:
 		message = fmt.Sprintf("the %s run's go test exited %d, and no package it tested said it failed", job.name,
 			result.ExitCode)
 	default:
@@ -503,9 +588,17 @@ func (runner *testsRunner) runInvocation(job testJob, invocation *testInvocation
 	runner.stopAtRed(message)
 }
 
-// stopAtRed stops the run with reason, once: every go test still running is stopped, and none after starts. The
-// mutex is held.
+// stopAtRed keeps reason as the run's red, when it is the first, and stops the run there: every go test still running
+// is stopped, and none after starts. Under --all it stops nothing, and every go test runs on. The mutex is held.
 func (runner *testsRunner) stopAtRed(reason string) {
+	if runner.red != "" {
+		return
+	}
+	if runner.all {
+		runner.red = reason
+		return
+	}
+	runner.cutBy(NotRunAtFirstFailure)
 	runner.red = reason
 	runner.stopAll(stoppedAtRed{reason: reason})
 }
@@ -629,6 +722,9 @@ type invocationStream struct {
 	modulePackages []string
 	moduleMissing  string
 	moduleLines    []string
+	// wentRed is true once a package or shard of this go test failed and wrote its Failures, so its go test's failing
+	// exit is that red's, which --all reads to its end.
+	wentRed bool
 }
 
 // Write takes what the go test wrote and reads each line it ends.
@@ -667,7 +763,7 @@ func (stream *invocationStream) flush() {
 // its stop hadn't yet ended: a package or shard that fails then is judged Failed and writes its Failures, and one that
 // passes or skips is judged no further, so it stays Skipped, never Passed. The stop kills the go test's process, which
 // leaves it no word to say, so a fail read then is one it said before, the package's own. A run stopped any other way
-// reads nothing more.
+// reads nothing more. Under --all a red stops nothing, so every line is read as any before the red was.
 func (stream *invocationStream) readLine(line []byte) {
 	stream.kept.Write(line)
 	runner := stream.runner
@@ -735,6 +831,7 @@ func (stream *invocationStream) readLine(line []byte) {
 		case event.Action == "skip":
 			// A package with no test files is skipped: it ran nothing, and says so.
 			unit.Outcome = report.StepSkipped
+			unit.Reason = new(NotRunWithoutTestFiles)
 		case event.Action == "fail":
 			unit.Outcome = report.StepFailed
 		case account.replayed:
@@ -795,6 +892,8 @@ func (runner *testsRunner) judgeModules(job testJob, invocation *testInvocation,
 	var unsummed *unsummedModules
 	switch {
 	case failure != nil:
+		// go couldn't fetch a module either way, so what the halt keeps from being judged says so.
+		runner.cutBy(NotRunModuleMissing)
 		runner.halted = failure
 		runner.stopAll(failure)
 	case errors.As(verdict, &unsummed):
@@ -809,6 +908,8 @@ func (runner *testsRunner) judgeModules(job testJob, invocation *testInvocation,
 		})
 		runner.stopAtRed(unsummed.Error())
 	default:
+		// The packages kept, and every one the halt keeps from being judged, are Skipped for the module the box lacks.
+		runner.cutBy(NotRunModuleMissing)
 		runner.halted = verdict
 		runner.stopAll(verdict)
 	}
@@ -826,9 +927,11 @@ func (stream *invocationStream) countTests(account *packageAccount) {
 	stream.runner.tests.add(account.ended)
 }
 
-// writeRed writes the Failures of a red package, and stops the run at the first. The runner's mutex is held.
+// writeRed writes the Failures of a red package, and stops the run at the first, unless --all runs it on. The runner's
+// mutex is held.
 func (stream *invocationStream) writeRed(unitName string, event testEvent, account *packageAccount) {
 	runner := stream.runner
+	stream.wentRed = true
 	leaves := account.failedLeaves()
 	reason := unitName + " failed"
 	if len(leaves) > 0 {
