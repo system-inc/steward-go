@@ -159,6 +159,10 @@ func describeRead(words *strings.Builder, result report.Result) {
 	if begin.RunReason != nil {
 		fmt.Fprintf(words, " on %s", *begin.RunReason)
 	}
+	// A replay-only verify ran nothing, so a person never takes its green for a run's.
+	if begin.ReplayOnly {
+		fmt.Fprintf(words, ", replaying only")
+	}
 	if begin.Commit != nil {
 		fmt.Fprintf(words, " at %s", *begin.Commit)
 	}
@@ -167,6 +171,11 @@ func describeRead(words *strings.Builder, result report.Result) {
 		fmt.Fprintf(words, " in %.1fs", end.Seconds)
 	}
 	fmt.Fprintf(words, ".\n")
+	// End's reason says why a run that judged nothing ended as it did, or why a Failed run with no step to fail failed,
+	// as a verify past its linesMost.
+	if end != nil && end.Reason != nil {
+		fmt.Fprintf(words, "Why it ended %s: %s\n", end.Outcome, plain(*end.Reason))
+	}
 
 	if len(stepOrder) > 0 {
 		fmt.Fprintf(words, "\nSteps:\n")
