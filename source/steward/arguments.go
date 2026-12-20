@@ -398,9 +398,9 @@ func commandList(project Project) string {
 // validateProject refuses a project whose declaration a report couldn't hold or a person couldn't call: an input the
 // library reads itself, a step with no name, a name used twice or one of the library's own steps', a phase outside the
 // contract's set, a step with nothing to run, a step whose declared reads stepReadsProblem refuses, a flag whose name is
-// malformed, repeated or already taken, generators generatorsProblem refuses, the project's own commands
-// projectCommandsProblem refuses, or caches or secret patterns a declaration couldn't hold (cachesProblem,
-// secretsProblem).
+// malformed, repeated or already taken, tiers or gates declared where test couldn't hold them (tiersProblem,
+// gatesProblem), generators generatorsProblem refuses, the project's own commands projectCommandsProblem refuses, or
+// caches or secret patterns a declaration couldn't hold (cachesProblem, secretsProblem).
 func validateProject(project Project) error {
 	for _, input := range project.Inputs {
 		if slices.Contains(stewardVariables, input) || slices.Contains(libraryVariables, input) {
@@ -462,6 +462,9 @@ func validateProject(project Project) error {
 	if problem := tiersProblem(project); problem != nil {
 		return problem
 	}
+	if problem := gatesProblem(project); problem != nil {
+		return problem
+	}
 	if problem := generatorsProblem(project.Generators); problem != nil {
 		return problem
 	}
@@ -512,6 +515,28 @@ func tiersProblem(project Project) error {
 			return fmt.Errorf("the project's test step %q declares the tier %s in the %s phase, and a step runs tests by tier in the Test phase", step.Name, step.Tier, step.Phase)
 		case step.Tier == TierDeployed && step.Reads != nil:
 			return fmt.Errorf("the project's test step %q declares what it reads, and a deployed step keeps and replays nothing, since the network it reaches isn't sealed", step.Name)
+		}
+	}
+	return nil
+}
+
+// gatesProblem refuses gates a gate couldn't read as the contract says (libraries/nexus/source/steward/contract/
+// Commands.md, verify, Test settings): a tier outside the set, one named twice, Unit or Integration, which verify runs
+// and so gates on every change already, Deployed, which runs only by hand and never at a gate, and a tier no step of
+// test declares, since a gate would then refuse a change for a run that holds nothing.
+func gatesProblem(project Project) error {
+	for index, tier := range project.Gates {
+		switch {
+		case tier.Word() == "":
+			return fmt.Errorf("the project's gates name %q, which isn't one of the contract's tiers; %s is the one a gate may name", tier, TierWebBrowser)
+		case slices.Contains(project.Gates[:index], tier):
+			return fmt.Errorf("the project's gates name %s twice", tier)
+		case tier == TierUnit, tier == TierIntegration:
+			return fmt.Errorf("the project's gates name %s, which verify runs on every change and so gates already", tier)
+		case tier == TierDeployed:
+			return fmt.Errorf("the project's gates name %s, which runs only by hand, never at a gate", tier)
+		case !slices.ContainsFunc(project.TestSteps, func(step Step) bool { return step.Tier == tier }):
+			return fmt.Errorf("the project's gates name %s, and no step of test declares it", tier)
 		}
 	}
 	return nil

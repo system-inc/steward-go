@@ -20,7 +20,8 @@ import (
 // moduleTools is a ToolRunner that starts nothing: go list answers the packages of the module whose directory it runs
 // in, and go test answers the events of that module's packages, a test failing where failing names one, a package's
 // result replayed from go's test cache where replayed names it, and a package skipped for holding no test file where
-// withoutTests names it. It notes each go test's directory, relative to the root, and the arguments it was handed.
+// withoutTests names it, and node's test runner answers that the launcher's tests passed. It notes each go test's
+// directory, relative to the root, and the arguments it was handed.
 type moduleTools struct {
 	root         string
 	packages     map[string][]string
@@ -52,18 +53,24 @@ func (tools *moduleTools) runner() steward.ToolRunner {
 				tools.tested = append(tools.tested, module)
 				tools.arguments = append(tools.arguments, slices.Clone(command.Arguments))
 				tools.mutex.Unlock()
-				return tools.test(module, command.StandardOutput), nil
+				return tools.test(module, command.Arguments, command.StandardOutput), nil
+			case "--test":
+				return steward.ToolExit{}, nil
 			}
 			return steward.ToolExit{Code: 2}, nil
 		},
 	}
 }
 
-// test writes go test -json's events for one module's packages, and answers how go test would exit. Each package
-// runs one test, which passes with a subtest that passes or fails where failing names it, and skips another.
-func (tools *moduleTools) test(module string, output io.Writer) steward.ToolExit {
+// test writes go test -json's events for the packages of one module go test was handed among its arguments, and
+// answers how go test would exit. Each package runs one test, which passes with a subtest that passes or fails where
+// failing names it, and skips another.
+func (tools *moduleTools) test(module string, arguments []string, output io.Writer) steward.ToolExit {
 	exit := steward.ToolExit{}
 	for _, importPath := range tools.packages[module] {
+		if !slices.Contains(arguments, importPath) {
+			continue
+		}
 		if tools.withoutTests[importPath] {
 			_, _ = fmt.Fprintf(output, `{"Action":"skip","Package":%q,"Elapsed":0}`+"\n", importPath)
 			continue
@@ -202,6 +209,113 @@ func TestAWholeRunReplaysNoTest(t *testing.T) {
 			}
 			if counted := slices.Contains(tools.arguments[0], "-count=1"); counted != given.countOnce {
 				t.Errorf("go test ran with -count=1 %t, want %t: %q", counted, given.countOnce, tools.arguments[0])
+			}
+		})
+	}
+}
+
+// TestATestOfTheUnitTierRunsThePackagesNamed runs this steward's Tests and Launcher steps, both of the unit tier, as
+// `./steward test unit <package>...` does: go test runs only the packages named, each in the module whose directory is
+// its longest prefix, with -count=1, a failing test's rerun is that command for its package, and the step's end says
+// each package that ran with its seconds. The launcher's tests run only when its directory is named, and the step skips
+// otherwise, saying so. A package no module lists is refused, naming it.
+func TestATestOfTheUnitTierRunsThePackagesNamed(t *testing.T) {
+	t.Parallel()
+	const (
+		library  = "github.com/system-inc/steward-go"
+		ownSteps = "github.com/system-inc/steward-go/command/steward"
+	)
+	for _, row := range []struct {
+		name     string
+		packages []string
+		exit     int
+		// tested are the packages each go test was handed, by its module's directory.
+		tested   map[string][]string
+		says     []string
+		launcher report.StepOutcome
+	}{
+		{name: "APackageOfEachModule", packages: []string{"./source/report", "./command/steward"}, exit: 1,
+			tested: map[string][]string{".": {library + "/source/report"}, "command/steward": {ownSteps}},
+			says: []string{"Tests: 2 passed, 1 failed, 2 skipped, 0 replayed in ", "     0.20s source/report\n", "     0.20s command/steward\n",
+				"rerun it alone: ./steward test unit ./command/steward\n",
+				"Launcher Skipped 0.0s, none of the packages named is ./source/release, which holds release's npm launcher tests"},
+			launcher: report.StepSkipped},
+		{name: "TheLaunchersDirectory", packages: []string{"./source/release"},
+			tested: map[string][]string{".": {library + "/source/release"}}, launcher: report.StepPassed},
+		{name: "APackageNoModuleLists", packages: []string{"./example"}, exit: 2,
+			says:     []string{"the package ./example holds no Go package of module . that this step tests"},
+			launcher: report.StepSkipped},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			files := map[string]string{
+				"go.work":                "go 1.27\n\nuse (\n\t.\n\t./command/steward\n)\n",
+				"go.mod":                 "module " + library + "\n\ngo 1.27\n",
+				"command/steward/go.mod": "module " + ownSteps + "\n\ngo 1.27\n",
+				"source/report/r.go":     "package report\n",
+				"source/release/r.go":    "package release\n",
+				"example/e.go":           "package example\n",
+			}
+			for name, content := range files {
+				if failure := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755); failure != nil {
+					t.Fatal(failure)
+				}
+				if failure := os.WriteFile(filepath.Join(root, name), []byte(content), 0o644); failure != nil {
+					t.Fatal(failure)
+				}
+			}
+			tools := &moduleTools{
+				root: root,
+				packages: map[string][]string{
+					".":               {library + "/source/release", library + "/source/report", library + "/source/steward"},
+					"command/steward": {ownSteps},
+				},
+				failing: map[string]string{ownSteps: "TestRed"},
+			}
+			tiered := steward.Project{Name: "steward-go", Launch: []string{"./steward"}, Verify: &steward.Command{Steps: []steward.Step{
+				{Name: "Tests", Phase: report.PhaseTest, Tier: steward.TierUnit, Run: runTests},
+				{Name: "Launcher", Phase: report.PhaseTest, Tier: steward.TierUnit, Run: runLauncherTests},
+			}}}
+			var standardOutput, standardError bytes.Buffer
+			// --all runs Launcher past the failing test, so it says why it skips.
+			exit := steward.Run(tiered, append([]string{"test", "unit", "--all", "--report", "Log"}, row.packages...), steward.Environment{
+				StandardOutput:     &standardOutput,
+				StandardError:      &standardError,
+				Variables:          map[string]string{},
+				WorkingDirectory:   root,
+				Now:                func() time.Time { return time.Date(2026, time.December, 6, 12, 0, 0, 0, time.UTC) },
+				Tools:              tools.runner(),
+				TemporaryDirectory: t.TempDir(),
+			})
+			read, failure := report.ReadLog(strings.NewReader(standardOutput.String()), report.ReadOptions{Exit: &exit})
+			if failure != nil || read.Answer != report.AnswerRead {
+				t.Fatalf("the report doesn't read: %v %v\n%s", failure, read.Refusal, standardError.String())
+			}
+			if exit != row.exit {
+				t.Errorf("exited %d, want %d\n%s", exit, row.exit, standardError.String())
+			}
+			tested := map[string][]string{}
+			for index, module := range tools.tested {
+				arguments := tools.arguments[index]
+				if !slices.Contains(arguments, "-count=1") {
+					t.Errorf("go test in %s ran without -count=1: %q", module, arguments)
+				}
+				tested[module] = arguments[slices.Index(arguments, "-count=1")+1:]
+			}
+			if fmt.Sprint(tested) != fmt.Sprint(row.tested) && !(len(tested) == 0 && row.tested == nil) {
+				t.Errorf("go test was handed %v, want %v", tested, row.tested)
+			}
+			said := standardOutput.String() + standardError.String()
+			for _, says := range row.says {
+				if !strings.Contains(said, says) {
+					t.Errorf("the run doesn't say %q:\n%s", says, said)
+				}
+			}
+			for _, object := range read.Objects {
+				if ended, isEnded := object.Object.(report.StepEnded); isEnded && ended.Name == "Launcher" && ended.Outcome != row.launcher {
+					t.Errorf("Launcher ended %s, want %s", ended.Outcome, row.launcher)
+				}
 			}
 		})
 	}

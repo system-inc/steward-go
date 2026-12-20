@@ -1,0 +1,49 @@
+{
+    "description": "describe marks a step of test whose tier the project names in its gates with gates true, as the golden report ReadsADeclarationWithATierThatGates holds it, and writes gates on no other step, neither verify's nor another tier's of test.",
+    "project": {
+        "name": "example",
+        "toolchains": {},
+        "inputs": [],
+        "metrics": [],
+        "events": {},
+        "gates": [
+            "WebBrowser"
+        ],
+        "commands": {
+            "verify": {
+                "steps": [
+                    {
+                        "name": "Tests",
+                        "phase": "Test",
+                        "tier": "Unit",
+                        "does": []
+                    }
+                ],
+                "flags": []
+            },
+            "test": {
+                "steps": [
+                    {
+                        "name": "WebBrowser",
+                        "phase": "Test",
+                        "tier": "WebBrowser",
+                        "description": "runs the project's web browser tests in Chromium",
+                        "does": []
+                    },
+                    {
+                        "name": "Deployed",
+                        "phase": "Test",
+                        "tier": "Deployed",
+                        "does": []
+                    }
+                ]
+            }
+        }
+    },
+    "arguments": [
+        "describe"
+    ],
+    "variables": {},
+    "terminal": false,
+    "files": {}
+}

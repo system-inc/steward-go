@@ -63,7 +63,9 @@ type commandRun struct {
 	command     report.Command
 	held        *Command
 	inputs      Inputs
-	started     time.Time
+	// runReasonNamed is the run reason Begin names, nil when it names none.
+	runReasonNamed *report.RunReason
+	started        time.Time
 	// roots are the project's root as the machine spells it, taken out of every text the run writes or says.
 	roots []string
 	// copiedRoots are the change's read-only copy and the scratch it lies in, as the machine spells them, each once a
@@ -267,15 +269,32 @@ func Run(project Project, arguments []string, environment Environment) int {
 	if outcome == report.OutcomePassed && run.reportFailure != nil {
 		outcome = report.OutcomeFailed
 	}
+	// A verify that printed past its project's budget fails with no Failure, since every step it ran has already ended
+	// as it ended: the one failure of a run that belongs to no step. Standard error says it on every run.
+	pastBudget := run.printedPastBudget(outcome)
+	if pastBudget != "" {
+		fmt.Fprintf(environment.StandardError, "steward %s: %s\n", parsed.word, pastBudget)
+		outcome = report.OutcomeFailed
+	}
 	run.say("%s %s in %.1fs", parsed.word, outcome, run.secondsSince(run.started))
+	// LinesPrinted, and End's reason on a run that failed past its budget, are written only in a report whose Begin names
+	// Local or no run reason, until every reader reads them (libraries/nexus/source/steward/contract/Report.md, Count and
+	// End).
+	localReport := run.runReasonNamed == nil || *run.runReasonNamed == report.RunReasonLocal
+	if environment.CountLines && localReport {
+		run.write(report.Count{Name: linesPrintedCount, Value: run.output.linesPrinted()})
+	}
 	end := report.End{Outcome: outcome, Seconds: run.secondsSince(run.started)}
-	if outcome == report.OutcomeRefused || outcome == report.OutcomeNotNow || outcome == report.OutcomeTimedOut {
+	switch {
+	case outcome == report.OutcomeRefused || outcome == report.OutcomeNotNow || outcome == report.OutcomeTimedOut:
 		reason := run.endReason
 		if reason == "" {
 			// Unreachable while every such outcome sets a reason, and a report still says something if one doesn't.
 			reason = "the run ended without judging, and no reason was kept"
 		}
 		end.Reason = &reason
+	case pastBudget != "" && localReport:
+		end.Reason = &pastBudget
 	}
 	run.write(end)
 	if closeFailure := writer.Close(); closeFailure != nil {
@@ -287,12 +306,31 @@ func Run(project Project, arguments []string, environment Environment) int {
 	if outcome == report.OutcomePassed && run.reportFailure != nil {
 		outcome = report.OutcomeFailed
 	}
-	// Only a verify that ends Passed, its report whole, is kept as green.
+	// Only a verify that ends Passed, its report whole and its lines within its budget, is kept as green.
 	if outcome == report.OutcomePassed {
 		run.keepVerdict()
 	}
 	run.pruneStepVerdicts()
 	return exitCodes[outcome]
+}
+
+// linesPrintedCount is the name of the count of the lines a run printed for a person, its report's frames left out,
+// written with no step as the run ends (libraries/nexus/source/steward/contract/Report.md, Count).
+const linesPrintedCount = "LinesPrinted"
+
+// printedPastBudget is why a verify that would end Passed ends Failed instead, having printed more lines for a person
+// than its project's LinesMost allows, the line it ends with counted (libraries/nexus/source/steward/contract/
+// Commands.md, Output), naming the count and the budget. It is empty for a run within its budget, one that wouldn't
+// pass, any command but verify, and a project that sets no budget.
+func (run *commandRun) printedPastBudget(outcome report.Outcome) string {
+	if run.command != report.CommandVerify || outcome != report.OutcomePassed || run.project.LinesMost == 0 {
+		return ""
+	}
+	printed := run.output.linesOnceSaid()
+	if printed <= run.project.LinesMost {
+		return ""
+	}
+	return fmt.Sprintf("the run printed %d lines, past the %d the project allows (LinesMost); a passing test prints nothing, so what printed the rest is the step to quiet", printed, run.project.LinesMost)
 }
 
 // rootsOf is the project's root as the machine may spell it in a tool's words: as it was handed, and as the
@@ -341,7 +379,7 @@ func openReport(destination *string, environment Environment, output *lineGuard)
 	case destination == nil && environment.StandardOutputIsTerminal:
 		return report.NewFileWriter(io.Discard), closeNothing, nil
 	case destination == nil || *destination == reportToLog:
-		return report.NewLogWriter(lineStart{guard: output}), closeNothing, nil
+		return report.NewLogWriter(lineStart{guard: output, frames: true}), closeNothing, nil
 	}
 	path := *destination
 	if !filepath.IsAbs(path) {
@@ -382,6 +420,7 @@ func (run *commandRun) execute() report.Outcome {
 	if _, runReasonSet := run.environment.variable(VariableRunReason); runReasonSet && inputProblem == nil {
 		runReason = &inputs.RunReason
 	}
+	run.runReasonNamed = runReason
 	// The FirstParent step exists only on Integrate or Preview with a base: on any other run there is no merge to hold
 	// the change to. The Generated step is verify's alone, whenever the project holds a generator, and so is the Secrets
 	// step, whenever it declares a secret pattern.

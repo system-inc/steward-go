@@ -75,6 +75,19 @@ type Project struct {
 	// both run is run the same way by each. The project holds test while Verify holds a step with a tier or TestSteps
 	// holds one; nil holds none of test's own.
 	TestSteps []Step
+	// Gates are the tiers whose red run at a gate refuses a change rather than only reporting on it, as a project's
+	// steward/Verify.jsonc names them in `gates` (libraries/nexus/source/steward/contract/Commands.md, verify, Test
+	// settings, and test, A gate's run of a tier), and describe's declaration marks each step of test declaring one with
+	// `gates`. TierWebBrowser is the one tier it may name, and a step of TestSteps must declare it. Unit and Integration
+	// are refused, since verify gates them already, and so are Deployed, which never runs at a gate, a tier named twice
+	// and one outside the contract's set: each refuses every run, saying why (exit 2). Nil, or empty, gates nothing.
+	Gates []Tier
+	// LinesMost is the most lines a verify of the project may print for a person, its report's frames left out and the
+	// line it ends with counted, as steward/Verify.jsonc's `linesMost` (libraries/nexus/source/steward/contract/
+	// Commands.md, Output). A verify that would end Passed having printed more ends Failed instead, on every run reason,
+	// through End alone, with no Failure, and keeps no verdict of its whole. Zero sets no budget, and a verify may print
+	// any number of lines.
+	LinesMost uint64
 	// Launch are the words a person types at the project's root to start this steward, as a test's rerun line says them
 	// (Context.TestRerun). Nil is `go tool steward`, the way every Go project's steward is launched.
 	Launch []string
@@ -249,6 +262,11 @@ type Environment struct {
 	// kept and a later verify whose step reads the same replays it (step_verdicts.go). Its zero value reads nothing,
 	// and a test's Environment keeps and replays no step verdict unless it hands a keeper of its own.
 	StepVerdicts StepVerdictKeeper
+	// CountLines says the run writes LinesPrinted as it ends, the lines it printed for a person on its two streams, its
+	// report's frames left out (libraries/nexus/source/steward/contract/Report.md, Count), on a run whose Begin names the
+	// run reason Local or none. FromProcess sets it. False writes no such count, so a test's report holds none unless it
+	// asks, as it holds no Machine unless it hands a reader; a verify's LinesMost counts the lines either way.
+	CountLines bool
 }
 
 // variable reads one variable of the environment by its name, the one way the library reads a variable it names, so
@@ -292,6 +310,7 @@ func FromProcess() Environment {
 		Pool:         pool.FromProcess(),
 		Verdicts:     VerdictKeeper{Inputs: ReadCheckoutInputs},
 		StepVerdicts: StepVerdictKeeper{Read: ReadStepVerdictSources},
+		CountLines:   true,
 	}
 }
 

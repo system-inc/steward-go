@@ -4,6 +4,7 @@ Every project has a steward: its own developer and continuous integration comman
 
 ```
 steward verify      is this change good?
+steward test        does it hold, tier by tier?
 steward measure     how fast is it, on the project's named reference?
 steward release     build, sign, package, publish
 steward generate    write every derived file from its sources
@@ -42,6 +43,8 @@ This repository is judged by a steward of its own, in command/steward/, built on
 ```
 ./steward verify      gofmt, no dashes and the node version, then the build, go vet, nexus at its pin and the names
                       rule, then the race tests, the npm launcher's tests under node and the example's own verify
+./steward test unit   the race tests and the npm launcher's tests alone; a package after it, as ./source/report,
+                      runs that package's tests alone
 ./steward describe    what it checks and needs
 ./steward explain     a report it wrote, in plain words
 ```

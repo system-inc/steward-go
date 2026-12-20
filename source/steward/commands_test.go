@@ -174,6 +174,8 @@ type scriptedProject struct {
 	Generators []scriptedGenerator          `json:"generators"`
 	Caches     []string                     `json:"caches"`
 	Secrets    []string                     `json:"secrets"`
+	Gates      []steward.Tier               `json:"gates"`
+	LinesMost  uint64                       `json:"linesMost"`
 }
 
 // scriptedGenerator is one of a case's generators, or a group of them when it holds generators: what it answers, the
@@ -354,6 +356,8 @@ func buildProject(script scriptedProject, variables map[string]string) (steward.
 		Generators: buildGenerators(script.Generators),
 		Caches:     script.Caches,
 		Secrets:    script.Secrets,
+		Gates:      script.Gates,
+		LinesMost:  script.LinesMost,
 	}
 	// A declaration's events are kept in order, so the script's map is read in its names' order.
 	for _, name := range slices.Sorted(maps.Keys(script.Events)) {

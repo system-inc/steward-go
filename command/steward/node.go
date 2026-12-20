@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"path"
+	"slices"
 	"strings"
 
 	"github.com/system-inc/steward-go/source/report"
@@ -31,8 +33,12 @@ func checkNode(stepContext *steward.Context) error {
 }
 
 // runLauncherTests runs release's npm launcher's tests under the pinned node, with node's own test runner and nothing
-// installed, and fails with the runner's own last lines when any test fails.
+// installed, and fails with the runner's own last lines when any test fails. A test of the unit tier naming packages
+// runs them only when one names the launcher's directory, and otherwise skips, saying so.
 func runLauncherTests(stepContext *steward.Context) error {
+	if named := stepContext.Packages(); named != nil && !slices.Contains(named, "./"+path.Dir(launcherTests)) {
+		return steward.Skip("none of the packages named is ./" + path.Dir(launcherTests) + ", which holds release's npm launcher tests")
+	}
 	result, failure := stepContext.RunTool(steward.Tool{
 		Name:      "node",
 		UnderTest: true,
