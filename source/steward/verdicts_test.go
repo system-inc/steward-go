@@ -68,8 +68,15 @@ func (checkout verdictCheckout) initialize(directory string, ignored string) {
 // what it printed, trimmed.
 func (checkout verdictCheckout) git(directory string, arguments ...string) string {
 	checkout.t.Helper()
+	return checkout.gitGiven(directory, "", arguments...)
+}
+
+// gitGiven is git, with input handed to it on standard input.
+func (checkout verdictCheckout) gitGiven(directory string, input string, arguments ...string) string {
+	checkout.t.Helper()
 	command := exec.Command("git", arguments...)
 	command.Dir = directory
+	command.Stdin = strings.NewReader(input)
 	for name, value := range checkout.variables {
 		command.Env = append(command.Env, name+"="+value)
 	}
@@ -563,8 +570,13 @@ func TestEverySubmodulesTreeIsKeyedDepthFirst(t *testing.T) {
 			trees = append(trees, line)
 		}
 	}
+	// The root's tree is keyed with the gitlink's commit written as zeros, as git's own mktree names it, its libraries
+	// folder made first.
+	libraries := checkout.gitGiven(checkout.directory, "160000 commit "+strings.Repeat("0", 40)+"\tchild\n", "mktree", "--missing")
+	rootListing := checkout.git(checkout.directory, "ls-tree", "HEAD")
+	rootListing = strings.Replace(rootListing, checkout.git(checkout.directory, "rev-parse", "HEAD:libraries"), libraries, 1)
 	want := []string{
-		"tree . " + checkout.git(checkout.directory, "rev-parse", "HEAD^{tree}"),
+		"tree . " + checkout.gitGiven(checkout.directory, rootListing+"\n", "mktree", "--missing"),
 		"tree libraries/child " + checkout.git(inner, "rev-parse", "HEAD^{tree}"),
 	}
 	if !slices.Equal(trees, want) {
