@@ -23,10 +23,10 @@ This repository is steward's Go implementation. The contract is the steward, and
 ./                the Go module at the root, github.com/system-inc/steward-go
 source/           the library's packages: report/, steward/, gotest/, release/, performance/, submit/, tree/, gomodule/
                   and launcher/
-steward           this repository's own steward as every runner runs it
-command/steward/  this repository's own steward, a module of its own built on the root module
+steward/          this repository's own steward, the package go.mod's tool line names
 example/          the smallest Go project built on the library, laid out as the standard lays one out, to copy whole;
-                  example.go.work builds it on this tree's library, apart from go.work so its steward tool stays its own
+                  example.go.work builds it on this tree's library, which it replaces rather than uses, so each keeps
+                  a steward tool of its own
 libraries/nexus/  nexus, pinned: the contract, and the golden reports every reader of the format reads
 ```
 
@@ -38,18 +38,19 @@ The tests need the submodule checked out, which anyone can do with `git submodul
 
 ## Its own steward
 
-This repository is judged by a steward of its own, in command/steward/, built on the Go library from the checkout it judges rather than from a published version. It runs as every repository's steward runs, from the root:
+This repository is judged by a steward of its own, in steward/, built on the Go library from the checkout it judges rather than from a published version. It runs as every Go project's steward runs, through the `tool` line in go.mod, from the root:
 
 ```
-./steward verify      gofmt, no dashes and the node version, then the build, go vet, nexus at its pin and the names
-                      rule, then the race tests, the npm launcher's tests under node and the example's own verify
-./steward test unit   the race tests and the npm launcher's tests alone; a package after it, as ./source/report,
-                      runs that package's tests alone
-./steward describe    what it checks and needs
-./steward explain     a report it wrote, in plain words
+go tool steward verify      gofmt, no dashes and the node version, then the build, go vet, nexus at its pin and the
+                            names rule, then the race tests, the npm launcher's tests under node and the example's
+                            own verify
+go tool steward test unit   the race tests and the npm launcher's tests alone; a package after it, as
+                            ./source/report, runs that package's tests alone
+go tool steward describe    what it checks and needs
+go tool steward explain     a report it wrote, in plain words
 ```
 
-`./steward` builds command/steward from the tree, offline with the go on PATH, into a fresh directory under `TMPDIR`, and runs the binary with every argument as given, so a runner gets the steward's own exit code and both its streams. A person runs it the same way by hand. `--report <path>` writes the report to a file, and `explain <path>` reads it back. The go.work at the root is what builds the steward on the library in the same tree, and what lets `go run ./command/steward verify` run from the root too, though `go run` turns every failing exit into 1. The library's launcher package is the check a Go project's test calls to hold its launch to the contract's Launching a steward.
+`go tool` builds the steward from the tree and runs it, passing every argument, the exact exit code and both streams through, where `go run` turns every failing exit into 1. `--report <path>` writes the report to a file, and `explain <path>` reads it back. The library's launcher package is the check a Go project's test calls to hold its launch to the contract's Launching a steward.
 
 ## Rules of this repository
 

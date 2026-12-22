@@ -38,8 +38,8 @@ func projectCommandsOf(count int) string {
 func TestADeclarationsProjectCommands(t *testing.T) {
 	t.Parallel()
 	reads := readLines(t, 0, describeBegin, declarationWith(projectCommandsOf(ProjectCommandsBound)), describeEnd)
-	if reads.Answer != AnswerRead || reads.Outcome != OutcomePassed {
-		t.Errorf("64 project commands answered %s, %s, %v", reads.Answer, reads.Outcome, reads.Refusal)
+	if reads.Kind != ResultRead || reads.Outcome != OutcomePassed {
+		t.Errorf("64 project commands answered %s, %s, %v", reads.Kind, reads.Outcome, reads.Refusal)
 	}
 	cases := []struct {
 		name            string
@@ -84,8 +84,8 @@ func TestADeclarationsGenerators(t *testing.T) {
 		return `{"type":"Declaration","commands":{},"generators":` + generators + `,` + declarationEnd
 	}
 	reads := readLines(t, 0, describeBegin, declaration(generatorsOf(GeneratorsBound)), describeEnd)
-	if reads.Answer != AnswerRead || reads.Outcome != OutcomePassed {
-		t.Errorf("64 generators answered %s, %s, %v", reads.Answer, reads.Outcome, reads.Refusal)
+	if reads.Kind != ResultRead || reads.Outcome != OutcomePassed {
+		t.Errorf("64 generators answered %s, %s, %v", reads.Kind, reads.Outcome, reads.Refusal)
 	}
 	cases := []struct {
 		name       string
@@ -125,8 +125,8 @@ func TestGenerateIsNoReportsCommand(t *testing.T) {
 func TestADescribeReportHoldsItsDeclarationSecond(t *testing.T) {
 	t.Parallel()
 	result := readLines(t, 0, describeBegin, describeEnd)
-	if result.Answer != AnswerRefused || result.Refusal.Reason != ReasonObjectMisplaced || result.Refusal.Object != 2 {
-		t.Errorf("a Describe report without a Declaration answered %s with %v, want ObjectMisplaced at object 2", result.Answer, result.Refusal)
+	if result.Kind != ResultRefused || result.Refusal.Reason != ReasonObjectMisplaced || result.Refusal.Object != 2 {
+		t.Errorf("a Describe report without a Declaration answered %s with %v, want ObjectMisplaced at object 2", result.Kind, result.Refusal)
 	}
 }
 
@@ -153,8 +153,8 @@ func declarationOfCommands(commands string) string {
 func TestOnlyATestCommandsStepGates(t *testing.T) {
 	t.Parallel()
 	reads := readLines(t, 0, describeBegin, declarationOfCommands(`{"Test":{"steps":[{"name":"WebBrowser","phase":"Test","gates":true}]}}`), describeEnd)
-	if reads.Answer != AnswerRead {
-		t.Fatalf("gates on a Test command's step answered %s, %v", reads.Answer, reads.Refusal)
+	if reads.Kind != ResultRead {
+		t.Fatalf("gates on a Test command's step answered %s, %v", reads.Kind, reads.Refusal)
 	}
 	declared := reads.Objects[1].Object.(Declaration)
 	if !declared.Commands[0].Steps[0].Gates {
@@ -189,8 +189,8 @@ func TestABeginsReplayOnly(t *testing.T) {
 		return `{"type":"Begin","format":"StewardReport","version":1,"command":"Verify","project":"example","replayOnly":` + replayOnly + `}`
 	}
 	reads := readLines(t, 0, beginWith("true"), describeEnd)
-	if reads.Answer != AnswerRead || !reads.Objects[0].Object.(Begin).ReplayOnly {
-		t.Errorf("replayOnly true answered %s, %v, %#v", reads.Answer, reads.Refusal, reads.Objects)
+	if reads.Kind != ResultRead || !reads.Objects[0].Object.(Begin).ReplayOnly {
+		t.Errorf("replayOnly true answered %s, %v, %#v", reads.Kind, reads.Refusal, reads.Objects)
 	}
 	expectRefusedAt(t, readLines(t, 0, beginWith("false"), describeEnd), ReasonValueNotInSet, 1, "replayOnly")
 	expectRefusedAt(t, readLines(t, 0, beginWith(`"true"`), describeEnd), ReasonFieldWrongType, 1, "replayOnly")
@@ -244,8 +244,8 @@ func TestAnEndsReasonOnAFailedRun(t *testing.T) {
 		reason string
 	}{{name: "WithAReason", reason: "the run printed 241 lines, past its linesMost of 200"}, {name: "WithNone"}} {
 		result := readLines(t, 1, verifyBegin, endWith("Failed", read.reason))
-		if result.Answer != AnswerRead || result.Outcome != OutcomeFailed {
-			t.Errorf("%s: answered %s, %s, %v", read.name, result.Answer, result.Outcome, result.Refusal)
+		if result.Kind != ResultRead || result.Outcome != OutcomeFailed {
+			t.Errorf("%s: answered %s, %s, %v", read.name, result.Kind, result.Outcome, result.Refusal)
 			continue
 		}
 		end := result.Objects[1].Object.(End)

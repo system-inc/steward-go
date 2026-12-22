@@ -133,7 +133,7 @@ func TestAProgramLeavingHalfALineOnEachStreamLeavesALogThatReadsWhole(test *test
 	if failure != nil {
 		test.Fatalf("reading the log: %v", failure)
 	}
-	if read.Answer != report.AnswerRead {
+	if read.Kind != report.ResultRead {
 		test.Fatalf("the joined log doesn't read: %v\n%s", read.Refusal, log.String())
 	}
 	if read.Outcome != report.OutcomePassed {

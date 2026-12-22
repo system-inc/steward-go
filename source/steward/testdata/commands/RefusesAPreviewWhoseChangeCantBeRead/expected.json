@@ -1,7 +1,7 @@
 {
     "exit": 2,
     "report": {
-        "answer": "Read",
+        "kind": "Read",
         "outcome": "Refused",
         "notes": [],
         "objects": [

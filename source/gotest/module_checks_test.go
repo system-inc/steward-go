@@ -188,7 +188,7 @@ func runChecksStepWith(t *testing.T, root string, tools steward.ToolRunner, chec
 		Tools:            tools,
 	})
 	read, failure := report.ReadLog(&standardOutput, report.ReadOptions{Exit: new(result.exit)})
-	if failure != nil || read.Answer != report.AnswerRead {
+	if failure != nil || read.Kind != report.ResultRead {
 		t.Fatalf("the report doesn't read: %v %v", failure, read.Refusal)
 	}
 	result.report = read

@@ -48,7 +48,7 @@ func runReleaseCandidate(test *testing.T, root string, variables map[string]stri
 			TemporaryDirectory: test.TempDir(),
 		})
 	read, failure := report.ReadLog(&standardOutput, report.ReadOptions{Exit: &exit})
-	if failure != nil || read.Answer != report.AnswerRead {
+	if failure != nil || read.Kind != report.ResultRead {
 		test.Fatalf("the report doesn't read: %v %v\n%s", failure, read.Refusal, standardError.String())
 	}
 	ran := releaseCandidateRun{exit: exit, stderr: standardError.String()}

@@ -228,7 +228,7 @@ func runTreeStep(t *testing.T, root string, variables map[string]string, tools s
 		Tools:              tools,
 		TemporaryDirectory: t.TempDir(),
 	})
-	if read, failure := report.ReadLog(&standardOutput, report.ReadOptions{Exit: &exit}); failure != nil || read.Answer != report.AnswerRead {
+	if read, failure := report.ReadLog(&standardOutput, report.ReadOptions{Exit: &exit}); failure != nil || read.Kind != report.ResultRead {
 		t.Fatalf("the report doesn't read: %v %v\n%s", failure, read.Refusal, standardError.String())
 	}
 	if exit == 2 {

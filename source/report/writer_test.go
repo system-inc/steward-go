@@ -50,7 +50,7 @@ func readReport(t *testing.T, reportForm form, output []byte, exit int) Result {
 	if failure != nil {
 		t.Fatalf("reading: %v", failure)
 	}
-	if result.Answer != AnswerRead {
+	if result.Kind != ResultRead {
 		t.Fatalf("the report written was refused: %v", result.Refusal)
 	}
 	return result
@@ -340,7 +340,7 @@ func TestReaderHandsObjectsEarly(t *testing.T) {
 	}
 	pipeWriter.Close()
 	got := <-answers
-	if got.failure != nil || got.result.Answer != AnswerRead || got.result.Outcome != OutcomeFailed || len(got.result.Objects) != 5 {
+	if got.failure != nil || got.result.Kind != ResultRead || got.result.Outcome != OutcomeFailed || len(got.result.Objects) != 5 {
 		t.Fatalf("answer %+v, failure %v", got.result, got.failure)
 	}
 }
@@ -535,7 +535,7 @@ func TestWriterWritesAReasonAsOneLine(t *testing.T) {
 				t.Fatal(failure)
 			}
 			read, failure := reportForm.read(&output, ReadOptions{})
-			if failure != nil || read.Answer != AnswerRead {
+			if failure != nil || read.Kind != ResultRead {
 				t.Fatalf("the report doesn't read: %v %v", failure, read.Refusal)
 			}
 			assembled := read.Objects[2].Object.(StepEnded)
@@ -642,7 +642,7 @@ func TestWriterWritesAScopeAsOneLine(t *testing.T) {
 				t.Fatal(failure)
 			}
 			read, failure := reportForm.read(&output, ReadOptions{})
-			if failure != nil || read.Answer != AnswerRead {
+			if failure != nil || read.Kind != ResultRead {
 				t.Fatalf("the report doesn't read: %v %v", failure, read.Refusal)
 			}
 			vetted := read.Objects[2].Object.(StepEnded)
@@ -751,7 +751,7 @@ func TestWriterRefusesWhatAReaderWould(t *testing.T) {
 					t.Fatal(closeFailure)
 				}
 				result, readFailure := reportForm.read(&output, ReadOptions{})
-				if readFailure != nil || result.Answer != AnswerRead || len(result.Objects) != len(refused.before) {
+				if readFailure != nil || result.Kind != ResultRead || len(result.Objects) != len(refused.before) {
 					t.Errorf("after the refusal the report answered %+v, %v", result, readFailure)
 				}
 			})
@@ -789,7 +789,7 @@ func TestWriterClosing(t *testing.T) {
 		}
 		// A report without End still reads, and says so.
 		result, failure := reportForm.read(&output, ReadOptions{Exit: new(0)})
-		if failure != nil || result.Answer != AnswerRead || result.Outcome != OutcomeFailed || len(result.Notes) != 1 || result.Notes[0].Kind != NoteEndMissing {
+		if failure != nil || result.Kind != ResultRead || result.Outcome != OutcomeFailed || len(result.Notes) != 1 || result.Notes[0].Kind != NoteEndMissing {
 			t.Errorf("%s: a report without End answered %+v", reportForm.name, result)
 		}
 	}

@@ -65,16 +65,17 @@ func (ended *testsEnded) add(other testsEnded) {
 	ended.replayed += other.replayed
 }
 
-// runTests runs the tests of every module the run judges with the race detector, the library's at the root and this
-// steward's own beside it, and records a Unit for each package and a Failure for each test that failed, with the
-// command that runs its package's tests again alone (rerunLine). The modules and their packages are those gotest.ListPackages lists, the modules
-// Build and Vet judge, and each module's tests run from its own directory, as theirs do. The run stops at the first
+// runTests runs the tests of every module the run judges with the race detector, the library's and this steward's own
+// in the one module at the root, and records a Unit for each package and a Failure for each test that failed, with the
+// command that runs its package's tests again alone (rerunLine). The modules and their packages are those
+// gotest.ListPackages lists, the modules Build and Vet judge, so one a go.work adds is tested too, and each module's
+// tests run from its own directory, as theirs do. The run stops at the first
 // module whose tests failed, each package of every module after it a Skipped Unit saying so, unless it was given --all,
 // which tests every module, so one run says all there is to fix. Its tests are counted under the four standard counts
 // (steward.Context.TestsEnded) as gotest.RunTests counts them: every test that passed, failed or was skipped, a subtest
 // and the test holding it each one, of every package that ran, and of every package go's test cache replayed each test
 // its kept run passed as replayed, and each package that ran is said with its seconds. A test of the unit tier naming
-// packages, as `./steward test unit ./source/report`, runs those alone (namedPackages).
+// packages, as `go tool steward test unit ./source/report`, runs those alone (namedPackages).
 func runTests(stepContext *steward.Context) error {
 	root, failure := changeTree(stepContext)
 	if failure != nil {
@@ -153,8 +154,8 @@ func namedPackages(root string, listed []gotest.ModulePackages, named []string) 
 	return slices.DeleteFunc(selected, func(module gotest.ModulePackages) bool { return len(module.Packages) == 0 }), nil
 }
 
-// rerunLine is the line that runs one package's tests again alone, as a Failure's rerun says it: `./steward test unit
-// ./source/report` for a step of a tier, or goLine, go's own, for one with none.
+// rerunLine is the line that runs one package's tests again alone, as a Failure's rerun says it: `go tool steward
+// test unit ./source/report` for a step of a tier, or goLine, go's own, for one with none.
 func rerunLine(stepContext *steward.Context, directory string, goLine string) string {
 	if directory != gotest.RootModule {
 		directory = "./" + directory
@@ -367,7 +368,7 @@ func modulePathOf(root string, module string) (string, error) {
 	return "", fmt.Errorf("%s/go.mod declares no module path", module)
 }
 
-// rootRelative is a package's directory relative to the project's root, such as source/steward or command/steward,
+// rootRelative is a package's directory relative to the project's root, such as source/steward or steward,
 // read from its import path and the module it lies in, the module's directory and its path.
 func rootRelative(module string, modulePath string, importPath string) string {
 	if importPath == modulePath {

@@ -286,7 +286,7 @@ func runPlanWith(t *testing.T, plan Plan, fake *fakeTestGo, options planOptions)
 	})
 	result.output = standardOutput.String()
 	read, readError := report.ReadLog(strings.NewReader(result.output), report.ReadOptions{Exit: new(result.exit)})
-	if readError != nil || read.Answer != report.AnswerRead {
+	if readError != nil || read.Kind != report.ResultRead {
 		t.Fatalf("the report doesn't read: %v %v\n%s", readError, read.Refusal, result.output)
 	}
 	result.report = read

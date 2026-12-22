@@ -55,15 +55,15 @@ const (
 	NoteEndDisagreesWithExit NoteKind = "EndDisagreesWithExit"
 )
 
-// Answer is which of the contract's two answers a reader gave.
-type Answer string
+// ResultKind is which of the contract's two results a reader returned.
+type ResultKind string
 
-// The two answers.
+// The two results.
 const (
-	// AnswerRead means the report read whole: its objects, its outcome and its notes are the answer.
-	AnswerRead Answer = "Read"
-	// AnswerRefused means there is no report, and the outcome is Failed.
-	AnswerRefused Answer = "Refused"
+	// ResultRead means the report read whole: its objects, its outcome and its notes are the result.
+	ResultRead ResultKind = "Read"
+	// ResultRefused means there is no report, and the outcome is Failed.
+	ResultRefused ResultKind = "Refused"
 )
 
 // frameLineBound is the longest frame line, under every runner's line cut found so far.
@@ -157,9 +157,9 @@ type ReadOptions struct {
 	OnObject func(ReadObject)
 }
 
-// Result is a reader's whole answer.
+// Result is a reader's whole result.
 type Result struct {
-	Answer Answer
+	Kind ResultKind
 	// Outcome is the report's outcome once every note is applied; Failed when the report was refused.
 	Outcome Outcome
 	// Notes are what changed or explain the outcome, in the order Report.md applies them.
@@ -171,7 +171,7 @@ type Result struct {
 }
 
 // ReadLog reads a report framed on a runner's log, passing over every line that isn't a frame. The error
-// is only for a source that couldn't be read; a report that doesn't read is an answer, not an error.
+// is only for a source that couldn't be read; a report that doesn't read is a Refused result, not an error.
 func ReadLog(source io.Reader, options ReadOptions) (Result, error) {
 	reading := newReading(options)
 	lines := bufio.NewReaderSize(source, 64*1024)
@@ -397,7 +397,7 @@ func (reading *reading) refused(failed *finding) Result {
 	if failed.named {
 		refusal.Field = new(failed.path)
 	}
-	return Result{Answer: AnswerRefused, Outcome: OutcomeFailed, Objects: reading.objects, Refusal: refusal}
+	return Result{Kind: ResultRefused, Outcome: OutcomeFailed, Objects: reading.objects, Refusal: refusal}
 }
 
 // read gives the answer for a report that read whole: the outcome the exit names, made only worse by
@@ -453,7 +453,7 @@ func (reading *reading) read() Result {
 	if exitInTable && state.endOutcome != nil && *state.endOutcome != exitOutcome {
 		notes = append(notes, Note{Kind: NoteEndDisagreesWithExit})
 	}
-	return Result{Answer: AnswerRead, Outcome: outcome, Notes: notes, Objects: reading.objects}
+	return Result{Kind: ResultRead, Outcome: outcome, Notes: notes, Objects: reading.objects}
 }
 
 // parseFrame parses `steward-report: <object> <piece>/<pieces> <base64>`, with the base64 standard,

@@ -148,7 +148,7 @@ func TestTheInputCasesRefusals(test *testing.T) {
 				return
 			}
 			read, failure := report.ReadLog(&standardOutput, report.ReadOptions{Exit: &exit})
-			if failure != nil || read.Answer != report.AnswerRead {
+			if failure != nil || read.Kind != report.ResultRead {
 				test.Fatalf("the report doesn't read: %v %v\n%s", failure, read.Refusal, standardError.String())
 			}
 			reason := ""
@@ -204,7 +204,7 @@ func runWithRetired(test *testing.T, variables map[string]string) retiredRun {
 		Now:              func() time.Time { return start },
 	})
 	read, failure := report.ReadLog(&standardOutput, report.ReadOptions{Exit: &exit})
-	if failure != nil || read.Answer != report.AnswerRead {
+	if failure != nil || read.Kind != report.ResultRead {
 		test.Fatalf("the report doesn't read: %v %v\n%s", failure, read.Refusal, standardError.String())
 	}
 	ran := retiredRun{exit: exit, stderr: standardError.String(), stepRan: stepRan.Load()}

@@ -104,8 +104,8 @@ func TestAnIntegrationMayFollowOnlyAMeasureSkip(t *testing.T) {
 	t.Parallel()
 	reads := readLines(t, 0, measureBegin, buildStarted, buildPassed, speedSkipped,
 		integrationWith(`[{"step":"Speed","reason":"the machine isn't quiet enough to measure"}]`), measureEndPass)
-	if reads.Answer != AnswerRead || reads.Outcome != OutcomePassed {
-		t.Errorf("an Integration after a Measure skip answered %s, %s, %v", reads.Answer, reads.Outcome, reads.Refusal)
+	if reads.Kind != ResultRead || reads.Outcome != OutcomePassed {
+		t.Errorf("an Integration after a Measure skip answered %s, %s, %v", reads.Kind, reads.Outcome, reads.Refusal)
 	}
 	integration := `{"type":"Integration","tree":"` + integrationTree + `","message":"Stamp the version"}`
 	for name, ended := range map[string]string{
@@ -121,8 +121,8 @@ func TestAnIntegrationMayFollowOnlyAMeasureSkip(t *testing.T) {
 			}
 			lines = append(lines, ended, integration, measureEndPass)
 			refused := readLines(t, 0, lines...)
-			if refused.Answer != AnswerRefused || refused.Refusal.Reason != ReasonObjectMisplaced || refused.Refusal.Object != len(lines)-1 {
-				t.Errorf("answered %s with %v, want ObjectMisplaced at the Integration, object %d", refused.Answer, refused.Refusal, len(lines)-1)
+			if refused.Kind != ResultRefused || refused.Refusal.Reason != ReasonObjectMisplaced || refused.Refusal.Object != len(lines)-1 {
+				t.Errorf("answered %s with %v, want ObjectMisplaced at the Integration, object %d", refused.Kind, refused.Refusal, len(lines)-1)
 			}
 		})
 	}
@@ -183,7 +183,7 @@ func TestTheShapesOfAFindingAndAMeasureSkip(t *testing.T) {
 // expectRefusedAt fails unless result was refused for reason at object, naming field.
 func expectRefusedAt(t *testing.T, result Result, reason Reason, object int, field string) {
 	t.Helper()
-	if result.Answer != AnswerRefused {
+	if result.Kind != ResultRefused {
 		t.Fatalf("read, want %s at object %d field %q", reason, object, field)
 	}
 	named := ""

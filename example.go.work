@@ -1,10 +1,10 @@
-// The example's own workspace, which the Example step names in GOWORK (command/steward/example.go), so the
-// example's steward is built on the library in this same tree and judges this checkout's library, never a published
-// version. It is apart from go.work since go gives every workspace module's tool lines to the whole workspace: joined
-// there, the example's `steward` tool would be the root's too. go reads it only when GOWORK names it.
+// The example's own workspace, which the Example step names in GOWORK (steward/example.go), so the example's steward is
+// built on the library in this same tree and judges this checkout's library, never a published version. The library is
+// replaced rather than used, since go gives every used module's tool lines to the whole workspace: used, this
+// repository's own `steward` tool would stand beside the example's, and go refuses two as ambiguous. go reads this file
+// only when GOWORK names it.
 go 1.27
 
-use (
-	.
-	./example
-)
+use ./example
+
+replace github.com/system-inc/steward-go => ./

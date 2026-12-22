@@ -139,7 +139,7 @@ func runScopedStep(t *testing.T, root string, variables map[string]string, tools
 		TemporaryDirectory: t.TempDir(),
 	})
 	read, failure := report.ReadLog(strings.NewReader(standardOutput.String()), report.ReadOptions{Exit: new(result.exit)})
-	if failure != nil || read.Answer != report.AnswerRead {
+	if failure != nil || read.Kind != report.ResultRead {
 		t.Fatalf("the report doesn't read: %v %v\n%s", failure, read.Refusal, standardError.String())
 	}
 	result.report = read

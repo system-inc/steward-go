@@ -34,7 +34,7 @@ func TestAReportSaysHowManyPatternsAReaderTakesOnTrust(t *testing.T) {
 		WorkingDirectory: t.TempDir(), Now: func() time.Time { return start },
 	})
 	read, readError := report.ReadLog(strings.NewReader(standardOutput.String()), report.ReadOptions{Exit: new(exit)})
-	if exit != 0 || readError != nil || read.Answer != report.AnswerRead {
+	if exit != 0 || readError != nil || read.Kind != report.ResultRead {
 		t.Fatalf("exit %d, the report reads %v %v:\n%s", exit, readError, read.Refusal, standardError.String())
 	}
 	counts := []string{}

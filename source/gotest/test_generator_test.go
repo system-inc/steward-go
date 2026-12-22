@@ -145,7 +145,7 @@ func runGoldenGenerators(t *testing.T, root string, command string, fake *fakeGo
 func (ran generatorsRan) objects(t *testing.T) []report.Object {
 	t.Helper()
 	read, failure := report.ReadLog(bytes.NewReader(ran.log), report.ReadOptions{Exit: new(ran.exit)})
-	if failure != nil || read.Answer != report.AnswerRead {
+	if failure != nil || read.Kind != report.ResultRead {
 		t.Fatalf("the report doesn't read: %v %v", failure, read.Refusal)
 	}
 	objects := []report.Object{}

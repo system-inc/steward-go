@@ -51,7 +51,7 @@ func runStepsWithFirstParent(t *testing.T, root string, variables map[string]str
 		Now:              func() time.Time { return start.Add(time.Duration(ticks.Add(1)) * time.Millisecond) },
 	})
 	read, failure := report.ReadLog(strings.NewReader(standardOutput.String()), report.ReadOptions{Exit: &exit})
-	if failure != nil || read.Answer != report.AnswerRead {
+	if failure != nil || read.Kind != report.ResultRead {
 		t.Fatalf("the report doesn't read: %v %v\n%s", failure, read.Refusal, standardOutput.String())
 	}
 	ran := firstParentRun{exit: exit, scopes: map[string]*string{}, stdout: standardOutput.String(), stderr: standardError.String()}
