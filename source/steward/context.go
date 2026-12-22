@@ -48,6 +48,13 @@ type Context struct {
 	reads []verdictRead
 	// verdict is how the step's verdict is kept and replayed on this run, nil for a step that declares nothing.
 	verdict *stepVerdictOfRun
+	// generatorVerdicts are how the Generated step's generators are kept and replayed on this run, each apart
+	// (generator_verdicts.go), nil for any other step and when a generator says nothing of what it reads.
+	generatorVerdicts *generatorVerdicts
+	// generatorReads are the values of the run read by the generator now running, through its own functions, each once,
+	// in the order first read, and inGenerator is true while one of those functions runs.
+	generatorReads []verdictRead
+	inGenerator    bool
 	// lane holds what the step writes until its turn when it runs alongside other steps, and is nil when it runs alone,
 	// writing straight to the report and the streams.
 	lane   *stepLane
@@ -142,14 +149,58 @@ type verdictRead struct {
 	Value *string `json:"value,omitempty"`
 }
 
-// noteRead notes that the step read name as value, nil for unset, keeping the place of its first read.
+// noteRead notes that the step read name as value, nil for unset, keeping the place of its first read, and notes it
+// against the generator whose own function is running too, when one is.
 func (stepContext *Context) noteRead(name string, value *string) {
 	stepContext.mutex.Lock()
 	defer stepContext.mutex.Unlock()
-	if slices.ContainsFunc(stepContext.reads, func(read verdictRead) bool { return read.Name == name }) {
-		return
+	stepContext.reads = withRead(stepContext.reads, name, value)
+	if stepContext.inGenerator {
+		stepContext.generatorReads = withRead(stepContext.generatorReads, name, value)
 	}
-	stepContext.reads = append(stepContext.reads, verdictRead{Name: name, Value: copyOf(value)})
+}
+
+// noteStepRead notes a read against the step alone, never against a generator it is running.
+func (stepContext *Context) noteStepRead(name string, value *string) {
+	stepContext.mutex.Lock()
+	defer stepContext.mutex.Unlock()
+	stepContext.reads = withRead(stepContext.reads, name, value)
+}
+
+// withRead is reads with name read as value at its end, or reads as they are when name is among them.
+func withRead(reads []verdictRead, name string, value *string) []verdictRead {
+	if slices.ContainsFunc(reads, func(read verdictRead) bool { return read.Name == name }) {
+		return reads
+	}
+	return append(reads, verdictRead{Name: name, Value: copyOf(value)})
+}
+
+// startGenerator forgets what the generator before read, as the next one starts.
+func (stepContext *Context) startGenerator() {
+	stepContext.mutex.Lock()
+	defer stepContext.mutex.Unlock()
+	stepContext.generatorReads = nil
+}
+
+// enterGenerator notes every read against the running generator until the function it answers is called. It stands
+// around a generator's own functions alone: what the library reads to find the tree a generator is judged on is no
+// input of the generator's, whose key names that tree's files.
+func (stepContext *Context) enterGenerator() (leave func()) {
+	stepContext.mutex.Lock()
+	defer stepContext.mutex.Unlock()
+	stepContext.inGenerator = true
+	return func() {
+		stepContext.mutex.Lock()
+		defer stepContext.mutex.Unlock()
+		stepContext.inGenerator = false
+	}
+}
+
+// generatorReadsNow are the values of the run the generator now running has read so far, in the order first read.
+func (stepContext *Context) generatorReadsNow() []verdictRead {
+	stepContext.mutex.Lock()
+	defer stepContext.mutex.Unlock()
+	return slices.Clone(stepContext.generatorReads)
 }
 
 // readsNow are the values of the run the step has read so far, in the order first read.
