@@ -70,8 +70,8 @@ func (ended *testsEnded) add(other testsEnded) {
 // command that runs its package's tests again alone (rerunLine). The modules and their packages are those
 // gotest.ListPackages lists, the modules Build and Vet judge, so one a go.work adds is tested too, and each module's
 // tests run from its own directory, as theirs do. The run stops at the first
-// module whose tests failed, each package of every module after it a Skipped Unit saying so, unless it was given --all,
-// which tests every module, so one run says all there is to fix. Its tests are counted under the four standard counts
+// module whose tests failed, each package of every module after it a Skipped Unit saying so, unless it was given --all or
+// names its packages, when it tests every module it was asked for, so one run says all there is to fix. Its tests are counted under the four standard counts
 // (steward.Context.TestsEnded) as gotest.RunTests counts them: every test that passed, failed or was skipped, a subtest
 // and the test holding it each one, of every package that ran, and of every package go's test cache replayed each test
 // its kept run passed as replayed, and each package that ran is said with its seconds. A test of the unit tier naming
@@ -105,7 +105,7 @@ func runTests(stepContext *steward.Context) error {
 		}
 		ran.add(moduleRan)
 		units = append(units, moduleUnits...)
-		stopped = failed && !stepContext.All()
+		stopped = failed && !stepContext.RunsPastFailure()
 	}
 	return stepContext.TestsEnded(steward.TestsEnded{Passed: ran.passed, Failed: ran.failed, Skipped: ran.skipped, Replayed: ran.replayed, Units: units})
 }

@@ -17,7 +17,8 @@ import (
 
 // TestTheTestsStopAtTheFirstFailingModule runs the Tests step over a workspace of two modules whose root module's test
 // fails. Without --all the step stops there: go test never runs in tools, the second, whose package is a Skipped unit
-// saying the run stopped at its first failure. With --all both modules are tested. The root's package with no test file
+// saying the run stopped at its first failure. With --all, or with the packages named, both modules are tested. The root's
+// package with no test file
 // is Skipped saying so.
 func TestTheTestsStopAtTheFirstFailingModule(t *testing.T) {
 	t.Parallel()
@@ -39,14 +40,22 @@ func TestTheTestsStopAtTheFirstFailingModule(t *testing.T) {
 			tested:    []string{".", "tools"},
 			unit:      `{"type":"UnitEnded","step":"Tests","name":"tools","outcome":"Passed","seconds":0.2}`,
 		},
+		{
+			name:      "PackagesNamed",
+			arguments: []string{"test", "unit", "--report", "Log", "./source/steward", "./source/empty", "./tools"},
+			tested:    []string{".", "tools"},
+			unit:      `{"type":"UnitEnded","step":"Tests","name":"tools","outcome":"Passed","seconds":0.2}`,
+		},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			files := map[string]string{
-				"go.work":      "go 1.27\n\nuse (\n\t.\n\t./tools\n)\n",
-				"go.mod":       "module github.com/system-inc/steward-go\n\ngo 1.27\n",
-				"tools/go.mod": "module github.com/system-inc/steward-go/tools\n\ngo 1.27\n",
+				"source/steward/s.go": "package steward\n",
+				"source/empty/e.go":   "package empty\n",
+				"go.work":             "go 1.27\n\nuse (\n\t.\n\t./tools\n)\n",
+				"go.mod":              "module github.com/system-inc/steward-go\n\ngo 1.27\n",
+				"tools/go.mod":        "module github.com/system-inc/steward-go/tools\n\ngo 1.27\n",
 			}
 			for name, content := range files {
 				if failure := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755); failure != nil {
@@ -65,7 +74,7 @@ func TestTheTestsStopAtTheFirstFailingModule(t *testing.T) {
 				failing:      map[string]string{"github.com/system-inc/steward-go/source/steward": "TestRed"},
 				withoutTests: map[string]bool{"github.com/system-inc/steward-go/source/empty": true},
 			}
-			single := steward.Project{Name: "steward-go", Verify: &steward.Command{Steps: []steward.Step{{Name: "Tests", Phase: report.PhaseTest, Run: runTests}}}}
+			single := steward.Project{Name: "steward-go", Verify: &steward.Command{Steps: []steward.Step{{Name: "Tests", Phase: report.PhaseTest, Tier: steward.TierUnit, Run: runTests}}}}
 			var standardOutput, standardError bytes.Buffer
 			exit := steward.Run(single, row.arguments, steward.Environment{
 				StandardOutput:     &standardOutput,

@@ -341,13 +341,13 @@ func parseArguments(project Project, arguments []string) invocation {
 		}
 	}
 	// A deployed test acts as a person would against a real deployment, so the one it reaches is named before any step
-	// runs, and Production, or any name but the two a deployed test may reach, is refused.
+	// runs, and Production, or any name but the three a deployed test may reach, is refused.
 	if parsed.environment != "" {
 		switch {
 		case parsed.tier != TierDeployed:
 			refuse(fmt.Errorf("--%s names the deployment the deployed tier reaches, and only steward test deployed takes it", flagEnvironment))
-		case parsed.environment != DeployedEnvironmentTest && parsed.environment != DeployedEnvironmentStaging:
-			refuse(fmt.Errorf("--%s %s names no deployment a deployed test may reach: %s, or %s on purpose, never Production", flagEnvironment, parsed.environment, DeployedEnvironmentTest, DeployedEnvironmentStaging))
+		case !slices.Contains([]string{DeployedEnvironmentTest, DeployedEnvironmentStaging, DeployedEnvironmentLocal}, parsed.environment):
+			refuse(fmt.Errorf("--%s %s names no deployment a deployed test may reach: %s, %s on purpose, or %s, one a person runs on this machine, never Production", flagEnvironment, parsed.environment, DeployedEnvironmentTest, DeployedEnvironmentStaging, DeployedEnvironmentLocal))
 		}
 	}
 	return parsed
@@ -615,7 +615,7 @@ func writeHelp(destination io.Writer, project Project, parsed invocation) {
 		lines = append(lines, [2]string{"--" + flagAll, "run every step and every test past the first failure, saying every one; the\n" + strings.Repeat(" ", 30) + "run still fails, and a measurement still measures only a run that passed"})
 	}
 	if parsed.command == report.CommandTest && parsed.held != nil && slices.Contains(tierWords(parsed.held), TierDeployed.Word()) {
-		lines = append(lines, [2]string{"--" + flagEnvironment + " <name>", "the deployment the deployed tier reaches: Test, the disposable one and the\n" + strings.Repeat(" ", 30) + "default, or Staging on purpose; Production is refused"})
+		lines = append(lines, [2]string{"--" + flagEnvironment + " <name>", "the deployment the deployed tier reaches: Test, the disposable one and the\n" + strings.Repeat(" ", 30) + "default, Staging on purpose, or Local, one you run on this machine; Production\n" + strings.Repeat(" ", 30) + "is refused"})
 	}
 	for _, flag := range commandFlags(parsed.command, parsed.held) {
 		spelled := "--" + flag.Name

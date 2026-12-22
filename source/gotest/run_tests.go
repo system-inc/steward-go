@@ -300,7 +300,7 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 	}
 	stop, stopAll := context.WithCancelCause(stepContext)
 	defer stopAll(nil)
-	runner := &testsRunner{stepContext: stepContext, plan: plan, stop: stop, stopAll: stopAll, all: stepContext.All(),
+	runner := &testsRunner{stepContext: stepContext, plan: plan, stop: stop, stopAll: stopAll, all: stepContext.RunsPastFailure(),
 		held: map[string]bool{}, streams: map[*testInvocation]*invocationStream{}, budgets: budgetsHeld(plan)}
 	if said := budgetsSaid(plan); said != "" {
 		_, _ = fmt.Fprint(stepContext.StandardOutput, said)
@@ -591,7 +591,8 @@ func (runner *testsRunner) runInvocation(job testJob, invocation *testInvocation
 }
 
 // stopAtRed keeps reason as the run's red, when it is the first, and stops the run there: every go test still running
-// is stopped, and none after starts. Under --all it stops nothing, and every go test runs on. The mutex is held.
+// is stopped, and none after starts. On a run that goes past a failure (steward.Context.RunsPastFailure) it stops nothing,
+// and every go test runs on. The mutex is held.
 func (runner *testsRunner) stopAtRed(reason string) {
 	if runner.red != "" {
 		return

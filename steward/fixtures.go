@@ -2,6 +2,13 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/system-inc/steward-go/source/report"
 	"github.com/system-inc/steward-go/source/steward"
@@ -14,8 +21,18 @@ const nexusSteward = "source/steward"
 // checkFixtures holds nexus to the commit this repository pins, its steward directory as that commit has it, so the
 // golden reports the Tests step reads are the contract's own. Git tells a submodule that was never checked out by a `-`
 // before its line, and one checked out at another commit by a `+`. The contract and the golden reports are nexus's to
-// write and judge, so this step reads them and changes nothing.
+// write and judge, so this step reads them and changes nothing. A tree laid with no .git, for a change the runner names,
+// has no checkout to ask, and is held to the change's own copy instead (checkLaidFixtures).
 func checkFixtures(stepContext *steward.Context) error {
+	if _, failure := os.Lstat(filepath.Join(stepContext.WorkingDirectory, ".git")); errors.Is(failure, fs.ErrNotExist) {
+		pinned, failure := stepContext.ChangeFiles()
+		if !errors.Is(failure, steward.ErrChangeIsCheckout) {
+			if failure != nil {
+				return failure
+			}
+			return checkLaidFixtures(stepContext, pinned)
+		}
+	}
 	var standardOutput bytes.Buffer
 	statusArguments := []string{"submodule", "status", "--", nexusDirectory}
 	result, failure := stepContext.RunTool(steward.Tool{Name: "git", Arguments: statusArguments, StandardOutput: &standardOutput})
@@ -84,4 +101,83 @@ func checkFixtures(stepContext *steward.Context) error {
 		})
 	}
 	return nil
+}
+
+// checkLaidFixtures holds nexus's steward directory, as it was laid in a tree with no .git, to the change's own copy,
+// which the library lays from git's objects at the commit this repository pins: pinned are the change's files. The tests
+// read the golden reports from the tree they run in, so a file laid otherwise, missing or added there would be read as
+// nexus's.
+func checkLaidFixtures(stepContext *steward.Context, pinned []string) error {
+	root, failure := changeTree(stepContext)
+	if failure != nil {
+		return failure
+	}
+	directory := nexusDirectory + "/" + nexusSteward
+	laid, failure := filesBelow(stepContext.WorkingDirectory, directory)
+	if failure != nil {
+		return failure
+	}
+	pinned = slices.DeleteFunc(pinned, func(file string) bool { return !strings.HasPrefix(file, directory+"/") })
+	if len(pinned) == 0 {
+		return stepContext.Fail(report.Failure{
+			Where:   new(nexusDirectory),
+			Message: "the change holds no file under " + directory + ", so the golden reports can't be read",
+		})
+	}
+	var changed []string
+	for _, file := range pinned {
+		if !slices.Contains(laid, file) {
+			changed = append(changed, file+" is missing")
+			continue
+		}
+		want, failure := readFile(root, file)
+		if failure != nil {
+			return failure
+		}
+		have, failure := readFile(stepContext.WorkingDirectory, file)
+		if failure != nil {
+			return failure
+		}
+		if !bytes.Equal(have, want) {
+			changed = append(changed, file+" differs")
+		}
+	}
+	for _, file := range laid {
+		if !slices.Contains(pinned, file) {
+			changed = append(changed, file+" is added")
+		}
+	}
+	outcome := report.StepPassed
+	if len(changed) > 0 {
+		outcome = report.StepFailed
+	}
+	if failure := stepContext.Unit(report.UnitEnded{Name: directory, Outcome: outcome}); failure != nil {
+		return failure
+	}
+	if len(changed) == 0 {
+		return nil
+	}
+	return stepContext.Fail(report.Failure{
+		Where:   new(nexusDirectory),
+		Message: directory + " was laid otherwise than the commit this repository pins on " + counted(len(changed), "path", "paths"),
+		Lines:   changed,
+	})
+}
+
+// filesBelow are every file and link under directory in root, relative to root with forward slashes, in lexical order,
+// none when the directory isn't there.
+func filesBelow(root string, directory string) ([]string, error) {
+	var files []string
+	failure := filepath.WalkDir(filepath.Join(root, filepath.FromSlash(directory)), func(walked string, entry fs.DirEntry, walkFailure error) error {
+		if walkFailure != nil || entry.IsDir() {
+			return walkFailure
+		}
+		relative, failure := filepath.Rel(root, walked)
+		files = append(files, filepath.ToSlash(relative))
+		return failure
+	})
+	if failure != nil && !errors.Is(failure, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%s couldn't be listed: %v", directory, causeOf(failure))
+	}
+	return files, nil
 }

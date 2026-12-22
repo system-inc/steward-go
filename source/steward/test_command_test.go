@@ -123,7 +123,7 @@ func TestOnlyAHeavyTierTakesAShareOfThePool(t *testing.T) {
 
 // TestTestRefusesWhatItDoesntHold refuses, exit 2 before any step runs, a word naming no tier the project holds, naming
 // those it holds; --watch and verify's --replay-only, which this steward doesn't hold, by name; --environment beside any
-// tier but deployed, or naming Production or any deployment but Test and Staging; verify's --step; a package that is no
+// tier but deployed, or naming Production or any deployment but Test, Staging and Local; verify's --step; a package that is no
 // directory under the root, one outside it, and one given twice; and test on a project holding no tiered step.
 func TestTestRefusesWhatItDoesntHold(t *testing.T) {
 	t.Parallel()
@@ -136,7 +136,7 @@ func TestTestRefusesWhatItDoesntHold(t *testing.T) {
 		{arguments: []string{"verify", "--replay-only"}, says: "this steward doesn't hold --replay-only, which runs nothing and answers from kept verdicts alone"},
 		{arguments: []string{"test", "unit", "--environment", "Staging"}, says: "--environment names the deployment the deployed tier reaches, and only steward test deployed takes it"},
 		{arguments: []string{"test", "--environment=Test"}, says: "only steward test deployed takes it"},
-		{arguments: []string{"test", "deployed", "--environment", "Production"}, says: "--environment Production names no deployment a deployed test may reach: Test, or Staging on purpose, never Production"},
+		{arguments: []string{"test", "deployed", "--environment", "Production"}, says: "--environment Production names no deployment a deployed test may reach: Test, Staging on purpose, or Local, one a person runs on this machine, never Production"},
 		{arguments: []string{"test", "deployed", "--environment", "Test", "--environment", "Staging"}, says: "--environment was given twice"},
 		{arguments: []string{"test", "--step", "UnitTests"}, says: `test doesn't take the argument "--step"`},
 		{arguments: []string{"test", "unit", "source/absent"}, says: "the package ./source/absent is no directory under the project's root"},
@@ -270,6 +270,7 @@ func TestADeployedStepReachesTheDeploymentNamed(t *testing.T) {
 	}{
 		{arguments: []string{"test", "deployed"}, said: "Test", variable: "STEWARD_DEPLOYED_ENVIRONMENT=Test"},
 		{arguments: []string{"test", "deployed", "--environment", "Staging"}, said: "Staging", variable: "STEWARD_DEPLOYED_ENVIRONMENT=Staging"},
+		{arguments: []string{"test", "deployed", "--environment", "Local"}, said: "Local", variable: "STEWARD_DEPLOYED_ENVIRONMENT=Local"},
 		{arguments: []string{"test", "unit"}},
 	} {
 		t.Run(strings.Join(row.arguments, " "), func(t *testing.T) {
@@ -287,8 +288,13 @@ func TestADeployedStepReachesTheDeploymentNamed(t *testing.T) {
 			result := runCommand(t, project, setup{arguments: row.arguments, tools: fake.runner(),
 				variables: map[string]string{"STEWARD_DEPLOYED_ENVIRONMENT": "Production"}})
 			expectExit(t, result, 0)
-			if got := <-said; got != row.said {
-				t.Errorf("the step reaches %q, want %q", got, row.said)
+			select {
+			case got := <-said:
+				if got != row.said {
+					t.Errorf("the step reaches %q, want %q", got, row.said)
+				}
+			default:
+				t.Fatalf("the step never ran:\n%s", result.stderr)
 			}
 			commands := fake.commands()
 			if len(commands) != 1 {
