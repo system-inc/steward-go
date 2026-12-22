@@ -19,8 +19,8 @@ const exampleSays = "steward verify: UnitTests failed: TestHelloGreetsByName fai
 
 // TestTheExampleStepLaunchesTheExamplesOwnVerify runs the Example step alone against a go that starts nothing and
 // answers as the example's steward would. It launches `go tool steward verify` in example/, the example's report dropped
-// so it never stands beside this run's own, offline on this tree's go.work, with no `GOFLAGS` and none of this run's runner variables but
-// STEWARD_REPLAY, which reads None when this run's does and Kept otherwise. The example's exit decides the step: 0
+// so it never stands beside this run's own, offline on the example's own workspace, with no `GOFLAGS` and none of this
+// run's runner variables but STEWARD_REPLAY, which reads None when this run's does and Kept otherwise. The example's exit decides the step: 0
 // passes, 75 holds the run NotNow, its unit Skipped saying the example's verify was held, and any other fails it with
 // the example's own last lines and a rerun.
 func TestTheExampleStepLaunchesTheExamplesOwnVerify(t *testing.T) {
@@ -134,8 +134,8 @@ func TestTheExampleStepLaunchesTheExamplesOwnVerify(t *testing.T) {
 				if !slices.Contains(said.Lines, exampleSays) {
 					t.Errorf("the Failure's lines are %q, want the example's own", said.Lines)
 				}
-				if said.Rerun == nil || *said.Rerun != "go -C example tool steward verify" {
-					t.Errorf("the Failure's rerun is %v, want go -C example tool steward verify", said.Rerun)
+				if want := `GOWORK="$PWD/example.go.work" go -C example tool steward verify`; said.Rerun == nil || *said.Rerun != want {
+					t.Errorf("the Failure's rerun is %v, want %s", said.Rerun, want)
 				}
 			}
 			if !strings.Contains(standardError.String(), row.says) {

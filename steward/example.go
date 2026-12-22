@@ -11,13 +11,14 @@ import (
 )
 
 // exampleDirectory is the smallest Go project built on this library, relative to the project's root: a module of its
-// own in this workspace, with its steward at steward/main.go and its door the `tool` line of its own go.mod, laid out
+// own, with its steward at steward/main.go and its door the `tool` line of its own go.mod, laid out
 // as the standard lays out every Go project, so it can be copied out whole.
 const exampleDirectory = "example"
 
-// exampleWorkspace is the example's own workspace file, relative to the project's root, joining the example and this
-// library. It is apart from go.work, since go gives every workspace module's tool lines to the whole workspace, so
-// the example's `steward` tool joined there would be the root's too, and go reads it only when GOWORK names it.
+// exampleWorkspace is the example's own workspace file, relative to the project's root, which uses the example and
+// replaces the library it requires with this tree's. It replaces the library rather than using it, since go gives every
+// used module's tool lines to the whole workspace, so this repository's `steward` tool would stand beside the
+// example's. go reads it only when GOWORK names it.
 const exampleWorkspace = "example.go.work"
 
 // exampleNotNowExit is the exit the example's steward answers for the box's gap
@@ -43,9 +44,11 @@ var exampleRunnerVariables = []string{
 // to the library is proven against the smallest project built on it, through the door a runner uses. go builds the
 // example's steward from the example's own workspace, exampleWorkspace at the project's root, so it is built on the
 // library in this same tree, offline: `GOPROXY` is off, `GOWORK` names that workspace whatever the box's environment
-// names, and `GOFLAGS` is unset, as ./steward unsets it.
+// names, and `GOFLAGS` is unset.
 //
-// It hands --all on to the example's verify when this run was given it, and the command that reruns it carries it too.
+// It hands --all on to the example's verify when this run was given it, and the command that reruns it carries it too,
+// with the `GOWORK` that builds the example on this tree's library, without which go would build it on the published
+// one the example requires.
 //
 // The example's verify replays only what this run may: under STEWARD_REPLAY None, and on Warm and ReleaseCandidate,
 // which judge everything whole (gotest.RunsEveryTest), its STEWARD_REPLAY is None, and Kept otherwise. Its report is
@@ -99,7 +102,7 @@ func verifyExample(stepContext *steward.Context) error {
 			Where:   new(exampleDirectory),
 			Message: fmt.Sprintf("the example's own verify failed, exiting %d", result.ExitCode),
 			Lines:   result.Lines(),
-			Rerun:   new(goInModule(exampleDirectory, arguments...)),
+			Rerun:   new(`GOWORK="$PWD/` + exampleWorkspace + `" ` + goInModule(exampleDirectory, arguments...)),
 		})
 	}
 	return nil

@@ -16,7 +16,7 @@ import (
 )
 
 // TestTheTestsStopAtTheFirstFailingModule runs the Tests step over a workspace of two modules whose root module's test
-// fails. Without --all the step stops there: go test never runs in command/steward, whose package is a Skipped unit
+// fails. Without --all the step stops there: go test never runs in tools, the second, whose package is a Skipped unit
 // saying the run stopped at its first failure. With --all both modules are tested. The root's package with no test file
 // is Skipped saying so.
 func TestTheTestsStopAtTheFirstFailingModule(t *testing.T) {
@@ -31,22 +31,22 @@ func TestTheTestsStopAtTheFirstFailingModule(t *testing.T) {
 			name:      "FailFast",
 			arguments: []string{"verify", "--report", "Log"},
 			tested:    []string{"."},
-			unit:      `{"type":"UnitEnded","step":"Tests","name":"command/steward","outcome":"Skipped","seconds":0,"reason":"not run: the run stopped at its first failure"}`,
+			unit:      `{"type":"UnitEnded","step":"Tests","name":"tools","outcome":"Skipped","seconds":0,"reason":"not run: the run stopped at its first failure"}`,
 		},
 		{
 			name:      "All",
 			arguments: []string{"verify", "--all", "--report", "Log"},
-			tested:    []string{".", "command/steward"},
-			unit:      `{"type":"UnitEnded","step":"Tests","name":"command/steward","outcome":"Passed","seconds":0.2}`,
+			tested:    []string{".", "tools"},
+			unit:      `{"type":"UnitEnded","step":"Tests","name":"tools","outcome":"Passed","seconds":0.2}`,
 		},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			files := map[string]string{
-				"go.work":                "go 1.27\n\nuse (\n\t.\n\t./command/steward\n)\n",
-				"go.mod":                 "module github.com/system-inc/steward-go\n\ngo 1.27\n",
-				"command/steward/go.mod": "module github.com/system-inc/steward-go/command/steward\n\ngo 1.27\n",
+				"go.work":      "go 1.27\n\nuse (\n\t.\n\t./tools\n)\n",
+				"go.mod":       "module github.com/system-inc/steward-go\n\ngo 1.27\n",
+				"tools/go.mod": "module github.com/system-inc/steward-go/tools\n\ngo 1.27\n",
 			}
 			for name, content := range files {
 				if failure := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755); failure != nil {
@@ -59,8 +59,8 @@ func TestTheTestsStopAtTheFirstFailingModule(t *testing.T) {
 			tools := &moduleTools{
 				root: root,
 				packages: map[string][]string{
-					".":               {"github.com/system-inc/steward-go/source/steward", "github.com/system-inc/steward-go/source/empty"},
-					"command/steward": {"github.com/system-inc/steward-go/command/steward"},
+					".":     {"github.com/system-inc/steward-go/source/steward", "github.com/system-inc/steward-go/source/empty"},
+					"tools": {"github.com/system-inc/steward-go/tools"},
 				},
 				failing:      map[string]string{"github.com/system-inc/steward-go/source/steward": "TestRed"},
 				withoutTests: map[string]bool{"github.com/system-inc/steward-go/source/empty": true},
@@ -105,6 +105,7 @@ func TestTheTestsStopAtTheFirstFailingModule(t *testing.T) {
 // its failure carries it too.
 func TestTheExampleStepHandsAllOn(t *testing.T) {
 	t.Parallel()
+	const wantRerun = `GOWORK="$PWD/example.go.work" go -C example tool steward verify --all`
 	var launched []steward.ToolCommand
 	tools := steward.ToolRunner{
 		Find: func(name string) (string, error) { return "/fake/bin/" + name, nil },
@@ -138,8 +139,8 @@ func TestTheExampleStepHandsAllOn(t *testing.T) {
 		t.Fatalf("the report doesn't read: %v %v", failure, read.Refusal)
 	}
 	for _, object := range read.Objects {
-		if said, isFailure := object.Object.(report.Failure); isFailure && (said.Rerun == nil || *said.Rerun != "go -C example tool steward verify --all") {
-			t.Errorf("the Failure's rerun is %v, want go -C example tool steward verify --all", said.Rerun)
+		if said, isFailure := object.Object.(report.Failure); isFailure && (said.Rerun == nil || *said.Rerun != wantRerun) {
+			t.Errorf("the Failure's rerun is %v, want %s", said.Rerun, wantRerun)
 		}
 	}
 }

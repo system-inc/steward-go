@@ -1,4 +1,4 @@
-# go build run in command/steward writes the steward binary beside its source.
-/command/steward/steward
+# go build run in steward/ writes the steward binary beside its source.
+/steward/steward
 # The steward keeps a person's own green verify here, which must never be a change in the tree it keys.
 /.cache/

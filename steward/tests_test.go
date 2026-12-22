@@ -98,9 +98,9 @@ func (tools *moduleTools) test(module string, arguments []string, output io.Writ
 	return exit
 }
 
-// TestTheTestsOfEveryModuleRun runs the Tests step over a workspace of two modules, the library's at the root and the
-// steward's own under command/steward, where a test of the steward's fails: go test runs in both modules' directories,
-// and the steward's failing test fails the step, named by its package and rerun from the root in its own module. The
+// TestTheTestsOfEveryModuleRun runs the Tests step over a workspace of two modules, the library's at the root and one
+// under tools, where a test of the second's fails: go test runs in both modules' directories, and the second's failing
+// test fails the step, named by its package and rerun from the root in its own module. The
 // step counts every test of the packages that ran under the standard counts, a subtest and the test holding it each
 // one, and of source/report, whose result go's test cache replayed, each test its kept run passed as replayed and
 // none as passed or skipped.
@@ -108,9 +108,9 @@ func TestTheTestsOfEveryModuleRun(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	files := map[string]string{
-		"go.work":                "go 1.27\n\nuse (\n\t.\n\t./command/steward\n)\n",
-		"go.mod":                 "module github.com/system-inc/steward-go\n\ngo 1.27\n",
-		"command/steward/go.mod": "module github.com/system-inc/steward-go/command/steward\n\ngo 1.27\n",
+		"go.work":      "go 1.27\n\nuse (\n\t.\n\t./tools\n)\n",
+		"go.mod":       "module github.com/system-inc/steward-go\n\ngo 1.27\n",
+		"tools/go.mod": "module github.com/system-inc/steward-go/tools\n\ngo 1.27\n",
 	}
 	for name, content := range files {
 		if failure := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755); failure != nil {
@@ -123,10 +123,10 @@ func TestTheTestsOfEveryModuleRun(t *testing.T) {
 	tools := &moduleTools{
 		root: root,
 		packages: map[string][]string{
-			".":               {"github.com/system-inc/steward-go/source/steward", "github.com/system-inc/steward-go/source/report"},
-			"command/steward": {"github.com/system-inc/steward-go/command/steward"},
+			".":     {"github.com/system-inc/steward-go/source/steward", "github.com/system-inc/steward-go/source/report"},
+			"tools": {"github.com/system-inc/steward-go/tools"},
 		},
-		failing:  map[string]string{"github.com/system-inc/steward-go/command/steward": "TestRed"},
+		failing:  map[string]string{"github.com/system-inc/steward-go/tools": "TestRed"},
 		replayed: map[string]bool{"github.com/system-inc/steward-go/source/report": true},
 	}
 	single := steward.Project{Name: "steward-go", Verify: &steward.Command{Steps: []steward.Step{{Name: "Tests", Phase: report.PhaseTest, Run: runTests}}}}
@@ -145,9 +145,9 @@ func TestTheTestsOfEveryModuleRun(t *testing.T) {
 		t.Fatalf("the report doesn't read: %v %v\n%s", failure, read.Refusal, standardError.String())
 	}
 	if exit != 1 {
-		t.Errorf("exited %d, want 1 for the steward's failing test\n%s", exit, standardError.String())
+		t.Errorf("exited %d, want 1 for the failing test under tools\n%s", exit, standardError.String())
 	}
-	if !slices.Equal(tools.tested, []string{".", "command/steward"}) {
+	if !slices.Equal(tools.tested, []string{".", "tools"}) {
 		t.Errorf("go test ran in %q, want both modules", tools.tested)
 	}
 	var objects []string
@@ -157,10 +157,10 @@ func TestTheTestsOfEveryModuleRun(t *testing.T) {
 	for _, want := range []string{
 		`{"type":"UnitEnded","step":"Tests","name":"source/steward","outcome":"Passed","seconds":0.2}`,
 		`{"type":"UnitEnded","step":"Tests","name":"source/report","outcome":"Replayed","seconds":0.2}`,
-		`{"type":"UnitEnded","step":"Tests","name":"command/steward","outcome":"Failed","seconds":0.2}`,
-		// The steward's own test, said by its package relative to the root and rerun from the root in its module.
-		`{"type":"Failure","step":"Tests","where":"command/steward","test":"TestRed","message":"TestRed failed",` +
-			`"rerun":"go -C command/steward test -race -run '^TestRed$' ."}`,
+		`{"type":"UnitEnded","step":"Tests","name":"tools","outcome":"Failed","seconds":0.2}`,
+		// The second module's test, said by its package relative to the root and rerun from the root in its module.
+		`{"type":"Failure","step":"Tests","where":"tools","test":"TestRed","message":"TestRed failed",` +
+			`"rerun":"go -C tools test -race -run '^TestRed$' ."}`,
 		`{"type":"Count","name":"TestsPassed","value":2,"step":"Tests"}`,
 		`{"type":"Count","name":"TestsFailed","value":1,"step":"Tests"}`,
 		`{"type":"Count","name":"TestsSkipped","value":2,"step":"Tests"}`,
@@ -215,15 +215,15 @@ func TestAWholeRunReplaysNoTest(t *testing.T) {
 }
 
 // TestATestOfTheUnitTierRunsThePackagesNamed runs this steward's Tests and Launcher steps, both of the unit tier, as
-// `./steward test unit <package>...` does: go test runs only the packages named, each in the module whose directory is
+// `go tool steward test unit <package>...` does: go test runs only the packages named, each in the module whose directory is
 // its longest prefix, with -count=1, a failing test's rerun is that command for its package, and the step's end says
 // each package that ran with its seconds. The launcher's tests run only when its directory is named, and the step skips
 // otherwise, saying so. A package no module lists is refused, naming it.
 func TestATestOfTheUnitTierRunsThePackagesNamed(t *testing.T) {
 	t.Parallel()
 	const (
-		library  = "github.com/system-inc/steward-go"
-		ownSteps = "github.com/system-inc/steward-go/command/steward"
+		library     = "github.com/system-inc/steward-go"
+		toolsModule = "github.com/system-inc/steward-go/tools"
 	)
 	for _, row := range []struct {
 		name     string
@@ -234,10 +234,10 @@ func TestATestOfTheUnitTierRunsThePackagesNamed(t *testing.T) {
 		says     []string
 		launcher report.StepOutcome
 	}{
-		{name: "APackageOfEachModule", packages: []string{"./source/report", "./command/steward"}, exit: 1,
-			tested: map[string][]string{".": {library + "/source/report"}, "command/steward": {ownSteps}},
-			says: []string{"Tests: 2 passed, 1 failed, 2 skipped, 0 replayed in ", "     0.20s source/report\n", "     0.20s command/steward\n",
-				"rerun it alone: ./steward test unit ./command/steward\n",
+		{name: "APackageOfEachModule", packages: []string{"./source/report", "./tools"}, exit: 1,
+			tested: map[string][]string{".": {library + "/source/report"}, "tools": {toolsModule}},
+			says: []string{"Tests: 2 passed, 1 failed, 2 skipped, 0 replayed in ", "     0.20s source/report\n", "     0.20s tools\n",
+				"rerun it alone: go tool steward test unit ./tools\n",
 				"Launcher Skipped 0.0s, none of the packages named is ./source/release, which holds release's npm launcher tests"},
 			launcher: report.StepSkipped},
 		{name: "TheLaunchersDirectory", packages: []string{"./source/release"},
@@ -250,12 +250,12 @@ func TestATestOfTheUnitTierRunsThePackagesNamed(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			files := map[string]string{
-				"go.work":                "go 1.27\n\nuse (\n\t.\n\t./command/steward\n)\n",
-				"go.mod":                 "module " + library + "\n\ngo 1.27\n",
-				"command/steward/go.mod": "module " + ownSteps + "\n\ngo 1.27\n",
-				"source/report/r.go":     "package report\n",
-				"source/release/r.go":    "package release\n",
-				"example/e.go":           "package example\n",
+				"go.work":             "go 1.27\n\nuse (\n\t.\n\t./tools\n)\n",
+				"go.mod":              "module " + library + "\n\ngo 1.27\n",
+				"tools/go.mod":        "module " + toolsModule + "\n\ngo 1.27\n",
+				"source/report/r.go":  "package report\n",
+				"source/release/r.go": "package release\n",
+				"example/e.go":        "package example\n",
 			}
 			for name, content := range files {
 				if failure := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755); failure != nil {
@@ -268,12 +268,12 @@ func TestATestOfTheUnitTierRunsThePackagesNamed(t *testing.T) {
 			tools := &moduleTools{
 				root: root,
 				packages: map[string][]string{
-					".":               {library + "/source/release", library + "/source/report", library + "/source/steward"},
-					"command/steward": {ownSteps},
+					".":     {library + "/source/release", library + "/source/report", library + "/source/steward"},
+					"tools": {toolsModule},
 				},
-				failing: map[string]string{ownSteps: "TestRed"},
+				failing: map[string]string{toolsModule: "TestRed"},
 			}
-			tiered := steward.Project{Name: "steward-go", Launch: []string{"./steward"}, Verify: &steward.Command{Steps: []steward.Step{
+			tiered := steward.Project{Name: "steward-go", Verify: &steward.Command{Steps: []steward.Step{
 				{Name: "Tests", Phase: report.PhaseTest, Tier: steward.TierUnit, Run: runTests},
 				{Name: "Launcher", Phase: report.PhaseTest, Tier: steward.TierUnit, Run: runLauncherTests},
 			}}}

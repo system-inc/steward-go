@@ -1,9 +1,0 @@
-// The workspace lets the steward run from the repository's root, which is the root it judges:
-// go run ./command/steward verify
-// example/ is in a workspace of its own, example.go.work, so its `steward` tool line never joins this one.
-go 1.27
-
-use (
-	.
-	./command/steward
-)
