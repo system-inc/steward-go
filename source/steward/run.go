@@ -864,6 +864,14 @@ func (run *commandRun) startStep(commandContext context.Context, step Step, lane
 	}
 	started := &startedStep{step: step, stepContext: stepContext, began: run.environment.Now(), returned: make(chan stepReturn, 1)}
 	stepContext.began = started.began
+	// Every generator's key is read here, on the run's own goroutine, which alone reads the policy and the tree's
+	// digests, before the step's goroutine starts.
+	if step.generators != nil {
+		stepContext.generatorVerdicts = run.generatorVerdictsOf(commandContext, step.generators, true)
+		if stepContext.generatorVerdicts != nil {
+			stepContext.generatorVerdicts.decideAll(step.generators)
+		}
+	}
 	answer := func(failure error) stepReturn {
 		answered := stepReturn{failure: failure}
 		if lane != nil {
@@ -997,12 +1005,18 @@ func (run *commandRun) finishStep(commandContext context.Context, started *start
 	case failure == nil:
 		run.endJudged(step, report.StepPassed, seconds, scope)
 		run.keepStepVerdict(stepContext)
+		stepContext.generatorVerdicts.keep(commandContext)
 		return report.OutcomePassed
 	case errors.Is(failure, errorReplayed) && run.inputs.Replay == ReplayNone:
 		// A run that reads nothing kept has no verdict to replay, so a step that says it replayed one judged
 		// nothing this run can trust, and fails closed.
 		return run.failStep(step, seconds, fmt.Sprintf("the step says its verdict was replayed, and %s is None, so nothing kept may be replayed", VariableReplay), scope)
 	case errors.Is(failure, errorReplayed):
+		if from := stepContext.generatorVerdicts.replayedFrom(); from != nil {
+			run.endStepWith(report.StepEnded{Name: step.Name, Phase: step.Phase, Outcome: report.StepReplayed, Seconds: seconds,
+				ReplayedFrom: from.replayedFrom()}, keptRunText(from.Run))
+			return report.OutcomePassed
+		}
 		run.endJudged(step, report.StepReplayed, seconds, scope)
 		return report.OutcomePassed
 	}
@@ -1159,6 +1173,11 @@ func (run *commandRun) releaseArtifactName(name string) {
 
 // say prints one line for a person on standard output, starting on a fresh line.
 func (run *commandRun) say(format string, arguments ...any) {
+	// Generate's run writes no report whose frames a half line could hide, and holds no guard.
+	if run.output == nil {
+		fmt.Fprintf(run.environment.StandardOutput, format+"\n", arguments...)
+		return
+	}
 	fmt.Fprintf(lineStart{guard: run.output}, format+"\n", arguments...)
 }
 

@@ -166,6 +166,10 @@ func withReads(listed []listedGenerator, chosen []listedGenerator) []listedGener
 // judges, a project holding no generator, or words, a flag or anything else that reaches none. A generator that refuses
 // or is held ends it as a step's refusal or hold would, 2 or 75. It writes no report, and says on standard output each
 // file it wrote or removed, then how many, and that what changed wants committing.
+//
+// When every generator says what it reads, one whose kept green verdict answers its inputs is current and doesn't run,
+// and one that runs and finds the tree holding what it makes is kept, under the key verify's Generated step has for it,
+// until generate has written or removed a file (generator_verdicts.go).
 func runGenerate(project Project, arguments []string, environment Environment) int {
 	refuse := func(problem string) int {
 		fmt.Fprintf(environment.StandardError, "%s: refused: %s\n", typedGenerate(""), plain(problem))
@@ -226,8 +230,22 @@ func runGenerate(project Project, arguments []string, environment Environment) i
 			fmt.Fprintf(environment.StandardError, "%s: the change's copied tree couldn't be removed: %v\n", typedGenerate(""), unwrapPath(failure))
 		}
 	}()
+	verdicts := run.generateVerdicts(project.Generators)
+	// What ran green is kept however generate ends, a later generator's failure included.
+	defer func() {
+		verdicts.keep(context.Background())
+		run.pruneStepVerdicts()
+	}()
 	wrote, removed := 0, 0
 	for _, listed := range withReads(generatorGrammar.listed(project.Generators, nil), reached.listed(project.Generators)) {
+		// Every key is read from digests taken before anything was written, so once a file is, no later generator is
+		// looked up or kept.
+		var verdict *generatorVerdict
+		if verdicts != nil && wrote+removed == 0 {
+			if verdict = verdicts.decide(listed); verdict.answered() {
+				continue
+			}
+		}
 		generatorContext := &Context{
 			Context:          context.Background(),
 			inputs:           inputs,
@@ -242,6 +260,12 @@ func runGenerate(project Project, arguments []string, environment Environment) i
 			if failure != nil {
 				return failure
 			}
+			if len(drifted) == 0 {
+				verdicts.ranGreen(generatorContext, verdict, made)
+				return nil
+			}
+			// What ran green before the first write is kept before it, while the tree still holds what each key read.
+			verdicts.keep(generatorContext)
 			for _, each := range drifted {
 				if failure := writeDrift(tree, each); failure != nil {
 					return failure
@@ -286,6 +310,23 @@ func runGenerate(project Project, arguments []string, environment Environment) i
 	}
 	fmt.Fprintf(environment.StandardOutput, "%s: wrote %s and removed %d; commit what changed\n", plain(typedGenerate(given)), countedFiles(wrote), removed)
 	return exitCodes[report.OutcomePassed]
+}
+
+// generateVerdicts is how generate keeps and replays generators, by the keys a verify of the checkout given no flag has
+// (libraries/nexus/source/steward/contract/Commands.md, generate, Kept verdicts), nil when a generator says nothing of
+// what it reads. The machine is read only when the project declares toolchains, whose versions the key holds.
+func (run *commandRun) generateVerdicts(generators []Generator) *generatorVerdicts {
+	if !everyInputsSaid(generators) {
+		return nil
+	}
+	run.judgedCommit = run.inputs.ChangeCommit
+	if run.judgedCommit == nil {
+		run.judgedCommit = readHead(run.environment.WorkingDirectory)
+	}
+	if len(run.project.Toolchains) > 0 && run.environment.StepVerdicts.Read != nil {
+		run.machine = readMachine(context.Background(), run.environment.Machine, run.project)
+	}
+	return run.generatorVerdictsOf(context.Background(), generators, false)
 }
 
 // writeDrift writes one drifted file in place under root, through a handle rooted at it, so a link in the tree never

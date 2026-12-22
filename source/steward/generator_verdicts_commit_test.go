@@ -1,0 +1,316 @@
+package steward
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/system-inc/steward-go/source/report"
+)
+
+// Holds a generator judged on a commit rather than on the disk to being replayed only for what was judged
+// (generator_verdicts.go), on histories of git's own objects written by the test, with a keeper that says what the
+// checkout holds beside its commits.
+
+// commitTree is one test's checkout: its root, its history's writer, and where its verdicts are kept.
+type commitTree struct {
+	t      *testing.T
+	root   string
+	writer *objectWriter
+	store  string
+	tree   StepVerdictTree
+	runs   int
+}
+
+// commitTreeFiles are the files of a commitTree's first commit: a steward, a source, and the table made from it.
+var commitTreeFiles = map[string]committedFile{
+	"go.mod":           regular("module example.com/example\n\ngo 1.27\n\ntool example.com/example/steward\n"),
+	"steward/main.go":  regular("package main\n\nfunc main() {}\n"),
+	"source/words.txt": regular("one\n"),
+	"tables/table.txt": regular("one\n"),
+}
+
+// newCommitTree is a checkout holding a commit of commitTreeFiles, checked out.
+func newCommitTree(t *testing.T) (tree *commitTree, commit string) {
+	t.Helper()
+	root, commit := scratchCheckout(t, commitTreeFiles, commitTreeFiles)
+	tree = &commitTree{t: t, root: root, writer: &objectWriter{t: t, gitDirectory: filepath.Join(root, ".git")}, store: t.TempDir(), tree: StepVerdictTreeCommitted}
+	tree.checkOut(commit)
+	return tree, commit
+}
+
+// checkOut names commit as the checkout's own, its files as the disk has them already.
+func (tree *commitTree) checkOut(commit string) {
+	tree.t.Helper()
+	if failure := os.WriteFile(filepath.Join(tree.root, ".git", "HEAD"), []byte(commit+"\n"), 0o644); failure != nil {
+		tree.t.Fatal(failure)
+	}
+}
+
+// files lists the checkout's files as git would.
+func (tree *commitTree) files() ([]string, error) {
+	entries, failure := filesUnder(tree.root, ".")
+	var files []string
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.path, ".git/") {
+			files = append(files, entry.path)
+		}
+	}
+	slices.Sort(files)
+	return files, failure
+}
+
+// run runs command of project in the checkout and answers its exit, the Generated step's units, and its standard output.
+func (tree *commitTree) run(command string, project Project, variables map[string]string, tools ToolRunner, machine MachineReader) (exit int, units []string, said string) {
+	tree.t.Helper()
+	var standardOutput, standardError bytes.Buffer
+	var ticks atomic.Int64
+	start := time.Date(2026, time.December, 5, 12, tree.runs, 0, 0, time.UTC)
+	tree.runs++
+	module := "."
+	exit = Run(project, []string{command}, Environment{
+		StandardOutput: &standardOutput, StandardError: &standardError, Variables: variables, WorkingDirectory: tree.root,
+		Now:   func() time.Time { return start.Add(time.Duration(ticks.Add(1)) * time.Millisecond) },
+		Tools: tools, Machine: machine, TemporaryDirectory: tree.t.TempDir(),
+		StepVerdicts: StepVerdictKeeper{Read: func(_ context.Context, root string, _ map[string]string) (StepVerdictSources, error) {
+			files, failure := tree.files()
+			return StepVerdictSources{
+				Files: files, ListFiles: func(context.Context) ([]string, error) { return tree.files() },
+				StoreRoot: tree.store, StoreIgnored: true, Tree: tree.tree, Roots: []string{root}, Release: "25.2.0",
+				GoEnvironment: map[string]string{"GOVERSION": "go1.27.4", "GOOS": "darwin", "GOARCH": "arm64", "CGO_ENABLED": "0"},
+				Packages:      []GoPackage{{Directory: "steward", Module: &module, Files: []string{"main.go"}}},
+			}, failure
+		}},
+	})
+	if command == generateWord {
+		return exit, nil, standardOutput.String() + standardError.String()
+	}
+	read, failure := report.ReadLog(strings.NewReader(standardOutput.String()), report.ReadOptions{Exit: &exit})
+	if failure != nil || read.Kind != report.ResultRead {
+		tree.t.Fatalf("the report doesn't read: %v %v\n%s", failure, read.Refusal, standardOutput.String())
+	}
+	for _, object := range read.Objects {
+		if unit, isUnit := object.Object.(report.UnitEnded); isUnit {
+			units = append(units, unit.Name+" "+string(unit.Outcome))
+			if unit.Why != nil {
+				units[len(units)-1] += ": " + *unit.Why
+			}
+		}
+	}
+	return exit, units, standardOutput.String() + standardError.String()
+}
+
+// copyWords is the tests' in place tool: it writes tables/table.txt as source/words.txt says.
+func copyWords() *scratchTool {
+	return &scratchTool{does: func(directory string) int {
+		words, failure := os.ReadFile(filepath.Join(directory, "source", "words.txt"))
+		if failure != nil {
+			return 1
+		}
+		writeQuietly(directory, "tables/table.txt", string(words))
+		return 0
+	}}
+}
+
+// commitGenerators are a generator of the table each way one may read the commit judged: in place in its scratch copy,
+// and through ChangeTree.
+func commitGenerators() map[string]Generator {
+	inputs := &GeneratorInputs{Files: []string{"source/**", "tables/**"}}
+	inPlace := tablesInScratch()
+	inPlace.Inputs = inputs
+	return map[string]Generator{
+		"InPlace": inPlace,
+		"ChangeTree": {Name: "tables", Description: "the tables", Inputs: inputs, Generate: func(stepContext *Context) (Generated, error) {
+			tree, failure := stepContext.ChangeTree()
+			if failure != nil {
+				return Generated{}, failure
+			}
+			defer tree.Close()
+			words, failure := tree.ReadFile("source/words.txt")
+			return Generated{Files: map[string][]byte{"tables/table.txt": words}}, failure
+		}},
+	}
+}
+
+func generatorProject(generator Generator) Project {
+	return Project{Name: "example", Generators: []Generator{generator}, Verify: &Command{}}
+}
+
+func expectCommitRun(t *testing.T, when string, exit int, units []string, said string, wantExit int, want string) {
+	t.Helper()
+	if exit != wantExit || !slices.Equal(units, []string{want}) {
+		t.Errorf("%s: exit %d with the units %q, want exit %d with %q\n%s", when, exit, units, wantExit, want, said)
+	}
+}
+
+const ranForNoVerdict = "tables Passed: no kept green run of these inputs"
+
+// TestAGeneratorKeptOnOneRunAnswersAnyRunOfTheSameFiles replays what a Local run kept on a run handed the change by the
+// runner, of the same commit and of a later one that holds the same files where the generator reads, since the commit,
+// the run reason and the history are the library's to find the tree by and no input of the generator's.
+func TestAGeneratorKeptOnOneRunAnswersAnyRunOfTheSameFiles(t *testing.T) {
+	t.Parallel()
+	for name, generator := range commitGenerators() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tree, commit := newCommitTree(t)
+			project := generatorProject(generator)
+			fake := copyWords()
+			exit, units, said := tree.run("verify", project, nil, fake.runner(), MachineReader{})
+			expectCommitRun(t, "the first run", exit, units, said, 0, ranForNoVerdict)
+			integrated := func(commit string) map[string]string {
+				return map[string]string{"STEWARD_RUN_REASON": "Integrated", "STEWARD_CHANGE_COMMIT": commit, "STEWARD_GIT_REPOSITORY": filepath.Join(tree.root, ".git")}
+			}
+			exit, units, said = tree.run("verify", project, integrated(commit), fake.runner(), MachineReader{})
+			expectCommitRun(t, "the same commit", exit, units, said, 0, "tables Replayed")
+
+			later := map[string]committedFile{"notes.md": regular("notes\n")}
+			for file, content := range commitTreeFiles {
+				later[file] = content
+			}
+			writeQuietly(tree.root, "notes.md", "notes\n")
+			next := tree.writer.commit("area: notes", later)
+			tree.checkOut(next)
+			exit, units, said = tree.run("verify", project, integrated(next), fake.runner(), MachineReader{})
+			expectCommitRun(t, "a later commit", exit, units, said, 0, "tables Replayed")
+		})
+	}
+}
+
+// TestAGeneratorFirstRunByTheRunnerAnswersALaterCommit keeps a verdict on a run that was handed its change, and replays
+// it on a run handed a later one of the same files.
+func TestAGeneratorFirstRunByTheRunnerAnswersALaterCommit(t *testing.T) {
+	t.Parallel()
+	for name, generator := range commitGenerators() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tree, commit := newCommitTree(t)
+			project := generatorProject(generator)
+			fake := copyWords()
+			exit, units, said := tree.run("verify", project, map[string]string{"STEWARD_RUN_REASON": "Integrated", "STEWARD_CHANGE_COMMIT": commit}, fake.runner(), MachineReader{})
+			expectCommitRun(t, "the first run", exit, units, said, 0, ranForNoVerdict)
+			next := tree.writer.commit("area: the same files again", commitTreeFiles)
+			tree.checkOut(next)
+			exit, units, said = tree.run("verify", project, map[string]string{"STEWARD_RUN_REASON": "Integrated", "STEWARD_CHANGE_COMMIT": next}, fake.runner(), MachineReader{})
+			expectCommitRun(t, "a later commit", exit, units, said, 0, "tables Replayed")
+		})
+	}
+}
+
+// TestAnEditNeverTakesTheVerdictOfTheCommitUnderIt verifies an uncommitted edit that leaves the table stale. An InPlace
+// generator is judged on the commit and finds no drift, so its green is kept under no key, and the edit, once committed,
+// is judged and found stale.
+func TestAnEditNeverTakesTheVerdictOfTheCommitUnderIt(t *testing.T) {
+	t.Parallel()
+	tree, commit := newCommitTree(t)
+	project := generatorProject(commitGenerators()["InPlace"])
+	fake := copyWords()
+	writeQuietly(tree.root, "source/words.txt", "two\n")
+	for _, held := range []StepVerdictTree{StepVerdictTreeUncommitted, StepVerdictTreeUnknown, ""} {
+		tree.tree = held
+		exit, units, said := tree.run("verify", project, nil, fake.runner(), MachineReader{})
+		expectCommitRun(t, "a tree "+string(held), exit, units, said, 0, "tables Passed: it is judged on the commit "+commit[:12]+
+			", and the checkout may hold changes not committed, so its key can't be read from the checkout")
+	}
+
+	edited := map[string]committedFile{}
+	for file, content := range commitTreeFiles {
+		edited[file] = content
+	}
+	edited["source/words.txt"] = regular("two\n")
+	tree.checkOut(tree.writer.commit("area: two", edited))
+	tree.tree = StepVerdictTreeCommitted
+	exit, units, said := tree.run("verify", project, nil, fake.runner(), MachineReader{})
+	expectCommitRun(t, "the edit committed", exit, units, said, 1, "tables Failed: no kept green run of these inputs")
+}
+
+// TestAGeneratorJudgedOnACommitNotCheckedOutIsNeverKept runs a generator judged on a commit other than the checkout's:
+// the change the runner names, or for an InPlace one the base a Warm run judges.
+func TestAGeneratorJudgedOnACommitNotCheckedOutIsNeverKept(t *testing.T) {
+	t.Parallel()
+	generators := commitGenerators()
+	for _, row := range []struct {
+		name      string
+		generator Generator
+		variables func(judged string) map[string]string
+	}{
+		{"InPlace/Change", generators["InPlace"], func(judged string) map[string]string {
+			return map[string]string{"STEWARD_RUN_REASON": "Integrated", "STEWARD_CHANGE_COMMIT": judged}
+		}},
+		{"ChangeTree/Change", generators["ChangeTree"], func(judged string) map[string]string {
+			return map[string]string{"STEWARD_RUN_REASON": "Integrated", "STEWARD_CHANGE_COMMIT": judged}
+		}},
+		{"InPlace/Base", generators["InPlace"], func(judged string) map[string]string {
+			return map[string]string{"STEWARD_RUN_REASON": "Warm", "STEWARD_BASE_COMMIT": judged}
+		}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			tree, judged := newCommitTree(t)
+			tree.checkOut(tree.writer.commit("area: another", commitTreeFiles))
+			for range 2 {
+				exit, units, said := tree.run("verify", generatorProject(row.generator), row.variables(judged), copyWords().runner(), MachineReader{})
+				expectCommitRun(t, "a run", exit, units, said, 0, "tables Passed: it is judged on the commit "+judged[:12]+
+					", which isn't the one checked out, so its key can't be read from the checkout")
+			}
+			if kept := keptIn(t, tree.store); len(kept) != 0 {
+				t.Errorf("it kept %v", kept)
+			}
+		})
+	}
+}
+
+// keptIn are the verdicts' files in the store under root.
+func keptIn(t *testing.T, root string) []string {
+	t.Helper()
+	kept, failure := filepath.Glob(filepath.Join(root, ".cache", "steward", "verdicts", "steps", "*.json"))
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	return kept
+}
+
+// TestGenerateLooksUpAnInPlaceGeneratorAndNeverKeepsIt runs an InPlace tool in the checkout, where files git ignores
+// stand that verify's copy of the commit lacks, so its green there is kept under no key verify reads, while a verdict
+// verify kept answers generate.
+func TestGenerateLooksUpAnInPlaceGeneratorAndNeverKeepsIt(t *testing.T) {
+	t.Parallel()
+	tree, _ := newCommitTree(t)
+	project := generatorProject(commitGenerators()["InPlace"])
+	fake := copyWords()
+	if exit, _, said := tree.run("generate", project, nil, fake.runner(), MachineReader{}); exit != 0 || len(fake.ran()) != 1 {
+		t.Fatalf("generate exited %d, its tool run %d times\n%s", exit, len(fake.ran()), said)
+	}
+	if kept := keptIn(t, tree.store); len(kept) != 0 {
+		t.Errorf("generate kept %v", kept)
+	}
+	exit, units, said := tree.run("verify", project, nil, fake.runner(), MachineReader{})
+	expectCommitRun(t, "verify", exit, units, said, 0, ranForNoVerdict)
+	if exit, _, said := tree.run("generate", project, nil, fake.runner(), MachineReader{}); exit != 0 || len(fake.ran()) != 2 {
+		t.Errorf("generate exited %d, its tool run %d times in all, want 2, one of generate's and one of verify's\n%s", exit, len(fake.ran()), said)
+	}
+}
+
+// TestGenerateKeysTheToolchainsAsVerifyDoes reads the machine for the version of each toolchain the project declares,
+// so generate's key is verify's and each replays what the other kept.
+func TestGenerateKeysTheToolchainsAsVerifyDoes(t *testing.T) {
+	t.Parallel()
+	tree, _ := newCommitTree(t)
+	project := generatorProject(commitGenerators()["ChangeTree"])
+	project.Toolchains = map[string]string{"node": "24.14.1"}
+	project.ToolchainVersions = map[string]VersionCommand{"node": {Name: "node", Arguments: []string{"--version"}}}
+	machine := MachineReader{System: "other", Cores: func() int { return 4 }, Command: func(context.Context, string, map[string]string, ...string) ([]byte, error) {
+		return []byte("v24.14.1\n"), nil
+	}}
+	if exit, _, said := tree.run("generate", project, nil, ToolRunner{}, machine); exit != 0 || len(keptIn(t, tree.store)) != 1 {
+		t.Fatalf("generate exited %d and kept %v\n%s", exit, keptIn(t, tree.store), said)
+	}
+	exit, units, said := tree.run("verify", project, nil, ToolRunner{}, machine)
+	expectCommitRun(t, "verify", exit, units, said, 0, "tables Replayed")
+}

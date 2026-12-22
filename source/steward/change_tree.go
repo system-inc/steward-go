@@ -167,7 +167,10 @@ func (stepContext *Context) ChangeFilesManifest() (string, error) {
 // changeDirectory is the directory of the tree the run judges, ChangeTree's, copying the change's tree when
 // STEWARD_CHANGE_COMMIT is set. A copy that failed is held back for the run to end with.
 func (stepContext *Context) changeDirectory() (string, error) {
-	change := stepContext.changeCommitInput()
+	// The step reads the change's files rather than which commit it is, and a generator's key names those files, so
+	// this read is noted against the step and never against a generator the step is running.
+	change := stepContext.inputs.ChangeCommit
+	stepContext.noteStepRead(VariableChangeCommit, change)
 	if change == nil {
 		return stepContext.WorkingDirectory, nil
 	}

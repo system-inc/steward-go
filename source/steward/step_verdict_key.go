@@ -212,14 +212,21 @@ func stepKeyLines(step Step, sources stepKeySources, value func(name string) (st
 		}
 		lines = append(lines, "variable "+name+" "+jsonText(read))
 	}
-	if len(step.Reads.Files) > 0 {
-		for _, file := range sources.read.Files {
-			if slices.ContainsFunc(step.Reads.Files, func(glob string) bool { return globMatches(glob, file) }) {
-				lines = append(lines, "file "+jsonText(file)+" "+sources.digests.digest(file))
-			}
+	return slices.Concat(lines, fileKeyLines(step.Reads.Files, sources), own)
+}
+
+// fileKeyLines are a `file` line for each file of the tree one of globs matches, in the tree's order.
+func fileKeyLines(globs []string, sources stepKeySources) []string {
+	if len(globs) == 0 {
+		return nil
+	}
+	var lines []string
+	for _, file := range sources.read.Files {
+		if globsMatch(globs, file) {
+			lines = append(lines, "file "+jsonText(file)+" "+sources.digests.digest(file))
 		}
 	}
-	return append(lines, own...)
+	return lines
 }
 
 // programDigestOf is what find answers for name, or missing when there is nothing to ask.
@@ -480,6 +487,11 @@ func wholeFolderGlobProblem(glob string) error {
 		return nil
 	}
 	return fmt.Errorf("%s names files by %s, and a step that isn't watched declares globs over whole folders, its last part `**`, `*` and an ending such as `*.go`, or `.*`", jsonText(glob), jsonText(last))
+}
+
+// globsMatch says whether any of globs matches file.
+func globsMatch(globs []string, file string) bool {
+	return slices.ContainsFunc(globs, func(glob string) bool { return globMatches(glob, file) })
 }
 
 // globMatches says whether file, relative to the root with forward slashes, matches glob as Node's path.matchesGlob

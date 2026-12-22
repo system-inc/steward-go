@@ -22,7 +22,8 @@ import (
 // step that declares what it reads (Step.Reads) is keyed by the sha256 of every input it declares and every input the
 // steward holds of every step (step_verdict_key.go), and what it reads of the run as it runs, a STEWARD_ variable, the
 // commit judged or one of the project's variables, is noted through its Context and kept beside the verdict, which
-// answers only a run where each reads the same. A step that declares nothing never replays.
+// answers only a run where each reads the same. A step that declares nothing never replays. The library's Generated step
+// keeps and replays each of the project's generators apart, by the same rules (generator_verdicts.go).
 //
 // Every run that can name the commit it judges keeps the verdicts of what it ran green: Integrate, Preview, Local and
 // Integrated runs replay what was kept, a Warm and a ReleaseCandidate run run every step and keep what they ran, a Warm
@@ -314,8 +315,13 @@ func (run *commandRun) endReplayedStep(step Step, verdict *stepVerdictOfRun, sec
 	from := verdict.found
 	run.markStepVerdictReplayed(from.Key)
 	run.endStepWith(report.StepEnded{Name: step.Name, Phase: step.Phase, Outcome: report.StepReplayed, Seconds: seconds,
-		ReplayedFrom: &report.ReplayedFrom{Commit: from.Run.Commit, RunReason: from.Run.RunReason, RecordedAtInMilliseconds: uint64(from.RecordedAtInMilliseconds)}},
+		ReplayedFrom: from.replayedFrom()},
 		keptRunText(from.Run))
+}
+
+// replayedFrom is the run that kept the verdict, as a replayed step's end names it.
+func (kept *stepVerdict) replayedFrom() *report.ReplayedFrom {
+	return &report.ReplayedFrom{Commit: kept.Run.Commit, RunReason: kept.Run.RunReason, RecordedAtInMilliseconds: uint64(kept.RecordedAtInMilliseconds)}
 }
 
 // markStepVerdictReplayed marks the kept step verdict at key replayed now, so the prune counts its 30 days from this
@@ -362,11 +368,23 @@ func (run *commandRun) keepStepVerdict(stepContext *Context) {
 			return
 		}
 	}
-	if why := run.filesChangedSinceKeyed(stepContext, step, policy); why != "" {
-		run.say("%s's green verdict isn't kept: %s", plain(step.Name), why)
+	// A step that declares no globs reads no file of the tree, so nothing is listed for it.
+	if len(step.Reads.Files) > 0 {
+		if why := run.filesChangedSinceKeyed(step.Reads.Files, policy, run.listTreeAgain(stepContext, policy)); why != "" {
+			run.say("%s's green verdict isn't kept: %s", plain(step.Name), why)
+			return
+		}
+	}
+	run.recordGreen(policy, step.Name, lines, stepContext.readsNow())
+}
+
+// recordGreen keeps a green verdict under the key lines make, named for a person by the step, or by the step and its
+// unit, with the values of the run it read. One that can't be written is said, and changes no outcome. A run that can't
+// name the commit it judges keeps none.
+func (run *commandRun) recordGreen(policy *stepVerdictPolicy, named string, lines []string, reads []verdictRead) {
+	if run.judgedCommit == nil {
 		return
 	}
-	reads := stepContext.readsNow()
 	if reads == nil {
 		reads = []verdictRead{}
 	}
@@ -377,7 +395,7 @@ func (run *commandRun) keepStepVerdict(stepContext *Context) {
 	}
 	kept := stepVerdict{
 		Key:                      verdictKey(lines),
-		Subject:                  run.project.Name + " " + run.invocation.word + " " + step.Name,
+		Subject:                  run.project.Name + " " + run.invocation.word + " " + named,
 		RecordedAtInMilliseconds: run.environment.Now().UnixMilli(),
 		RecordedBy:               "steward " + run.invocation.word,
 		Run:                      keptRun{Commit: *run.judgedCommit, RunReason: run.inputs.RunReason, Tree: tree},
@@ -385,27 +403,42 @@ func (run *commandRun) keepStepVerdict(stepContext *Context) {
 		Inputs:                   lines,
 	}
 	if failure := recordStepVerdict(policy.directory, kept); failure != nil {
-		fmt.Fprintf(run.environment.StandardError, "steward %s: %s's green verdict can't be kept: %s\n", run.invocation.word, plain(step.Name), run.relative(failure.Error()))
+		fmt.Fprintf(run.environment.StandardError, "steward %s: %s's green verdict can't be kept: %s\n", run.invocation.word, plain(named), run.relative(failure.Error()))
 		return
 	}
 	run.keptStepVerdicts = true
 }
 
+// treeListedAgain is the tree's files listed again after a step ran, or why they can't be.
+type treeListedAgain struct {
+	files   []string
+	problem string
+}
+
+// listTreeAgain lists the tree's files as they are now, bounded ending with the command's deadline.
+func (run *commandRun) listTreeAgain(bounded context.Context, policy *stepVerdictPolicy) treeListedAgain {
+	if policy.sources.read.ListFiles == nil {
+		return treeListedAgain{problem: "the tree's files can't be listed again, so a file added under its globs can't be seen"}
+	}
+	listed, failure := policy.sources.read.ListFiles(bounded)
+	if failure != nil {
+		return treeListedAgain{problem: "the tree's files can't be listed again, so a file added under its globs can't be seen: " + run.relative(failure.Error())}
+	}
+	return treeListedAgain{files: listed}
+}
+
 /*
- * filesChangedSinceKeyed is why step's green verdict isn't kept when the tree its globs match no longer holds what its
- * key read, empty when it does: a step may write what it judges, as a test told to update its goldens passes by writing
+ * filesChangedSinceKeyed is why a green verdict isn't kept when the tree the globs it declares match no longer holds what
+ * its key read, empty when it does: a step may write what it judges, as a test told to update its goldens passes by writing
  * them, and that pass certifies neither tree. Each file of the run's listing its globs match is read fresh and held to
  * the entry and digest its key line was read with (treeDigests.changeOf), so a write by the step, by a step that ran
- * before it once its key was read, or by one running alongside it, each keeps nothing. The tree's files are then listed
- * again, so a file its globs match that the run's listing didn't hold is one added. A tree whose files can't be listed
- * again keeps nothing, since an added file can't be seen. A step that declares no globs reads no file of the tree.
+ * before it once its key was read, or by one running alongside it, each keeps nothing. again is the tree's files listed
+ * again since, so a file its globs match that the run's listing didn't hold is one added. A tree whose files can't be
+ * listed again keeps nothing, since an added file can't be seen. Declaring no globs reads no file of the tree.
  */
-func (run *commandRun) filesChangedSinceKeyed(bounded context.Context, step Step, policy *stepVerdictPolicy) string {
-	if len(step.Reads.Files) == 0 {
+func (run *commandRun) filesChangedSinceKeyed(globs []string, policy *stepVerdictPolicy, again treeListedAgain) string {
+	if len(globs) == 0 {
 		return ""
-	}
-	matches := func(file string) bool {
-		return slices.ContainsFunc(step.Reads.Files, func(glob string) bool { return globMatches(glob, file) })
 	}
 	// A tree that can't be opened holds no bytes to compare, so every file whose size or a time moved counts as changed.
 	root, failure := os.OpenRoot(run.environment.WorkingDirectory)
@@ -414,23 +447,19 @@ func (run *commandRun) filesChangedSinceKeyed(bounded context.Context, step Step
 	}
 	var changes []string
 	for _, file := range policy.sources.read.Files {
-		if !matches(file) {
+		if !globsMatch(globs, file) {
 			continue
 		}
 		if change := policy.sources.digests.changeOf(file, root); change != "" {
 			changes = append(changes, file+" "+change)
 		}
 	}
-	if policy.sources.read.ListFiles == nil {
-		return "the tree's files can't be listed again, so a file added under its globs can't be seen"
+	if again.problem != "" {
+		return again.problem
 	}
-	listed, failure := policy.sources.read.ListFiles(bounded)
-	if failure != nil {
-		return "the tree's files can't be listed again, so a file added under its globs can't be seen: " + run.relative(failure.Error())
-	}
-	for _, file := range listed {
+	for _, file := range again.files {
 		// The run's listing is sorted by code point, which is how Go orders strings.
-		if _, listedBefore := slices.BinarySearch(policy.sources.read.Files, file); !listedBefore && matches(file) {
+		if _, listedBefore := slices.BinarySearch(policy.sources.read.Files, file); !listedBefore && globsMatch(globs, file) {
 			changes = append(changes, file+" added")
 		}
 	}
