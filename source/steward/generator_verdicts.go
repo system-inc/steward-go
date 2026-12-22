@@ -20,7 +20,8 @@ import (
 // The key is read from the checkout's disk, and a generator may be judged on a commit instead: an InPlace one always is
 // on verify, and any is when STEWARD_CHANGE_COMMIT is set. Such a generator is neither looked up nor kept unless the
 // checkout holds exactly that commit, since a green of the commit kept under the bytes of an edit would answer for the
-// edit once it was committed, though nothing ever judged it.
+// edit once it was committed, though nothing ever judged it. git is asked so only after every key's files are read
+// (readCheckout), since a person may save an edit at any moment of a run.
 
 // GeneratorInputs is what a generator says it reads, so a green run of it is kept and a later verify or generate whose
 // inputs read the same replays it rather than running it.
@@ -91,11 +92,17 @@ func everyInputsSaid(generators []Generator) bool {
 }
 
 // decideAll decides every generator before the Generated step starts, saying on standard output why each that may
-// replay and doesn't runs, as a step that may replay says it.
-func (verdicts *generatorVerdicts) decideAll(generators []Generator) {
-	for _, listed := range generatorGrammar.listed(generators, nil) {
-		verdict := verdicts.decide(listed)
-		verdicts.decided[listed.words] = verdict
+// replay and doesn't runs, as a step that may replay says it. Every key is read before any is looked for, so the
+// checkout is read once after them all.
+func (verdicts *generatorVerdicts) decideAll(bounded context.Context, generators []Generator) {
+	all := generatorGrammar.listed(generators, nil)
+	for _, listed := range all {
+		verdicts.decided[listed.words] = verdicts.key(listed)
+	}
+	var checkout *checkoutHeld
+	for _, listed := range all {
+		verdict := verdicts.decided[listed.words]
+		checkout = verdicts.look(bounded, listed, verdict, checkout)
 		if verdicts.policy.base != nil && !verdict.answered() {
 			verdicts.run.say("%s runs %s: %s", GeneratedStepName, plain(listed.words), verdict.why)
 		}
@@ -110,15 +117,18 @@ func (verdicts *generatorVerdicts) of(words string) *generatorVerdict {
 	return verdicts.decided[words]
 }
 
-// decide keys one generator and looks for the kept verdict that answers it, marking one that replays as used now.
-func (verdicts *generatorVerdicts) decide(listed listedGenerator) *generatorVerdict {
+// decide keys one generator and looks for the kept verdict that answers it.
+func (verdicts *generatorVerdicts) decide(bounded context.Context, listed listedGenerator) *generatorVerdict {
+	verdict := verdicts.key(listed)
+	verdicts.look(bounded, listed, verdict, nil)
+	return verdict
+}
+
+// key reads one generator's key from the checkout's disk, or says why it has none.
+func (verdicts *generatorVerdicts) key(listed listedGenerator) *generatorVerdict {
 	run, policy, inputs := verdicts.run, verdicts.policy, listed.entry.Inputs
 	verdict := &generatorVerdict{words: listed.words, files: inputs.Files, why: policy.why}
 	if policy.base == nil {
-		return verdict
-	}
-	if problem := verdicts.commitUnkeyed(listed.entry); problem != "" {
-		verdict.why = problem
 		return verdict
 	}
 	// The files are read before the generator names its own lines, so what its keep is held to is read first.
@@ -135,35 +145,79 @@ func (verdicts *generatorVerdicts) decide(listed listedGenerator) *generatorVerd
 		lines = append(lines, own...)
 	}
 	verdict.lines = lines
+	return verdict
+}
+
+// look looks for the kept verdict that answers a generator's key, marking one that replays as used now, once the
+// checkout is known to hold what a generator judged on a commit is judged on. checkout is what the checkout held after
+// the key was read, nil when nothing has asked yet, and look answers it as it stands after.
+func (verdicts *generatorVerdicts) look(bounded context.Context, listed listedGenerator, verdict *generatorVerdict, checkout *checkoutHeld) *checkoutHeld {
+	run, policy := verdicts.run, verdicts.policy
+	if verdict.lines == nil {
+		return checkout
+	}
+	if verdicts.judgedOnCommit(listed.entry) {
+		if checkout == nil {
+			checkout = verdicts.readCheckout(bounded)
+		}
+		if problem := verdicts.commitUnkeyed(listed.entry, checkout); problem != "" {
+			verdict.lines, verdict.why = nil, problem
+			return checkout
+		}
+	}
 	// Generate runs an InPlace tool in the checkout, where files git ignores stand that verify's copy of the commit
 	// lacks, so its green there isn't the green verify would find, and it is looked up and never kept.
 	verdict.keeps = policy.keeps && (verdicts.judging || listed.entry.InPlace == nil)
 	if !policy.looks {
-		return verdict
+		return checkout
 	}
-	found, reason := run.findStepVerdict(policy.directory, verdictKey(lines))
+	found, reason := run.findStepVerdict(policy.directory, verdictKey(verdict.lines))
 	if found == nil {
 		verdict.why = reason
-		return verdict
+		return checkout
 	}
 	verdict.found, verdict.replays = found, policy.replays
 	if verdict.replays {
 		run.markStepVerdictReplayed(found.Key)
 	}
-	return verdict
+	return checkout
+}
+
+// judgedOnCommit says whether a generator is judged on a commit rather than on the checkout's disk: any when the runner
+// names the change, and an InPlace one always on verify.
+func (verdicts *generatorVerdicts) judgedOnCommit(generator Generator) bool {
+	return verdicts.run.inputs.ChangeCommit != nil || (verdicts.judging && generator.InPlace != nil)
+}
+
+// checkoutHeld is what the checkout held once every key was read: the commit checked out, nil when it can't be read or
+// moved meanwhile, and whether anything beside it was there.
+type checkoutHeld struct {
+	head *string
+	tree StepVerdictTree
+}
+
+// readCheckout reads what the checkout holds now, the commit read on both sides of git's status, so a checkout moved
+// between them is none.
+func (verdicts *generatorVerdicts) readCheckout(bounded context.Context) *checkoutHeld {
+	root, read := verdicts.run.environment.WorkingDirectory, verdicts.policy.sources.read
+	held := &checkoutHeld{head: readHead(root), tree: StepVerdictTreeUnknown}
+	if read.ReadTree != nil {
+		held.tree = read.ReadTree(bounded)
+	}
+	if after := readHead(root); held.head != nil && (after == nil || *after != *held.head) {
+		held.head = nil
+	}
+	return held
 }
 
 // commitUnkeyed is why a generator judged on a commit can't be keyed from the checkout's disk, empty when the checkout
-// holds exactly that commit or the generator is judged on the checkout itself.
-func (verdicts *generatorVerdicts) commitUnkeyed(generator Generator) string {
+// held exactly that commit once the key was read, and every file of the key still holds what the key read of it: one
+// edited as it was read and put back before git was asked would else key the edit as the commit's.
+func (verdicts *generatorVerdicts) commitUnkeyed(generator Generator, checkout *checkoutHeld) string {
 	run := verdicts.run
-	head := readHead(run.environment.WorkingDirectory)
 	judged := run.inputs.ChangeCommit
 	if judged == nil {
-		if !verdicts.judging || generator.InPlace == nil {
-			return ""
-		}
-		judged = head
+		judged = checkout.head
 		if judgesBaseWithoutChange(run.inputs.RunReason) && run.inputs.BaseCommit != nil {
 			judged = run.inputs.BaseCommit
 		}
@@ -171,10 +225,13 @@ func (verdicts *generatorVerdicts) commitUnkeyed(generator Generator) string {
 	switch {
 	case judged == nil:
 		return "the commit it is judged on can't be named"
-	case head == nil || *head != *judged:
+	case checkout.head == nil || *checkout.head != *judged:
 		return fmt.Sprintf("it is judged on the commit %s, which isn't the one checked out, so its key can't be read from the checkout", (*judged)[:12])
-	case verdicts.policy.sources.read.Tree != StepVerdictTreeCommitted:
+	case checkout.tree != StepVerdictTreeCommitted:
 		return fmt.Sprintf("it is judged on the commit %s, and the checkout may hold changes not committed, so its key can't be read from the checkout", (*judged)[:12])
+	}
+	if changes := run.keyedFilesChanged(generator.Inputs.Files, verdicts.policy); len(changes) > 0 {
+		return "the files its globs match changed as its key was read: " + plain(namedAtMost(changes, stepFilesChangedNamedMost))
 	}
 	return ""
 }

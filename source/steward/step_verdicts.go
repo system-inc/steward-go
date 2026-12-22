@@ -440,20 +440,7 @@ func (run *commandRun) filesChangedSinceKeyed(globs []string, policy *stepVerdic
 	if len(globs) == 0 {
 		return ""
 	}
-	// A tree that can't be opened holds no bytes to compare, so every file whose size or a time moved counts as changed.
-	root, failure := os.OpenRoot(run.environment.WorkingDirectory)
-	if failure == nil {
-		defer root.Close()
-	}
-	var changes []string
-	for _, file := range policy.sources.read.Files {
-		if !globsMatch(globs, file) {
-			continue
-		}
-		if change := policy.sources.digests.changeOf(file, root); change != "" {
-			changes = append(changes, file+" "+change)
-		}
-	}
+	changes := run.keyedFilesChanged(globs, policy)
 	if again.problem != "" {
 		return again.problem
 	}
@@ -468,6 +455,26 @@ func (run *commandRun) filesChangedSinceKeyed(globs []string, policy *stepVerdic
 	}
 	slices.Sort(changes)
 	return "the files its globs match changed since its key read them: " + plain(namedAtMost(changes, stepFilesChangedNamedMost))
+}
+
+// keyedFilesChanged are the files of the run's listing globs match that no longer hold what a key read of them, each
+// with how, in the listing's order.
+func (run *commandRun) keyedFilesChanged(globs []string, policy *stepVerdictPolicy) []string {
+	// A tree that can't be opened holds no bytes to compare, so every file whose size or a time moved counts as changed.
+	root, failure := os.OpenRoot(run.environment.WorkingDirectory)
+	if failure == nil {
+		defer root.Close()
+	}
+	var changes []string
+	for _, file := range policy.sources.read.Files {
+		if !globsMatch(globs, file) {
+			continue
+		}
+		if change := policy.sources.digests.changeOf(file, root); change != "" {
+			changes = append(changes, file+" "+change)
+		}
+	}
+	return changes
 }
 
 // pruneStepVerdicts removes every kept step verdict no run has replayed in 30 days, at most once a day, once a run has

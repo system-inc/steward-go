@@ -242,7 +242,7 @@ func runGenerate(project Project, arguments []string, environment Environment) i
 		// looked up or kept.
 		var verdict *generatorVerdict
 		if verdicts != nil && wrote+removed == 0 {
-			if verdict = verdicts.decide(listed); verdict.answered() {
+			if verdict = verdicts.decide(context.Background(), listed); verdict.answered() {
 				continue
 			}
 		}

@@ -869,7 +869,7 @@ func (run *commandRun) startStep(commandContext context.Context, step Step, lane
 	if step.generators != nil {
 		stepContext.generatorVerdicts = run.generatorVerdictsOf(commandContext, step.generators, true)
 		if stepContext.generatorVerdicts != nil {
-			stepContext.generatorVerdicts.decideAll(step.generators)
+			stepContext.generatorVerdicts.decideAll(commandContext, step.generators)
 		}
 	}
 	answer := func(failure error) stepReturn {

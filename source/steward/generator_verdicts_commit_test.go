@@ -3,6 +3,7 @@ package steward
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,14 +19,19 @@ import (
 // (generator_verdicts.go), on histories of git's own objects written by the test, with a keeper that says what the
 // checkout holds beside its commits.
 
-// commitTree is one test's checkout: its root, its history's writer, and where its verdicts are kept.
+// commitTree is one test's checkout: its root, its history's writer, the files of each commit it holds, and where its
+// verdicts are kept.
 type commitTree struct {
-	t      *testing.T
-	root   string
-	writer *objectWriter
-	store  string
-	tree   StepVerdictTree
-	runs   int
+	t       *testing.T
+	root    string
+	writer  *objectWriter
+	commits map[string]map[string]committedFile
+	store   string
+	// says, when set, is what git says of the tree whatever the disk holds.
+	says *StepVerdictTree
+	// asked, when set, runs as git is asked of the tree again, before it answers.
+	asked func()
+	runs  int
 }
 
 // commitTreeFiles are the files of a commitTree's first commit: a steward, a source, and the table made from it.
@@ -40,9 +46,18 @@ var commitTreeFiles = map[string]committedFile{
 func newCommitTree(t *testing.T) (tree *commitTree, commit string) {
 	t.Helper()
 	root, commit := scratchCheckout(t, commitTreeFiles, commitTreeFiles)
-	tree = &commitTree{t: t, root: root, writer: &objectWriter{t: t, gitDirectory: filepath.Join(root, ".git")}, store: t.TempDir(), tree: StepVerdictTreeCommitted}
+	tree = &commitTree{t: t, root: root, writer: &objectWriter{t: t, gitDirectory: filepath.Join(root, ".git")},
+		commits: map[string]map[string]committedFile{commit: commitTreeFiles}, store: t.TempDir()}
 	tree.checkOut(commit)
 	return tree, commit
+}
+
+// commit writes a commit of files, checked out by none.
+func (tree *commitTree) commit(message string, files map[string]committedFile) string {
+	tree.t.Helper()
+	commit := tree.writer.commit(message, files)
+	tree.commits[commit] = files
+	return commit
 }
 
 // checkOut names commit as the checkout's own, its files as the disk has them already.
@@ -66,6 +81,38 @@ func (tree *commitTree) files() ([]string, error) {
 	return files, failure
 }
 
+// held is what the checkout holds beside the commit checked out, as git would say it: Committed only while the disk
+// holds that commit's files and no other.
+func (tree *commitTree) held() StepVerdictTree {
+	if tree.says != nil {
+		return *tree.says
+	}
+	head := readHead(tree.root)
+	files, failure := tree.files()
+	if head == nil || failure != nil {
+		return StepVerdictTreeUnknown
+	}
+	committed := tree.commits[*head]
+	if len(files) != len(committed) {
+		return StepVerdictTreeUncommitted
+	}
+	for _, file := range files {
+		content, failure := os.ReadFile(filepath.Join(tree.root, filepath.FromSlash(file)))
+		if want, found := committed[file]; failure != nil || !found || want.content != string(content) {
+			return StepVerdictTreeUncommitted
+		}
+	}
+	return StepVerdictTreeCommitted
+}
+
+// heldAgain is held, asked again as a run goes.
+func (tree *commitTree) heldAgain(context.Context) StepVerdictTree {
+	if tree.asked != nil {
+		tree.asked()
+	}
+	return tree.held()
+}
+
 // run runs command of project in the checkout and answers its exit, the Generated step's units, and its standard output.
 func (tree *commitTree) run(command string, project Project, variables map[string]string, tools ToolRunner, machine MachineReader) (exit int, units []string, said string) {
 	tree.t.Helper()
@@ -82,7 +129,7 @@ func (tree *commitTree) run(command string, project Project, variables map[strin
 			files, failure := tree.files()
 			return StepVerdictSources{
 				Files: files, ListFiles: func(context.Context) ([]string, error) { return tree.files() },
-				StoreRoot: tree.store, StoreIgnored: true, Tree: tree.tree, Roots: []string{root}, Release: "25.2.0",
+				StoreRoot: tree.store, StoreIgnored: true, Tree: tree.held(), ReadTree: tree.heldAgain, Roots: []string{root}, Release: "25.2.0",
 				GoEnvironment: map[string]string{"GOVERSION": "go1.27.4", "GOOS": "darwin", "GOARCH": "arm64", "CGO_ENABLED": "0"},
 				Packages:      []GoPackage{{Directory: "steward", Module: &module, Files: []string{"main.go"}}},
 			}, failure
@@ -175,7 +222,7 @@ func TestAGeneratorKeptOnOneRunAnswersAnyRunOfTheSameFiles(t *testing.T) {
 				later[file] = content
 			}
 			writeQuietly(tree.root, "notes.md", "notes\n")
-			next := tree.writer.commit("area: notes", later)
+			next := tree.commit("area: notes", later)
 			tree.checkOut(next)
 			exit, units, said = tree.run("verify", project, integrated(next), fake.runner(), MachineReader{})
 			expectCommitRun(t, "a later commit", exit, units, said, 0, "tables Replayed")
@@ -195,7 +242,7 @@ func TestAGeneratorFirstRunByTheRunnerAnswersALaterCommit(t *testing.T) {
 			fake := copyWords()
 			exit, units, said := tree.run("verify", project, map[string]string{"STEWARD_RUN_REASON": "Integrated", "STEWARD_CHANGE_COMMIT": commit}, fake.runner(), MachineReader{})
 			expectCommitRun(t, "the first run", exit, units, said, 0, ranForNoVerdict)
-			next := tree.writer.commit("area: the same files again", commitTreeFiles)
+			next := tree.commit("area: the same files again", commitTreeFiles)
 			tree.checkOut(next)
 			exit, units, said = tree.run("verify", project, map[string]string{"STEWARD_RUN_REASON": "Integrated", "STEWARD_CHANGE_COMMIT": next}, fake.runner(), MachineReader{})
 			expectCommitRun(t, "a later commit", exit, units, said, 0, "tables Replayed")
@@ -213,21 +260,89 @@ func TestAnEditNeverTakesTheVerdictOfTheCommitUnderIt(t *testing.T) {
 	fake := copyWords()
 	writeQuietly(tree.root, "source/words.txt", "two\n")
 	for _, held := range []StepVerdictTree{StepVerdictTreeUncommitted, StepVerdictTreeUnknown, ""} {
-		tree.tree = held
+		tree.says = &held
 		exit, units, said := tree.run("verify", project, nil, fake.runner(), MachineReader{})
 		expectCommitRun(t, "a tree "+string(held), exit, units, said, 0, "tables Passed: it is judged on the commit "+commit[:12]+
 			", and the checkout may hold changes not committed, so its key can't be read from the checkout")
 	}
 
+	tree.commitEdit()
+	tree.says = nil
+	exit, units, said := tree.run("verify", project, nil, fake.runner(), MachineReader{})
+	expectCommitRun(t, "the edit committed", exit, units, said, 1, "tables Failed: no kept green run of these inputs")
+}
+
+// editingProject is generator's project with two steps before Generated: one that declares what it reads, so the run's
+// policy is read before the second, which does edit.
+func editingProject(generator Generator, edit func()) Project {
+	project := generatorProject(generator)
+	project.Verify = &Command{Steps: []Step{
+		{Name: "First", Phase: report.PhasePreflight, Reads: &StepReads{Files: []string{"steward/**"}}, Run: func(*Context) error { return nil }},
+		{Name: "Second", Phase: report.PhasePreflight, Run: func(*Context) error { edit(); return nil }},
+	}}
+	return project
+}
+
+// commitEdit commits the edit of source/words.txt, its table left stale, and checks it out.
+func (tree *commitTree) commitEdit() string {
+	tree.t.Helper()
 	edited := map[string]committedFile{}
 	for file, content := range commitTreeFiles {
 		edited[file] = content
 	}
 	edited["source/words.txt"] = regular("two\n")
-	tree.checkOut(tree.writer.commit("area: two", edited))
-	tree.tree = StepVerdictTreeCommitted
-	exit, units, said := tree.run("verify", project, nil, fake.runner(), MachineReader{})
-	expectCommitRun(t, "the edit committed", exit, units, said, 1, "tables Failed: no kept green run of these inputs")
+	commit := tree.commit("area: two", edited)
+	tree.checkOut(commit)
+	return commit
+}
+
+// TestAnEditSavedWhileVerifyRunsIsNeverKeptAsTheCommit saves an edit after the run first asked git of the tree and
+// before the generator's key is read, or saves one before the key is read and undoes it as git is asked again. Either
+// way the key holds the edit and the generator is judged on the commit, so nothing is kept, and the edit, once
+// committed, is judged and its stale table found.
+func TestAnEditSavedWhileVerifyRunsIsNeverKeptAsTheCommit(t *testing.T) {
+	t.Parallel()
+	for name, generator := range commitGenerators() {
+		for _, undone := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/Undone%t", name, undone), func(t *testing.T) {
+				t.Parallel()
+				tree, commit := newCommitTree(t)
+				named := func(commit string) map[string]string {
+					if name == "InPlace" {
+						return nil
+					}
+					return map[string]string{"STEWARD_RUN_REASON": "Integrated", "STEWARD_CHANGE_COMMIT": commit}
+				}
+				fake := copyWords()
+				project := editingProject(generator, func() { writeQuietly(tree.root, "source/words.txt", "two\n") })
+				why := "it is judged on the commit " + commit[:12] + ", and the checkout may hold changes not committed, so its key can't be read from the checkout"
+				if undone {
+					why = "the files its globs match changed as its key was read: source/words.txt changed"
+					tree.asked = func() { writeQuietly(tree.root, "source/words.txt", "one\n") }
+				}
+				exit, units, said := tree.run("verify", project, named(commit), fake.runner(), MachineReader{})
+				expectCommitRun(t, "the edit saved", exit, units, said, 0, "tables Passed: "+why)
+
+				tree.asked = nil
+				writeQuietly(tree.root, "source/words.txt", "two\n")
+				exit, units, said = tree.run("verify", generatorProject(generator), named(tree.commitEdit()), fake.runner(), MachineReader{})
+				expectCommitRun(t, "the edit committed", exit, units, said, 1, "tables Failed: no kept green run of these inputs")
+			})
+		}
+	}
+}
+
+// TestACheckoutMovedAsGitIsAskedKeysNothing checks another commit out as git is asked of the tree, so what git says is
+// of no one commit.
+func TestACheckoutMovedAsGitIsAskedKeysNothing(t *testing.T) {
+	t.Parallel()
+	tree, commit := newCommitTree(t)
+	another := tree.commit("area: another", commitTreeFiles)
+	tree.asked = func() { tree.checkOut(another) }
+	exit, units, said := tree.run("verify", generatorProject(commitGenerators()["ChangeTree"]),
+		map[string]string{"STEWARD_RUN_REASON": "Integrated", "STEWARD_CHANGE_COMMIT": commit}, copyWords().runner(), MachineReader{})
+	expectCommitRun(t, "a moved checkout", exit, units, said, 0, "tables Passed: it is judged on the commit "+commit[:12]+
+		", which isn't the one checked out, so its key can't be read from the checkout")
 }
 
 // TestAGeneratorJudgedOnACommitNotCheckedOutIsNeverKept runs a generator judged on a commit other than the checkout's:
@@ -253,7 +368,7 @@ func TestAGeneratorJudgedOnACommitNotCheckedOutIsNeverKept(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
 			tree, judged := newCommitTree(t)
-			tree.checkOut(tree.writer.commit("area: another", commitTreeFiles))
+			tree.checkOut(tree.commit("area: another", commitTreeFiles))
 			for range 2 {
 				exit, units, said := tree.run("verify", generatorProject(row.generator), row.variables(judged), copyWords().runner(), MachineReader{})
 				expectCommitRun(t, "a run", exit, units, said, 0, "tables Passed: it is judged on the commit "+judged[:12]+

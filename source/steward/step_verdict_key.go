@@ -73,6 +73,10 @@ type StepVerdictSources struct {
 	// Tree is what the tree held beside each repository's HEAD commit as the run read it (treeAgainstHead), which
 	// every step verdict the run keeps names. Empty is Unknown.
 	Tree StepVerdictTree
+	// ReadTree reads Tree again as it is now, bounded ending with the command's deadline. A generator judged on a commit
+	// is keyed only when it says Committed after the key's files were read, since an edit saved between the run's first
+	// look and that read would else be keyed as the commit's. Nil says Unknown.
+	ReadTree func(bounded context.Context) StepVerdictTree
 	// GoEnvironment is what `go env` says of each of goEnvironmentNames, run from the root with the run's variables.
 	GoEnvironment map[string]string
 	// Roots are the root as go may spell it, as handed and with its links resolved, by which `go env GOWORK` names a
@@ -633,6 +637,7 @@ func ReadStepVerdictSources(bounded context.Context, root string, variables map[
 	roots := rootsOf(root)
 	sources := StepVerdictSources{
 		Files: files, StoreRoot: storeRoot, StoreIgnored: treeIgnores(bounded, storeRoot, variables, stepVerdictsDirectoryPath), Tree: treeAgainstHead(bounded, root, variables),
+		ReadTree:      func(bounded context.Context) StepVerdictTree { return treeAgainstHead(bounded, root, variables) },
 		GoEnvironment: goEnvironment, Roots: roots, Release: release, ProgramDigest: pathProgramDigest(root, variables["PATH"]),
 		ListFiles: func(bounded context.Context) ([]string, error) { return listTreeFiles(bounded, root, variables) },
 	}
