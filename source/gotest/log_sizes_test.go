@@ -73,7 +73,7 @@ func judgeRun(t *testing.T, plan Plan, answer func(arguments []string) fakeAnswe
 	judged.result.output = standardOutput.String()
 	read, readError := report.ReadLog(strings.NewReader(judged.result.output),
 		report.ReadOptions{Exit: new(judged.result.exit)})
-	if readError != nil || read.Answer != report.AnswerRead {
+	if readError != nil || read.Kind != report.ResultRead {
 		t.Fatalf("the report doesn't read: %v %v\n%s", readError, read.Refusal, judged.result.output)
 	}
 	judged.result.report = read

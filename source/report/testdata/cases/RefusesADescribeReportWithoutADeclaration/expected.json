@@ -1,5 +1,5 @@
 {
-    "answer": "Refused",
+    "kind": "Refused",
     "reason": "ObjectMisplaced",
     "object": 2,
     "early": 1

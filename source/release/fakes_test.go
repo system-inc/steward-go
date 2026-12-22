@@ -350,7 +350,7 @@ func runCommand(t *testing.T, project steward.Project, root string, tools *fakeT
 		Tools:            tools.runner(),
 	})
 	read, failure := report.ReadLog(strings.NewReader(output.String()), report.ReadOptions{Exit: new(exit)})
-	if failure != nil || read.Answer != report.AnswerRead {
+	if failure != nil || read.Kind != report.ResultRead {
 		t.Fatalf("the report doesn't read: %v %v\n%s", failure, read.Refusal, output.String())
 	}
 	return ran{exit: exit, report: read, output: output.String(), errors: errors.String()}

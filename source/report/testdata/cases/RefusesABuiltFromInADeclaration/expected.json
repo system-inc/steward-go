@@ -1,5 +1,5 @@
 {
-    "answer": "Refused",
+    "kind": "Refused",
     "reason": "FieldUnknown",
     "object": 2,
     "field": "builtFrom",

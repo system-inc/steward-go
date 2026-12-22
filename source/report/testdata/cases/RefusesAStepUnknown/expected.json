@@ -1,5 +1,5 @@
 {
-    "answer": "Refused",
+    "kind": "Refused",
     "reason": "StepUnknown",
     "object": 4,
     "field": "step",

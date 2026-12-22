@@ -696,8 +696,8 @@ func hasFrames(output string) bool {
 
 // answerAsValue gives a reader's result as a case's expected report holds it, as a JSON value.
 func answerAsValue(result report.Result) (any, error) {
-	answer := map[string]any{"answer": string(result.Answer)}
-	if result.Answer == report.AnswerRefused {
+	answer := map[string]any{"kind": string(result.Kind)}
+	if result.Kind == report.ResultRefused {
 		answer["reason"] = string(result.Refusal.Reason)
 		if result.Refusal.Line > 0 {
 			answer["line"] = result.Refusal.Line

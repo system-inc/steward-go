@@ -176,7 +176,7 @@ func readLogLines(test *testing.T, lines []string, exit int) Result {
 // expectRead fails unless the report read whole with the outcome and every object given.
 func expectRead(test *testing.T, result Result, outcome Outcome, objects int) {
 	test.Helper()
-	if result.Answer != AnswerRead {
+	if result.Kind != ResultRead {
 		test.Fatalf("the report was refused: %v", result.Refusal)
 	}
 	if result.Outcome != outcome || len(result.Objects) != objects {
@@ -189,7 +189,7 @@ func expectRead(test *testing.T, result Result, outcome Outcome, objects int) {
 // read before it.
 func expectRefused(test *testing.T, result Result, reason Reason, line int, object int, early int) {
 	test.Helper()
-	if result.Answer != AnswerRefused {
+	if result.Kind != ResultRefused {
 		test.Fatalf("the report read, where %s was expected", reason)
 	}
 	got := *result.Refusal

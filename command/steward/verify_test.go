@@ -68,7 +68,7 @@ func TestTheToolchainHoldsAGoOfAnotherVersion(t *testing.T) {
 				TemporaryDirectory: t.TempDir(),
 			})
 			read, failure := report.ReadLog(strings.NewReader(standardOutput.String()), report.ReadOptions{Exit: &exit})
-			if failure != nil || read.Answer != report.AnswerRead {
+			if failure != nil || read.Kind != report.ResultRead {
 				t.Fatalf("the report doesn't read: %v %v\n%s", failure, read.Refusal, standardError.String())
 			}
 			if exit != row.exit {

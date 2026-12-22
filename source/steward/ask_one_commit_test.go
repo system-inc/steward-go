@@ -59,7 +59,7 @@ func TestALocalRunOfOneCommitJudgesTheBase(test *testing.T) {
 				test.Fatalf("a Local run of one commit exits %d, want 0:\n%s", exit, standardError.String())
 			}
 			read, failure := report.ReadLog(&standardOutput, report.ReadOptions{Exit: &exit})
-			if failure != nil || read.Answer != report.AnswerRead {
+			if failure != nil || read.Kind != report.ResultRead {
 				test.Fatalf("the report doesn't read: %v %v", failure, read.Refusal)
 			}
 			steps := []string{}

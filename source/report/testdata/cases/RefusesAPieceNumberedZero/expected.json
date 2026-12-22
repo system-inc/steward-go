@@ -1,5 +1,5 @@
 {
-    "answer": "Refused",
+    "kind": "Refused",
     "reason": "FrameMalformed",
     "line": 3,
     "early": 2

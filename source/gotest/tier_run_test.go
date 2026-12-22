@@ -105,7 +105,7 @@ func runTiers(t *testing.T, root string, shared string, project steward.Project,
 			WaitLongest: 5 * time.Second, Directory: filepath.Join(t.TempDir(), "pool")},
 	})
 	read, failure := report.ReadLog(&standardOutput, report.ReadOptions{Exit: new(exit)})
-	if failure != nil || read.Answer != report.AnswerRead {
+	if failure != nil || read.Kind != report.ResultRead {
 		t.Fatalf("the report doesn't read: %v %v\n%s", failure, read.Refusal, standardError.String())
 	}
 	return tiersRan{exit: exit, report: read, stderr: standardError.String()}

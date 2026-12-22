@@ -727,7 +727,7 @@ func TestReportDestinations(t *testing.T) {
 		}
 		defer file.Close()
 		read, failure := report.ReadFile(file, report.ReadOptions{Exit: new(0)})
-		if failure != nil || read.Answer != report.AnswerRead {
+		if failure != nil || read.Kind != report.ResultRead {
 			t.Fatalf("the file doesn't read: %v %v", failure, read.Refusal)
 		}
 		expectReport(t, read, "Begin Verify", "Started Tests", "Ended Tests Passed", "End Passed")

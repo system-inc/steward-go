@@ -87,7 +87,7 @@ func runVerifyStepIn(t *testing.T, command string, root string, variables map[st
 		TemporaryDirectory: temporary,
 	})
 	read, failure := report.ReadLog(strings.NewReader(standardOutput.String()), report.ReadOptions{Exit: &exit})
-	if failure != nil || read.Answer != report.AnswerRead {
+	if failure != nil || read.Kind != report.ResultRead {
 		t.Fatalf("the report doesn't read: %v %v\n%s", failure, read.Refusal, standardOutput.String())
 	}
 	ran := scratchRun{exit: exit, stderr: standardError.String()}

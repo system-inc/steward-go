@@ -176,8 +176,8 @@ func TestGoldenReportsHandAStewardGoVerifysCallerTheRunReasonItsEventMapsTo(t *t
 			if failure != nil {
 				t.Fatalf("reading the input: %v", failure)
 			}
-			if result.Answer != AnswerRead || result.Outcome != OutcomePassed {
-				t.Fatalf("answered %s, %s, where it reads Passed; refusal %v", result.Answer, result.Outcome, result.Refusal)
+			if result.Kind != ResultRead || result.Outcome != OutcomePassed {
+				t.Fatalf("answered %s, %s, where it reads Passed; refusal %v", result.Kind, result.Outcome, result.Refusal)
 			}
 			begin, isBegin := result.Objects[0].Object.(Begin)
 			if !isBegin || begin.RunReason == nil || *begin.RunReason != row.runReason {
@@ -383,8 +383,8 @@ func asThisStandardWrites(value any) any {
 // answerAsJSON gives a result in the expected answer's shape, as a JSON value.
 func answerAsJSON(t *testing.T, result Result) any {
 	t.Helper()
-	answer := map[string]any{"answer": string(result.Answer)}
-	if result.Answer == AnswerRefused {
+	answer := map[string]any{"kind": string(result.Kind)}
+	if result.Kind == ResultRefused {
 		refusal := result.Refusal
 		answer["reason"] = string(refusal.Reason)
 		if refusal.Line > 0 {

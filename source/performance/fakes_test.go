@@ -224,7 +224,7 @@ func runMeasure(t *testing.T, declaration Declaration, measurement Measurement, 
 		},
 	})
 	read, failure := report.ReadLog(strings.NewReader(output.String()), report.ReadOptions{Exit: new(exit)})
-	if failure != nil || read.Answer != report.AnswerRead {
+	if failure != nil || read.Kind != report.ResultRead {
 		t.Fatalf("the report doesn't read: %v %v\n%s", failure, read.Refusal, output.String())
 	}
 	return ran{exit: exit, report: read, output: output.String(), errors: errorOutput.String()}

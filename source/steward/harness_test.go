@@ -206,7 +206,7 @@ func readLog(t *testing.T, result ran) report.Result {
 	if failure != nil {
 		t.Fatalf("reading the log: %v", failure)
 	}
-	if read.Answer != report.AnswerRead {
+	if read.Kind != report.ResultRead {
 		t.Fatalf("the report on standard output doesn't read: %v\nstdout:\n%s", read.Refusal, result.stdout)
 	}
 	return read

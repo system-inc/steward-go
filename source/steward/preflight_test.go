@@ -69,7 +69,7 @@ func runPreflight(t *testing.T, root string, variables map[string]string, steps 
 		Now:              func() time.Time { return start.Add(time.Duration(ticks.Add(1)) * time.Millisecond) },
 	})
 	read, failure := report.ReadLog(strings.NewReader(standardOutput.String()), report.ReadOptions{Exit: &exit})
-	if failure != nil || read.Answer != report.AnswerRead {
+	if failure != nil || read.Kind != report.ResultRead {
 		t.Fatalf("the report doesn't read: %v %v\n%s", failure, read.Refusal, standardOutput.String())
 	}
 	ran := firstParentRun{exit: exit, stdout: standardOutput.String(), stderr: standardError.String()}

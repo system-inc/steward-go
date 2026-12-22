@@ -168,7 +168,7 @@ func runOneStep(t *testing.T, root string, variables map[string]string, tools *d
 		Tools:              tools.runner(),
 		TemporaryDirectory: temporary,
 	})
-	if read, failure := report.ReadLog(strings.NewReader(standardOutput.String()), report.ReadOptions{Exit: &exit}); failure != nil || read.Answer != report.AnswerRead {
+	if read, failure := report.ReadLog(strings.NewReader(standardOutput.String()), report.ReadOptions{Exit: &exit}); failure != nil || read.Kind != report.ResultRead {
 		t.Fatalf("the report doesn't read: %v %v\n%s", failure, read.Refusal, standardError.String())
 	}
 	return exit, standardError.String()

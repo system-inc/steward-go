@@ -1,5 +1,5 @@
 {
-    "answer": "Refused",
+    "kind": "Refused",
     "reason": "ValueNotInSet",
     "object": 7,
     "field": "value",

@@ -1,5 +1,5 @@
 {
-    "answer": "Refused",
+    "kind": "Refused",
     "reason": "FieldPastBound",
     "object": 2,
     "field": "commands.Verify.steps.0.description",

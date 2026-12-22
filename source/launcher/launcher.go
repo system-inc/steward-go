@@ -164,7 +164,7 @@ func checkDescribe(ran launchRun) []Problem {
 	case failure != nil:
 		problems = append(problems, Problem{Check: CheckDescribe, Message: fmt.Sprintf(
 			"%s printed no report that reads on standard output: %v", line, failure)})
-	case read.Answer == report.AnswerRefused:
+	case read.Kind == report.ResultRefused:
 		problems = append(problems, Problem{Check: CheckDescribe, Message: fmt.Sprintf(
 			"%s printed no report that reads on standard output: %v", line, read.Refusal)})
 	case read.Outcome != report.OutcomePassed:

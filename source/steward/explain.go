@@ -43,7 +43,7 @@ func describeReportAt(words *strings.Builder, path string, workingDirectory stri
 	}
 	// Reading from memory can't fail; a report that doesn't read is an answer, not an error.
 	result, _ := read(bytes.NewReader(text), report.ReadOptions{})
-	if result.Answer == report.AnswerRefused {
+	if result.Kind == report.ResultRefused {
 		describeRefusal(words, path, result.Refusal)
 		return false
 	}
