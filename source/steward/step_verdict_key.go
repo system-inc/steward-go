@@ -73,6 +73,10 @@ type StepVerdictSources struct {
 	// Tree is what the tree held beside each repository's HEAD commit as the run read it (treeAgainstHead), which
 	// every step verdict the run keeps names. Empty is Unknown.
 	Tree StepVerdictTree
+	// ReadTree reads Tree again as it is now, bounded ending with the command's deadline. A generator judged on a commit
+	// is keyed only when it says Committed after the key's files were read, since an edit saved between the run's first
+	// look and that read would else be keyed as the commit's. Nil says Unknown.
+	ReadTree func(bounded context.Context) StepVerdictTree
 	// GoEnvironment is what `go env` says of each of goEnvironmentNames, run from the root with the run's variables.
 	GoEnvironment map[string]string
 	// Roots are the root as go may spell it, as handed and with its links resolved, by which `go env GOWORK` names a
@@ -212,14 +216,21 @@ func stepKeyLines(step Step, sources stepKeySources, value func(name string) (st
 		}
 		lines = append(lines, "variable "+name+" "+jsonText(read))
 	}
-	if len(step.Reads.Files) > 0 {
-		for _, file := range sources.read.Files {
-			if slices.ContainsFunc(step.Reads.Files, func(glob string) bool { return globMatches(glob, file) }) {
-				lines = append(lines, "file "+jsonText(file)+" "+sources.digests.digest(file))
-			}
+	return slices.Concat(lines, fileKeyLines(step.Reads.Files, sources), own)
+}
+
+// fileKeyLines are a `file` line for each file of the tree one of globs matches, in the tree's order.
+func fileKeyLines(globs []string, sources stepKeySources) []string {
+	if len(globs) == 0 {
+		return nil
+	}
+	var lines []string
+	for _, file := range sources.read.Files {
+		if globsMatch(globs, file) {
+			lines = append(lines, "file "+jsonText(file)+" "+sources.digests.digest(file))
 		}
 	}
-	return append(lines, own...)
+	return lines
 }
 
 // programDigestOf is what find answers for name, or missing when there is nothing to ask.
@@ -482,6 +493,11 @@ func wholeFolderGlobProblem(glob string) error {
 	return fmt.Errorf("%s names files by %s, and a step that isn't watched declares globs over whole folders, its last part `**`, `*` and an ending such as `*.go`, or `.*`", jsonText(glob), jsonText(last))
 }
 
+// globsMatch says whether any of globs matches file.
+func globsMatch(globs []string, file string) bool {
+	return slices.ContainsFunc(globs, func(glob string) bool { return globMatches(glob, file) })
+}
+
 // globMatches says whether file, relative to the root with forward slashes, matches glob as Node's path.matchesGlob
 // matches one over whole folders: braces offer each of their choices, `**` is any number of folders, `*` any run of a
 // name, and neither `*` nor `**` matches a name starting with a dot, which only a part starting with a dot names.
@@ -621,6 +637,7 @@ func ReadStepVerdictSources(bounded context.Context, root string, variables map[
 	roots := rootsOf(root)
 	sources := StepVerdictSources{
 		Files: files, StoreRoot: storeRoot, StoreIgnored: treeIgnores(bounded, storeRoot, variables, stepVerdictsDirectoryPath), Tree: treeAgainstHead(bounded, root, variables),
+		ReadTree:      func(bounded context.Context) StepVerdictTree { return treeAgainstHead(bounded, root, variables) },
 		GoEnvironment: goEnvironment, Roots: roots, Release: release, ProgramDigest: pathProgramDigest(root, variables["PATH"]),
 		ListFiles: func(bounded context.Context) ([]string, error) { return listTreeFiles(bounded, root, variables) },
 	}

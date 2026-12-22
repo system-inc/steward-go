@@ -112,10 +112,8 @@ func commitJudged(stepContext *Context) (string, error) {
 	if change := stepContext.changeCommitInput(); change != nil {
 		return *change, nil
 	}
-	judgesBase := false
-	switch stepContext.RunReason() {
-	case report.RunReasonWarm, report.RunReasonReleaseCandidate, report.RunReasonLocal:
-		judgesBase = true
+	judgesBase := judgesBaseWithoutChange(stepContext.RunReason())
+	if judgesBase {
 		if base := stepContext.BaseCommit(); base != nil {
 			return *base, nil
 		}
@@ -127,6 +125,16 @@ func commitJudged(stepContext *Context) (string, error) {
 		return "", Refuse(fmt.Sprintf("%s and %s are unset and the checkout's HEAD can't be read, so there is no commit to judge", VariableChangeCommit, VariableBaseCommit))
 	}
 	return "", Refuse(fmt.Sprintf("%s is unset and the checkout's HEAD can't be read, so there is no change to judge", VariableChangeCommit))
+}
+
+// judgesBaseWithoutChange says whether a run for reason that names no change judges STEWARD_BASE_COMMIT itself when that
+// is set: a Warm, a ReleaseCandidate or a Local run of one commit.
+func judgesBaseWithoutChange(reason report.RunReason) bool {
+	switch reason {
+	case report.RunReasonWarm, report.RunReasonReleaseCandidate, report.RunReasonLocal:
+		return true
+	}
+	return false
 }
 
 // stepGitDirectory is the git directory a step reads history from: STEWARD_GIT_REPOSITORY's, or the checkout's when

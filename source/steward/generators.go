@@ -84,6 +84,12 @@ type Generator struct {
 	// costs every submodule's files copied into scratch for this generator on every verify, so only a generator whose
 	// tool reads one sets it, and a pin the history doesn't hold fails the generator.
 	Submodules bool
+
+	// Inputs says what the generator reads, so a green run of it is kept and a later verify or generate whose inputs read
+	// the same replays it. Nil says nothing, and then no generator of the project is kept or replayed, since the
+	// Generated step declares nothing when one of its generators does. A run of the generator's functions that reads a
+	// variable or the commit judged through its Context has that read noted, and needs no line for it here.
+	Inputs *GeneratorInputs
 }
 
 // Generated is what a generator answers: every file it makes, and every file it made once and makes no longer.
@@ -132,8 +138,8 @@ var generatorGrammar = wordGrammar[Generator]{
 	held:            func(generator Generator) []Generator { return generator.Generators },
 	firstWordReason: "which no generator's first word takes",
 	groupProblem: func(group Generator, words string) error {
-		if group.Reads != nil || group.Generate != nil || group.Owns != nil || group.Write != nil || group.InPlace != nil || group.RunTool != nil || group.Submodules {
-			return fmt.Errorf("the project's group %s holds generators and makes nothing itself, so it reads nothing and takes no Generate, Owns, Write, InPlace, RunTool or Submodules", words)
+		if group.Reads != nil || group.Generate != nil || group.Owns != nil || group.Write != nil || group.InPlace != nil || group.RunTool != nil || group.Submodules || group.Inputs != nil {
+			return fmt.Errorf("the project's group %s holds generators and makes nothing itself, so it reads nothing and takes no Generate, Owns, Write, InPlace, RunTool, Submodules or Inputs", words)
 		}
 		return nil
 	},
@@ -182,8 +188,8 @@ func generatorsProblem(generators []Generator) error {
 }
 
 // generatorKindProblem holds one generator to the one way it makes its files: exactly one of Generate, Write and
-// InPlace, Owns beside Write and InPlace, each owned path relative to the root, and RunTool and Submodules only beside
-// InPlace.
+// InPlace, Owns beside Write and InPlace, each owned path relative to the root, RunTool and Submodules only beside
+// InPlace, and each glob of its Inputs over whole folders.
 func generatorKindProblem(generator Generator, words string) error {
 	ways := 0
 	for _, given := range []bool{generator.Generate != nil, generator.Write != nil, generator.InPlace != nil} {
@@ -206,6 +212,13 @@ func generatorKindProblem(generator Generator, words string) error {
 	for _, path := range generator.Owns {
 		if !isRelativePath(path) {
 			return fmt.Errorf("the project's generator %s owns %q, and what a generator owns is relative to the project's root, with no empty, . or .. segment", words, path)
+		}
+	}
+	if generator.Inputs != nil {
+		for _, glob := range generator.Inputs.Files {
+			if problem := wholeFolderGlobProblem(glob); problem != nil {
+				return fmt.Errorf("the project's generator %s declares the files it reads, and %w", words, problem)
+			}
 		}
 	}
 	return nil
@@ -265,7 +278,7 @@ func answer(stepContext *Context, generator Generator, judging bool, use func(ma
 // regular file.
 func madeBy(stepContext *Context, generator Generator) (Generated, error) {
 	if generator.Generate != nil {
-		made, failure := generator.Generate(stepContext)
+		made, failure := generated(stepContext, generator)
 		if failure != nil {
 			return Generated{}, generatorFailedFor(stepContext, failure, "", "")
 		}
@@ -279,7 +292,7 @@ func madeBy(stepContext *Context, generator Generator) (Generated, error) {
 	defer os.RemoveAll(output)
 	var written error
 	if generator.Write != nil {
-		written = generator.Write(stepContext, output)
+		written = writtenBy(stepContext, generator, output)
 	} else {
 		written = writeInPlace(stepContext, generator, output)
 	}
@@ -310,6 +323,18 @@ func madeBy(stepContext *Context, generator Generator) (Generated, error) {
 		}
 	}
 	return made, nil
+}
+
+// generated is what a generator's Generate answers, every value of the run it reads noted against it.
+func generated(stepContext *Context, generator Generator) (Generated, error) {
+	defer stepContext.enterGenerator()()
+	return generator.Generate(stepContext)
+}
+
+// writtenBy is what a generator's Write answers, every value of the run it reads noted against it.
+func writtenBy(stepContext *Context, generator Generator, output string) error {
+	defer stepContext.enterGenerator()()
+	return generator.Write(stepContext, output)
 }
 
 // withRetiredUnderOwns is what a generator that gives Owns answered, with each file under Owns in tree it didn't make
@@ -379,8 +404,10 @@ func generatorFailedFor(stepContext *Context, written error, scratch string, not
 	return &failedGenerator{message: withoutScratch(message) + noted(note), lines: lines}
 }
 
-// runGeneratorTool runs a generator's tool, through the generator's own RunTool when it has one.
+// runGeneratorTool runs a generator's tool, through the generator's own RunTool when it has one, every value of the run
+// that reads noted against the generator.
 func runGeneratorTool(stepContext *Context, generator Generator, tool Tool) (ToolResult, error) {
+	defer stepContext.enterGenerator()()
 	if generator.RunTool != nil {
 		return generator.RunTool(stepContext, tool)
 	}
@@ -466,7 +493,7 @@ func driftMessage(drifted drift, words string) string {
 
 // generatedStep is verify's Generated step, which the library gives every project holding a generator, first in Check.
 func generatedStep(generators []Generator) Step {
-	return Step{Name: GeneratedStepName, Phase: report.PhaseCheck, Description: generatedStepDescription, Run: func(stepContext *Context) error {
+	return Step{Name: GeneratedStepName, Phase: report.PhaseCheck, Description: generatedStepDescription, generators: generators, Run: func(stepContext *Context) error {
 		return judgeGenerators(stepContext, generators)
 	}}
 }
@@ -477,9 +504,26 @@ func generatedStep(generators []Generator) Step {
 // that writes it, at most findingsPerGeneratorBound a generator, and each generator with any is one Failure naming that
 // command. A generator that fails is a Failure naming it, and the next generator still runs, so one run names every
 // drift. The step then answers ErrStepFailed.
+//
+// When every generator says what it reads, each is a unit of the step named by its words: Replayed when a kept green
+// verdict answers its inputs, and otherwise Passed or Failed with why it ran, one that passed noted to be kept once the
+// step passes. A step whose every generator replayed is Replayed (generator_verdicts.go).
 func judgeGenerators(stepContext *Context, generators []Generator) error {
-	anyFailed := false
+	verdicts := stepContext.generatorVerdicts
+	anyFailed, ranAny := false, false
 	for _, listed := range generatorGrammar.listed(generators, nil) {
+		verdict := verdicts.of(listed.words)
+		if verdict.answered() {
+			if failure := stepContext.Unit(report.UnitEnded{Name: listed.words, Outcome: report.StepReplayed}); failure != nil {
+				return failure
+			}
+			continue
+		}
+		ranAny = true
+		began := stepContext.run.environment.Now()
+		stepContext.startGenerator()
+		generatorFailed := false
+		var current Generated
 		judged := answer(stepContext, listed.entry, true, func(made Generated, tree string, note string) error {
 			drifted, failure := driftOf(tree, made)
 			if failure != nil {
@@ -491,6 +535,7 @@ func judgeGenerators(stepContext *Context, generators []Generator) error {
 				}
 			}
 			if len(drifted) == 0 {
+				current = made
 				return nil
 			}
 			named := "named in a Generated finding"
@@ -505,7 +550,7 @@ func judgeGenerators(stepContext *Context, generators []Generator) error {
 				paths[index] = each.path
 			}
 			command := typedGenerate(listed.words)
-			anyFailed = true
+			generatorFailed = true
 			return stepContext.Failure(report.Failure{
 				Message: fmt.Sprintf("%s drifted from what %s makes, %s: run %s, then commit what it writes%s", countedFiles(len(drifted)), command, named, command, noted(note)),
 				Lines:   report.FailureLines(paths),
@@ -514,9 +559,9 @@ func judgeGenerators(stepContext *Context, generators []Generator) error {
 		var failed *failedGenerator
 		switch {
 		case errors.As(judged, &failed) && failed.said:
-			anyFailed = true
+			generatorFailed = true
 		case errors.As(judged, &failed):
-			anyFailed = true
+			generatorFailed = true
 			if failure := stepContext.Failure(report.Failure{
 				Message: fmt.Sprintf("the generator %s failed: %s", listed.words, failed.message),
 				Lines:   failed.lines,
@@ -527,9 +572,31 @@ func judgeGenerators(stepContext *Context, generators []Generator) error {
 		case judged != nil:
 			return judged
 		}
+		anyFailed = anyFailed || generatorFailed
+		if verdict == nil {
+			continue
+		}
+		unit := report.UnitEnded{Name: listed.words, Outcome: report.StepPassed, Seconds: stepContext.run.secondsSince(began), Why: new(verdict.why)}
+		if generatorFailed {
+			unit.Outcome = report.StepFailed
+		}
+		if failure := stepContext.Unit(unit); failure != nil {
+			return failure
+		}
+		switch {
+		case !generatorFailed:
+			verdicts.ranGreen(stepContext, verdict, current)
+		case verdict.found != nil:
+			if failure := stepContext.Failure(generatorKeyTooSmall(verdict)); failure != nil {
+				return failure
+			}
+		}
 	}
-	if anyFailed {
+	switch {
+	case anyFailed:
 		return ErrStepFailed
+	case !ranAny && verdicts != nil:
+		return Replayed()
 	}
 	return nil
 }

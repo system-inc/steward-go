@@ -145,6 +145,9 @@ type Step struct {
 	// may hold more than one step, as a plain and a race detector pass. Empty runs no tests by tier. A step with a tier
 	// is of the Test phase, a Unit or Integration step is verify's, and a WebBrowser or Deployed one is in TestSteps.
 	Tier Tier
+	// generators are the project's generators on the library's Generated step, which keeps and replays each apart
+	// (generator_verdicts.go), nil on every other step.
+	generators []Generator
 }
 
 // Tier is the tier a test step's tests belong to, told apart by where the code under test runs
