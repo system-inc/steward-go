@@ -209,8 +209,14 @@ func TestRunToolStopsAtTheDeadline(t *testing.T) {
 	project.Verify.Deadline = 20 * time.Millisecond
 	result := runCommand(t, project, setup{arguments: []string{"verify"}, tools: fake.runner(), deadline: deadline})
 	expectExit(t, result, 124)
-	if ran := answered(t, seen, result); ran.ExitCode != -1 {
-		t.Errorf("a stopped tool answered %+v", ran)
+	// The run ends as its deadline passes, which may be before the step it cut off hands on what its tool answered.
+	select {
+	case ran := <-seen:
+		if ran.ExitCode != -1 {
+			t.Errorf("a stopped tool answered %+v", ran)
+		}
+	case <-time.After(deadlineGuard):
+		t.Errorf("the step never handed on what its tool answered; the run said:\n%s", result.stderr)
 	}
 }
 
