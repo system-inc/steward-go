@@ -288,13 +288,8 @@ func TestADeployedStepReachesTheDeploymentNamed(t *testing.T) {
 			result := runCommand(t, project, setup{arguments: row.arguments, tools: fake.runner(),
 				variables: map[string]string{"STEWARD_DEPLOYED_ENVIRONMENT": "Production"}})
 			expectExit(t, result, 0)
-			select {
-			case got := <-said:
-				if got != row.said {
-					t.Errorf("the step reaches %q, want %q", got, row.said)
-				}
-			default:
-				t.Fatalf("the step never ran:\n%s", result.stderr)
+			if got := answered(t, said, result); got != row.said {
+				t.Errorf("the step reaches %q, want %q", got, row.said)
 			}
 			commands := fake.commands()
 			if len(commands) != 1 {
