@@ -264,6 +264,13 @@ func (red stoppedAtRed) Error() string {
 // box's gap, writing no Failure, and the package is Skipped. A package read after a red is Skipped too, and a red read
 // in the same go test or before it stands, so a red is never answered as NotNow.
 //
+// Of a green run it says which packages' tests read their module's root folder, which go runs again whenever a file is
+// added there (judgeRootReads): a Finding each, or, in a plan that keeps the list of those that do so on purpose
+// (Plan.RootReaders), a Failure for each that isn't on it and each on it that no longer does, and the run answers an
+// error. It reads the tests' logs, so it has go keep the folder each go test builds in (-work), removes each test
+// binary there as its package ends and the folder as the go test does, unless the plan's Flags ask for -work, when the
+// folders are the caller's.
+//
 // The step's own Context bounds everything: at its deadline every go test is stopped, and RunTests answers the
 // deadline's error. A red answers an error saying it, beside its Failures. A plan that doesn't read answers an error
 // and runs nothing. A run whose every test Go's test cache replayed, at least one test replayed and no unit run, a
@@ -283,6 +290,9 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 	passes, planError := testPasses(plan)
 	if planError == nil {
 		planError = checkBudgets(plan.Budgets, passes)
+	}
+	if planError == nil {
+		planError = checkRootReaders(plan.RootReaders)
 	}
 	if planError == nil && plan.TestCommand != nil {
 		planError = checkTestCommand(stepContext, plan)
@@ -328,6 +338,11 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 
 	runner.mutex.Lock()
 	defer runner.mutex.Unlock()
+	defer func() {
+		for _, stream := range runner.streams {
+			stream.removeWork()
+		}
+	}()
 	// Every package a job was handed and that never reported, in a job the red stopped or one that never started, was
 	// never judged.
 	for _, pass := range passes {
@@ -351,6 +366,11 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 	if !runner.isStoppedHeld() && runner.red == "" {
 		budgetsJudged = runner.judgeBudgets(startLoad)
 	}
+	// Whether a test reads its module's root is judged only of a green run too, since a red one is fixed and run again.
+	var rootsJudged error
+	if !runner.isStoppedHeld() && runner.red == "" {
+		rootsJudged = runner.judgeRootReads()
+	}
 	runs, runIndexes := runner.runs(passes)
 	ran := TestsRan{Runs: runs, Units: []TestUnit{}, Red: runner.red, Passed: runner.tests.passed,
 		Failed: runner.tests.failed, Skipped: runner.tests.skipped, Replayed: runner.testsReplayed,
@@ -369,6 +389,8 @@ func RunTests(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 		return ran, stepContext.Err()
 	case runner.halted != nil:
 		return ran, runner.halted
+	case rootsJudged != nil:
+		return ran, rootsJudged
 	case budgetsJudged != nil:
 		return ran, budgetsJudged
 	case runner.red != "":
@@ -505,17 +527,15 @@ func (runner *testsRunner) runInvocation(job testJob, invocation *testInvocation
 	if invocation.throughCommand {
 		result, runError = runner.runThroughCommand(invocation, stream)
 	} else {
-		variables, unset := runner.plan.Variables, runner.plan.Unset
-		switch {
-		case invocation.shard > 0:
-			variables, unset = shardVariables(runner.plan, invocation.job, len(invocation.sharded.dealt))
-		case invocation.job != nil:
-			variables, unset = jobVariables(runner.plan, invocation.job)
+		variables, unset := runner.environmentOf(invocation)
+		arguments := invocation.arguments
+		if runner.plan.keepsWork() {
+			arguments = withWork(arguments)
 		}
 		result, runError = runner.stepContext.RunTool(steward.Tool{
 			Name:           "go",
 			UnderTest:      true,
-			Arguments:      invocation.arguments,
+			Arguments:      arguments,
 			Directory:      runner.plan.Directory,
 			StandardOutput: stream,
 			Variables:      variables,
@@ -524,6 +544,7 @@ func (runner *testsRunner) runInvocation(job testJob, invocation *testInvocation
 		})
 	}
 	stream.flush()
+	stream.takeLogs()
 
 	runner.mutex.Lock()
 	defer runner.mutex.Unlock()
@@ -588,6 +609,18 @@ func (runner *testsRunner) runInvocation(job testJob, invocation *testInvocation
 		Rerun:   new(jobAssignments(invocation) + runner.command(slices.Clone(invocation.arguments))),
 	})
 	runner.stopAtRed(message)
+}
+
+// environmentOf is what a go test on the account's own go is handed over the run's environment: the plan's variables and
+// those it unsets, with a shard's or a test job's own.
+func (runner *testsRunner) environmentOf(invocation *testInvocation) (map[string]string, []string) {
+	switch {
+	case invocation.shard > 0:
+		return shardVariables(runner.plan, invocation.job, len(invocation.sharded.dealt))
+	case invocation.job != nil:
+		return jobVariables(runner.plan, invocation.job)
+	}
+	return runner.plan.Variables, runner.plan.Unset
 }
 
 // stopAtRed keeps reason as the run's red, when it is the first, and stops the run there: every go test still running
@@ -734,6 +767,8 @@ type invocationStream struct {
 	modulePackages []string
 	moduleMissing  string
 	moduleLines    []string
+	// work is the folder the go test builds in, when go keeps it.
+	work keptWork
 	// wentRed is true once a package or shard of this go test failed and wrote its Failures, so its go test's failing
 	// exit is that red's, which --all reads to its end.
 	wentRed bool
@@ -778,14 +813,20 @@ func (stream *invocationStream) flush() {
 // reads nothing more. Under --all a red stops nothing, so every line is read as any before the red was.
 func (stream *invocationStream) readLine(line []byte) {
 	stream.kept.Write(line)
+	stream.noteWork(line)
+	var event testEvent
+	// go test -json writes only events on standard output, and anything else there is no event to read.
+	isEvent := json.Unmarshal(line, &event) == nil
+	// A package that ended is done with its binary, whatever stopped the run since.
+	if isEvent && event.Test == "" && event.Package != "" && slices.Contains([]string{"pass", "fail", "skip"}, event.Action) {
+		stream.removeBinary(event.Package)
+	}
 	runner := stream.runner
 	afterRed := runner.isStoppedHeld()
 	if afterRed && (runner.red == "" || runner.halted != nil || runner.stepContext.Err() != nil) {
 		return
 	}
-	var event testEvent
-	// go test -json writes only events on standard output, and anything else there is no event to read.
-	if json.Unmarshal(line, &event) != nil {
+	if !isEvent {
 		return
 	}
 	if event.Action == "build-output" {

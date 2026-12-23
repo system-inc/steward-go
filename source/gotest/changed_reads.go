@@ -78,6 +78,8 @@ type TreeRead struct {
 	Kind string
 	// Path is the path named from the tree's root with forward slashes, `.` for the root itself.
 	Path string
+	// Line is the log's own line, its path as the test named it.
+	Line string
 }
 
 // TreeReads is each open and stat log, a package's test log (TestReads), holds whose path is in the tree under test at
@@ -119,7 +121,7 @@ func TreeReads(log []string, directory string, root string) []TreeRead {
 			continue
 		}
 		if relative, inTree := within(readPath); inTree {
-			reads = append(reads, TreeRead{Kind: kind, Path: relative})
+			reads = append(reads, TreeRead{Kind: kind, Path: relative, Line: line})
 		}
 	}
 	return reads

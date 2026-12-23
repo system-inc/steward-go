@@ -82,9 +82,12 @@ type fakeAnswer struct {
 
 // askedOfGo are the arguments a step asked go for, read from those a fake go was handed. steward.RunTool hands every go
 // marked UnderTest -trimpath right after a subcommand that builds, and every go this package runs is marked UnderTest,
-// so a subcommand that builds without it is an error, and with it the flag is taken out, leaving the step's own.
+// so a subcommand that builds without it is an error, and with it the flag is taken out, leaving the step's own. The
+// -work RunTests has a go test keep its folder with is taken out too, and root_reads_test.go holds when it is there.
 func askedOfGo(arguments []string) ([]string, error) {
 	switch {
+	case len(arguments) > 2 && arguments[1] == "-trimpath" && arguments[2] == workFlag:
+		return slices.Delete(slices.Clone(arguments), 1, 3), nil
 	case len(arguments) > 1 && arguments[1] == "-trimpath":
 		return slices.Delete(slices.Clone(arguments), 1, 2), nil
 	case len(arguments) > 0 && slices.Contains([]string{"build", "install", "list", "run", "test", "vet"}, arguments[0]):

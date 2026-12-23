@@ -412,6 +412,43 @@ func TestOutsideModuleRefusesADirectoryInsideTheModule(t *testing.T) {
 	}
 }
 
+// TestOutsideModuleNeverStatsTheModulesRoot watches every path OutsideModule stats, for a directory outside the module,
+// one inside it and a link into it: none is the module's root, whose stat Go's test cache keys on its entries, so a new
+// file there would rerun every test that calls it.
+func TestOutsideModuleNeverStatsTheModulesRoot(t *testing.T) {
+	t.Parallel()
+	here, workingDirectoryError := os.Getwd()
+	if workingDirectoryError != nil {
+		t.Fatal(workingDirectoryError)
+	}
+	// Two folders above this package's, read by its go.mod, so this test never stats the root either.
+	moduleFile, statError := os.Stat(filepath.Join(here, "..", "..", "go.mod"))
+	if statError != nil {
+		t.Fatal(statError)
+	}
+	outside := t.TempDir()
+	directories := []string{outside, here}
+	if link := filepath.Join(outside, "link"); os.Symlink(here, link) == nil {
+		directories = append(directories, link)
+	}
+	for _, directory := range directories {
+		statted := []string{}
+		watched := osReads
+		watched.stat = func(path string) (fs.FileInfo, error) {
+			statted = append(statted, path)
+			// The root is known by the go.mod in it, so nothing here has to stat it to know it.
+			if information, failure := os.Stat(path + string(filepath.Separator) + "go.mod"); failure == nil && os.SameFile(information, moduleFile) {
+				t.Errorf("OutsideModule of %s statted the module's root, as %s", directory, path)
+			}
+			return os.Stat(path)
+		}
+		_ = stopped(func(stopping stoppingTest) { outsideModule(stopping, directory, watched) }, t)
+		if len(statted) < 3 {
+			t.Errorf("OutsideModule of %s statted %q, so this case watched nothing", directory, statted)
+		}
+	}
+}
+
 // TestAModuleCachesGoModBringsNoGoSum brings the go.sum beside a module's own go.mod, and none beside a module cache's
 // `<version>.mod`, since its download directory never holds one and an open of it would read a path no module has.
 func TestAModuleCachesGoModBringsNoGoSum(t *testing.T) {

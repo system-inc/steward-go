@@ -169,27 +169,12 @@ func TestLogs(folder string, logNames ...string) (TestLogsRead, error) {
 		logs = append(logs, named...)
 	}
 	for _, log := range logs {
-		configuration, configurationError := os.ReadFile(filepath.Join(filepath.Dir(log), "importcfg.link"))
-		if configurationError != nil {
-			return TestLogsRead{}, configurationError
-		}
-		tested := ""
-		for line := range strings.SplitSeq(string(configuration), "\n") {
-			name, _, found := strings.Cut(strings.TrimPrefix(line, "packagefile "), "=")
-			if !found || !strings.HasPrefix(line, "packagefile ") {
-				continue
-			}
-			if path, isMain := strings.CutSuffix(name, ".test"); isMain {
-				tested = path
-				break
-			}
+		tested, lines, contents, logError := readTestLog(log)
+		if logError != nil {
+			return TestLogsRead{}, logError
 		}
 		if tested == "" {
 			continue
-		}
-		contents, logError := os.ReadFile(log)
-		if logError != nil {
-			return TestLogsRead{}, logError
 		}
 		directory := filepath.Base(filepath.Dir(filepath.Dir(log)))
 		// A link to a directory is no directory to ReadDir, and the glob follows it all the same.
@@ -197,15 +182,52 @@ func TestLogs(folder string, logNames ...string) (TestLogsRead, error) {
 			reads[directory] = map[string][]string{}
 			measures[directory] = map[string][]LogMeasure{}
 		}
-		reads[directory][tested] = append(reads[directory][tested], LogHeaderLine)
-		for line := range strings.SplitSeq(string(contents), "\n") {
-			if line != "" && !strings.HasPrefix(line, "#") {
-				reads[directory][tested] = append(reads[directory][tested], line)
-			}
-		}
+		reads[directory][tested] = append(reads[directory][tested], lines...)
 		measures[directory][tested] = append(measures[directory][tested], measureOf(log, contents, roots))
 	}
 	return TestLogsRead{Reads: reads, Measures: measures}, nil
+}
+
+// linkConfigurationName is the file go writes beside a test binary it links, naming the packages it links it from.
+const linkConfigurationName = "importcfg.link"
+
+// testedPackage is the import path of the package a test binary tests, as configuration, the importcfg.link beside it,
+// names the link's main, `<import path>.test`, or empty when it names none.
+func testedPackage(configuration string) (string, error) {
+	contents, failure := os.ReadFile(configuration)
+	if failure != nil {
+		return "", failure
+	}
+	for line := range strings.SplitSeq(string(contents), "\n") {
+		name, _, found := strings.Cut(strings.TrimPrefix(line, "packagefile "), "=")
+		if !found || !strings.HasPrefix(line, "packagefile ") {
+			continue
+		}
+		if path, isMain := strings.CutSuffix(name, ".test"); isMain {
+			return path, nil
+		}
+	}
+	return "", nil
+}
+
+// readTestLog reads one test log: the import path of the package it tested (testedPackage), empty when nothing names
+// it; its lines after a LogHeaderLine of its own; and its bytes as they are.
+func readTestLog(log string) (tested string, lines []string, contents []byte, failure error) {
+	tested, failure = testedPackage(filepath.Join(filepath.Dir(log), linkConfigurationName))
+	if failure != nil || tested == "" {
+		return "", nil, nil, failure
+	}
+	contents, failure = os.ReadFile(log)
+	if failure != nil {
+		return "", nil, nil, failure
+	}
+	lines = []string{LogHeaderLine}
+	for line := range strings.SplitSeq(string(contents), "\n") {
+		if line != "" && !strings.HasPrefix(line, "#") {
+			lines = append(lines, line)
+		}
+	}
+	return tested, lines, contents, nil
 }
 
 // JoinedLogs is every package's test log from runs, read from reads (TestReads) by each run's work directory, each
