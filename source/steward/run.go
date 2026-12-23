@@ -134,7 +134,7 @@ type commandRun struct {
 	replayedFrom string
 	// verdictToKeep is the verdict this verify keeps once it ends Passed, its report whole, nil when it keeps none.
 	verdictToKeep *verdictToKeep
-	// judgedCommit is the commit the run judges, the change commit or the checkout's HEAD, nil when it can't be named,
+	// judgedCommit is the commit the run judges (judgedCommitOf), nil when it can't be named,
 	// and then no step verdict is kept, since a kept verdict names the run it came from by its commit.
 	judgedCommit *string
 	// stepVerdicts is how the run keeps and replays step verdicts, read on the first step that declares what it reads
@@ -413,7 +413,7 @@ func (run *commandRun) execute() report.Outcome {
 	if _, changeCommitSet := run.environment.variable(VariableChangeCommit); !changeCommitSet {
 		commit = readHead(run.environment.WorkingDirectory)
 	}
-	run.judgedCommit = commit
+	run.judgedCommit = judgedCommitOf(run.environment, inputs)
 	// Begin names the run reason the runner set, so a preview's report never reads as an integration's. One the inputs
 	// couldn't be read for is named nowhere, as the base isn't, since the inputs read in its place are none.
 	var runReason *report.RunReason

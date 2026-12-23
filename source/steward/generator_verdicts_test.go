@@ -241,13 +241,14 @@ func withoutTables(keeper steward.StepVerdictKeeper) steward.StepVerdictKeeper {
 	unlisted := func(files []string) []string {
 		return slices.DeleteFunc(files, func(file string) bool { return strings.HasPrefix(file, "tables/") })
 	}
-	return steward.StepVerdictKeeper{Read: func(bounded context.Context, root string, variables map[string]string) (steward.StepVerdictSources, error) {
-		sources, failure := keeper.Read(bounded, root, variables)
+	return steward.StepVerdictKeeper{Read: func(bounded context.Context, root string, variables map[string]string, history steward.TreeHistory) (steward.StepVerdictSources, error) {
+		sources, failure := keeper.Read(bounded, root, variables, history)
 		sources.Files = unlisted(sources.Files)
 		list := sources.ListFiles
-		sources.ListFiles = func(bounded context.Context) ([]string, error) {
-			files, failure := list(bounded)
-			return unlisted(files), failure
+		sources.ListFiles = func(bounded context.Context) (steward.TreeFiles, error) {
+			again, failure := list(bounded)
+			again.Files = unlisted(again.Files)
+			return again, failure
 		}
 		return sources, failure
 	}}

@@ -95,11 +95,14 @@ func walkedFiles(root string) ([]string, error) {
 // same way, the tree beside its commits as tree.tree says, go's facts for a darwin arm64 machine with cgo off and no
 // workspace, steward/main.go's package as its build, and git found on the path at a fixed digest.
 func (tree *stepVerdictTree) keeper() steward.StepVerdictKeeper {
-	return steward.StepVerdictKeeper{Read: func(_ context.Context, root string, _ map[string]string) (steward.StepVerdictSources, error) {
+	return steward.StepVerdictKeeper{Read: func(_ context.Context, root string, _ map[string]string, _ steward.TreeHistory) (steward.StepVerdictSources, error) {
 		files, walked := walkedFiles(root)
 		module := "."
 		return steward.StepVerdictSources{
-			Files: files, ListFiles: func(context.Context) ([]string, error) { return walkedFiles(root) },
+			TreeFiles: steward.TreeFiles{Files: files}, ListFiles: func(context.Context) (steward.TreeFiles, error) {
+				again, failure := walkedFiles(root)
+				return steward.TreeFiles{Files: again}, failure
+			},
 			StoreRoot: tree.storeRoot, StoreIgnored: tree.ignored, Tree: tree.tree, Roots: []string{root}, Release: "25.2.0",
 			GoEnvironment: map[string]string{
 				"GOVERSION": "go1.27.4", "GOOS": "darwin", "GOARCH": "arm64", "CGO_ENABLED": "0", "GOARM64": "v8.0",
@@ -1165,7 +1168,7 @@ func TestTheStewardsBuildIsTheToolLinesPackage(t *testing.T) {
 	checkout.write(checkout.directory, "internal/stray/stray.go", "package stray\n\nfunc Run() {}\n")
 	checkout.commit(checkout.directory)
 
-	read, failure := steward.ReadStepVerdictSources(t.Context(), checkout.directory, checkout.variables)
+	read, failure := steward.ReadStepVerdictSources(t.Context(), checkout.directory, checkout.variables, steward.TreeHistory{})
 	if failure != nil {
 		t.Fatal(failure)
 	}
