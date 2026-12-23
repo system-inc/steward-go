@@ -13,19 +13,20 @@ import (
 // forwardingLaunch is a launch that runs as `go tool` runs a module's tool: it starts the steward, here a sleep, as a
 // child, passes `SIGTERM` on to it, and ends once the child has. On a `SIGTERM` it writes `forwarded` to the file
 // forwarded beside the fake go's own folder, only after the child it signalled has ended.
-const forwardingLaunch = `sleep 120 &
+const forwardingLaunch = `trap 'kill -TERM "$child"; wait "$child"; echo forwarded >> "$(dirname "$0")/../forwarded"; exit 143' TERM
+	sleep 120 &
 	child=$!
-	trap 'kill -TERM "$child"; wait "$child"; echo forwarded >> "$(dirname "$0")/../forwarded"; exit 143' TERM
 	wait "$child"`
 
 // A launch stopped at the bound is sent `SIGTERM` first, which `go tool` passes on to the steward it runs, so the
 // steward ends with go rather than outliving it as go's orphan. Each of the check's four launches, stopped at the
-// bound, leaves `forwarded` once: its child had ended before the launch did.
+// bound, leaves `forwarded` once: its child had ended before the launch did. The bound is on the machine's own clock, and
+// long enough that a busy machine has the launch's shell running and its trap set before the stop comes.
 func TestALaunchStoppedAtTheBoundEndsWhatItStarted(test *testing.T) {
 	test.Parallel()
 	repository := writeFakeRepository(test, forwardingLaunch, toolGoMod)
-	problems := repository.check(test, Options{RunBound: 300 * time.Millisecond})
-	if len(problems) != 4 || !strings.Contains(problems[0].Message, "didn't end within 0.3 seconds, and was stopped") {
+	problems := repository.check(test, Options{RunBound: 2 * time.Second})
+	if len(problems) != 4 || !strings.Contains(problems[0].Message, "didn't end within 2 seconds, and was stopped") {
 		test.Errorf("want each of the 4 launches stopped at the bound: %+v", problems)
 	}
 	forwarded, failure := os.ReadFile(filepath.Join(filepath.Dir(repository.launched), "forwarded"))

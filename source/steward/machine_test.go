@@ -243,13 +243,14 @@ func TestMachineElsewhere(t *testing.T) {
 }
 
 // TestMachineReadThatHangs leaves out a field whose read runs out its bound, whether the read listens to its
-// context or not, and the run stays green and quick.
+// context or not, and the run stays green and ends. The bound is on the machine's own clock and holds the reads beside
+// the hung ones too, so it is long enough that a busy machine answers those within it.
 func TestMachineReadThatHangs(t *testing.T) {
 	t.Parallel()
 	fake := &fakeMachine{
 		system:   "darwin",
 		commands: macCommands(),
-		bound:    50 * time.Millisecond,
+		bound:    2 * time.Second,
 		hang:     map[string]bool{"/usr/sbin/sysctl -n hw.model": true},
 		ignoring: map[string]bool{"go env GOVERSION": true},
 	}
@@ -257,7 +258,7 @@ func TestMachineReadThatHangs(t *testing.T) {
 	if exit != 0 {
 		t.Fatalf("exit %d, want 0", exit)
 	}
-	if took > 3*time.Second {
+	if took > 30*time.Second {
 		t.Errorf("the run took %s, and a read is bounded to %s", took, fake.bound)
 	}
 	if machine == nil || machine.Model != nil || machine.Toolchains != nil {

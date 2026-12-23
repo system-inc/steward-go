@@ -106,7 +106,7 @@ func TestRunTool(t *testing.T) {
 	tool := steward.Tool{Name: "go", Arguments: []string{"vet", "./..."}, Directory: "go/steward", StandardOutput: &standardOutput}
 	result := runCommand(t, toolProject(tool, seen), setup{arguments: []string{"verify"}, directory: directory, tools: fake.runner()})
 	expectExit(t, result, 0)
-	ran := <-seen
+	ran := answered(t, seen, result)
 
 	commands := fake.commands()
 	if len(commands) != 1 || commands[0].Path != "/fake/bin/go" || !slices.Equal(commands[0].Arguments, []string{"vet", "./..."}) ||
@@ -143,7 +143,7 @@ func TestRunToolKeepsBothStreams(t *testing.T) {
 	seen := make(chan steward.ToolResult, 1)
 	result := runCommand(t, toolProject(steward.Tool{Name: "go", Arguments: []string{"run", "."}}, seen), setup{arguments: []string{"verify"}, tools: fake.runner()})
 	expectExit(t, result, 0)
-	ran := <-seen
+	ran := answered(t, seen, result)
 	if string(ran.Output) != "first\nsecond\nthird\n" || ran.Failed() {
 		t.Errorf("result %+v, output %q", ran, ran.Output)
 	}
@@ -173,7 +173,7 @@ func TestRunToolKeepsTheEndOfItsOutput(t *testing.T) {
 	seen := make(chan steward.ToolResult, 1)
 	result := runCommand(t, toolProject(steward.Tool{Name: "go", Arguments: []string{"test", "./..."}}, seen), setup{arguments: []string{"verify"}, tools: fake.runner()})
 	expectExit(t, result, 0)
-	ran := <-seen
+	ran := answered(t, seen, result)
 	if len(ran.Output) != steward.ToolOutputKept || ran.OutputCut == 0 {
 		t.Fatalf("kept %d bytes with %d cut, want %d kept", len(ran.Output), ran.OutputCut, steward.ToolOutputKept)
 	}
@@ -193,7 +193,10 @@ func TestRunToolKeepsTheEndOfItsOutput(t *testing.T) {
 // step that ran it times out.
 func TestRunToolStopsAtTheDeadline(t *testing.T) {
 	t.Parallel()
+	// The deadline passes only once the tool is running, so a busy machine can't spend it before the step starts.
+	deadline := &testDeadline{}
 	fake := &fakeTools{does: func(cancel context.Context, _ steward.ToolCommand) (steward.ToolExit, error) {
+		deadline.pass()
 		select {
 		case <-cancel.Done():
 			return steward.ToolExit{Code: -1}, nil
@@ -204,9 +207,9 @@ func TestRunToolStopsAtTheDeadline(t *testing.T) {
 	seen := make(chan steward.ToolResult, 1)
 	project := toolProject(steward.Tool{Name: "go", Arguments: []string{"test", "./..."}}, seen)
 	project.Verify.Deadline = 20 * time.Millisecond
-	result := runCommand(t, project, setup{arguments: []string{"verify"}, tools: fake.runner()})
+	result := runCommand(t, project, setup{arguments: []string{"verify"}, tools: fake.runner(), deadline: deadline})
 	expectExit(t, result, 124)
-	if ran := <-seen; ran.ExitCode != -1 {
+	if ran := answered(t, seen, result); ran.ExitCode != -1 {
 		t.Errorf("a stopped tool answered %+v", ran)
 	}
 }
@@ -245,10 +248,10 @@ func TestRunToolStopsWhenItsStopEnds(t *testing.T) {
 	}))
 	result := runCommand(t, project, setup{arguments: []string{"verify"}, tools: fake.runner()})
 	expectExit(t, result, 1)
-	if failure := <-finished; failure != nil {
+	if failure := answered(t, finished, result); failure != nil {
 		t.Errorf("the tool that finished before its Stop ended answered %v", failure)
 	}
-	if failure := <-stopped; !errors.Is(failure, sibling) {
+	if failure := answered(t, stopped, result); !errors.Is(failure, sibling) {
 		t.Errorf("the stopped tool answered %v, not its Stop's cause", failure)
 	}
 }
@@ -277,7 +280,7 @@ func TestRunToolCouldNotStart(t *testing.T) {
 	result := runCommand(t, toolProject(steward.Tool{Name: "go"}, seen), setup{arguments: []string{"verify"}, tools: fake.runner()})
 	expectExit(t, result, 1)
 	expectReport(t, readLog(t, result), "Begin Verify", "Started Vet", "Failure Vet: go couldn't be run: exec format error", "Ended Vet Failed", "End Failed")
-	<-seen
+	_ = answered(t, seen, result)
 }
 
 // TestRunToolVariables hands a tool the run's own variables with the tool's set over them and its unset taken
@@ -330,7 +333,7 @@ func TestRunToolRefusesAVariableSetAndUnset(t *testing.T) {
 	if len(fake.commands()) != 0 {
 		t.Errorf("ran %v", fake.commands())
 	}
-	<-seen
+	_ = answered(t, seen, result)
 }
 
 // TestRunToolStandardInput hands a tool the input its step gives, and an empty one when the step gives none.
@@ -358,7 +361,7 @@ func TestRunToolStandardInput(t *testing.T) {
 		seen := make(chan steward.ToolResult, 1)
 		result := runCommand(t, toolProject(steward.Tool{Name: "gofmt", StandardInput: given.input}, seen), setup{arguments: []string{"verify"}, tools: fake.runner()})
 		expectExit(t, result, 0)
-		if ran := <-seen; ran.Failed() {
+		if ran := answered(t, seen, result); ran.Failed() {
 			t.Errorf("given %q, the tool was handed no reader", given.want)
 		}
 		mutex.Lock()
@@ -406,7 +409,7 @@ func TestRunToolNamesHeldOutput(t *testing.T) {
 	tool := steward.Tool{Name: "go", Arguments: []string{"vet", "./..."}, HeldOutputBound: 5 * time.Millisecond}
 	result := runWithin(t, deadlineGuard, toolProject(tool, seen), setup{arguments: []string{"verify"}, tools: fake.runner()})
 	expectExit(t, result, 0)
-	ran := <-seen
+	ran := answered(t, seen, result)
 	message := "go exited, and something it started still held its output open, so the steward stopped waiting and kept what was said until then"
 	if !ran.HeldOutput || ran.ExitCode != 1 || string(ran.Output) != "vet: one finding\n" || ran.HeldOutputMessage() != message {
 		t.Errorf("result %+v, output %q", ran, ran.Output)
@@ -434,7 +437,7 @@ func TestRunToolWaitsForOutputWithinTheBound(t *testing.T) {
 	seen := make(chan steward.ToolResult, 1)
 	result := runWithin(t, deadlineGuard, toolProject(steward.Tool{Name: "go"}, seen), setup{arguments: []string{"verify"}, tools: fake.runner()})
 	expectExit(t, result, 0)
-	ran := <-seen
+	ran := answered(t, seen, result)
 	if ran.HeldOutput || string(ran.Output) != "said after it exited\n" || ran.HeldOutputMessage() != "" {
 		t.Errorf("result %+v, output %q", ran, ran.Output)
 	}
@@ -469,7 +472,7 @@ func TestRunToolHandsFilesAtTheirPlaces(t *testing.T) {
 	}
 	result := runWithin(t, deadlineGuard, toolProject(tool, seen), setup{arguments: []string{"verify"},
 		tools: steward.FromProcess().Tools})
-	ran := <-seen
+	ran := answered(t, seen, result)
 	expectExit(t, result, 0)
 	if closeError := writer.Close(); closeError != nil {
 		t.Fatal(closeError)
@@ -505,7 +508,7 @@ func TestRunToolProcessHeldOutput(t *testing.T) {
 	began := time.Now()
 	result := runWithin(t, deadlineGuard, toolProject(tool, seen), setup{arguments: []string{"verify"}, directory: directory, tools: steward.FromProcess().Tools})
 	elapsed := time.Since(began)
-	ran := <-seen
+	ran := answered(t, seen, result)
 	t.Cleanup(func() {
 		// The temporary directory is removed after this, so the subshell's mark is waited for first.
 		marked := time.Now().Add(deadlineGuard)

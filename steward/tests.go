@@ -43,6 +43,9 @@ type packageResult struct {
 	seconds float64
 }
 
+// panicLinesKept is how many of a panicked process's first lines its Failure holds, as many lines as a report keeps.
+const panicLinesKept = 30
+
 // testKey names one test of one package.
 type testKey struct {
 	importPath string
@@ -70,8 +73,8 @@ func (ended *testsEnded) add(other testsEnded) {
 // command that runs its package's tests again alone (rerunLine). The modules and their packages are those
 // gotest.ListPackages lists, the modules Build and Vet judge, so one a go.work adds is tested too, and each module's
 // tests run from its own directory, as theirs do. The run stops at the first
-// module whose tests failed, each package of every module after it a Skipped Unit saying so, unless it was given --all,
-// which tests every module, so one run says all there is to fix. Its tests are counted under the four standard counts
+// module whose tests failed, each package of every module after it a Skipped Unit saying so, unless it was given --all or
+// names its packages, when it tests every module it was asked for, so one run says all there is to fix. Its tests are counted under the four standard counts
 // (steward.Context.TestsEnded) as gotest.RunTests counts them: every test that passed, failed or was skipped, a subtest
 // and the test holding it each one, of every package that ran, and of every package go's test cache replayed each test
 // its kept run passed as replayed, and each package that ran is said with its seconds. A test of the unit tier naming
@@ -105,7 +108,7 @@ func runTests(stepContext *steward.Context) error {
 		}
 		ran.add(moduleRan)
 		units = append(units, moduleUnits...)
-		stopped = failed && !stepContext.All()
+		stopped = failed && !stepContext.RunsPastFailure()
 	}
 	return stepContext.TestsEnded(steward.TestsEnded{Passed: ran.passed, Failed: ran.failed, Skipped: ran.skipped, Replayed: ran.replayed, Units: units})
 }
@@ -221,6 +224,9 @@ func testModule(stepContext *steward.Context, root string, module gotest.ModuleP
 	packageOutput := map[string][]string{}
 	testOutput := map[testKey][]string{}
 	var failedTests []testKey
+	// panics are each package's lines from the first that says its process panicked, whichever test go files them under: a
+	// test binary past its timeout panics naming the tests still running, and no test then ends as failed.
+	panics := map[string][]string{}
 	// ended are each package's tests by how each ended, counted once the package is known to have run.
 	ended := map[string]*testsEnded{}
 	scanner := bufio.NewScanner(&events)
@@ -234,6 +240,9 @@ func testModule(stepContext *steward.Context, root string, module gotest.ModuleP
 		}
 		// The report's writer takes the project's root out of each line, as it does of every text.
 		output := strings.TrimRight(event.Output, "\n")
+		if event.Action == "output" && (len(panics[event.Package]) > 0 || strings.HasPrefix(output, "panic: ")) {
+			panics[event.Package] = append(panics[event.Package], output)
+		}
 		switch {
 		case event.Action == "build-output":
 			packageOutput[event.ImportPath] = append(packageOutput[event.ImportPath], output)
@@ -320,10 +329,15 @@ func testModule(stepContext *steward.Context, root string, module gotest.ModuleP
 		}
 		recorded = true
 		where := rootRelative(module.Module, modulePath, tested.name)
+		lines := packageOutput[tested.name]
+		// A panic says what happened in its first lines, and a report keeps a Failure's last.
+		if panicked := panics[tested.name]; len(panicked) > 0 {
+			lines = panicked[:min(len(panicked), panicLinesKept)]
+		}
 		if failure := stepContext.Failure(report.Failure{
 			Where:   new(where),
 			Message: where + " failed outside any test, in its build or its process",
-			Lines:   packageOutput[tested.name],
+			Lines:   lines,
 			Rerun:   new(rerunLine(stepContext, where, goInModule(module.Module, "test", "-race", packageArgument(modulePath, tested.name)))),
 		}); failure != nil {
 			return testsEnded{}, nil, false, failure

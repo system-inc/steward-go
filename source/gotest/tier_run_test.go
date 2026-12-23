@@ -187,7 +187,7 @@ func TestEachTierRunsItsOwnFilesTestsAlone(t *testing.T) {
 }
 
 // TestATiersFailureRerunsAsTheStewardsTest reruns a red package of a tier as `go tool steward test <tier> <package>`,
-// and a test of one tier naming a package runs it alone, while one naming a package that holds none of the tier's
+// and a test of one tier naming a package runs it alone, and naming two runs each past the other's failure, while one naming a package that holds none of the tier's
 // tests is refused, naming it.
 func TestATiersFailureRerunsAsTheStewardsTest(t *testing.T) {
 	t.Parallel()
@@ -215,6 +215,17 @@ func TestATiersFailureRerunsAsTheStewardsTest(t *testing.T) {
 	expectEqual(t, "a test of ./b alone", named.stepSaid()["IntegrationTests"], []string{
 		"count TestsFailed 0", "count TestsPassed 1", "unit " + tiersModule + "/b Passed",
 	})
+
+	// Naming packages asks for each one's verdict, so b, judged in a go test after greet's, runs past greet's failure.
+	both := runTiers(t, root, shared, tiersProject(map[string]string{"TIERS_FAIL": "1"}), "test", "integration", "./greet", "./b")
+	if both.exit != 1 {
+		t.Fatalf("the test of ./greet and ./b exited %d, want 1\n%s", both.exit, both.stderr)
+	}
+	for _, unit := range []string{"unit " + tiersModule + "/greet Failed", "unit " + tiersModule + "/b Passed"} {
+		if said := both.stepSaid()["IntegrationTests"]; !slices.Contains(said, unit) {
+			t.Errorf("a test of ./greet and ./b says %v, want %q among them", said, unit)
+		}
+	}
 
 	for _, arguments := range [][]string{{"test", "unit", "./only"}, {"test", "integration", "./helpers"}} {
 		refused := runTiers(t, root, shared, tiersProject(nil), arguments...)

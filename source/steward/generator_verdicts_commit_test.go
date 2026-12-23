@@ -345,6 +345,36 @@ func TestACheckoutMovedAsGitIsAskedKeysNothing(t *testing.T) {
 		", which isn't the one checked out, so its key can't be read from the checkout")
 }
 
+// TestAGeneratorIsNotKeptOnceTheCheckoutMovedUnderIt moves `HEAD` alone between an InPlace generator's key and its run,
+// as `git reset --soft` does, to a commit whose sources and table differ from the disk's and agree with each other. The
+// generator is judged on that commit and finds no drift, and its green is kept under none of the disk's files.
+func TestAGeneratorIsNotKeptOnceTheCheckoutMovedUnderIt(t *testing.T) {
+	t.Parallel()
+	tree, commit := newCommitTree(t)
+	moved := map[string]committedFile{}
+	for file, content := range commitTreeFiles {
+		moved[file] = content
+	}
+	moved["source/words.txt"], moved["tables/table.txt"] = regular("two\n"), regular("two\n")
+	another := tree.commit("area: two, table and all", moved)
+	project := generatorProject(commitGenerators()["InPlace"])
+	project.Generators = append([]Generator{{Name: "first", Description: "moves the checkout", Inputs: &GeneratorInputs{Files: []string{"steward/**"}},
+		Generate: func(*Context) (Generated, error) {
+			tree.checkOut(another)
+			return Generated{Files: map[string][]byte{"steward/main.go": []byte(commitTreeFiles["steward/main.go"].content)}}, nil
+		}}}, project.Generators...)
+	exit, units, said := tree.run("verify", project, nil, copyWords().runner(), MachineReader{})
+	if exit != 0 || !slices.Equal(units, []string{"first Passed: no kept green run of these inputs", ranForNoVerdict}) {
+		t.Fatalf("exit %d with the units %q\n%s", exit, units, said)
+	}
+	if want := "Generated tables's green verdict isn't kept: the commit checked out is no longer " + commit[:12] + ", which its key was read at\n"; !strings.Contains(said, want) {
+		t.Errorf("the run doesn't say %q:\n%s", want, said)
+	}
+	if kept := keptIn(t, tree.store); len(kept) != 1 {
+		t.Errorf("%d verdicts kept, want the first generator's alone, judged on the disk: %v", len(kept), kept)
+	}
+}
+
 // TestAGeneratorJudgedOnACommitNotCheckedOutIsNeverKept runs a generator judged on a commit other than the checkout's:
 // the change the runner names, or for an InPlace one the base a Warm run judges.
 func TestAGeneratorJudgedOnACommitNotCheckedOutIsNeverKept(t *testing.T) {

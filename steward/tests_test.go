@@ -28,9 +28,11 @@ type moduleTools struct {
 	failing      map[string]string
 	replayed     map[string]bool
 	withoutTests map[string]bool
-	mutex        sync.Mutex
-	tested       []string
-	arguments    [][]string
+	// timedOut names the packages whose process timed out with TestHolds still running, as go test says it.
+	timedOut  map[string]bool
+	mutex     sync.Mutex
+	tested    []string
+	arguments [][]string
 }
 
 func (tools *moduleTools) runner() steward.ToolRunner {
@@ -75,6 +77,15 @@ func (tools *moduleTools) test(module string, arguments []string, output io.Writ
 			_, _ = fmt.Fprintf(output, `{"Action":"skip","Package":%q,"Elapsed":0}`+"\n", importPath)
 			continue
 		}
+		if tools.timedOut[importPath] {
+			_, _ = fmt.Fprintf(output, `{"Action":"run","Package":%q,"Test":"TestHolds"}`+"\n", importPath)
+			for _, line := range append([]string{"panic: test timed out after 10m0s", "\trunning tests:", "\t\tTestHolds (9m58s)"}, make([]string, 40)...) {
+				_, _ = fmt.Fprintf(output, `{"Action":"output","Package":%q,"Test":"TestHolds","Output":%q}`+"\n", importPath, line+"\n")
+			}
+			_, _ = fmt.Fprintf(output, `{"Action":"fail","Package":%q,"Elapsed":600}`+"\n", importPath)
+			exit.Code = 1
+			continue
+		}
 		action := "pass"
 		test := "TestHolds"
 		if failing, found := tools.failing[importPath]; found {
@@ -96,6 +107,39 @@ func (tools *moduleTools) test(module string, arguments []string, output io.Writ
 		_, _ = fmt.Fprintf(output, `{"Action":%q,"Package":%q,"Elapsed":0.2}`+"\n", action, importPath)
 	}
 	return exit
+}
+
+// TestATimedOutPackageSaysWhichTestWasRunning runs the Tests step over a module whose test binary times out: go files the
+// panic under a test still running, which never ends, and the package's Failure says it, naming that test.
+func TestATimedOutPackageSaysWhichTestWasRunning(t *testing.T) {
+	t.Parallel()
+	const library = "github.com/system-inc/steward-go"
+	root := t.TempDir()
+	if failure := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module "+library+"\n\ngo 1.27\n"), 0o644); failure != nil {
+		t.Fatal(failure)
+	}
+	tools := &moduleTools{root: root, packages: map[string][]string{".": {library + "/source/steward"}},
+		timedOut: map[string]bool{library + "/source/steward": true}}
+	single := steward.Project{Name: "steward-go", Verify: &steward.Command{Steps: []steward.Step{{Name: "Tests", Phase: report.PhaseTest, Run: runTests}}}}
+	var standardOutput, standardError bytes.Buffer
+	exit := steward.Run(single, []string{"verify", "--report", "Log"}, steward.Environment{
+		StandardOutput: &standardOutput, StandardError: &standardError, Variables: map[string]string{}, WorkingDirectory: root,
+		Now:   func() time.Time { return time.Date(2026, time.December, 22, 12, 0, 0, 0, time.UTC) },
+		Tools: tools.runner(), TemporaryDirectory: t.TempDir(),
+	})
+	read, failure := report.ReadLog(strings.NewReader(standardOutput.String()), report.ReadOptions{Exit: &exit})
+	if failure != nil || read.Kind != report.ResultRead || exit != 1 {
+		t.Fatalf("exited %d, and the report reads %v %v\n%s", exit, failure, read.Refusal, standardError.String())
+	}
+	for _, each := range read.Objects {
+		if failed, isFailure := each.Object.(report.Failure); isFailure {
+			if len(failed.Lines) < 3 || failed.Lines[0] != "panic: test timed out after 10m0s" || !strings.Contains(failed.Lines[2], "TestHolds (9m58s)") {
+				t.Errorf("the Failure doesn't say which test was running: %q", failed.Lines)
+			}
+			return
+		}
+	}
+	t.Error("the report holds no Failure")
 }
 
 // TestTheTestsOfEveryModuleRun runs the Tests step over a workspace of two modules, the library's at the root and one

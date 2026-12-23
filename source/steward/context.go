@@ -111,11 +111,18 @@ func (stepContext *Context) Flag(name string) (value string, given bool) {
 	return value, given
 }
 
-// All says the run was given --all: a step runs every test it holds past the first that fails, and says every failure,
-// rather than stopping at the first. It is no part of any key, so reading it notes nothing: a green verdict means every
+// All says the run was given --all, which a step hands on to a steward it launches; a step asks RunsPastFailure whether
+// it runs its own tests past the first that fails. It is no part of any key, so reading it notes nothing: a green verdict means every
 // test passed either way.
 func (stepContext *Context) All() bool {
 	return stepContext.run.invocation.all
+}
+
+// RunsPastFailure says whether a step runs every test it holds past the first that fails, and says every failure: the
+// run was given --all, or it named the packages it tests, since naming them asks for each one's verdict
+// (libraries/nexus/source/steward/contract/Commands.md, Arguments, `--all`).
+func (stepContext *Context) RunsPastFailure() bool {
+	return stepContext.All() || len(stepContext.run.invocation.packages) > 0
 }
 
 // Variable reads one of the variables the project declares in Project.Inputs, noting the read, so a verdict kept of
@@ -556,13 +563,14 @@ func (stepContext *Context) Tier() Tier {
 // Packages are the packages `steward test <tier> <package>...` asked the step to run alone, each a directory relative
 // to the root, as `./source/report`, or `.` for the root's own, a `_test.go` file named read as its directory, in the
 // order given; nil runs every package. A step asked for packages keeps and replays no verdict, since a person who names
-// one asked for it to run, and refuses one that holds none of its tier's tests, naming it.
+// one asked for it to run, runs each past another's failure (RunsPastFailure), and refuses one that holds none of its
+// tier's tests, naming it.
 func (stepContext *Context) Packages() []string {
 	return slices.Clone(stepContext.run.invocation.packages)
 }
 
 // DeployedEnvironment is the deployment a Deployed step reaches, as `--environment` named it: Test when none was
-// named, or Staging. Every program the step runs reads it in VariableDeployedEnvironment. A step of any other tier
+// named, Staging or Local. Every program the step runs reads it in VariableDeployedEnvironment. A step of any other tier
 // reaches none, and answers empty.
 func (stepContext *Context) DeployedEnvironment() string {
 	if stepContext.step.Tier != TierDeployed {

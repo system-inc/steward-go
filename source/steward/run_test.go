@@ -631,7 +631,7 @@ func TestReplayNoneReplaysNothing(t *testing.T) {
 	)
 	none := runCommand(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_REPLAY": "None"}})
 	expectExit(t, none, 1)
-	if answer := <-unitAnswers; answer == nil || !strings.Contains(answer.Error(), "STEWARD_REPLAY is None") {
+	if answer := answered(t, unitAnswers, none); answer == nil || !strings.Contains(answer.Error(), "STEWARD_REPLAY is None") {
 		t.Errorf("a Replayed unit under None was answered %v", answer)
 	}
 	expectReport(t, readLog(t, none),
@@ -641,7 +641,7 @@ func TestReplayNoneReplaysNothing(t *testing.T) {
 	)
 	kept := runCommand(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_REPLAY": "Kept"}})
 	expectExit(t, kept, 0)
-	if answer := <-unitAnswers; answer != nil {
+	if answer := answered(t, unitAnswers, kept); answer != nil {
 		t.Errorf("a Replayed unit under Kept was answered %v", answer)
 	}
 	expectReport(t, readLog(t, kept),
@@ -988,7 +988,7 @@ func TestFlagsAndVariables(t *testing.T) {
 		variables: map[string]string{"EXAMPLE_ROOT": "toolchains/example", "HOME": "elsewhere"},
 	})
 	expectExit(t, result, 1)
-	if got := <-seen; got != "shard 3, quick true, root toolchains/example" {
+	if got := answered(t, seen, result); got != "shard 3, quick true, root toolchains/example" {
 		t.Errorf("the step saw %s", got)
 	}
 	expectReport(t, readLog(t, result),
@@ -1038,7 +1038,7 @@ func TestInputsReachTheStep(t *testing.T) {
 		"STEWARD_REPLAY":              "None",
 	}})
 	expectExit(t, result, 0)
-	inputs := <-seen
+	inputs := answered(t, seen, result)
 	if inputs.RunReason != report.RunReasonIntegrated || *inputs.ChangeCommit != exampleCommit || *inputs.Task != "finish the reader" ||
 		string(inputs.PreviousBaseline) != `{"build":41.2}` || *inputs.CacheDirectory != "cache" || inputs.GitRepository != nil ||
 		inputs.ArtifactsDirectory == nil || *inputs.ArtifactsDirectory != "artifacts" ||
@@ -1056,8 +1056,9 @@ func TestInputsReachTheStep(t *testing.T) {
 		seen <- inputsSeen(stepContext)
 		return nil
 	}))
-	expectExit(t, runCommand(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_PREVIOUS_BASELINE": ""}}), 0)
-	if inputs := <-seen; inputs.RunReason != report.RunReasonLocal || inputs.PreviousBaseline != nil || inputs.ChangeCommit != nil ||
+	result = runCommand(t, project, setup{arguments: []string{"verify"}, variables: map[string]string{"STEWARD_PREVIOUS_BASELINE": ""}})
+	expectExit(t, result, 0)
+	if inputs := answered(t, seen, result); inputs.RunReason != report.RunReasonLocal || inputs.PreviousBaseline != nil || inputs.ChangeCommit != nil ||
 		inputs.BaseCommit != nil || inputs.Replay != steward.ReplayKept {
 		t.Errorf("with nothing given the step saw %+v", inputs)
 	}
@@ -1083,7 +1084,7 @@ func TestInputsAreReadOnce(t *testing.T) {
 	)
 	result := runCommand(t, project, setup{arguments: []string{"verify"}, variables: variables})
 	expectExit(t, result, 0)
-	if inputs := <-seen; inputs.BaseCommit == nil || *inputs.BaseCommit != exampleBase || inputs.Replay != steward.ReplayKept || inputs.RunReason != report.RunReasonLocal {
+	if inputs := answered(t, seen, result); inputs.BaseCommit == nil || *inputs.BaseCommit != exampleBase || inputs.Replay != steward.ReplayKept || inputs.RunReason != report.RunReasonLocal {
 		t.Errorf("a later step saw %+v, want the base, the replay and the run reason as the run began", inputs)
 	}
 }
