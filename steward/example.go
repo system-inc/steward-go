@@ -102,7 +102,7 @@ func verifyExample(stepContext *steward.Context) error {
 			Where:   new(exampleDirectory),
 			Message: fmt.Sprintf("the example's own verify failed, exiting %d", result.ExitCode),
 			Lines:   result.Lines(),
-			Rerun:   new(`GOWORK="$PWD/` + exampleWorkspace + `" ` + goInModule(exampleDirectory, arguments...)),
+			Rerun:   new(`GOWORK="$PWD/` + exampleWorkspace + `" ` + shellCommand(append([]string{"go", "-C", exampleDirectory}, arguments...)...)),
 		})
 	}
 	return nil

@@ -346,7 +346,7 @@ func (runner *testsRunner) judgeRootReads() error {
 		switch {
 		case len(reads) > 0 && !listed(importPath):
 			unlisted = append(unlisted, report.Failure{Where: new(importPath), Lines: reads, Message: importPath + "'s tests read their " +
-				"module's root folder, so go runs them again whenever a file is added there. Find what made these lines, often a " +
+				"module's root folder (`" + reads[0] + "`), so go runs them again whenever a file is added there. Find what made these lines, often a " +
 				"path resolved from `/` or a program started at the root, and read a copy or one file by name. If they read it on " +
 				"purpose, name the package in the plan's RootReaders with the reason"})
 		case len(reads) == 0 && listed(importPath) && packages[importPath].whole && !packages[importPath].unlogged:
