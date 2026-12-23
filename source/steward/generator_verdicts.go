@@ -51,6 +51,9 @@ type generatorVerdict struct {
 	replays bool
 	// keeps says whether a green run of it is kept.
 	keeps bool
+	// head is the commit checked out as its key was read, for a generator judged on a commit, nil for one judged on the
+	// disk.
+	head *string
 	// reads are the values of the run the generator's own functions read, which a kept verdict answers only when they
 	// read the same.
 	reads []verdictRead
@@ -164,6 +167,7 @@ func (verdicts *generatorVerdicts) look(bounded context.Context, listed listedGe
 			verdict.lines, verdict.why = nil, problem
 			return checkout
 		}
+		verdict.head = checkout.head
 	}
 	// Generate runs an InPlace tool in the checkout, where files git ignores stand that verify's copy of the commit
 	// lacks, so its green there isn't the green verify would find, and it is looked up and never kept.
@@ -268,14 +272,21 @@ func (verdicts *generatorVerdicts) ranGreen(stepContext *Context, verdict *gener
 
 // keep keeps the verdict of each generator that ran green, while the files its globs match still hold what its key
 // read (filesChangedSinceKeyed), and forgets them, so each is kept once. The tree is listed again once for all of them.
+// One judged on a commit is kept only while the commit its key was read at is still the one checked out: `HEAD` can move
+// with no file on the disk changing, and the generator would then have been judged on another commit than its key names.
 func (verdicts *generatorVerdicts) keep(bounded context.Context) {
 	if verdicts == nil || len(verdicts.green) == 0 {
 		return
 	}
 	run := verdicts.run
 	again := run.listTreeAgain(bounded, verdicts.policy)
+	head := readHead(run.environment.WorkingDirectory)
 	for _, verdict := range verdicts.green {
 		named := GeneratedStepName + " " + verdict.words
+		if verdict.head != nil && (head == nil || *head != *verdict.head) {
+			run.say("%s's green verdict isn't kept: the commit checked out is no longer %s, which its key was read at", plain(named), (*verdict.head)[:12])
+			continue
+		}
 		if why := run.filesChangedSinceKeyed(verdict.files, verdicts.policy, again); why != "" {
 			run.say("%s's green verdict isn't kept: %s", plain(named), why)
 			continue
