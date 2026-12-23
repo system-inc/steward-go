@@ -1,0 +1,5 @@
+{
+    "description": "A Begin naming builtFrom, the commit an older steward was built from: the contract lists no such field, so the reader refuses it.",
+    "form": "File",
+    "exit": 0
+}
