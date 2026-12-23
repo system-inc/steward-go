@@ -280,12 +280,12 @@ func TestATrackedFileTheDiskLostIsKeyedMissing(t *testing.T) {
 		t.Fatal(failure)
 	}
 
-	listed, failure := listTreeFiles(context.Background(), root, variables)
+	listed, failure := listTreeFiles(context.Background(), root, variables, TreeHistory{})
 	if failure != nil {
 		t.Fatalf("a tree with a tracked file the disk lost can't be listed: %v", failure)
 	}
-	if want := []string{"gone.go", "kept.go"}; !slices.Equal(listed, want) {
-		t.Errorf("the deletion not committed lists %q, want %q", listed, want)
+	if want := []string{"gone.go", "kept.go"}; !slices.Equal(listed.Files, want) {
+		t.Errorf("the deletion not committed lists %q, want %q", listed.Files, want)
 	}
 	digests := newTreeDigests(root)
 	if got := digests.digest("gone.go"); got != missingDigest {
@@ -296,12 +296,12 @@ func TestATrackedFileTheDiskLostIsKeyedMissing(t *testing.T) {
 	}
 
 	git.run(root, "commit", "--quiet", "--all", "--message", "gone")
-	listed, failure = listTreeFiles(context.Background(), root, variables)
+	listed, failure = listTreeFiles(context.Background(), root, variables, TreeHistory{})
 	if failure != nil {
 		t.Fatal(failure)
 	}
-	if want := []string{"kept.go"}; !slices.Equal(listed, want) {
-		t.Errorf("the deletion committed lists %q, want %q", listed, want)
+	if want := []string{"kept.go"}; !slices.Equal(listed.Files, want) {
+		t.Errorf("the deletion committed lists %q, want %q", listed.Files, want)
 	}
 }
 
@@ -313,7 +313,7 @@ func TestATreeIsCommittedOnlyWhileEveryRepositoryHoldsWhatItsHeadCommits(t *test
 	git := newSealedGit(t)
 	variables := sealedVariables(git)
 	treeOf := func(root string) StepVerdictTree {
-		return treeAgainstHead(context.Background(), root, variables)
+		return treeAgainstHead(context.Background(), root, variables, TreeHistory{})
 	}
 	root := t.TempDir()
 	child := filepath.Join(root, "child")

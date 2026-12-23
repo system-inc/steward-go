@@ -44,24 +44,23 @@ const missingDigest = "missing"
 // StepVerdictKeeper reads what a verify's step verdicts are keyed and kept by outside the steward itself.
 // FromProcess hands ReadStepVerdictSources; a test hands a keeper of its own, or none.
 type StepVerdictKeeper struct {
-	// Read reads, for the project at root with variables as the run's own, the tree's files, where the store is kept,
+	// Read reads, for the project at root with variables as the run's own and history as what a folder of the tree with no
+	// `.git` is listed through, the tree's files, where the store is kept,
 	// what go says of the toolchain and the steward's build, and how to find a program's digest, or answers why they
 	// can't be read, when no step verdict is kept or replayed. bounded ends with the command's deadline. Nil reads
 	// none, and nothing is kept or replayed.
-	Read func(bounded context.Context, root string, variables map[string]string) (StepVerdictSources, error)
+	Read func(bounded context.Context, root string, variables map[string]string, history TreeHistory) (StepVerdictSources, error)
 }
 
 // StepVerdictSources are what a step verdict's key and store read from outside the steward: the tree, git's store, go
 // and the path.
 type StepVerdictSources struct {
-	// Files are every file the tree holds: what git tracks, a file deleted on disk among them, and every file it
-	// neither tracks nor ignores, in root's repository and through each submodule checked out under it, relative to the
-	// root with forward slashes, sorted by code point.
-	Files []string
-	// ListFiles lists the tree's files again as Files lists them, bounded ending with the command's deadline. A step
-	// that ran green is held to it before its verdict is kept, so a file the step added under its globs is seen. Nil
-	// lists none, and a step that declares globs keeps nothing.
-	ListFiles func(bounded context.Context) ([]string, error)
+	// TreeFiles are the files the tree holds that a step may read, and the submodules nothing is laid of.
+	TreeFiles
+	// ListFiles lists the tree's files again as TreeFiles does, bounded ending with the command's deadline. A step that
+	// ran green is held to it before its verdict is kept, so a file the step added under its globs, or a submodule laid
+	// meanwhile, is seen. Nil lists none, and nothing is kept.
+	ListFiles func(bounded context.Context) (TreeFiles, error)
 	// StoreRoot is the directory whose .cache/steward/verdicts/steps keeps the step verdicts when
 	// STEWARD_VERDICTS_DIRECTORY is unset: the main checkout of the project's repository (stepVerdictStoreRoot), or
 	// the project's own root when the repository's shared directory has no working tree, as a bare repository's
@@ -162,7 +161,8 @@ func stepKeyBaseOf(step Step, base []string) []string {
 // stepKeyBase is what every step's key holds that the step needn't say, in the contract's order: the contract's
 // version, the keying version (verdictKeyingVersion), the project, the command, the project's own flags given sorted
 // by name, each toolchain the declaration names sorted by name at the version the Machine read, Go's own toolchain
-// lines (goToolchainLines), the steward's build (goBuildLines), and a settings line for each file of the tree under steward/. It answers why none can be named: a
+// lines (goToolchainLines), an `unlaid` line for each submodule nothing is laid of, the steward's build (goBuildLines),
+// and a settings line for each file of the tree under steward/. It answers why none can be named: a
 // toolchain whose version wasn't read, a workspace file outside the root, or a build that can't be keyed.
 func stepKeyBase(sources stepKeySources) ([]string, error) {
 	lines := []string{
@@ -186,6 +186,9 @@ func stepKeyBase(sources stepKeySources) ([]string, error) {
 		return nil, failure
 	}
 	lines = append(lines, toolchain...)
+	for _, submodule := range sources.read.Unlaid {
+		lines = append(lines, "unlaid "+jsonText(submodule.Path)+" "+submodule.Commit)
+	}
 	build, failure := goBuildLines(sources.read.Packages, workspace, sources.digests)
 	if failure != nil {
 		return nil, failure
@@ -616,8 +619,8 @@ func stepReadsProblem(project Project, word string, step Step) error {
 // release as `uname -r` says it, and the steward's build as `go list -deps -json <package>` names it from the root for
 // the package the root's go.mod names on its steward tool line (goStewardPackage). Every program it runs is handed
 // variables, and nothing else of the process's, so go reads what the steps' go reads.
-func ReadStepVerdictSources(bounded context.Context, root string, variables map[string]string) (StepVerdictSources, error) {
-	files, failure := listTreeFiles(bounded, root, variables)
+func ReadStepVerdictSources(bounded context.Context, root string, variables map[string]string, history TreeHistory) (StepVerdictSources, error) {
+	files, failure := listTreeFiles(bounded, root, variables, history)
 	if failure != nil {
 		return StepVerdictSources{}, fmt.Errorf("the tree's files can't be named: %w", failure)
 	}
@@ -636,10 +639,14 @@ func ReadStepVerdictSources(bounded context.Context, root string, variables map[
 	}
 	roots := rootsOf(root)
 	sources := StepVerdictSources{
-		Files: files, StoreRoot: storeRoot, StoreIgnored: treeIgnores(bounded, storeRoot, variables, stepVerdictsDirectoryPath), Tree: treeAgainstHead(bounded, root, variables),
-		ReadTree:      func(bounded context.Context) StepVerdictTree { return treeAgainstHead(bounded, root, variables) },
+		TreeFiles: files, StoreRoot: storeRoot, StoreIgnored: treeIgnores(bounded, storeRoot, variables, stepVerdictsDirectoryPath), Tree: treeAgainstHead(bounded, root, variables, history),
+		ReadTree: func(bounded context.Context) StepVerdictTree {
+			return treeAgainstHead(bounded, root, variables, history)
+		},
 		GoEnvironment: goEnvironment, Roots: roots, Release: release, ProgramDigest: pathProgramDigest(root, variables["PATH"]),
-		ListFiles: func(bounded context.Context) ([]string, error) { return listTreeFiles(bounded, root, variables) },
+		ListFiles: func(bounded context.Context) (TreeFiles, error) {
+			return listTreeFiles(bounded, root, variables, history)
+		},
 	}
 	// A root whose go.mod names no one steward tool has no build to list, and its key says why (goBuildLines).
 	stewardPackage, failure := goStewardPackage(root)
@@ -762,102 +769,6 @@ func stepVerdictStoreRoot(bounded context.Context, root string, variables map[st
 		return root
 	}
 	return candidateReal
-}
-
-// repositoriesUnder are the repositories of the tree at root, root's own first as `.`, then each submodule checked out
-// under it as its parent's index lists it, depth first, relative to root with forward slashes. A submodule not checked
-// out holds no files to read and is none of them.
-func repositoriesUnder(bounded context.Context, root string, variables map[string]string) ([]string, error) {
-	var repositories []string
-	var visit func(relative string) error
-	visit = func(relative string) error {
-		repositories = append(repositories, relative)
-		staged, failure := runVerdictProgram(bounded, filepath.Join(root, filepath.FromSlash(relative)), variables, "git", "ls-files", "-z", "--stage")
-		if failure != nil {
-			return failure
-		}
-		for record := range strings.SplitSeq(staged, "\x00") {
-			// A record is `<mode> <object> <stage>\t<path>`, and a gitlink's mode is 160000.
-			meta, file, found := strings.Cut(record, "\t")
-			if !found || !strings.HasPrefix(meta, "160000 ") {
-				continue
-			}
-			submodule := path.Join(relative, file)
-			// A submodule not checked out holds no files to read.
-			if _, failure := os.Stat(filepath.Join(root, filepath.FromSlash(submodule), ".git")); failure != nil {
-				continue
-			}
-			if failure := visit(submodule); failure != nil {
-				return failure
-			}
-		}
-		return nil
-	}
-	if failure := visit("."); failure != nil {
-		return nil, failure
-	}
-	return repositories, nil
-}
-
-// listTreeFiles are every file the tree at root holds that a step may read: what git tracks, a file deleted on disk
-// among them, and every file it neither tracks nor ignores, in root's repository and through each submodule checked
-// out under it, relative to root with forward slashes and sorted by code point. A file git ignores is no input, since
-// a step whose verdict such a file decides is a bug in that step. A root in no repository can't be listed.
-func listTreeFiles(bounded context.Context, root string, variables map[string]string) ([]string, error) {
-	repositories, failure := repositoriesUnder(bounded, root, variables)
-	if failure != nil {
-		return nil, failure
-	}
-	files := map[string]bool{}
-	for _, relative := range repositories {
-		listed, failure := runVerdictProgram(bounded, filepath.Join(root, filepath.FromSlash(relative)), variables, "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-		if failure != nil {
-			return nil, failure
-		}
-		for file := range strings.SplitSeq(listed, "\x00") {
-			joined := path.Join(relative, file)
-			if file == "" || slices.Contains(repositories, joined) {
-				continue
-			}
-			files[joined] = true
-		}
-	}
-	return slices.Sorted(maps.Keys(files)), nil
-}
-
-/*
- * treeAgainstHead is what the tree at root holds beside each repository's HEAD commit, root's repository and every
- * submodule checked out under it (repositoriesUnder): Uncommitted when `git status --porcelain=v1` names an entry in
- * either column of one, a change staged or not, a file neither tracked nor ignored, or a submodule whose checked-out
- * commit isn't the one its parent records; Committed when none does; Unknown when a repository's status can't be read
- * or prints what isn't an entry. A submodule's own changes are its own status's, not its parent's, so its parent's
- * status ignores them (`--ignore-submodules=dirty`) and still names a submodule off its recorded commit.
- */
-func treeAgainstHead(bounded context.Context, root string, variables map[string]string) StepVerdictTree {
-	repositories, failure := repositoriesUnder(bounded, root, variables)
-	if failure != nil {
-		return StepVerdictTreeUnknown
-	}
-	for _, relative := range repositories {
-		status, failure := runVerdictProgram(bounded, filepath.Join(root, filepath.FromSlash(relative)), variables, "git", "status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=dirty")
-		if failure != nil {
-			return StepVerdictTreeUnknown
-		}
-		for line := range strings.SplitSeq(status, "\n") {
-			if line == "" {
-				continue
-			}
-			// An entry is `XY path`: X the index against HEAD, Y the working tree against the index, `??` a file
-			// neither tracked nor ignored.
-			if len(line) < 4 || line[2] != ' ' {
-				return StepVerdictTreeUnknown
-			}
-			if line[0] != ' ' || line[1] != ' ' {
-				return StepVerdictTreeUncommitted
-			}
-		}
-	}
-	return StepVerdictTreeCommitted
 }
 
 // pathProgramDigest finds a program's digest as a step's tools find the program: a name holding a slash is the file

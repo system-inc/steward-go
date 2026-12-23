@@ -657,6 +657,12 @@ var gitRepositoryVariables = []string{
 // answers what it printed on standard output, its last line feed taken off, or why it failed, with what it
 // said on standard error. bounded ends it.
 func runVerdictProgram(bounded context.Context, directory string, variables map[string]string, name string, arguments ...string) (string, error) {
+	return runVerdictProgramWith(bounded, directory, variables, nil, name, arguments...)
+}
+
+// runVerdictProgramWith is runVerdictProgram with the variables added set over the run's own, those naming a git
+// repository among them. git writes nothing it needn't: a status would else refresh the index of the repository it reads.
+func runVerdictProgramWith(bounded context.Context, directory string, variables map[string]string, added map[string]string, name string, arguments ...string) (string, error) {
 	command := exec.CommandContext(bounded, name, arguments...)
 	command.Dir = directory
 	command.Env = []string{}
@@ -664,6 +670,10 @@ func runVerdictProgram(bounded context.Context, directory string, variables map[
 		if !slices.Contains(gitRepositoryVariables, variable) {
 			command.Env = append(command.Env, variable+"="+variables[variable])
 		}
+	}
+	command.Env = append(command.Env, "GIT_OPTIONAL_LOCKS=0")
+	for _, variable := range slices.Sorted(maps.Keys(added)) {
+		command.Env = append(command.Env, variable+"="+added[variable])
 	}
 	command.WaitDelay = time.Second
 	var output, standardError bytes.Buffer

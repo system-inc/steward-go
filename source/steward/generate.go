@@ -319,10 +319,7 @@ func (run *commandRun) generateVerdicts(generators []Generator) *generatorVerdic
 	if !everyInputsSaid(generators) {
 		return nil
 	}
-	run.judgedCommit = run.inputs.ChangeCommit
-	if run.judgedCommit == nil {
-		run.judgedCommit = readHead(run.environment.WorkingDirectory)
-	}
+	run.judgedCommit = judgedCommitOf(run.environment, run.inputs)
 	if len(run.project.Toolchains) > 0 && run.environment.StepVerdicts.Read != nil {
 		run.machine = readMachine(context.Background(), run.environment.Machine, run.project)
 	}

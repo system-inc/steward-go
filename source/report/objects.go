@@ -172,9 +172,7 @@ type Begin struct {
 	Steps []string
 	// RunReason is STEWARD_RUN_REASON, why the steward ran. Nil when the runner set none, or when the run was refused
 	// for an input it couldn't read. A Preview and a ReleaseCandidate name themselves here, so no reader mistakes either
-	// for an integration's green. A report that names its run by the earlier standard's `event`, as steward-go's own
-	// writer does while the runners read only that, is read here as the run reason it maps to; a `builtFrom` beside it
-	// reaches no caller.
+	// for an integration's green.
 	RunReason *RunReason
 	// ReplayOnly is true on a verify --replay-only, which ran nothing and answered from kept verdicts alone, and written
 	// only then. A report naming it is never one a runner stitches or lands on.

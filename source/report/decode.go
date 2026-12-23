@@ -18,9 +18,8 @@ func decodeObject(objectType ObjectType, object *jsonValue, text []byte) Object 
 		if steps := object.member("steps"); steps != nil {
 			begin.Steps = texts(steps)
 		}
-		// Taken from the earlier standard's event when the Begin names its run by that, which no caller sees.
-		if runReason := beginRunReason(object); runReason != "" {
-			begin.RunReason = new(runReason)
+		if runReason := object.member("runReason"); runReason != nil {
+			begin.RunReason = new(RunReason(runReason.text))
 		}
 		return begin
 	case TypeMachine:

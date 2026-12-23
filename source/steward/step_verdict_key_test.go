@@ -2,6 +2,7 @@ package steward
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,7 +40,12 @@ type verdictCase struct {
 		Files     []string `json:"files"`
 	} `json:"packages"`
 	Files map[string]string `json:"files"`
-	Step  struct {
+	// Submodules are each submodule nothing is laid of, by its path, to its pin and whether its folder is Empty or Missing.
+	Submodules map[string]struct {
+		Commit string `json:"commit"`
+		Folder string `json:"folder"`
+	} `json:"submodules"`
+	Step struct {
 		Phase     report.Phase `json:"phase"`
 		Name      string       `json:"name"`
 		Files     []string     `json:"files"`
@@ -104,6 +110,9 @@ func TestEveryGoVerdictCaseKeysAsNexusSays(t *testing.T) {
 				sources.read.Files = append(sources.read.Files, name)
 			}
 			slices.Sort(sources.read.Files)
+			for _, name := range slices.Sorted(maps.Keys(each.Submodules)) {
+				sources.read.Unlaid = append(sources.read.Unlaid, UnlaidSubmodule{Path: name, Commit: each.Submodules[name].Commit})
+			}
 			sources.read.GoEnvironment = each.Machine.Environment
 			sources.read.Roots = []string{each.Machine.Root}
 			sources.read.Release = each.Machine.Release

@@ -144,7 +144,7 @@ func (run *commandRun) readStepVerdictPolicy(commandContext context.Context) *st
 		return none("this run keeps no step verdicts")
 	}
 	root := run.environment.WorkingDirectory
-	read, failure := run.environment.StepVerdicts.Read(commandContext, root, run.environment.Variables)
+	read, failure := run.environment.StepVerdicts.Read(commandContext, root, run.environment.Variables, run.treeHistory())
 	if failure != nil {
 		why := "no step verdict is kept or replayed: " + run.relative(failure.Error())
 		run.say("%s", why)
@@ -195,6 +195,22 @@ func (run *commandRun) readStepVerdictPolicy(commandContext context.Context) *st
 	}
 	run.stepVerdicts = policy
 	return policy
+}
+
+// treeHistory is what a folder of the tree with no `.git` is listed through: the history STEWARD_GIT_REPOSITORY names, or
+// the checkout's own when that is unset, at the commit the run judges.
+func (run *commandRun) treeHistory() TreeHistory {
+	root := run.environment.WorkingDirectory
+	history := TreeHistory{Named: run.inputs.GitRepository != nil, Scratch: run.environment.TemporaryDirectory}
+	if history.Named {
+		history.GitDirectory = historyGitDirectory(root, *run.inputs.GitRepository)
+	} else if gitDirectory, found := gitDirectoryOf(root); found {
+		history.GitDirectory = gitDirectory
+	}
+	if run.judgedCommit != nil {
+		history.Commit = *run.judgedCommit
+	}
+	return history
 }
 
 // stepVerdictOf is how step's verdict is kept and replayed on this run, nil for a step that declares nothing, which
@@ -368,12 +384,9 @@ func (run *commandRun) keepStepVerdict(stepContext *Context) {
 			return
 		}
 	}
-	// A step that declares no globs reads no file of the tree, so nothing is listed for it.
-	if len(step.Reads.Files) > 0 {
-		if why := run.filesChangedSinceKeyed(step.Reads.Files, policy, run.listTreeAgain(stepContext, policy)); why != "" {
-			run.say("%s's green verdict isn't kept: %s", plain(step.Name), why)
-			return
-		}
+	if why := run.filesChangedSinceKeyed(step.Reads.Files, policy, run.listTreeAgain(stepContext, policy)); why != "" {
+		run.say("%s's green verdict isn't kept: %s", plain(step.Name), why)
+		return
 	}
 	run.recordGreen(policy, step.Name, lines, stepContext.readsNow())
 }
@@ -411,7 +424,7 @@ func (run *commandRun) recordGreen(policy *stepVerdictPolicy, named string, line
 
 // treeListedAgain is the tree's files listed again after a step ran, or why they can't be.
 type treeListedAgain struct {
-	files   []string
+	TreeFiles
 	problem string
 }
 
@@ -424,7 +437,7 @@ func (run *commandRun) listTreeAgain(bounded context.Context, policy *stepVerdic
 	if failure != nil {
 		return treeListedAgain{problem: "the tree's files can't be listed again, so a file added under its globs can't be seen: " + run.relative(failure.Error())}
 	}
-	return treeListedAgain{files: listed}
+	return treeListedAgain{TreeFiles: listed}
 }
 
 /*
@@ -434,17 +447,18 @@ func (run *commandRun) listTreeAgain(bounded context.Context, policy *stepVerdic
  * the entry and digest its key line was read with (treeDigests.changeOf), so a write by the step, by a step that ran
  * before it once its key was read, or by one running alongside it, each keeps nothing. again is the tree's files listed
  * again since, so a file its globs match that the run's listing didn't hold is one added. A tree whose files can't be
- * listed again keeps nothing, since an added file can't be seen. Declaring no globs reads no file of the tree.
+ * listed again keeps nothing, since an added file can't be seen, and neither does one whose submodules nothing was laid of
+ * are others now, since every key names those and their pins. Declaring no globs reads no file of the tree.
  */
 func (run *commandRun) filesChangedSinceKeyed(globs []string, policy *stepVerdictPolicy, again treeListedAgain) string {
-	if len(globs) == 0 {
-		return ""
-	}
 	changes := run.keyedFilesChanged(globs, policy)
 	if again.problem != "" {
 		return again.problem
 	}
-	for _, file := range again.files {
+	if !slices.Equal(again.Unlaid, policy.sources.read.Unlaid) {
+		return "a submodule was laid, or its pin moved, since its key was read"
+	}
+	for _, file := range again.Files {
 		// The run's listing is sorted by code point, which is how Go orders strings.
 		if _, listedBefore := slices.BinarySearch(policy.sources.read.Files, file); !listedBefore && globsMatch(globs, file) {
 			changes = append(changes, file+" added")

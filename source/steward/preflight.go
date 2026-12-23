@@ -127,6 +127,22 @@ func commitJudged(stepContext *Context) (string, error) {
 	return "", Refuse(fmt.Sprintf("%s is unset and the checkout's HEAD can't be read, so there is no change to judge", VariableChangeCommit))
 }
 
+// judgedCommitOf is the commit a run judges, the first of these it can read: STEWARD_CHANGE_COMMIT, where one set and
+// unreadable names none, since the runner asked for another than the checkout's; the checkout's HEAD; and
+// STEWARD_BASE_COMMIT, only on a run that judges the base itself, whose tree a runner may lay with no .git.
+func judgedCommitOf(environment Environment, inputs Inputs) *string {
+	if _, changeNamed := environment.variable(VariableChangeCommit); changeNamed {
+		return inputs.ChangeCommit
+	}
+	if head := readHead(environment.WorkingDirectory); head != nil {
+		return head
+	}
+	if judgesBaseWithoutChange(inputs.RunReason) {
+		return inputs.BaseCommit
+	}
+	return nil
+}
+
 // judgesBaseWithoutChange says whether a run for reason that names no change judges STEWARD_BASE_COMMIT itself when that
 // is set: a Warm, a ReleaseCandidate or a Local run of one commit.
 func judgesBaseWithoutChange(reason report.RunReason) bool {

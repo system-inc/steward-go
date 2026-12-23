@@ -204,8 +204,6 @@ var (
 	// runReasonKind is a run reason, as Begin names its run and a replayedFrom names the run it replays, the run reasons
 	// in the order Commands.md lists them.
 	runReasonKind = enumerationKind("Integrate", "Preview", "Warm", "ReleaseCandidate", "Integrated", "Local")
-	// earlierEventKind is Begin's event, the earlier standard's name for its run, one of that standard's six.
-	earlierEventKind = enumerationKind(earlierEvents()...)
 	// replayedFromKind is the run a Replayed step replays its kept verdict from: the commit it judged, its run reason,
 	// any Begin may name, since every run keeps its green verdicts, and when it kept the verdict.
 	replayedFromKind = shapeKind(
@@ -309,13 +307,9 @@ var objectShapes = map[ObjectType]*kind{
 		field{name: "commit", kind: commitKind, presence: optional},
 		field{name: "base", kind: commitKind, presence: optional},
 		field{name: "steps", kind: stepsAskedKind, presence: optional},
-		field{name: "runReason", kind: runReasonKind, presence: optional, after: beginEarlierFieldsAsRunReason},
+		field{name: "runReason", kind: runReasonKind, presence: optional},
 		// Written only on a verify --replay-only, and only as true, so false is outside its set.
 		field{name: "replayOnly", kind: &kind{form: formTrueOnly}, presence: optional},
-		// The earlier standard's, which a reader checks and hands no caller: event as the run reason it maps to,
-		// builtFrom not at all.
-		field{name: "event", kind: earlierEventKind, presence: dependent},
-		field{name: "builtFrom", kind: commitKind, presence: dependent},
 	),
 	TypeMachine: shapeKind(
 		field{name: "model", kind: plainText, presence: optional},
@@ -830,74 +824,13 @@ func stepReasonScopeAndReplayedFromAsOutcome(scopeAllowed bool) func(object *jso
 	}
 }
 
-// runReasonsByEvent are the run reason each `event` of the earlier standard names, in the order that standard listed
-// them, the order a refusal names them in. A version-1 Begin from a writer of that standard, steward-go's own before it
-// wrote runReason, names its run by event in runReason's place, and a reader takes it as the run reason it maps to here,
-// so no caller sees an event.
-var runReasonsByEvent = []earlierEvent{
-	{event: "Land", runReason: RunReasonIntegrate},
-	{event: "Proof", runReason: RunReasonPreview},
-	{event: "Fill", runReason: RunReasonWarm},
-	{event: "Cut", runReason: RunReasonReleaseCandidate},
-	{event: "Push", runReason: RunReasonIntegrated},
-	{event: "Ask", runReason: RunReasonLocal},
-}
-
-// earlierEvent is one event of the earlier standard, with the run reason it maps to.
-type earlierEvent struct {
-	event     string
-	runReason RunReason
-}
-
-// earlierEvents are the earlier standard's events, in the order it listed them.
-func earlierEvents() []string {
-	events := make([]string, 0, len(runReasonsByEvent))
-	for _, mapping := range runReasonsByEvent {
-		events = append(events, mapping.event)
-	}
-	return events
-}
-
-// beginRunReason is the run reason a Begin that passed its shape names: its runReason, or the one its event maps to, or
-// empty when it names neither, which a reader takes as Local.
+// beginRunReason is the run reason a Begin that passed its shape names, or empty when it names none, which a reader takes
+// as Local.
 func beginRunReason(begin *jsonValue) RunReason {
 	if runReason := begin.member("runReason"); runReason != nil {
 		return RunReason(runReason.text)
 	}
-	if event := begin.member("event"); event != nil {
-		for _, mapping := range runReasonsByEvent {
-			if mapping.event == event.text {
-				return mapping.runReason
-			}
-		}
-	}
 	return ""
-}
-
-// beginEarlierFieldsAsRunReason checks Begin's event, then its builtFrom, right after `runReason`, which decides whether
-// each may be there. A writer of the earlier standard names its run by event in runReason's place, and may name
-// builtFrom, the commit its steward was built from, which a writer of this standard never names, since this standard
-// builds no copy of the base. So a Begin naming runReason is refused on either, and one naming event or neither reads
-// both.
-func beginEarlierFieldsAsRunReason(object *jsonValue, path string) *finding {
-	namesRunReason := object.member("runReason") != nil
-	for _, earlier := range []struct {
-		name string
-		kind *kind
-	}{{"event", earlierEventKind}, {"builtFrom", commitKind}} {
-		fieldPath := joinPath(path, earlier.name)
-		value := object.member(earlier.name)
-		if value == nil {
-			continue
-		}
-		if namesRunReason {
-			return fieldFinding(ReasonFieldUnknown, fieldPath)
-		}
-		if failed := checkValue(earlier.kind, value, fieldPath); failed != nil {
-			return failed
-		}
-	}
-	return nil
 }
 
 // moduleNameAndVersionAsSystem checks an install module's name and then its version right after `system`, which decides

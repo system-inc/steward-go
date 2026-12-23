@@ -125,10 +125,13 @@ func (tree *commitTree) run(command string, project Project, variables map[strin
 		StandardOutput: &standardOutput, StandardError: &standardError, Variables: variables, WorkingDirectory: tree.root,
 		Now:   func() time.Time { return start.Add(time.Duration(ticks.Add(1)) * time.Millisecond) },
 		Tools: tools, Machine: machine, TemporaryDirectory: tree.t.TempDir(),
-		StepVerdicts: StepVerdictKeeper{Read: func(_ context.Context, root string, _ map[string]string) (StepVerdictSources, error) {
+		StepVerdicts: StepVerdictKeeper{Read: func(_ context.Context, root string, _ map[string]string, _ TreeHistory) (StepVerdictSources, error) {
 			files, failure := tree.files()
 			return StepVerdictSources{
-				Files: files, ListFiles: func(context.Context) ([]string, error) { return tree.files() },
+				TreeFiles: TreeFiles{Files: files}, ListFiles: func(context.Context) (TreeFiles, error) {
+					again, failure := tree.files()
+					return TreeFiles{Files: again}, failure
+				},
 				StoreRoot: tree.store, StoreIgnored: true, Tree: tree.held(), ReadTree: tree.heldAgain, Roots: []string{root}, Release: "25.2.0",
 				GoEnvironment: map[string]string{"GOVERSION": "go1.27.4", "GOOS": "darwin", "GOARCH": "arm64", "CGO_ENABLED": "0"},
 				Packages:      []GoPackage{{Directory: "steward", Module: &module, Files: []string{"main.go"}}},
