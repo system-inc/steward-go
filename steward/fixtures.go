@@ -21,10 +21,11 @@ const nexusSteward = "source/steward"
 // checkFixtures holds nexus to the commit this repository pins, its steward directory as that commit has it, so the
 // golden reports the Tests step reads are the contract's own. Git tells a submodule that was never checked out by a `-`
 // before its line, and one checked out at another commit by a `+`. The contract and the golden reports are nexus's to
-// write and judge, so this step reads them and changes nothing. A tree laid with no .git, for a change the runner names,
-// has no checkout to ask, and is held to the change's own copy instead (checkLaidFixtures).
+// write and judge, so this step reads them and changes nothing. A runner may lay
+// nexus as plain files with no .git of its own, whether or not the root has one, and git then calls it never checked out.
+// For a change the runner names it is held to the change's own copy instead (checkLaidFixtures).
 func checkFixtures(stepContext *steward.Context) error {
-	if _, failure := os.Lstat(filepath.Join(stepContext.WorkingDirectory, ".git")); errors.Is(failure, fs.ErrNotExist) {
+	if _, failure := os.Lstat(filepath.Join(stepContext.WorkingDirectory, filepath.FromSlash(nexusDirectory), ".git")); errors.Is(failure, fs.ErrNotExist) {
 		pinned, failure := stepContext.ChangeFiles()
 		if !errors.Is(failure, steward.ErrChangeIsCheckout) {
 			if failure != nil {
@@ -103,7 +104,7 @@ func checkFixtures(stepContext *steward.Context) error {
 	return nil
 }
 
-// checkLaidFixtures holds nexus's steward directory, as it was laid in a tree with no .git, to the change's own copy,
+// checkLaidFixtures holds nexus's steward directory, as it was laid with no .git of its own, to the change's own copy,
 // which the library lays from git's objects at the commit this repository pins: pinned are the change's files. The tests
 // read the golden reports from the tree they run in, so a file laid otherwise, missing or added there would be read as
 // nexus's.
