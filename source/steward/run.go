@@ -77,6 +77,9 @@ type commandRun struct {
 	// mutex guards what steps hand back from their own goroutines.
 	mutex       sync.Mutex
 	integration *report.Integration
+	// integrates is the integration a run whose every step let it writes as it ends, nil while none is. Only the run's own
+	// goroutine reads or writes it.
+	integrates *report.Integration
 	// artifactsKept names every artifact a step kept with its bytes, or is keeping, each one file, so a name is kept
 	// once a run.
 	artifactsKept map[string]bool
@@ -279,6 +282,11 @@ func Run(project Project, arguments []string, environment Environment) int {
 	run.say("%s %s in %.1fs", parsed.word, outcome, run.secondsSince(run.started))
 	if environment.CountLines {
 		run.write(report.Count{Name: linesPrintedCount, Value: run.output.linesPrinted()})
+	}
+	// Nothing but End may follow an Integration, so it is written after the count, which waits for the last line the run
+	// says, and only by a run that still passes: one past its line budget, or whose report isn't whole, integrates nothing.
+	if run.integrates != nil && outcome == report.OutcomePassed && run.reportFailure == nil {
+		run.write(*run.integrates)
 	}
 	end := report.End{Outcome: outcome, Seconds: run.secondsSince(run.started)}
 	switch {
@@ -608,8 +616,7 @@ func (run *commandRun) runSteps(steps []Step) report.Outcome {
 			outcome, stoppedBy = run.afterStep(outcome, stoppedBy, run.checkChangeTree(outcome))
 		}
 	}
-	// Every step has ended, so nothing more is counted, and an Integration, which nothing but End may follow, is still
-	// to come.
+	// Every step has ended, so no Finding or Failure is left to count.
 	run.writeLeftOut()
 
 	// A skip judged nothing, so a run whose every step of the project's own was skipped never reads green.
@@ -639,10 +646,8 @@ func (run *commandRun) runSteps(steps []Step) report.Outcome {
 		if len(run.measureSkipped) > 0 {
 			integration.MeasureSkipped = run.measureSkipped
 		}
-		if failure := run.writer.Write(*integration); failure != nil {
-			fmt.Fprintf(run.environment.StandardError, "steward %s: the integration can't be recorded: %v\n", run.invocation.word, failure)
-			outcome = report.OutcomeFailed
-		}
+		// It is written as the run ends (Run).
+		run.integrates = integration
 	}
 	return outcome
 }

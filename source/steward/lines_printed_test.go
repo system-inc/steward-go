@@ -3,6 +3,7 @@ package steward_test
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -94,6 +95,62 @@ func TestARunCountsTheLinesItPrinted(t *testing.T) {
 			}
 			if counted && printed != linesForAPerson(result) {
 				t.Errorf("LinesPrinted is %d, and the run printed %d lines for a person\nstdout:\n%s\nstderr:\n%s", printed, linesForAPerson(result), result.stdout, result.stderr)
+			}
+		})
+	}
+}
+
+// integratingProject is printingProject whose step asks for an integration.
+func integratingProject() steward.Project {
+	project := printingProject()
+	printing := project.Verify.Steps[0].Run
+	project.Verify.Steps[0].Run = func(stepContext *steward.Context) error {
+		if failure := stepContext.Integration(strings.Repeat("ab", 20), "Stamp the version"); failure != nil {
+			return failure
+		}
+		return printing(stepContext)
+	}
+	return project
+}
+
+// TestAnIntegrationIsWrittenAfterTheLineCount runs an Integrate verify that integrates and counts its lines, as every
+// real one does, since steward.FromProcess asks for the count: the report holds the count, then the Integration, which
+// only End may follow, and the run passes. One that printed past its budget fails, so it integrates nothing.
+func TestAnIntegrationIsWrittenAfterTheLineCount(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		name      string
+		linesMost uint64
+		exit      int
+		ends      []report.ObjectType
+		says      string
+	}{
+		{name: "Integrates", ends: []report.ObjectType{report.TypeCount, report.TypeIntegration, report.TypeEnd}},
+		{name: "PastItsBudget", linesMost: 1, exit: 1,
+			ends: []report.ObjectType{report.TypeStepEnded, report.TypeCount, report.TypeEnd}, says: "past the 1 the project allows"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			project := integratingProject()
+			project.LinesMost = row.linesMost
+			result := runCommand(t, project, setup{arguments: []string{"verify", "--report", "Log"},
+				variables: map[string]string{"STEWARD_RUN_REASON": "Integrate"}, countLines: true})
+			expectExit(t, result, row.exit)
+			objects := readLog(t, result).Objects
+			ends := []report.ObjectType{}
+			for _, object := range objects[max(0, len(objects)-len(row.ends)):] {
+				ends = append(ends, object.Object.Type())
+			}
+			if !slices.Equal(ends, row.ends) {
+				t.Errorf("the report ends with %v, want %v\n%s", ends, row.ends, result.stderr)
+			}
+			if !strings.Contains(result.stderr, row.says) || strings.Contains(result.stderr, "can't be written whole") {
+				t.Errorf("standard error should say %q and no fault in the report:\n%s", row.says, result.stderr)
+			}
+			for _, object := range objects {
+				if count, isCount := object.Object.(report.Count); isCount && count.Value != linesForAPerson(result) {
+					t.Errorf("LinesPrinted is %d, and the run printed %d lines for a person", count.Value, linesForAPerson(result))
+				}
 			}
 		})
 	}
