@@ -720,8 +720,9 @@ func TestDescribeReadsThePinsFromTheHistoryInATreeWithNoGit(test *testing.T) {
 	}
 }
 
-// TestDescribeReadsThePinsOfTheCommitItDescribes reads the pins from STEWARD_CHANGE_COMMIT when it is set, and from
-// STEWARD_BASE_COMMIT when only the base is named, as a Local run of one commit names it.
+// TestDescribeReadsThePinsOfTheCommitItDescribes reads the pins from the commit describe's Begin names:
+// STEWARD_CHANGE_COMMIT when it is set, then the checkout's HEAD, and STEWARD_BASE_COMMIT where neither can be read, as a
+// Local run of one commit laid with no .git names it.
 func TestDescribeReadsThePinsOfTheCommitItDescribes(test *testing.T) {
 	test.Parallel()
 	history := writeGoProject(test, nil)
@@ -737,6 +738,7 @@ func TestDescribeReadsThePinsOfTheCommitItDescribes(test *testing.T) {
 		variables map[string]string
 		vendor    string
 	}{
+		{"HeadBeforeTheBase", map[string]string{"STEWARD_BASE_COMMIT": change}, exampleBaseB},
 		{"ChangeCommit", map[string]string{"STEWARD_CHANGE_COMMIT": change, "STEWARD_BASE_COMMIT": base}, exampleGitlink},
 		{"LocalRunOfOneCommit", map[string]string{"STEWARD_BASE_COMMIT": base}, exampleBaseB},
 	}
@@ -745,7 +747,11 @@ func TestDescribeReadsThePinsOfTheCommitItDescribes(test *testing.T) {
 			test.Parallel()
 			variables := maps.Clone(row.variables)
 			variables["STEWARD_GIT_REPOSITORY"] = history
-			ran := runDescribe(test, writeTreeWithNoGit(test, nil), variables, GoInstall)
+			directory := writeTreeWithNoGit(test, nil)
+			if row.name == "HeadBeforeTheBase" {
+				directory = history
+			}
+			ran := runDescribe(test, directory, variables, GoInstall)
 			if ran.exit != 0 {
 				test.Fatalf("describe exited %d:\n%s", ran.exit, ran.stderr)
 			}

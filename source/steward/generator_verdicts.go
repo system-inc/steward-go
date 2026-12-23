@@ -161,7 +161,7 @@ func (verdicts *generatorVerdicts) look(bounded context.Context, listed listedGe
 	}
 	if verdicts.judgedOnCommit(listed.entry) {
 		if checkout == nil {
-			checkout = verdicts.readCheckout(bounded)
+			checkout = new(run.readCheckout(bounded, policy))
 		}
 		if problem := verdicts.commitUnkeyed(listed.entry, checkout); problem != "" {
 			verdict.lines, verdict.why = nil, problem
@@ -175,7 +175,7 @@ func (verdicts *generatorVerdicts) look(bounded context.Context, listed listedGe
 	if !policy.looks {
 		return checkout
 	}
-	found, reason := run.findStepVerdict(policy.directory, verdictKey(verdict.lines))
+	found, reason := run.findStepVerdict(bounded, policy.directory, verdictKey(verdict.lines), verdict.files)
 	if found == nil {
 		verdict.why = reason
 		return checkout
@@ -193,27 +193,6 @@ func (verdicts *generatorVerdicts) judgedOnCommit(generator Generator) bool {
 	return verdicts.run.inputs.ChangeCommit != nil || (verdicts.judging && generator.InPlace != nil)
 }
 
-// checkoutHeld is what the checkout held once every key was read: the commit checked out, nil when it can't be read or
-// moved meanwhile, and whether anything beside it was there.
-type checkoutHeld struct {
-	head *string
-	tree StepVerdictTree
-}
-
-// readCheckout reads what the checkout holds now, the commit read on both sides of git's status, so a checkout moved
-// between them is none.
-func (verdicts *generatorVerdicts) readCheckout(bounded context.Context) *checkoutHeld {
-	root, read := verdicts.run.environment.WorkingDirectory, verdicts.policy.sources.read
-	held := &checkoutHeld{head: readHead(root), tree: StepVerdictTreeUnknown}
-	if read.ReadTree != nil {
-		held.tree = read.ReadTree(bounded)
-	}
-	if after := readHead(root); held.head != nil && (after == nil || *after != *held.head) {
-		held.head = nil
-	}
-	return held
-}
-
 // commitUnkeyed is why a generator judged on a commit can't be keyed from the checkout's disk, empty when the checkout
 // held exactly that commit once the key was read, and every file of the key still holds what the key read of it: one
 // edited as it was read and put back before git was asked would else key the edit as the commit's.
@@ -222,17 +201,12 @@ func (verdicts *generatorVerdicts) commitUnkeyed(generator Generator, checkout *
 	judged := run.inputs.ChangeCommit
 	if judged == nil {
 		judged = checkout.head
-		if judgesBaseWithoutChange(run.inputs.RunReason) && run.inputs.BaseCommit != nil {
-			judged = run.inputs.BaseCommit
-		}
 	}
-	switch {
-	case judged == nil:
+	if judged == nil {
 		return "the commit it is judged on can't be named"
-	case checkout.head == nil || *checkout.head != *judged:
-		return fmt.Sprintf("it is judged on the commit %s, which isn't the one checked out, so its key can't be read from the checkout", (*judged)[:12])
-	case checkout.tree != StepVerdictTreeCommitted:
-		return fmt.Sprintf("it is judged on the commit %s, and the checkout may hold changes not committed, so its key can't be read from the checkout", (*judged)[:12])
+	}
+	if problem := checkout.notHolding(*judged); problem != "" {
+		return "it is judged on a commit, and " + problem + ", so its key can't be read from the checkout"
 	}
 	if changes := run.keyedFilesChanged(generator.Inputs.Files, verdicts.policy); len(changes) > 0 {
 		return "the files its globs match changed as its key was read: " + plain(namedAtMost(changes, stepFilesChangedNamedMost))
@@ -280,7 +254,7 @@ func (verdicts *generatorVerdicts) keep(bounded context.Context) {
 	}
 	run := verdicts.run
 	again := run.listTreeAgain(bounded, verdicts.policy)
-	head := readHead(run.environment.WorkingDirectory)
+	head := run.checkedOut()
 	for _, verdict := range verdicts.green {
 		named := GeneratedStepName + " " + verdict.words
 		if verdict.head != nil && (head == nil || *head != *verdict.head) {

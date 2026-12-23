@@ -50,6 +50,26 @@ const stepVerdictsDirectoryPath = verdictDirectoryPath + "/steps"
 // commitReadName is the name a verdict's reads keep the commit judged under, as Context.ChangeCommit reads it.
 const commitReadName = "commit"
 
+// changeTreeReadName and changeTreeIsCheckout are the name and value a step's read of the change's files is kept under
+// (Context.ChangeTree). The step judges those files and its key reads the checkout's, so its verdict is kept, and answers
+// a run, only where the two are the same: where the change named is the commit the checkout holds, with nothing
+// uncommitted, or no change is named and the checkout is the tree judged. The same files at a later commit then replay.
+const (
+	changeTreeReadName   = "change tree"
+	changeTreeIsCheckout = "the checkout"
+)
+
+// changeNamedReadName is the name a step's read of whether a change is named is kept under (Context.ChangeFiles).
+const changeNamedReadName = "change named"
+
+// changeNamedValue is the value that read is kept with.
+func changeNamedValue(named bool) *string {
+	if named {
+		return new("yes")
+	}
+	return new("no")
+}
+
 // stepVerdictDigestPrefix starts a kept step verdict's first line, before the sha256 of the JSON that follows it.
 const stepVerdictDigestPrefix = "sha256 "
 
@@ -229,7 +249,7 @@ func (run *commandRun) stepVerdictOf(commandContext context.Context, step Step) 
 	verdict := &stepVerdictOfRun{why: policy.why, replays: policy.replays, keeps: policy.keeps}
 	verdict.lines, verdict.why = run.stepVerdictLines(step, policy)
 	if verdict.lines != nil && policy.looks {
-		found, reason := run.findStepVerdict(policy.directory, verdictKey(verdict.lines))
+		found, reason := run.findStepVerdict(commandContext, policy.directory, verdictKey(verdict.lines), step.Reads.Files)
 		verdict.found = found
 		if found == nil {
 			verdict.why = reason
@@ -270,6 +290,11 @@ func (run *commandRun) runValue(name string) *string {
 	switch name {
 	case commitReadName:
 		return run.judgedCommit
+	case changeNamedReadName:
+		return changeNamedValue(run.inputs.ChangeCommit != nil)
+	case changeTreeReadName:
+		// Whether it is one is asked of git once every other read answers (findStepVerdict).
+		return new(changeTreeIsCheckout)
 	case VariableRunReason:
 		return new(string(run.inputs.RunReason))
 	case VariableChangeCommit:
@@ -301,8 +326,9 @@ func (run *commandRun) runValue(name string) *string {
 }
 
 // findStepVerdict is the kept verdict at key in directory that answers this run, every value of the run it read
-// reading the same now, or nil and why none does.
-func (run *commandRun) findStepVerdict(directory string, key string) (*stepVerdict, string) {
+// reading the same now, or nil and why none does. One of a step that read the change's files, declaring those its globs
+// match, answers only where the checkout is the change's tree, asked of git last (changeTreeProblem).
+func (run *commandRun) findStepVerdict(bounded context.Context, directory string, key string, globs []string) (*stepVerdict, string) {
 	found, reason := findStepVerdict(directory, key)
 	if found == nil {
 		return nil, reason
@@ -313,7 +339,71 @@ func (run *commandRun) findStepVerdict(directory string, key string) (*stepVerdi
 			return nil, fmt.Sprintf("the kept run read %s as %s, and this run reads %s", read.Name, readText(read.Value), readText(now))
 		}
 	}
+	if slices.ContainsFunc(found.Reads, func(read verdictRead) bool { return read.Name == changeTreeReadName }) {
+		if problem := run.changeTreeProblem(bounded, globs); problem != "" {
+			return nil, "the kept run judged the change's tree, and " + problem
+		}
+	}
 	return found, ""
+}
+
+// checkoutHeld is what the checkout held when git was asked: the commit checked out, nil when it can't be read or moved
+// meanwhile, and whether anything beside it was there.
+type checkoutHeld struct {
+	head *string
+	tree StepVerdictTree
+}
+
+// checkedOut is the commit checked out now: HEAD's, or, for a root laid with no `.git` and listed through the history the
+// runner named, the commit it is listed by, which its files are held to.
+func (run *commandRun) checkedOut() *string {
+	root := run.environment.WorkingDirectory
+	if _, failure := os.Stat(filepath.Join(root, ".git")); errors.Is(failure, os.ErrNotExist) && run.inputs.GitRepository != nil {
+		return run.judgedCommit
+	}
+	return readHead(root)
+}
+
+// readCheckout reads what the checkout holds now, the commit read on both sides of git's status, so a checkout moved
+// between them is none.
+func (run *commandRun) readCheckout(bounded context.Context, policy *stepVerdictPolicy) checkoutHeld {
+	held := checkoutHeld{head: run.checkedOut(), tree: StepVerdictTreeUnknown}
+	if policy.sources.read.ReadTree != nil {
+		held.tree = policy.sources.read.ReadTree(bounded)
+	}
+	if after := run.checkedOut(); held.head != nil && (after == nil || *after != *held.head) {
+		held.head = nil
+	}
+	return held
+}
+
+// notHolding is why a checkout that held this isn't exactly the tree of commit, in the words that follow what was
+// judged, empty when it is.
+func (held checkoutHeld) notHolding(commit string) string {
+	switch {
+	case held.head == nil || *held.head != commit:
+		return fmt.Sprintf("the commit %s isn't the one checked out", commit[:12])
+	case held.tree != StepVerdictTreeCommitted:
+		return fmt.Sprintf("the checkout may hold changes not committed, which aren't in the commit %s", commit[:12])
+	}
+	return ""
+}
+
+// changeTreeProblem is why the change's tree isn't the checkout the keys of this run are read from, asked of git now,
+// empty when it is, as it is where no change is named. The files globs match are then held to what a key read of them,
+// since one edited as it was read and put back before git was asked would key the edit as the change's.
+func (run *commandRun) changeTreeProblem(bounded context.Context, globs []string) string {
+	if run.inputs.ChangeCommit == nil {
+		return ""
+	}
+	policy := run.readStepVerdictPolicy(bounded)
+	if problem := run.readCheckout(bounded, policy).notHolding(*run.inputs.ChangeCommit); problem != "" {
+		return problem
+	}
+	if changes := run.keyedFilesChanged(globs, policy); len(changes) > 0 {
+		return "the files its globs match changed since its key read them: " + plain(namedAtMost(changes, stepFilesChangedNamedMost))
+	}
+	return ""
 }
 
 // readText is a read value in words for a person: its text, or unset.
@@ -384,11 +474,26 @@ func (run *commandRun) keepStepVerdict(stepContext *Context) {
 			return
 		}
 	}
-	if why := run.filesChangedSinceKeyed(step.Reads.Files, policy, run.listTreeAgain(stepContext, policy)); why != "" {
+	reads := stepContext.readsNow()
+	// A step that read the change's files judged those and not the files its key names, so git is asked whether the
+	// checkout is exactly them.
+	readsChange := run.inputs.ChangeCommit != nil && slices.ContainsFunc(reads, func(read verdictRead) bool { return read.Name == changeTreeReadName })
+	why := ""
+	if readsChange {
+		why = run.changeTreeProblem(stepContext, step.Reads.Files)
+	}
+	if why == "" {
+		why = run.filesChangedSinceKeyed(step.Reads.Files, policy, run.listTreeAgain(stepContext, policy))
+	}
+	// The checkout may have moved while the files were read again, with none of them changing.
+	if head := run.checkedOut(); why == "" && readsChange && (head == nil || *head != *run.inputs.ChangeCommit) {
+		why = checkoutHeld{head: head}.notHolding(*run.inputs.ChangeCommit)
+	}
+	if why != "" {
 		run.say("%s's green verdict isn't kept: %s", plain(step.Name), why)
 		return
 	}
-	run.recordGreen(policy, step.Name, lines, stepContext.readsNow())
+	run.recordGreen(policy, step.Name, lines, reads)
 }
 
 // recordGreen keeps a green verdict under the key lines make, named for a person by the step, or by the step and its

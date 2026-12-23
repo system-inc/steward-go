@@ -31,35 +31,26 @@ func seriesWithARed(t *testing.T) (Plan, *fakeTestGo) {
 	}, fake
 }
 
-// TestASkippedUnitSaysWhyOnALocalRun stops at beta's red: alpha, read after it, and racy's race run, never started, are
-// Skipped saying the run stopped at its first failure, and empty, which holds no test file, says so. A run whose Begin
-// names a run reason other than Local writes the same units with no reason.
-func TestASkippedUnitSaysWhyOnALocalRun(t *testing.T) {
+// TestASkippedUnitSaysWhy stops at beta's red: alpha, read after it, and racy's race run, never started, are
+// Skipped saying the run stopped at its first failure, and empty, which holds no test file, says so,
+// whatever the run's reason.
+func TestASkippedUnitSaysWhy(t *testing.T) {
 	t.Parallel()
-	for _, row := range []struct {
-		name      string
-		variables map[string]string
-		want      []string
-	}{
-		{name: "Local", want: []string{
-			alphaPackage + ": " + NotRunAtFirstFailure,
-			emptyPackage + ": " + NotRunWithoutTestFiles,
-			racyPackage + " -race: " + NotRunAtFirstFailure,
-		}},
-		{name: "Integrated", variables: map[string]string{steward.VariableRunReason: "Integrated"}, want: []string{
-			alphaPackage + ": -",
-			emptyPackage + ": -",
-			racyPackage + " -race: -",
-		}},
+	for name, variables := range map[string]map[string]string{
+		"Local": nil, "Integrated": {steward.VariableRunReason: "Integrated"},
 	} {
-		t.Run(row.name, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			plan, fake := seriesWithARed(t)
-			result := runPlanWith(t, plan, fake, planOptions{variables: row.variables})
+			result := runPlanWith(t, plan, fake, planOptions{variables: variables})
 			if result.exit != 1 {
 				t.Errorf("the run exited %d, want 1", result.exit)
 			}
-			expectEqual(t, "the Skipped units", result.skippedReasons(), row.want)
+			expectEqual(t, "the Skipped units", result.skippedReasons(), []string{
+				alphaPackage + ": " + NotRunAtFirstFailure,
+				emptyPackage + ": " + NotRunWithoutTestFiles,
+				racyPackage + " -race: " + NotRunAtFirstFailure,
+			})
 		})
 	}
 }

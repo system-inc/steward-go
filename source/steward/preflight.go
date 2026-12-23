@@ -102,34 +102,29 @@ func readChangeHistory(stepContext *Context) (changeHistory, error) {
 	return changeHistory{change: change, gitDirectory: gitDirectory, source: source}, nil
 }
 
-// commitJudged is the commit a step reads as the change (libraries/nexus/source/steward/contract/Commands.md, Inputs):
-// STEWARD_CHANGE_COMMIT when it is set. Otherwise, on a run that judges the base itself, a Warm, a ReleaseCandidate or
-// a Local run of one commit, it is STEWARD_BASE_COMMIT when that is set, since the runner names the commit there and
-// may lay its tree with no .git to read a HEAD from. Otherwise it is the checkout's HEAD. An Integrate or a Preview
-// never takes its base as the change, since the base is what the change's first parent must be, and an Integrated run
-// judges the checkout it integrated. Finding none is a refusal naming each variable that would have named the commit.
+// commitJudged is the commit a step reads as the change, the one the run judges (judgedCommitOf), each value it is
+// chosen by noted as the step's read. Finding none is a refusal naming each variable that would have named the commit.
 func commitJudged(stepContext *Context) (string, error) {
 	if change := stepContext.changeCommitInput(); change != nil {
 		return *change, nil
 	}
-	judgesBase := judgesBaseWithoutChange(stepContext.RunReason())
-	if judgesBase {
-		if base := stepContext.BaseCommit(); base != nil {
-			return *base, nil
-		}
-	}
 	if head := readHead(stepContext.WorkingDirectory); head != nil {
 		return *head, nil
 	}
-	if judgesBase {
+	if judgesBaseWithoutChange(stepContext.RunReason()) {
+		if base := stepContext.BaseCommit(); base != nil {
+			return *base, nil
+		}
 		return "", Refuse(fmt.Sprintf("%s and %s are unset and the checkout's HEAD can't be read, so there is no commit to judge", VariableChangeCommit, VariableBaseCommit))
 	}
 	return "", Refuse(fmt.Sprintf("%s is unset and the checkout's HEAD can't be read, so there is no change to judge", VariableChangeCommit))
 }
 
-// judgedCommitOf is the commit a run judges, the first of these it can read: STEWARD_CHANGE_COMMIT, where one set and
-// unreadable names none, since the runner asked for another than the checkout's; the checkout's HEAD; and
-// STEWARD_BASE_COMMIT, only on a run that judges the base itself, whose tree a runner may lay with no .git.
+// judgedCommitOf is the commit a run judges, the one place it is chosen, the first of these it can read
+// (libraries/nexus/source/steward/contract/Report.md, Begin, commit): STEWARD_CHANGE_COMMIT, where one set and unreadable
+// names none, since the runner asked for another than the checkout's; the checkout's HEAD, which says what was laid; and
+// STEWARD_BASE_COMMIT, only on a run that judges the base itself, whose tree a runner may lay with no .git. A run that
+// judges a change never takes its base for it.
 func judgedCommitOf(environment Environment, inputs Inputs) *string {
 	if _, changeNamed := environment.variable(VariableChangeCommit); changeNamed {
 		return inputs.ChangeCommit
@@ -153,13 +148,18 @@ func judgesBaseWithoutChange(reason report.RunReason) bool {
 	return false
 }
 
-// stepGitDirectory is the git directory a step reads history from: STEWARD_GIT_REPOSITORY's, or the checkout's when
-// that is unset, and source names which for a refusal's words. found is false when neither names one.
+// stepGitDirectory is the git directory a step reads history from (runGitDirectory), noted as the step's read.
 func stepGitDirectory(stepContext *Context) (gitDirectory string, source string, found bool) {
-	if repository := stepContext.GitRepository(); repository != nil {
-		return historyGitDirectory(stepContext.WorkingDirectory, *repository), VariableGitRepository, true
+	return runGitDirectory(stepContext.WorkingDirectory, stepContext.GitRepository())
+}
+
+// runGitDirectory is the git directory a run reads history from: STEWARD_GIT_REPOSITORY's, or the checkout's when that
+// is unset, and source names which for a refusal's words. found is false when neither names one.
+func runGitDirectory(root string, repository *string) (gitDirectory string, source string, found bool) {
+	if repository != nil {
+		return historyGitDirectory(root, *repository), VariableGitRepository, true
 	}
-	gitDirectory, found = gitDirectoryOf(stepContext.WorkingDirectory)
+	gitDirectory, found = gitDirectoryOf(root)
 	return gitDirectory, "the checkout's history", found
 }
 
