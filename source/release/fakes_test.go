@@ -332,14 +332,18 @@ func (result ran) reason() string {
 }
 
 // runCommand runs project's standard command with arguments in root, its tools through tools and variables as the
-// run's, and reads the report it wrote.
+// run's, headCommitID its change when they name none, since a release that publishes needs one, and reads the report it wrote.
 func runCommand(t *testing.T, project steward.Project, root string, tools *fakeTools, variables map[string]string, arguments ...string) ran {
 	t.Helper()
 	var output, errors bytes.Buffer
 	var ticks atomic.Int64
 	start := time.Date(2026, time.December, 4, 12, 0, 0, 0, time.UTC)
+	variables = maps.Clone(variables)
 	if variables == nil {
 		variables = map[string]string{}
+	}
+	if _, named := variables[steward.VariableChangeCommit]; !named {
+		variables[steward.VariableChangeCommit] = headCommitID
 	}
 	exit := steward.Run(project, arguments, steward.Environment{
 		StandardOutput:   &output,

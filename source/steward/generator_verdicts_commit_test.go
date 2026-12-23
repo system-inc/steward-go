@@ -31,7 +31,9 @@ type commitTree struct {
 	says *StepVerdictTree
 	// asked, when set, runs as git is asked of the tree again, before it answers.
 	asked func()
-	runs  int
+	// relisted, when set, runs as the tree's files are listed again, before they are.
+	relisted func()
+	runs     int
 }
 
 // commitTreeFiles are the files of a commitTree's first commit: a steward, a source, and the table made from it.
@@ -129,6 +131,9 @@ func (tree *commitTree) run(command string, project Project, variables map[strin
 			files, failure := tree.files()
 			return StepVerdictSources{
 				TreeFiles: TreeFiles{Files: files}, ListFiles: func(context.Context) (TreeFiles, error) {
+					if tree.relisted != nil {
+						tree.relisted()
+					}
 					again, failure := tree.files()
 					return TreeFiles{Files: again}, failure
 				},
@@ -199,6 +204,16 @@ func expectCommitRun(t *testing.T, when string, exit int, units []string, said s
 	}
 }
 
+// uncommittedBeside and notCheckedOut are why a generator judged on commit runs, where the checkout holds a change beside
+// it, and where it holds another commit.
+func uncommittedBeside(commit string) string {
+	return "it is judged on a commit, and the checkout may hold changes not committed, which aren't in the commit " + commit[:12] + ", so its key can't be read from the checkout"
+}
+
+func notCheckedOut(commit string) string {
+	return "it is judged on a commit, and the commit " + commit[:12] + " isn't the one checked out, so its key can't be read from the checkout"
+}
+
 const ranForNoVerdict = "tables Passed: no kept green run of these inputs"
 
 // TestAGeneratorKeptOnOneRunAnswersAnyRunOfTheSameFiles replays what a Local run kept on a run handed the change by the
@@ -265,8 +280,7 @@ func TestAnEditNeverTakesTheVerdictOfTheCommitUnderIt(t *testing.T) {
 	for _, held := range []StepVerdictTree{StepVerdictTreeUncommitted, StepVerdictTreeUnknown, ""} {
 		tree.says = &held
 		exit, units, said := tree.run("verify", project, nil, fake.runner(), MachineReader{})
-		expectCommitRun(t, "a tree "+string(held), exit, units, said, 0, "tables Passed: it is judged on the commit "+commit[:12]+
-			", and the checkout may hold changes not committed, so its key can't be read from the checkout")
+		expectCommitRun(t, "a tree "+string(held), exit, units, said, 0, "tables Passed: "+uncommittedBeside(commit))
 	}
 
 	tree.commitEdit()
@@ -318,7 +332,7 @@ func TestAnEditSavedWhileVerifyRunsIsNeverKeptAsTheCommit(t *testing.T) {
 				}
 				fake := copyWords()
 				project := editingProject(generator, func() { writeQuietly(tree.root, "source/words.txt", "two\n") })
-				why := "it is judged on the commit " + commit[:12] + ", and the checkout may hold changes not committed, so its key can't be read from the checkout"
+				why := uncommittedBeside(commit)
 				if undone {
 					why = "the files its globs match changed as its key was read: source/words.txt changed"
 					tree.asked = func() { writeQuietly(tree.root, "source/words.txt", "one\n") }
@@ -344,8 +358,7 @@ func TestACheckoutMovedAsGitIsAskedKeysNothing(t *testing.T) {
 	tree.asked = func() { tree.checkOut(another) }
 	exit, units, said := tree.run("verify", generatorProject(commitGenerators()["ChangeTree"]),
 		map[string]string{"STEWARD_RUN_REASON": "Integrated", "STEWARD_CHANGE_COMMIT": commit}, copyWords().runner(), MachineReader{})
-	expectCommitRun(t, "a moved checkout", exit, units, said, 0, "tables Passed: it is judged on the commit "+commit[:12]+
-		", which isn't the one checked out, so its key can't be read from the checkout")
+	expectCommitRun(t, "a moved checkout", exit, units, said, 0, "tables Passed: "+notCheckedOut(commit))
 }
 
 // TestAGeneratorIsNotKeptOnceTheCheckoutMovedUnderIt moves `HEAD` alone between an InPlace generator's key and its run,
@@ -378,8 +391,8 @@ func TestAGeneratorIsNotKeptOnceTheCheckoutMovedUnderIt(t *testing.T) {
 	}
 }
 
-// TestAGeneratorJudgedOnACommitNotCheckedOutIsNeverKept runs a generator judged on a commit other than the checkout's:
-// the change the runner names, or for an InPlace one the base a Warm run judges.
+// TestAGeneratorJudgedOnACommitNotCheckedOutIsNeverKept runs a generator judged on a commit other than the checkout's, the
+// change the runner names.
 func TestAGeneratorJudgedOnACommitNotCheckedOutIsNeverKept(t *testing.T) {
 	t.Parallel()
 	generators := commitGenerators()
@@ -394,9 +407,6 @@ func TestAGeneratorJudgedOnACommitNotCheckedOutIsNeverKept(t *testing.T) {
 		{"ChangeTree/Change", generators["ChangeTree"], func(judged string) map[string]string {
 			return map[string]string{"STEWARD_RUN_REASON": "Integrated", "STEWARD_CHANGE_COMMIT": judged}
 		}},
-		{"InPlace/Base", generators["InPlace"], func(judged string) map[string]string {
-			return map[string]string{"STEWARD_RUN_REASON": "Warm", "STEWARD_BASE_COMMIT": judged}
-		}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
@@ -404,8 +414,7 @@ func TestAGeneratorJudgedOnACommitNotCheckedOutIsNeverKept(t *testing.T) {
 			tree.checkOut(tree.commit("area: another", commitTreeFiles))
 			for range 2 {
 				exit, units, said := tree.run("verify", generatorProject(row.generator), row.variables(judged), copyWords().runner(), MachineReader{})
-				expectCommitRun(t, "a run", exit, units, said, 0, "tables Passed: it is judged on the commit "+judged[:12]+
-					", which isn't the one checked out, so its key can't be read from the checkout")
+				expectCommitRun(t, "a run", exit, units, said, 0, "tables Passed: "+notCheckedOut(judged))
 			}
 			if kept := keptIn(t, tree.store); len(kept) != 0 {
 				t.Errorf("it kept %v", kept)

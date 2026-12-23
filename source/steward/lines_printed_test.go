@@ -59,11 +59,10 @@ func linesForAPerson(result ran) uint64 {
 	return lines
 }
 
-// TestARunCountsTheLinesItPrinted writes LinesPrinted, with no step, just before End, on a run whose Begin names Local
-// or no run reason, among them one whose run reason couldn't be read and a describe, counting every line it printed for
+// TestARunCountsTheLinesItPrinted writes LinesPrinted, with no step, just before End, on every run, among them one whose
+// run reason couldn't be read and a describe, counting every line it printed for
 // a person on both streams and none of its frames: the line a step left unfinished once the run ends it, the line the
-// run ends with, and everything said after the count was taken. A run naming any other run reason writes none, and
-// neither does an Environment that doesn't ask.
+// run ends with, and everything said after the count was taken. An Environment that doesn't ask has none written.
 func TestARunCountsTheLinesItPrinted(t *testing.T) {
 	t.Parallel()
 	for _, row := range []struct {
@@ -77,8 +76,8 @@ func TestARunCountsTheLinesItPrinted(t *testing.T) {
 		{name: "Local", arguments: []string{"verify"}, runReason: "Local", countLines: true, counts: true},
 		{name: "ARunReasonOutsideItsSet", arguments: []string{"verify"}, runReason: "Nightly", countLines: true, counts: true},
 		{name: "Describe", arguments: []string{"describe"}, countLines: true, counts: true},
-		{name: "Integrate", arguments: []string{"verify"}, runReason: "Integrate", countLines: true},
-		{name: "Warm", arguments: []string{"verify"}, runReason: "Warm", countLines: true},
+		{name: "Integrate", arguments: []string{"verify"}, runReason: "Integrate", countLines: true, counts: true},
+		{name: "Warm", arguments: []string{"verify"}, runReason: "Warm", countLines: true, counts: true},
 		{name: "AnEnvironmentThatDoesntAsk", arguments: []string{"verify"}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
@@ -102,8 +101,7 @@ func TestARunCountsTheLinesItPrinted(t *testing.T) {
 
 // TestAVerifyPastItsLinesMostFails ends a verify that would pass having printed more lines than its project's
 // LinesMost, the line it ends with counted, Failed through End alone: every step Passed, no Failure, End's reason naming
-// the count and the budget on a run naming Local or no run reason, held back on any other while every reader doesn't
-// read it, and standard error saying it on every run. A verify at exactly its budget passes, and neither measure nor
+// the count and the budget, and standard error saying it, on every run. A verify at exactly its budget passes, and neither measure nor
 // test is held to it.
 func TestAVerifyPastItsLinesMostFails(t *testing.T) {
 	t.Parallel()
@@ -125,31 +123,20 @@ func TestAVerifyPastItsLinesMostFails(t *testing.T) {
 	past := printingProject()
 	past.LinesMost = budget - 1
 	says := fmt.Sprintf("the run printed %d lines, past the %d the project allows (LinesMost)", budget, budget-1)
-	for _, row := range []struct {
-		runReason string
-		reason    bool
-	}{
-		{reason: true},
-		{runReason: "Local", reason: true},
-		{runReason: "Integrate"},
-		{runReason: "Warm"},
-	} {
-		t.Run("RunReason"+row.runReason, func(t *testing.T) {
+	for _, runReason := range []string{"", "Local", "Integrate", "Warm"} {
+		t.Run("RunReason"+runReason, func(t *testing.T) {
 			t.Parallel()
 			variables := map[string]string{}
-			if row.runReason != "" {
-				variables["STEWARD_RUN_REASON"] = row.runReason
+			if runReason != "" {
+				variables["STEWARD_RUN_REASON"] = runReason
 			}
 			result := runCommand(t, past, setup{arguments: []string{"verify", "--report", "Log"}, variables: variables})
 			expectExit(t, result, 1)
 			read := readLog(t, result)
 			expectReport(t, read, "Begin Verify", "Started Tests", "Ended Tests Passed", "End Failed")
 			end := read.Objects[len(read.Objects)-1].Object.(report.End)
-			switch {
-			case row.reason && (end.Reason == nil || !strings.HasPrefix(*end.Reason, says)):
+			if end.Reason == nil || !strings.HasPrefix(*end.Reason, says) {
 				t.Errorf("End's reason is %v, want one starting %q", end.Reason, says)
-			case !row.reason && end.Reason != nil:
-				t.Errorf("End's reason is %q on a run naming %s, which writes none until every reader reads it", *end.Reason, row.runReason)
 			}
 			if !strings.Contains(result.stderr, "steward verify: "+says) {
 				t.Errorf("standard error doesn't say %q:\n%s", says, result.stderr)

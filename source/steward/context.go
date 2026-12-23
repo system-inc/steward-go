@@ -449,15 +449,10 @@ func (stepContext *Context) toolsRootNow() string {
 
 // Unit records one unit of the step's work finished: a package's tests, a target's build. Its Step is
 // filled in with this step's name. A Replayed unit is refused when STEWARD_REPLAY is None, since that run reads
-// nothing kept and every unit runs. A Skipped unit's Reason is written only on a Local run, whose Begin names Local or
-// no run reason, and left out on every other, until every runner's reader reads it
-// (libraries/nexus/source/steward/contract/Commands.md, Arguments, `--all`).
+// nothing kept and every unit runs.
 func (stepContext *Context) Unit(unit report.UnitEnded) error {
 	if unit.Outcome == report.StepReplayed && stepContext.inputs.Replay == ReplayNone {
 		return fmt.Errorf("steward: the unit %q says it was replayed, and %s is None, so every unit runs", unit.Name, VariableReplay)
-	}
-	if stepContext.inputs.RunReason != report.RunReasonLocal {
-		unit.Reason = nil
 	}
 	unit.Step = stepContext.step.Name
 	return stepContext.write(unit)

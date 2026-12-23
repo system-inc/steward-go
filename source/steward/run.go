@@ -277,11 +277,7 @@ func Run(project Project, arguments []string, environment Environment) int {
 		outcome = report.OutcomeFailed
 	}
 	run.say("%s %s in %.1fs", parsed.word, outcome, run.secondsSince(run.started))
-	// LinesPrinted, and End's reason on a run that failed past its budget, are written only in a report whose Begin names
-	// Local or no run reason, until every reader reads them (libraries/nexus/source/steward/contract/Report.md, Count and
-	// End).
-	localReport := run.runReasonNamed == nil || *run.runReasonNamed == report.RunReasonLocal
-	if environment.CountLines && localReport {
+	if environment.CountLines {
 		run.write(report.Count{Name: linesPrintedCount, Value: run.output.linesPrinted()})
 	}
 	end := report.End{Outcome: outcome, Seconds: run.secondsSince(run.started)}
@@ -293,7 +289,7 @@ func Run(project Project, arguments []string, environment Environment) int {
 			reason = "the run ended without judging, and no reason was kept"
 		}
 		end.Reason = &reason
-	case pastBudget != "" && localReport:
+	case pastBudget != "":
 		end.Reason = &pastBudget
 	}
 	run.write(end)
@@ -406,13 +402,8 @@ func (run *commandRun) execute() report.Outcome {
 	inputs, inputProblem := readInputs(run.environment)
 	run.inputs = inputs
 	run.poolCores = parentCores(run.environment)
-	// The commit judged is the runner's change commit when it names one, and otherwise the checkout's own HEAD,
-	// absent when it can't be read rather than guessed. A change commit set but unreadable is refused below, and
-	// the checkout's HEAD was never what the runner asked to judge, so Begin names neither.
-	commit := inputs.ChangeCommit
-	if _, changeCommitSet := run.environment.variable(VariableChangeCommit); !changeCommitSet {
-		commit = readHead(run.environment.WorkingDirectory)
-	}
+	// One commit is the run's everywhere: what Begin names, what describe reads its pins from, what a step is told it
+	// judges and what a kept verdict comes from. A change commit set but unreadable is refused below.
 	run.judgedCommit = judgedCommitOf(run.environment, inputs)
 	// Begin names the run reason the runner set, so a preview's report never reads as an integration's. One the inputs
 	// couldn't be read for is named nowhere, as the base isn't, since the inputs read in its place are none.
@@ -433,7 +424,7 @@ func (run *commandRun) execute() report.Outcome {
 	problems := []error{
 		retiredVariableProblem(run.environment), run.invocation.commandProblem, run.invocation.argumentProblem,
 		validateProject(run.project), inputProblem,
-		run.askedProblem(steps), run.previewProblem(steps), run.poolProblem(), run.packagesProblem(),
+		run.askedProblem(steps), run.previewProblem(steps), run.poolProblem(), run.packagesProblem(), run.publishProblem(),
 	}
 	// Every problem a run is refused for before any step is known before Begin is written, so Begin names the steps
 	// asked, in the order they run, only on a run that goes on to run them: what a refused run was asked may not be a
@@ -446,16 +437,10 @@ func (run *commandRun) execute() report.Outcome {
 			}
 		}
 	}
-	run.write(report.Begin{Command: run.command, Project: run.project.Name, Commit: commit, Base: inputs.BaseCommit, Steps: asked, RunReason: runReason})
-	// Describe reads the install's pins from the commit it describes (Commands.md, describe, The install):
-	// STEWARD_CHANGE_COMMIT, else STEWARD_BASE_COMMIT, which a Local run of one commit names, else the checkout's
-	// `HEAD`.
+	run.write(report.Begin{Command: run.command, Project: run.project.Name, Commit: run.judgedCommit, Base: inputs.BaseCommit, Steps: asked, RunReason: runReason})
+	// Describe reads the install's pins from the commit its Begin names (Commands.md, describe, The install).
 	if run.command == report.CommandDescribe {
-		described := commit
-		if inputs.ChangeCommit == nil && inputs.BaseCommit != nil {
-			described = inputs.BaseCommit
-		}
-		problems = append(problems, run.writeDeclaration(errors.Join(problems...) == nil, described))
+		problems = append(problems, run.writeDeclaration(errors.Join(problems...) == nil, run.judgedCommit))
 	}
 	for _, problem := range problems {
 		var held *notNow
@@ -527,6 +512,19 @@ func (run *commandRun) packagesProblem() error {
 		}
 	}
 	return nil
+}
+
+// publishProblem refuses a release that would publish with no commit git can name: no change named and no HEAD to read
+// (libraries/nexus/source/steward/contract/Commands.md, release). The base is then only the caller's word for what was
+// laid, which is enough to build from on a dry run, and not to publish, which can't be taken back.
+func (run *commandRun) publishProblem() error {
+	if run.command != report.CommandRelease || run.isDryRun() {
+		return nil
+	}
+	if _, changeNamed := run.environment.variable(VariableChangeCommit); changeNamed || readHead(run.environment.WorkingDirectory) != nil {
+		return nil
+	}
+	return fmt.Errorf("release needs a commit git can name, since what it publishes can't be taken back: %s is unset and the checkout's HEAD can't be read; with --%s it does every step but Publish without one", VariableChangeCommit, flagDryRun)
 }
 
 // previewProblem refuses a Preview that would run a step that ships, one of the Publish or Deploy phase, naming the

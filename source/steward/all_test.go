@@ -167,9 +167,8 @@ func TestAllIsAVerifySwitch(t *testing.T) {
 	}
 }
 
-// TestASkippedUnitsReasonIsWrittenOnALocalRunAlone writes a Skipped unit's reason in a report whose Begin names Local
-// or no run reason, and leaves it out on every other run, whose readers may not read it yet.
-func TestASkippedUnitsReasonIsWrittenOnALocalRunAlone(t *testing.T) {
+// TestASkippedUnitsReasonIsWrittenOnEveryRun writes a Skipped unit's reason whatever the run's reason.
+func TestASkippedUnitsReasonIsWrittenOnEveryRun(t *testing.T) {
 	t.Parallel()
 	project := verifyProject(step(&journal{}, "Tests", report.PhaseTest, func(stepContext *steward.Context) error {
 		return stepContext.Unit(report.UnitEnded{Name: "writer", Outcome: report.StepSkipped, Reason: new("not run: the run stopped at its first failure")})
@@ -177,10 +176,9 @@ func TestASkippedUnitsReasonIsWrittenOnALocalRunAlone(t *testing.T) {
 	for _, row := range []struct {
 		name      string
 		variables map[string]string
-		written   bool
 	}{
-		{name: "None", variables: map[string]string{}, written: true},
-		{name: "Local", variables: map[string]string{steward.VariableRunReason: "Local"}, written: true},
+		{name: "None", variables: map[string]string{}},
+		{name: "Local", variables: map[string]string{steward.VariableRunReason: "Local"}},
 		{name: "Integrated", variables: map[string]string{steward.VariableRunReason: "Integrated"}},
 		{name: "Warm", variables: map[string]string{steward.VariableRunReason: "Warm"}},
 	} {
@@ -196,10 +194,8 @@ func TestASkippedUnitsReasonIsWrittenOnALocalRunAlone(t *testing.T) {
 			switch {
 			case unit == nil:
 				t.Fatalf("no unit was written:\n%s", result.stdout)
-			case row.written && (unit.Reason == nil || *unit.Reason != "not run: the run stopped at its first failure"):
+			case unit.Reason == nil || *unit.Reason != "not run: the run stopped at its first failure":
 				t.Errorf("the unit's reason is %v, want it written", unit.Reason)
-			case !row.written && unit.Reason != nil:
-				t.Errorf("the unit's reason is %q, want none on this run", *unit.Reason)
 			}
 		})
 	}

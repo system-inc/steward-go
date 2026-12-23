@@ -925,10 +925,46 @@ func TestReleaseDryRun(t *testing.T) {
 	}
 
 	published := &journal{}
-	result = runCommand(t, releaseProject(published), setup{arguments: []string{"release", "--version=1.2.0"}})
+	result = runCommand(t, releaseProject(published), setup{arguments: []string{"release", "--version=1.2.0"}, variables: map[string]string{"STEWARD_CHANGE_COMMIT": exampleCommit}})
 	expectExit(t, result, 0)
 	if got := published.list(); !slices.Equal(got, []string{"Compile", "Package", "Publish"}) {
 		t.Errorf("a release ran %v", got)
+	}
+}
+
+// TestAReleaseThatPublishesNeedsACommitGitCanName refuses, exit 2 and before any step, a release with no change named and
+// no HEAD to read, the base named or not, since the base is then only the caller's word; a dry run takes it, and the
+// checkout's own HEAD is enough to publish by.
+func TestAReleaseThatPublishesNeedsACommitGitCanName(t *testing.T) {
+	t.Parallel()
+	atHead := t.TempDir()
+	writeFiles(t, atHead, map[string]string{".git/HEAD": exampleCommit + "\n"})
+	base := map[string]string{"STEWARD_RUN_REASON": "Local", "STEWARD_BASE_COMMIT": exampleBase}
+	for _, row := range []struct {
+		name      string
+		directory string
+		variables map[string]string
+		arguments []string
+		exit      int
+		ran       []string
+	}{
+		{name: "Nothing", exit: 2},
+		{name: "TheBaseAlone", variables: base, exit: 2},
+		{name: "TheBaseOnADryRun", variables: base, arguments: []string{"--dry-run"}, ran: []string{"Compile", "Package"}},
+		{name: "TheCheckoutsHead", directory: atHead, ran: []string{"Compile", "Package", "Publish"}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			kept := &journal{}
+			result := runCommand(t, releaseProject(kept), setup{arguments: append([]string{"release", "--version", "1.2.0"}, row.arguments...), directory: row.directory, variables: row.variables})
+			expectExit(t, result, row.exit)
+			if got := kept.list(); !slices.Equal(got, row.ran) {
+				t.Errorf("the release ran %v, want %v", got, row.ran)
+			}
+			if says := "release needs a commit git can name, since what it publishes can't be taken back"; row.exit == 2 && !strings.Contains(result.stderr, says) {
+				t.Errorf("standard error doesn't say %q:\n%s", says, result.stderr)
+			}
+		})
 	}
 }
 
