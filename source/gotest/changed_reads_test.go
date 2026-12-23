@@ -125,9 +125,10 @@ func TestTreeReadsNamesEachReadInTheTree(test *testing.T) {
 		"stat ../vendored", "open data.txt", "chdir",
 	}
 	want := []TreeRead{
-		{Kind: "open", Path: "package/data.txt"}, {Kind: "stat", Path: "package"}, {Kind: "stat", Path: "go.mod"},
-		{Kind: "open", Path: "."}, {Kind: "open", Path: "internal"}, {Kind: "stat", Path: "vendored"},
-		{Kind: "open", Path: "package/data.txt"},
+		{Kind: "open", Path: "package/data.txt", Line: "open data.txt"}, {Kind: "stat", Path: "package", Line: "stat ."},
+		{Kind: "stat", Path: "go.mod", Line: "stat go.mod"}, {Kind: "open", Path: ".", Line: "open ."},
+		{Kind: "open", Path: "internal", Line: "open " + filepath.Join(resolvedRoot, "internal")},
+		{Kind: "stat", Path: "vendored", Line: "stat ../vendored"}, {Kind: "open", Path: "package/data.txt", Line: "open data.txt"},
 	}
 	if reads := TreeReads(log, filepath.Join(linkedRoot, "package"), linkedRoot); !slices.Equal(reads, want) {
 		test.Errorf("the reads are %+v, want %+v", reads, want)

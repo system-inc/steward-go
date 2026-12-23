@@ -3,6 +3,7 @@ package gotest
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -164,15 +165,31 @@ func buildListArguments(arguments []string) []string {
 // RecordBuildInputs; one that runs inside the module reads the module's code, and does. A check that holds a test's go
 // commands to a RecordBuildInputs can accept one whose directory is set from this in its place, so the claim is
 // checked rather than trusted.
+//
+// It never stats the module's own directory, since Go's test cache keys a directory's stat on its size and time, which
+// any new entry at the module's root moves: a README there would rerun every test that calls this. Resolving a path
+// stats every directory from `/` down, so nothing is resolved. The module is found by its go.mod, a file stat keyed on
+// that file alone, and directory is refused when its own go.mod or a parent's is that same file. Each parent is named by
+// appending "..", which the file system resolves from wherever a symbolic link led, so the walk follows links as
+// resolving them would, and it stops at `/`, or at the module's go.mod before it would stat the module's root.
 func OutsideModule(test testing.TB, directory string) string {
+	test.Helper()
+	return outsideModule(test, directory, osReads)
+}
+
+// outsideModule is OutsideModule's work, reading each path through reads.
+func outsideModule(test testing.TB, directory string, reads fileReads) string {
 	test.Helper()
 	workingDirectory, workingDirectoryError := os.Getwd()
 	if workingDirectoryError != nil {
 		test.Fatal(workingDirectoryError)
 	}
 	module := workingDirectory
+	var moduleFile fs.FileInfo
 	for {
-		if _, statError := os.Stat(filepath.Join(module, "go.mod")); statError == nil {
+		information, statError := reads.stat(filepath.Join(module, "go.mod"))
+		if statError == nil {
+			moduleFile = information
 			break
 		}
 		parent := filepath.Dir(module)
@@ -181,30 +198,33 @@ func OutsideModule(test testing.TB, directory string) string {
 		}
 		module = parent
 	}
-	resolvedModule, moduleError := filepath.EvalSymlinks(module)
-	if moduleError != nil {
-		test.Fatal(moduleError)
-	}
 	absolute, absoluteError := filepath.Abs(directory)
 	if absoluteError != nil {
 		test.Fatal(absoluteError)
 	}
-	resolvedDirectory, resolveError := filepath.EvalSymlinks(absolute)
-	if resolveError != nil {
-		test.Fatal(resolveError)
+	separator := string(filepath.Separator)
+	fileSystemRoot, rootError := reads.stat(separator)
+	if rootError != nil {
+		test.Fatal(rootError)
 	}
-	relative, relativeError := filepath.Rel(resolvedModule, resolvedDirectory)
-	if relativeError != nil {
-		test.Fatal(relativeError)
+	// Joined by hand, since filepath.Join would clean each ".." away against the name instead of the link's target.
+	for reached := absolute; ; reached += separator + ".." {
+		information, statError := reads.stat(reached + separator + "go.mod")
+		if statError == nil && os.SameFile(information, moduleFile) {
+			test.Fatalf(
+				"%s is inside the module at %s, so the go command run there reads the module's code: call RecordBuildInputs for it",
+				directory,
+				module,
+			)
+		}
+		here, hereError := reads.stat(reached)
+		if hereError != nil {
+			test.Fatal(hereError)
+		}
+		if os.SameFile(here, fileSystemRoot) {
+			return directory
+		}
 	}
-	if relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-		test.Fatalf(
-			"%s is inside the module at %s, so the go command run there reads the module's code: call RecordBuildInputs for it",
-			directory,
-			resolvedModule,
-		)
-	}
-	return directory
 }
 
 // moduleFiles are the files a build resolves a module through, from its GoMod as go list names it: that file, and a

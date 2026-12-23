@@ -122,6 +122,11 @@ type Plan struct {
 	// own: a type checker's read far more than a parser's. Its logs are read through TestLogs, from work directories
 	// kept with -work, so a plan that sets it keeps them.
 	TestLogBound uint64
+	// RootReaders are the packages whose tests read their module's root folder on purpose, each with the reason. Go runs
+	// such a package again whenever a file is added at the root. A list, an empty one too, holds the plan to it: a
+	// package that reads the root and isn't on it fails the step, and so does one on it that no longer does. Nil keeps no
+	// list, and each package that reads the root is a Finding (RuleReadsModuleRoot) and fails nothing.
+	RootReaders []RootReader
 	// Variables and Unset are the go tests' environment over the run's own, as steward.Tool takes them: the project's
 	// choice of Go cache, its GOFLAGS. A run whose STEWARD_REPLAY is None hands every go test an empty `GOCACHEPROG`
 	// whatever they say, as replaysNothing says why.

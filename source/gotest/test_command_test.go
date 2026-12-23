@@ -536,7 +536,7 @@ func TestTestsTheCommandCantCarryRunAsAShardOnTheAccountsOwnGo(t *testing.T) {
 		{"held", UncarriedTests{Package: manyPackage, Platform: "linux", Tests: []string{"TestEcho", "TestDelta"}},
 			[]string{
 				"go " + strings.Join(listingCall, " "),
-				"go test -trimpath -json -run " + pinnedRun + " " + manyPackage,
+				"go test -trimpath -work -json -run " + pinnedRun + " " + manyPackage,
 				"runner go-test -run=" + secondRun + " " + manyPackage,
 				"runner go-test -run=" + thirdRun + " " + manyPackage,
 			}},
@@ -553,7 +553,7 @@ func TestTestsTheCommandCantCarryRunAsAShardOnTheAccountsOwnGo(t *testing.T) {
 			stand := standCommand(t)
 			end := openCommandEnd(t, false)
 			stand.answer(t, listingCall, string(listing), 0)
-			stand.answer(t, []string{"test", "-trimpath", "-json", "-run", pinnedRun, manyPackage},
+			stand.answer(t, []string{"test", "-trimpath", "-work", "-json", "-run", pinnedRun, manyPackage},
 				streamOf(t, "shards/pinned.jsonl", manyPackage), 0)
 			for run, file := range map[string]string{pinnedRun: "pinned.jsonl", secondRun: "second.jsonl",
 				thirdRun: "third.jsonl"} {
@@ -595,12 +595,12 @@ func TestAnUncarriedJobRunsOnTheAccountsOwnGoBesideTheCommand(t *testing.T) {
 	stand := standCommand(t)
 	end := openCommandEnd(t, false)
 	stand.answer(t, []string{"go-test", alphaPackage}, streamOf(t, "plain.jsonl", alphaPackage), 0)
-	stand.answer(t, []string{"test", "-trimpath", "-json", "-exec", "/wrapper", emptyPackage},
+	stand.answer(t, []string{"test", "-trimpath", "-work", "-json", "-exec", "/wrapper", emptyPackage},
 		streamOf(t, "plain.jsonl", emptyPackage), 0)
 	stand.answer(t, []string{"test", "-trimpath", "-list", ".*", manyPackage}, string(listing), 0)
 	for run, file := range map[string]string{pinnedRun: "pinned.jsonl", secondRun: "second.jsonl",
 		thirdRun: "third.jsonl"} {
-		stand.answer(t, []string{"test", "-trimpath", "-json", "-run", run, manyPackage},
+		stand.answer(t, []string{"test", "-trimpath", "-work", "-json", "-run", run, manyPackage},
 			streamOf(t, "shards/"+file, manyPackage), 0)
 	}
 	jobs := []TestJob{
@@ -618,10 +618,10 @@ func TestAnUncarriedJobRunsOnTheAccountsOwnGoBesideTheCommand(t *testing.T) {
 	calls := stand.callsMade(t)
 	slices.Sort(calls)
 	want := []string{
-		"go test -trimpath -json -exec /wrapper " + emptyPackage,
-		"go test -trimpath -json -run " + pinnedRun + " " + manyPackage,
-		"go test -trimpath -json -run " + secondRun + " " + manyPackage,
-		"go test -trimpath -json -run " + thirdRun + " " + manyPackage,
+		"go test -trimpath -work -json -exec /wrapper " + emptyPackage,
+		"go test -trimpath -work -json -run " + pinnedRun + " " + manyPackage,
+		"go test -trimpath -work -json -run " + secondRun + " " + manyPackage,
+		"go test -trimpath -work -json -run " + thirdRun + " " + manyPackage,
 		"go test -trimpath -list .* " + manyPackage,
 		"runner go-test " + alphaPackage,
 	}
