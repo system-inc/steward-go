@@ -182,6 +182,15 @@ func (account *packageAccount) diedInAnotherTest() bool {
 	return account.crashLines > 0 && account.crashTest != ""
 }
 
+// diedSaid is the tests running as the process ended (runningSaid) and the line its crash opened with, when it crashed,
+// for a Failure's message, since a person at a terminal is told that alone of a Failure that names no test.
+func (account *packageAccount) diedSaid() string {
+	if account.crashLines == 0 {
+		return account.runningSaid()
+	}
+	return account.runningSaid() + ": " + account.crash[0]
+}
+
 // runningSaid names the tests that were running as the process ended, as `, while TestServes was running`, a test
 // waiting on a subtest left out and at most packagesSaid of them named, and is empty when none was.
 func (account *packageAccount) runningSaid() string {

@@ -180,7 +180,7 @@ func (red stoppedAtRed) Error() string {
 // whose subtests failed, with its own last lines, opening with its race reports under the race detector
 // (packageAccount.failureLines), and the command that reruns it alone, or one for the package when it failed outside
 // any test, in its build, its timeout or its process, such as a panic in a goroutine a test started, naming the tests
-// that were running and opening with how the process died (packageAccount.processLines). A stream reads on after the stop only for more reds, what the
+// that were running and how the process died (packageAccount.diedSaid, processLines). A stream reads on after the stop only for more reds, what the
 // go tests had said before the stop killed them: a package that fails then is Failed, its tests counted and its
 // Failures written after the first's, in the order the streams said them, while one that passes then, or hadn't
 // reported by then, in the red's go test or in one it stopped, is recorded Skipped, never Passed. The reds together
@@ -1015,7 +1015,7 @@ func (stream *invocationStream) writeRed(unitName string, event testEvent, accou
 	// A package that failed outside any test, or past its timeout or in a crash beside a test that failed first, says so
 	// itself.
 	if len(leaves) == 0 || len(account.timeout) > 0 || event.FailedBuild != "" || account.diedInAnotherTest() {
-		message, lines := unitName+" failed outside any test, in its process"+account.runningSaid(), account.processLines()
+		message, lines := unitName+" failed outside any test, in its process"+account.diedSaid(), account.processLines()
 		switch {
 		case event.FailedBuild != "":
 			message, lines = unitName+" didn't build: "+event.FailedBuild, stream.buildOutput[event.FailedBuild]

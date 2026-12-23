@@ -915,15 +915,15 @@ func TestEachWayAPackageEndsIsSaid(t *testing.T) {
 }
 
 // TestAProcessThatDiesSaysHow reads each recorded way a test's process dies without failing the test it was running:
-// go gives what it printed to that test, which never ends, so the Failure names the tests running then and holds the
-// process's own words. A test paused for its parallel turn wasn't running, and one waiting on its subtest isn't named
+// go gives what it printed to that test, which never ends, so the Failure names the tests running then and the line
+// the process died with, and holds the process's own words. A test paused for its parallel turn wasn't running, and one waiting on its subtest isn't named
 // beside it. A test that failed first keeps its own Failure, and a test that only printed a panic's words and passed
 // says nothing of its package.
 func TestAProcessThatDiesSaysHow(t *testing.T) {
 	t.Parallel()
-	outside := func(name string, while string) string {
+	outside := func(name string, while string, crashed string) string {
 		importPath := fixtureModule + "/" + name
-		return importPath + " | - | " + importPath + " failed outside any test, in its process, while " + while + " was running | go test ./" + name
+		return importPath + " | - | " + importPath + " failed outside any test, in its process, while " + while + " was running" + crashed + " | go test ./" + name
 	}
 	fails := func(name string, test string) string {
 		importPath := fixtureModule + "/" + name
@@ -935,7 +935,7 @@ func TestAProcessThatDiesSaysHow(t *testing.T) {
 		// lines are the last Failure's.
 		lines []string
 	}{
-		{"goroutine", []string{outside("goroutine", "TestStartsOne/inner")}, []string{
+		{"goroutine", []string{outside("goroutine", "TestStartsOne/inner", ": panic: lost in a goroutine")}, []string{
 			"panic: lost in a goroutine",
 			"",
 			"goroutine 8 [running]:",
@@ -945,11 +945,11 @@ func TestAProcessThatDiesSaysHow(t *testing.T) {
 			"\texample.com/fixture/goroutine/goroutine_test.go:13 +0x4c",
 			"FAIL\texample.com/fixture/goroutine\t0.123s",
 		}},
-		{"exits", []string{outside("exits", "TestExits")}, []string{
+		{"exits", []string{outside("exits", "TestExits", "")}, []string{
 			"no configuration, so leaving",
 			"FAIL\texample.com/fixture/exits\t0.150s",
 		}},
-		{"concurrent", []string{outside("concurrent", "TestWritesAtOnce")}, []string{
+		{"concurrent", []string{outside("concurrent", "TestWritesAtOnce", ": fatal error: concurrent map writes")}, []string{
 			"fatal error: concurrent map writes",
 			"",
 			"goroutine 7 [running]:",
@@ -961,7 +961,7 @@ func TestAProcessThatDiesSaysHow(t *testing.T) {
 			"\texample.com/fixture/concurrent/concurrent_test.go:8 +0x30",
 			"FAIL\texample.com/fixture/concurrent\t0.184s",
 		}},
-		{"beside", []string{fails("beside", "TestFailsFirst"), outside("beside", "TestStartsOne")}, []string{
+		{"beside", []string{fails("beside", "TestFailsFirst"), outside("beside", "TestStartsOne", ": panic: lost in a goroutine")}, []string{
 			"panic: lost in a goroutine",
 			"",
 			"goroutine 7 [running]:",
@@ -1019,7 +1019,7 @@ func TestALongDeathKeepsItsStart(t *testing.T) {
 
 	raced := failuresOf(t, streamOf(t, "deaths-race.jsonl", fixtureModule+"/concurrent"), fixtureModule+"/concurrent")
 	if len(raced) != 1 || len(raced[0].Lines) > 30 || raced[0].Lines[0] != "fatal error: concurrent map writes" ||
-		!strings.HasSuffix(raced[0].Message, "while TestWritesAtOnce was running (the race detector reported 2 races in it)") {
+		!strings.HasSuffix(raced[0].Message, "while TestWritesAtOnce was running: fatal error: concurrent map writes (the race detector reported 2 races in it)") {
 		t.Fatalf("the raced death's Failures are %+v, want one opening with the fatal error and saying its races", raced)
 	}
 	for _, want := range []string{"example.com/fixture/concurrent.TestWritesAtOnce.func1()", "WARNING: DATA RACE",
