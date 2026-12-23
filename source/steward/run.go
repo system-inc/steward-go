@@ -288,6 +288,10 @@ func Run(project Project, arguments []string, environment Environment) int {
 	if run.integrates != nil && outcome == report.OutcomePassed && run.reportFailure == nil {
 		run.write(*run.integrates)
 	}
+	// The count or the Integration may be what the report couldn't hold, so End says the outcome the exit does.
+	if outcome == report.OutcomePassed && run.reportFailure != nil {
+		outcome = report.OutcomeFailed
+	}
 	end := report.End{Outcome: outcome, Seconds: run.secondsSince(run.started)}
 	switch {
 	case outcome == report.OutcomeRefused || outcome == report.OutcomeNotNow || outcome == report.OutcomeTimedOut:
