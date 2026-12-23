@@ -159,7 +159,7 @@ type keptStepVerdict struct {
 }
 
 // kept are the step verdicts directory holds, each by its key, every file's first line held to the sha256 of the rest.
-// The prune's stamp is passed over by its name, as every reader of the store passes over it.
+// The prune's two files are passed over by their names, as every reader of the store passes over them.
 func keptStepVerdicts(t *testing.T, directory string) map[string]keptStepVerdict {
 	t.Helper()
 	entries, failure := os.ReadDir(directory)
@@ -171,7 +171,7 @@ func keptStepVerdicts(t *testing.T, directory string) map[string]keptStepVerdict
 	}
 	verdicts := map[string]keptStepVerdict{}
 	for _, entry := range entries {
-		if entry.Name() == "pruned" {
+		if entry.Name() == "pruned" || entry.Name() == "prune-from" {
 			continue
 		}
 		text, failure := os.ReadFile(filepath.Join(directory, entry.Name()))
@@ -726,7 +726,7 @@ func TestAStepVerdictReplaysHoweverLongAgoItWasKeptAndOnlyAnUnusedOneIsPruned(t 
 	if _, stays := verdicts[other]; stays {
 		t.Error("the verdict no run replayed in 400 days wasn't pruned")
 	}
-	// The prune stamped the store with the moment it went through it, in milliseconds since 1970, and a line feed.
+	// The prune stamped the store with the moment its pass started, in milliseconds since 1970, and a line feed.
 	stamp, failure := os.ReadFile(filepath.Join(tree.store(), "pruned"))
 	if failure != nil {
 		t.Fatal(failure)

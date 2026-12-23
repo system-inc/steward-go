@@ -10,9 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
-	"strings"
-	"time"
 
 	"github.com/system-inc/steward-go/source/report"
 )
@@ -37,8 +34,8 @@ import (
 // The store is STEWARD_VERDICTS_DIRECTORY, or .cache/steward/verdicts/steps of the main checkout of the project's
 // repository, kept only where git ignores it. Each verdict is its own file, `<key>.json`, holding the line
 // `sha256 <digest>` and then the verdict's JSON whose digest that is, checked on every read, so a damaged verdict is a
-// miss. It is written whole and renamed into place, and a run that kept one removes every verdict no run has replayed
-// in 30 days as it ends, at most once a day, judging each by its file's modification time, which is its last use.
+// miss. It is written whole and renamed into place, and a run that kept one prunes the store as it ends, so it stays
+// under 2 GB and holds none no run has replayed in 30 days (step_verdicts_prune.go).
 //
 // This store is apart from the whole-verify verdict a Local run keeps (verdicts.go): on a Local verify of the checkout
 // that one is looked up first, and when it answers, every step replays from it and no step verdict is read or kept.
@@ -72,14 +69,6 @@ func changeNamedValue(named bool) *string {
 
 // stepVerdictDigestPrefix starts a kept step verdict's first line, before the sha256 of the JSON that follows it.
 const stepVerdictDigestPrefix = "sha256 "
-
-// stepVerdictsPrunedFileName is the prune's stamp beside the verdicts in a store: when a prune last went through the
-// whole store, in milliseconds since 1970, as text. Every reader of the store passes over it by this name.
-const stepVerdictsPrunedFileName = "pruned"
-
-// stepVerdictsPruneInterval is how often a prune goes through the whole store: once a day, since what waits on the
-// prune is only the store's size.
-const stepVerdictsPruneInterval = 24 * time.Hour
 
 // stepVerdict is one kept step verdict as the contract spells it.
 type stepVerdict struct {
@@ -596,17 +585,6 @@ func (run *commandRun) keyedFilesChanged(globs []string, policy *stepVerdictPoli
 	return changes
 }
 
-// pruneStepVerdicts removes every kept step verdict no run has replayed in 30 days, at most once a day, once a run has
-// kept one, saying on standard error what couldn't be removed.
-func (run *commandRun) pruneStepVerdicts() {
-	if !run.keptStepVerdicts || run.stepVerdicts == nil {
-		return
-	}
-	if failure := pruneStepVerdicts(run.stepVerdicts.directory, run.environment.Now()); failure != nil {
-		fmt.Fprintf(run.environment.StandardError, "steward %s: the step verdicts no run has replayed in 30 days can't be removed: %s\n", run.invocation.word, run.relative(failure.Error()))
-	}
-}
-
 // findStepVerdict is the verdict directory keeps for key when it is there, its digest is its JSON's, it reads whole,
 // and names the same key, or nil and why it doesn't answer. When it was kept is a fact a reader shows and never a
 // reason to refuse it. Why names the entry by its key, never by the store's path, which is the machine's own.
@@ -699,41 +677,6 @@ func recordStepVerdict(directory string, kept stepVerdict) error {
 		return failure
 	}
 	return writeFileWhole(directory, kept.Key+".json", text)
-}
-
-// stepVerdictsPrunedAt is when the prune last went through the store in directory, as its stamp says, or false when
-// no stamp there reads as a time: a stamp that is missing or doesn't read is none, so a damaged stamp never stops a
-// prune.
-func stepVerdictsPrunedAt(directory string) (time.Time, bool) {
-	text, failure := os.ReadFile(filepath.Join(directory, stepVerdictsPrunedFileName))
-	if failure != nil {
-		return time.Time{}, false
-	}
-	milliseconds, failure := strconv.ParseInt(strings.TrimSpace(string(text)), 10, 64)
-	if failure != nil {
-		return time.Time{}, false
-	}
-	return time.UnixMilli(milliseconds), true
-}
-
-// pruneStepVerdicts removes every step verdict in directory no run has replayed in 30 days before now, at most once a
-// day: a store whose stamp says it was pruned within the day before now is left as it is, and a stamp that is missing,
-// doesn't read or is after now prunes, then is written anew. Each verdict's last use is its file's modification time,
-// read without reading the file (pruneUnusedVerdicts): its run wrote it whole and renamed it into place, and each
-// replay sets its time since. A damaged verdict is a miss at every lookup, so no replay marks it, and it goes once its
-// file's 30 days pass. A directory that isn't there holds none to remove, and is never made for the stamp.
-func pruneStepVerdicts(directory string, now time.Time) error {
-	if prunedAt, stamped := stepVerdictsPrunedAt(directory); stamped && !prunedAt.After(now) && now.Sub(prunedAt) < stepVerdictsPruneInterval {
-		return nil
-	}
-	if _, failure := os.Lstat(directory); errors.Is(failure, os.ErrNotExist) {
-		return nil
-	}
-	// The stamp's name is no key's, so the prune passes over it as no verdict of the store's.
-	if failure := pruneUnusedVerdicts(directory, now); failure != nil {
-		return failure
-	}
-	return writeFileWhole(directory, stepVerdictsPrunedFileName, []byte(strconv.FormatInt(now.UnixMilli(), 10)+"\n"))
 }
 
 // writeFileWhole writes content to name in directory, making the directory, whole or not at all: to a file of its own

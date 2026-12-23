@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -14,16 +13,15 @@ import (
 
 // Holds the store of step verdicts to libraries/nexus/source/steward/contract/Commands.md, verify, Verdicts kept step
 // by step, Where they are kept, and Replaying, as Nexus's source/steward/verdicts/StewardStepVerdicts.test.ts holds its
-// own: a kept verdict answers however long ago it was kept, a replay sets its file's modification time to now, and a
-// prune, at most once a day as its stamp says, removes a verdict no run has replayed in 30 days by its file's
-// modification time alone; a tree is Committed
+// own: a kept verdict answers however long ago it was kept, and a replay sets its file's modification time to now, which
+// the prune reads (step_verdicts_prune_test.go); a tree is Committed
 // only while every repository under the root holds what its HEAD commits; and the store's root is the main checkout of
 // the project's repository, a submodule's own among them, and the project's own root wherever none is found; and each
 // store keeps only where git ignores the store's folder, a store linked to another checkout's among them. The trees
 // are repositories the machine's own git makes in the test's temporary directory, sealed from its own setup
 // (sealedGit).
 
-// storeNow is a moment the prune cases keep and prune at, so no case reads the clock.
+// storeNow is a moment the store's cases keep and prune at, so no case reads the clock.
 var storeNow = time.UnixMilli(1_765_000_000_000)
 
 // storeVerdictOf is a green verdict of inputs, kept at recordedAt by a Local run.
@@ -62,125 +60,6 @@ func exists(t *testing.T, path string) bool {
 		t.Fatal(failure)
 	}
 	return failure == nil
-}
-
-// TestAPruneRemovesEveryFileUnusedFor30DaysByItsModificationTime prunes a store holding a verdict of each last use by
-// its file and of each age by what it says, a damaged verdict of each last use, and a file whose name is no key's: only
-// a file no run has replayed in 30 days by its modification time goes, whatever the verdict inside says, so the prune
-// never reads one, and a verdict kept long ago and replayed since stays.
-func TestAPruneRemovesEveryFileUnusedFor30DaysByItsModificationTime(t *testing.T) {
-	t.Parallel()
-	directory := t.TempDir()
-	pastUse := storeNow.Add(-verdictUnusedLifetime - time.Millisecond)
-	longAgo := storeNow.Add(-400 * 24 * time.Hour)
-	record := func(name string, recordedAt time.Time, modified time.Time) string {
-		kept := storeVerdictOf([]string{"contract 1", name}, recordedAt)
-		if failure := recordStepVerdict(directory, kept); failure != nil {
-			t.Fatal(failure)
-		}
-		path := filepath.Join(directory, kept.Key+".json")
-		modifiedAt(t, path, modified)
-		return path
-	}
-	fresh := record("fresh", storeNow, storeNow)
-	unused := record("unused", pastUse, pastUse)
-	// Kept long ago and replayed since, so its file says it was used within the 30 days.
-	replayed := record("replayed", longAgo, storeNow.Add(-time.Hour))
-	// Last used 30 days ago exactly, which is within them.
-	lastDay := record("last day", longAgo, storeNow.Add(-verdictUnusedLifetime))
-	// One whose file is older than what it says goes by its file.
-	aged := record("aged", storeNow, pastUse)
-	// A file whose time is after now, as a clock set back leaves one, stays.
-	ahead := record("ahead", storeNow, storeNow.Add(time.Hour))
-	// A damaged verdict is a miss at every lookup, so no replay marks it, and it stays until its file's 30 days pass.
-	damagedFresh := writeStoreFile(t, directory, strings.Repeat("a", 64)+".json", "no verdict", storeNow)
-	damagedStale := writeStoreFile(t, directory, strings.Repeat("b", 64)+".json", "no verdict", pastUse)
-	// A file whose name is no key's is never the prune's.
-	other := writeStoreFile(t, directory, "notes.txt", "kept", pastUse)
-
-	if failure := pruneStepVerdicts(directory, storeNow); failure != nil {
-		t.Fatal(failure)
-	}
-	for _, row := range []struct {
-		name  string
-		path  string
-		stays bool
-	}{
-		{"fresh", fresh, true}, {"unused", unused, false}, {"replayed", replayed, true}, {"last day", lastDay, true},
-		{"aged", aged, false}, {"ahead", ahead, true},
-		{"damaged and fresh", damagedFresh, true}, {"damaged and stale", damagedStale, false}, {"no key's", other, true},
-	} {
-		if stays := exists(t, row.path); stays != row.stays {
-			t.Errorf("the %s file stays %v, want %v", row.name, stays, row.stays)
-		}
-	}
-	if failure := pruneStepVerdicts(filepath.Join(directory, "never-made"), storeNow); failure != nil {
-		t.Errorf("a store not made yet answers %v", failure)
-	}
-	if exists(t, filepath.Join(directory, "never-made")) {
-		t.Error("a prune made a store that wasn't there")
-	}
-}
-
-// TestAPruneGoesThroughTheStoreAtMostOnceADay holds the prune to its stamp: written as now and a line feed, a stamp
-// within the day leaves the store as it is, and a stamp from after now, one a day old, one that reads as no time and
-// none at all each prune.
-func TestAPruneGoesThroughTheStoreAtMostOnceADay(t *testing.T) {
-	t.Parallel()
-	directory := t.TempDir()
-	stampPath := filepath.Join(directory, stepVerdictsPrunedFileName)
-	// Unused past 30 days at every moment the case prunes at.
-	pastUse := storeNow.Add(-verdictUnusedLifetime - stepVerdictsPruneInterval)
-	if failure := pruneStepVerdicts(directory, storeNow); failure != nil {
-		t.Fatal(failure)
-	}
-	if stamp, failure := os.ReadFile(stampPath); failure != nil || string(stamp) != strconv.FormatInt(storeNow.UnixMilli(), 10)+"\n" {
-		t.Fatalf("the stamp reads %q, %v", stamp, failure)
-	}
-	staleName := strings.Repeat("c", 64) + ".json"
-	stale := writeStoreFile(t, directory, staleName, "no verdict", pastUse)
-	// The stamp is never a verdict to the prune, however old its file.
-	modifiedAt(t, stampPath, pastUse)
-
-	prune := func(at time.Time) {
-		t.Helper()
-		if failure := pruneStepVerdicts(directory, at); failure != nil {
-			t.Fatal(failure)
-		}
-	}
-	prune(storeNow.Add(stepVerdictsPruneInterval - time.Millisecond))
-	if !exists(t, stale) {
-		t.Error("within the day of the last prune, the store was gone through")
-	}
-	prune(storeNow.Add(-time.Millisecond))
-	if exists(t, stale) {
-		t.Error("a stamp from after now, as a clock set back leaves, was read as a stamp")
-	}
-	if !exists(t, stampPath) {
-		t.Error("the prune removed its own stamp")
-	}
-
-	writeStoreFile(t, directory, staleName, "no verdict", pastUse)
-	prune(storeNow.Add(-time.Millisecond + stepVerdictsPruneInterval))
-	if exists(t, stale) {
-		t.Error("a day after the last prune, the store wasn't gone through again")
-	}
-
-	writeStoreFile(t, directory, staleName, "no verdict", pastUse)
-	writeStoreFile(t, directory, stepVerdictsPrunedFileName, "not a time\n", storeNow)
-	prune(storeNow)
-	if exists(t, stale) {
-		t.Error("a stamp that reads as no time was read as a stamp")
-	}
-
-	writeStoreFile(t, directory, staleName, "no verdict", pastUse)
-	if failure := os.Remove(stampPath); failure != nil {
-		t.Fatal(failure)
-	}
-	prune(storeNow)
-	if exists(t, stale) {
-		t.Error("a store with no stamp wasn't pruned")
-	}
 }
 
 // TestAKeptVerdictAnswersHoweverLongAgoItWasKept looks up, in each store, a verdict kept 400 days before now and one
