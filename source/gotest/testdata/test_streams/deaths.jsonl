@@ -1,0 +1,74 @@
+{"Time":"2026-12-23T00:43:21.832164-07:00","Action":"start","Package":"example.com/fixture/goroutine"}
+{"Time":"2026-12-23T00:43:21.951981-07:00","Action":"run","Package":"example.com/fixture/goroutine","Test":"TestPasses"}
+{"Time":"2026-12-23T00:43:21.952037-07:00","Action":"output","Package":"example.com/fixture/goroutine","Test":"TestPasses","Output":"=== RUN   TestPasses\n","OutputType":"frame"}
+{"Time":"2026-12-23T00:43:21.952078-07:00","Action":"output","Package":"example.com/fixture/goroutine","Test":"TestPasses","Output":"--- PASS: TestPasses (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-23T00:43:21.952086-07:00","Action":"pass","Package":"example.com/fixture/goroutine","Test":"TestPasses","Elapsed":0}
+{"Time":"2026-12-23T00:43:21.952096-07:00","Action":"run","Package":"example.com/fixture/goroutine","Test":"TestStartsOne"}
+{"Time":"2026-12-23T00:43:21.952103-07:00","Action":"output","Package":"example.com/fixture/goroutine","Test":"TestStartsOne","Output":"=== RUN   TestStartsOne\n","OutputType":"frame"}
+{"Time":"2026-12-23T00:43:21.95211-07:00","Action":"run","Package":"example.com/fixture/goroutine","Test":"TestStartsOne/inner"}
+{"Time":"2026-12-23T00:43:21.952114-07:00","Action":"output","Package":"example.com/fixture/goroutine","Test":"TestStartsOne/inner","Output":"=== RUN   TestStartsOne/inner\n","OutputType":"frame"}
+{"Time":"2026-12-23T00:43:21.952121-07:00","Action":"output","Package":"example.com/fixture/goroutine","Test":"TestStartsOne/inner","Output":"    goroutine_test.go:12: about to start one\n"}
+{"Time":"2026-12-23T00:43:21.955072-07:00","Action":"output","Package":"example.com/fixture/goroutine","Test":"TestStartsOne/inner","Output":"panic: lost in a goroutine\n"}
+{"Time":"2026-12-23T00:43:21.955081-07:00","Action":"output","Package":"example.com/fixture/goroutine","Test":"TestStartsOne/inner","Output":"\n"}
+{"Time":"2026-12-23T00:43:21.955089-07:00","Action":"output","Package":"example.com/fixture/goroutine","Test":"TestStartsOne/inner","Output":"goroutine 8 [running]:\n"}
+{"Time":"2026-12-23T00:43:21.955097-07:00","Action":"output","Package":"example.com/fixture/goroutine","Test":"TestStartsOne/inner","Output":"example.com/fixture/goroutine.TestStartsOne.func1.1()\n"}
+{"Time":"2026-12-23T00:43:21.955105-07:00","Action":"output","Package":"example.com/fixture/goroutine","Test":"TestStartsOne/inner","Output":"\texample.com/fixture/goroutine/goroutine_test.go:13 +0x2c\n"}
+{"Time":"2026-12-23T00:43:21.955112-07:00","Action":"output","Package":"example.com/fixture/goroutine","Test":"TestStartsOne/inner","Output":"created by example.com/fixture/goroutine.TestStartsOne.func1 in goroutine 7\n"}
+{"Time":"2026-12-23T00:43:21.955119-07:00","Action":"output","Package":"example.com/fixture/goroutine","Test":"TestStartsOne/inner","Output":"\texample.com/fixture/goroutine/goroutine_test.go:13 +0x4c\n"}
+{"Time":"2026-12-23T00:43:21.955417-07:00","Action":"output","Package":"example.com/fixture/goroutine","Output":"FAIL\texample.com/fixture/goroutine\t0.123s\n","OutputType":"frame"}
+{"Time":"2026-12-23T00:43:21.955432-07:00","Action":"fail","Package":"example.com/fixture/goroutine","Elapsed":0.123}
+{"Time":"2026-12-23T00:43:22.149897-07:00","Action":"start","Package":"example.com/fixture/exits"}
+{"Time":"2026-12-23T00:43:22.299629-07:00","Action":"run","Package":"example.com/fixture/exits","Test":"TestWaitsItsTurn"}
+{"Time":"2026-12-23T00:43:22.299675-07:00","Action":"output","Package":"example.com/fixture/exits","Test":"TestWaitsItsTurn","Output":"=== RUN   TestWaitsItsTurn\n","OutputType":"frame"}
+{"Time":"2026-12-23T00:43:22.299725-07:00","Action":"output","Package":"example.com/fixture/exits","Test":"TestWaitsItsTurn","Output":"=== PAUSE TestWaitsItsTurn\n","OutputType":"frame"}
+{"Time":"2026-12-23T00:43:22.299732-07:00","Action":"pause","Package":"example.com/fixture/exits","Test":"TestWaitsItsTurn"}
+{"Time":"2026-12-23T00:43:22.299738-07:00","Action":"run","Package":"example.com/fixture/exits","Test":"TestExits"}
+{"Time":"2026-12-23T00:43:22.299743-07:00","Action":"output","Package":"example.com/fixture/exits","Test":"TestExits","Output":"=== RUN   TestExits\n","OutputType":"frame"}
+{"Time":"2026-12-23T00:43:22.29975-07:00","Action":"output","Package":"example.com/fixture/exits","Test":"TestExits","Output":"no configuration, so leaving\n"}
+{"Time":"2026-12-23T00:43:22.299996-07:00","Action":"output","Package":"example.com/fixture/exits","Output":"FAIL\texample.com/fixture/exits\t0.150s\n","OutputType":"frame"}
+{"Time":"2026-12-23T00:43:22.30001-07:00","Action":"fail","Package":"example.com/fixture/exits","Elapsed":0.15}
+{"Time":"2026-12-23T00:43:22.467728-07:00","Action":"start","Package":"example.com/fixture/concurrent"}
+{"Time":"2026-12-23T00:43:22.646618-07:00","Action":"run","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce"}
+{"Time":"2026-12-23T00:43:22.646673-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"=== RUN   TestWritesAtOnce\n","OutputType":"frame"}
+{"Time":"2026-12-23T00:43:22.646712-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"fatal error: concurrent map writes\n"}
+{"Time":"2026-12-23T00:43:22.651124-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"\n"}
+{"Time":"2026-12-23T00:43:22.651136-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"goroutine 7 [running]:\n"}
+{"Time":"2026-12-23T00:43:22.651143-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"internal/runtime/maps.fatal({0x102addc3c?, 0x0?})\n"}
+{"Time":"2026-12-23T00:43:22.651151-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"\truntime/panic.go:1197 +0x20\n"}
+{"Time":"2026-12-23T00:43:22.651169-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"example.com/fixture/concurrent.TestWritesAtOnce.func1()\n"}
+{"Time":"2026-12-23T00:43:22.65118-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"\texample.com/fixture/concurrent/concurrent_test.go:10 +0x30\n"}
+{"Time":"2026-12-23T00:43:22.651189-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"created by example.com/fixture/concurrent.TestWritesAtOnce in goroutine 5\n"}
+{"Time":"2026-12-23T00:43:22.651201-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"\texample.com/fixture/concurrent/concurrent_test.go:8 +0x30\n"}
+{"Time":"2026-12-23T00:43:22.651488-07:00","Action":"output","Package":"example.com/fixture/concurrent","Output":"FAIL\texample.com/fixture/concurrent\t0.184s\n","OutputType":"frame"}
+{"Time":"2026-12-23T00:43:22.651502-07:00","Action":"fail","Package":"example.com/fixture/concurrent","Elapsed":0.184}
+{"Time":"2026-12-23T00:43:22.809105-07:00","Action":"start","Package":"example.com/fixture/beside"}
+{"Time":"2026-12-23T00:43:22.950741-07:00","Action":"run","Package":"example.com/fixture/beside","Test":"TestFailsFirst"}
+{"Time":"2026-12-23T00:43:22.950802-07:00","Action":"output","Package":"example.com/fixture/beside","Test":"TestFailsFirst","Output":"=== RUN   TestFailsFirst\n","OutputType":"frame"}
+{"Time":"2026-12-23T00:43:22.950853-07:00","Action":"output","Package":"example.com/fixture/beside","Test":"TestFailsFirst","Output":"    beside_test.go:8: one is not two\n","OutputType":"error"}
+{"Time":"2026-12-23T00:43:22.950867-07:00","Action":"output","Package":"example.com/fixture/beside","Test":"TestFailsFirst","Output":"--- FAIL: TestFailsFirst (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-23T00:43:22.950874-07:00","Action":"fail","Package":"example.com/fixture/beside","Test":"TestFailsFirst","Elapsed":0}
+{"Time":"2026-12-23T00:43:22.95088-07:00","Action":"run","Package":"example.com/fixture/beside","Test":"TestStartsOne"}
+{"Time":"2026-12-23T00:43:22.950886-07:00","Action":"output","Package":"example.com/fixture/beside","Test":"TestStartsOne","Output":"=== RUN   TestStartsOne\n","OutputType":"frame"}
+{"Time":"2026-12-23T00:43:22.953791-07:00","Action":"output","Package":"example.com/fixture/beside","Test":"TestStartsOne","Output":"panic: lost in a goroutine\n"}
+{"Time":"2026-12-23T00:43:22.953809-07:00","Action":"output","Package":"example.com/fixture/beside","Test":"TestStartsOne","Output":"\n"}
+{"Time":"2026-12-23T00:43:22.953817-07:00","Action":"output","Package":"example.com/fixture/beside","Test":"TestStartsOne","Output":"goroutine 7 [running]:\n"}
+{"Time":"2026-12-23T00:43:22.953846-07:00","Action":"output","Package":"example.com/fixture/beside","Test":"TestStartsOne","Output":"example.com/fixture/beside.TestStartsOne.func1()\n"}
+{"Time":"2026-12-23T00:43:22.953854-07:00","Action":"output","Package":"example.com/fixture/beside","Test":"TestStartsOne","Output":"\texample.com/fixture/beside/beside_test.go:11 +0x2c\n"}
+{"Time":"2026-12-23T00:43:22.953862-07:00","Action":"output","Package":"example.com/fixture/beside","Test":"TestStartsOne","Output":"created by example.com/fixture/beside.TestStartsOne in goroutine 6\n"}
+{"Time":"2026-12-23T00:43:22.953868-07:00","Action":"output","Package":"example.com/fixture/beside","Test":"TestStartsOne","Output":"\texample.com/fixture/beside/beside_test.go:11 +0x24\n"}
+{"Time":"2026-12-23T00:43:22.954122-07:00","Action":"output","Package":"example.com/fixture/beside","Output":"FAIL\texample.com/fixture/beside\t0.145s\n","OutputType":"frame"}
+{"Time":"2026-12-23T00:43:22.954135-07:00","Action":"fail","Package":"example.com/fixture/beside","Elapsed":0.145}
+{"Time":"2026-12-23T00:43:23.107101-07:00","Action":"start","Package":"example.com/fixture/prints"}
+{"Time":"2026-12-23T00:43:23.276819-07:00","Action":"run","Package":"example.com/fixture/prints","Test":"TestPrintsAPanic"}
+{"Time":"2026-12-23T00:43:23.27689-07:00","Action":"output","Package":"example.com/fixture/prints","Test":"TestPrintsAPanic","Output":"=== RUN   TestPrintsAPanic\n","OutputType":"frame"}
+{"Time":"2026-12-23T00:43:23.276929-07:00","Action":"output","Package":"example.com/fixture/prints","Test":"TestPrintsAPanic","Output":"panic: only words\n"}
+{"Time":"2026-12-23T00:43:23.276945-07:00","Action":"output","Package":"example.com/fixture/prints","Test":"TestPrintsAPanic","Output":"--- PASS: TestPrintsAPanic (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-23T00:43:23.276958-07:00","Action":"pass","Package":"example.com/fixture/prints","Test":"TestPrintsAPanic","Elapsed":0}
+{"Time":"2026-12-23T00:43:23.276966-07:00","Action":"run","Package":"example.com/fixture/prints","Test":"TestFails"}
+{"Time":"2026-12-23T00:43:23.276973-07:00","Action":"output","Package":"example.com/fixture/prints","Test":"TestFails","Output":"=== RUN   TestFails\n","OutputType":"frame"}
+{"Time":"2026-12-23T00:43:23.276978-07:00","Action":"output","Package":"example.com/fixture/prints","Test":"TestFails","Output":"    prints_test.go:10: one is not two\n","OutputType":"error"}
+{"Time":"2026-12-23T00:43:23.276983-07:00","Action":"output","Package":"example.com/fixture/prints","Test":"TestFails","Output":"--- FAIL: TestFails (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-23T00:43:23.276987-07:00","Action":"fail","Package":"example.com/fixture/prints","Test":"TestFails","Elapsed":0}
+{"Time":"2026-12-23T00:43:23.276991-07:00","Action":"output","Package":"example.com/fixture/prints","Output":"FAIL\n","OutputType":"frame"}
+{"Time":"2026-12-23T00:43:23.277251-07:00","Action":"output","Package":"example.com/fixture/prints","Output":"FAIL\texample.com/fixture/prints\t0.170s\n","OutputType":"frame"}
+{"Time":"2026-12-23T00:43:23.277271-07:00","Action":"fail","Package":"example.com/fixture/prints","Elapsed":0.17}

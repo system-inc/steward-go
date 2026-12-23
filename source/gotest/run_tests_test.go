@@ -23,7 +23,11 @@ import (
 // a go test: plain.jsonl of alpha (a passing test, a subtest and a skip), beta (two tests failing, one in a subtest,
 // beside one passing) and empty (no test files), with -count=1; broken.jsonl of a package whose test doesn't compile;
 // timeout.jsonl of slow under -timeout 2s; race.jsonl of racy under -race, a race in one test; panics.jsonl of a test
-// that panics; cached.jsonl of alpha replayed from the test cache; missing.jsonl of an import path no module holds.
+// that panics; cached.jsonl of alpha replayed from the test cache; missing.jsonl of an import path no module holds;
+// deaths.jsonl of the packages a process died in: goroutine (a panic in a goroutine a subtest started), exits (a test
+// that calls os.Exit while another waits its parallel turn), concurrent (two goroutines writing one map), beside (a test
+// failing, then a goroutine's panic in the next) and prints (a test that prints a panic's words and passes, beside one
+// failing); and deaths-race.jsonl of concurrent under -race. Those two were built with -trimpath.
 //
 //go:embed testdata/test_streams
 var recordedStreams embed.FS
@@ -907,6 +911,142 @@ func TestEachWayAPackageEndsIsSaid(t *testing.T) {
 				t.Errorf("the Failure's lines don't hold %q: %q", row.line, failures[0].Lines)
 			}
 		})
+	}
+}
+
+// TestAProcessThatDiesSaysHow reads each recorded way a test's process dies without failing the test it was running:
+// go gives what it printed to that test, which never ends, so the Failure names the tests running then and the line
+// the process died with, and holds the process's own words. A test paused for its parallel turn wasn't running, and one waiting on its subtest isn't named
+// beside it. A test that failed first keeps its own Failure, and a test that only printed a panic's words and passed
+// says nothing of its package.
+func TestAProcessThatDiesSaysHow(t *testing.T) {
+	t.Parallel()
+	outside := func(name string, while string, crashed string) string {
+		importPath := fixtureModule + "/" + name
+		return importPath + " | - | " + importPath + " failed outside any test, in its process, while " + while + " was running" + crashed + " | go test ./" + name
+	}
+	fails := func(name string, test string) string {
+		importPath := fixtureModule + "/" + name
+		return importPath + " | " + test + " | " + test + " failed in " + importPath + " | go test -run '^" + test + "$' ./" + name
+	}
+	for _, row := range []struct {
+		name     string
+		failures []string
+		// lines are the last Failure's.
+		lines []string
+	}{
+		{"goroutine", []string{outside("goroutine", "TestStartsOne/inner", ": panic: lost in a goroutine")}, []string{
+			"panic: lost in a goroutine",
+			"",
+			"goroutine 8 [running]:",
+			"example.com/fixture/goroutine.TestStartsOne.func1.1()",
+			"\texample.com/fixture/goroutine/goroutine_test.go:13 +0x2c",
+			"created by example.com/fixture/goroutine.TestStartsOne.func1 in goroutine 7",
+			"\texample.com/fixture/goroutine/goroutine_test.go:13 +0x4c",
+			"FAIL\texample.com/fixture/goroutine\t0.123s",
+		}},
+		{"exits", []string{outside("exits", "TestExits", "")}, []string{
+			"no configuration, so leaving",
+			"FAIL\texample.com/fixture/exits\t0.150s",
+		}},
+		{"concurrent", []string{outside("concurrent", "TestWritesAtOnce", ": fatal error: concurrent map writes")}, []string{
+			"fatal error: concurrent map writes",
+			"",
+			"goroutine 7 [running]:",
+			"internal/runtime/maps.fatal({0x102addc3c?, 0x0?})",
+			"\truntime/panic.go:1197 +0x20",
+			"example.com/fixture/concurrent.TestWritesAtOnce.func1()",
+			"\texample.com/fixture/concurrent/concurrent_test.go:10 +0x30",
+			"created by example.com/fixture/concurrent.TestWritesAtOnce in goroutine 5",
+			"\texample.com/fixture/concurrent/concurrent_test.go:8 +0x30",
+			"FAIL\texample.com/fixture/concurrent\t0.184s",
+		}},
+		{"beside", []string{fails("beside", "TestFailsFirst"), outside("beside", "TestStartsOne", ": panic: lost in a goroutine")}, []string{
+			"panic: lost in a goroutine",
+			"",
+			"goroutine 7 [running]:",
+			"example.com/fixture/beside.TestStartsOne.func1()",
+			"\texample.com/fixture/beside/beside_test.go:11 +0x2c",
+			"created by example.com/fixture/beside.TestStartsOne in goroutine 6",
+			"\texample.com/fixture/beside/beside_test.go:11 +0x24",
+			"FAIL\texample.com/fixture/beside\t0.145s",
+		}},
+		{"prints", []string{fails("prints", "TestFails")}, []string{
+			"    prints_test.go:10: one is not two",
+			"--- FAIL: TestFails (0.00s)",
+		}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			failures := failuresOf(t, streamOf(t, "deaths.jsonl", fixtureModule+"/"+row.name), fixtureModule+"/"+row.name)
+			saidFailures := []string{}
+			for _, failure := range failures {
+				saidFailures = append(saidFailures, said(failure))
+			}
+			expectEqual(t, "the Failures", saidFailures, row.failures)
+			if len(failures) > 0 {
+				expectEqual(t, "the last Failure's lines", failures[len(failures)-1].Lines, row.lines)
+			}
+		})
+	}
+}
+
+// failuresOf are the Failures of a run of one package whose go test prints stream and exits 1.
+func failuresOf(t *testing.T, stream string, importPath string) []report.Failure {
+	t.Helper()
+	fake := &fakeTestGo{answer: func([]string) fakeAnswer { return fakeAnswer{stream: stream, exit: 1} }}
+	return runPlan(t, Plan{Module: fixtureModule, Packages: []string{importPath}}, fake).failures()
+}
+
+// TestALongDeathKeepsItsStart reads two deaths longer than a Failure holds. The first lines say what happened and where,
+// so they are the ones kept: a panic followed by a hundred lines of stack keeps its first, and says how many were cut.
+// And one the race detector reported on first keeps the start of both, the death and the race.
+func TestALongDeathKeepsItsStart(t *testing.T) {
+	t.Parallel()
+	const importPath = fixtureModule + "/goroutine"
+	stream := streamOf(t, "deaths.jsonl", importPath)
+	stack := ""
+	for index := range 100 {
+		stack += fmt.Sprintf(`{"Action":"output","Package":%q,"Test":"TestStartsOne/inner","Output":"\tframe %d\n"}`+"\n", importPath, index)
+	}
+	end := strings.Index(stream, `"Output":"FAIL`)
+	end = strings.LastIndex(stream[:end], "\n") + 1
+	long := failuresOf(t, stream[:end]+stack+stream[end:], importPath)
+	if len(long) != 1 || len(long[0].Lines) != 30 || long[0].Lines[0] != "panic: lost in a goroutine" ||
+		long[0].Lines[28] != "\tframe 21" || long[0].Lines[29] != "[the last 79 lines cut, from 108]" {
+		t.Errorf("the long panic's Failures are %+v, want one that keeps its first 29 lines and says 79 of 108 were cut", long)
+	}
+
+	raced := failuresOf(t, streamOf(t, "deaths-race.jsonl", fixtureModule+"/concurrent"), fixtureModule+"/concurrent")
+	if len(raced) != 1 || len(raced[0].Lines) > 30 || raced[0].Lines[0] != "fatal error: concurrent map writes" ||
+		!strings.HasSuffix(raced[0].Message, "while TestWritesAtOnce was running: fatal error: concurrent map writes (the race detector reported 2 races in it)") {
+		t.Fatalf("the raced death's Failures are %+v, want one opening with the fatal error and saying its races", raced)
+	}
+	for _, want := range []string{"example.com/fixture/concurrent.TestWritesAtOnce.func1()", "WARNING: DATA RACE",
+		"      example.com/fixture/concurrent/concurrent_test.go:10 +0x38"} {
+		if !slices.Contains(raced[0].Lines, want) {
+			t.Errorf("the raced death's lines don't hold %q: %q", want, raced[0].Lines)
+		}
+	}
+}
+
+// TestManyRunningTestsAreCounted reads a death while seven parallel tests ran: the Failure names the first five and
+// counts the rest.
+func TestManyRunningTestsAreCounted(t *testing.T) {
+	t.Parallel()
+	const importPath = fixtureModule + "/many"
+	stream := ""
+	for index := range 7 {
+		stream += fmt.Sprintf(`{"Action":"run","Package":%q,"Test":"Test%d"}`+"\n", importPath, index)
+		stream += fmt.Sprintf(`{"Action":"pause","Package":%q,"Test":"Test%d"}`+"\n", importPath, index)
+	}
+	for index := range 7 {
+		stream += fmt.Sprintf(`{"Action":"cont","Package":%q,"Test":"Test%d"}`+"\n", importPath, index)
+	}
+	stream += fmt.Sprintf(`{"Action":"fail","Package":%q,"Elapsed":1}`+"\n", importPath)
+	failures := failuresOf(t, stream, importPath)
+	if len(failures) != 1 || !strings.HasSuffix(failures[0].Message, "in its process, while Test0, Test1, Test2, Test3, Test4 and 2 more were running") {
+		t.Errorf("the Failures are %+v, want one naming five of the seven tests running and counting two more", failures)
 	}
 }
 

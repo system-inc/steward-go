@@ -23,6 +23,13 @@ type testEvent struct {
 // timeoutPanic opens what a test binary prints when go test's -timeout ends it (testing's own words).
 const timeoutPanic = "panic: test timed out after "
 
+// The words Go's runtime opens a process's last output with: a panic nothing recovered, and an error none can, such as
+// two goroutines writing one map.
+const (
+	panicOpening      = "panic: "
+	fatalErrorOpening = "fatal error: "
+)
+
 // raceReportStart and raceReportRule are the race detector's words opening each report it prints, and the rule
 // around it.
 const (
@@ -45,6 +52,16 @@ type packageAccount struct {
 	// goroutine's stack. test2json gives that text to whichever test it was framing, which then never ends, so it is
 	// kept as the package's.
 	timeout []string
+	// running are the tests that started and haven't ended, in the order they started, one paused for its parallel turn
+	// left out, so once the process has ended they are the ones that were running as it did.
+	running []string
+	// crash is what the process printed as it died of a panic or a fatal error, its first lines, crashLines how many it
+	// printed, and crashTest the test test2json gave them to. A panic in a test's own goroutine fails that test, whose
+	// lines hold it, and any other death leaves the test it was given to without an end. So these are dropped when that
+	// test ends, as one that only printed such words does.
+	crash      []string
+	crashLines int
+	crashTest  string
 	// races counts the race reports the package printed, and firstRace is the first whole: test2json gives a report
 	// to whichever test it was framing, often one that passed, so a report is read from the stream itself.
 	races      int
@@ -117,6 +134,7 @@ func (account *packageAccount) read(event testEvent) {
 	if strings.HasPrefix(line, "=== ") {
 		return
 	}
+	account.readCrash(event.Test, line)
 	if event.Test == "" {
 		account.output = append(account.output, line)
 		return
@@ -127,11 +145,107 @@ func (account *packageAccount) read(event testEvent) {
 	account.testOutput[event.Test] = append(account.testOutput[event.Test], line)
 }
 
+// readCrash keeps line, given to test, among the crash's when it opens one or one is open already.
+func (account *packageAccount) readCrash(test string, line string) {
+	if account.crashLines == 0 {
+		if !strings.HasPrefix(line, panicOpening) && !strings.HasPrefix(line, fatalErrorOpening) {
+			return
+		}
+		account.crashTest = test
+	}
+	account.crashLines++
+	if len(account.crash) < failureLinesBound {
+		account.crash = append(account.crash, line)
+	}
+}
+
+// track keeps which tests are running by one event of the package's.
+func (account *packageAccount) track(event testEvent) {
+	if event.Test == "" {
+		return
+	}
+	switch event.Action {
+	case "run", "cont":
+		if !slices.Contains(account.running, event.Test) {
+			account.running = append(account.running, event.Test)
+		}
+	case "pause", "pass", "fail", "skip":
+		account.running = slices.DeleteFunc(account.running, func(test string) bool { return test == event.Test })
+		if account.crashTest == event.Test {
+			account.crash, account.crashLines, account.crashTest = nil, 0, ""
+		}
+	}
+}
+
+// diedInAnotherTest says whether the process died in a test that never ended, so no failed test's lines say how.
+func (account *packageAccount) diedInAnotherTest() bool {
+	return account.crashLines > 0 && account.crashTest != ""
+}
+
+// diedSaid is the tests running as the process ended (runningSaid) and the line its crash opened with, when it crashed,
+// for a Failure's message, since a person at a terminal is told that alone of a Failure that names no test.
+func (account *packageAccount) diedSaid() string {
+	if account.crashLines == 0 {
+		return account.runningSaid()
+	}
+	return account.runningSaid() + ": " + account.crash[0]
+}
+
+// runningSaid names the tests that were running as the process ended, as `, while TestServes was running`, a test
+// waiting on a subtest left out and at most packagesSaid of them named, and is empty when none was.
+func (account *packageAccount) runningSaid() string {
+	running := account.runningLeaves()
+	verb := " was running"
+	if len(running) > 1 {
+		verb = " were running"
+	}
+	switch rest := len(running) - packagesSaid; {
+	case len(running) == 0:
+		return ""
+	case rest > 0:
+		return ", while " + strings.Join(running[:packagesSaid], ", ") + fmt.Sprintf(" and %d more", rest) + verb
+	}
+	return ", while " + strings.Join(running, ", ") + verb
+}
+
+// runningLeaves are the running tests none of whose subtests is running, since a test waits on its subtests.
+func (account *packageAccount) runningLeaves() []string {
+	return slices.DeleteFunc(slices.Clone(account.running), func(test string) bool {
+		return slices.ContainsFunc(account.running, func(other string) bool { return strings.HasPrefix(other, test+"/") })
+	})
+}
+
+// processLines are the lines of a Failure of a package whose process failed outside any test. A crash's first lines say
+// what happened and where, so they are kept, and the first race report after them, since a race is often why. With no
+// crash, as when a test calls os.Exit, they are what each test still running printed, then what the package did.
+func (account *packageAccount) processLines() []string {
+	if account.crashLines == 0 {
+		lines := []string{}
+		for _, test := range account.running {
+			lines = append(lines, account.testOutput[test]...)
+		}
+		return slices.Concat(lines, account.output, account.firstRace)
+	}
+	race := firstLines(account.firstRace, len(account.firstRace), failureLinesBound-crashLinesBesideRace)
+	return slices.Concat(firstLines(account.crash, account.crashLines, failureLinesBound-len(race)), race)
+}
+
+// firstLines are the first of lines, count when more came than lines holds, at most bound of them, the last kept saying
+// how many were cut when there were more.
+func firstLines(lines []string, count int, bound int) []string {
+	if count <= bound {
+		return lines
+	}
+	return append(slices.Clone(lines[:bound-1]), fmt.Sprintf("[the last %d lines cut, from %d]", count-(bound-1), count))
+}
+
 // failureLinesBound is how many lines a Failure holds, as report.FailureLines keeps them, and ownLinesShown how many
 // of a failed test's own last lines its Failure keeps after the race reports it opens with under the race detector.
+// crashLinesBesideRace is how many of a crash's first lines a Failure always has room for beside a race report.
 const (
-	failureLinesBound = 30
-	ownLinesShown     = 8
+	failureLinesBound    = 30
+	ownLinesShown        = 8
+	crashLinesBesideRace = 12
 )
 
 // failureLines are a failed test's lines for its Failure: its own, as test2json framed them. In a package where the

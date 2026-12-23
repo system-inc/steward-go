@@ -1,0 +1,70 @@
+{"Time":"2026-12-23T00:43:23.713101-07:00","Action":"start","Package":"example.com/fixture/concurrent"}
+{"Time":"2026-12-23T00:43:23.890284-07:00","Action":"run","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce"}
+{"Time":"2026-12-23T00:43:23.890366-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"=== RUN   TestWritesAtOnce\n","OutputType":"frame"}
+{"Time":"2026-12-23T00:43:23.890417-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"==================\n"}
+{"Time":"2026-12-23T00:43:23.890424-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"WARNING: DATA RACE\n"}
+{"Time":"2026-12-23T00:43:23.890431-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"Write at 0x00c0000aa6c0 by goroutine 10:\n"}
+{"Time":"2026-12-23T00:43:23.890437-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"  runtime.mapaccess2_fast64()\n"}
+{"Time":"2026-12-23T00:43:23.890441-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"      internal/runtime/maps/runtime_fast64.go:22 +0x2ac\n"}
+{"Time":"2026-12-23T00:43:23.890448-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"  example.com/fixture/concurrent.TestWritesAtOnce.func1()\n"}
+{"Time":"2026-12-23T00:43:23.890452-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"      example.com/fixture/concurrent/concurrent_test.go:10 +0x38\n"}
+{"Time":"2026-12-23T00:43:23.890458-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"\n"}
+{"Time":"2026-12-23T00:43:23.890465-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"Previous write at 0x00c0000aa6c0 by goroutine 11:\n"}
+{"Time":"2026-12-23T00:43:23.89047-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"  runtime.mapaccess2_fast64()\n"}
+{"Time":"2026-12-23T00:43:23.890476-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"      internal/runtime/maps/runtime_fast64.go:22 +0x2ac\n"}
+{"Time":"2026-12-23T00:43:23.890501-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"  example.com/fixture/concurrent.TestWritesAtOnce.func1()\n"}
+{"Time":"2026-12-23T00:43:23.890535-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"      example.com/fixture/concurrent/concurrent_test.go:10 +0x38\n"}
+{"Time":"2026-12-23T00:43:23.890543-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"\n"}
+{"Time":"2026-12-23T00:43:23.890549-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"Goroutine 10 (running) created at:\n"}
+{"Time":"2026-12-23T00:43:23.890554-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"  example.com/fixture/concurrent.TestWritesAtOnce()\n"}
+{"Time":"2026-12-23T00:43:23.89056-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"      example.com/fixture/concurrent/concurrent_test.go:8 +0x34\n"}
+{"Time":"2026-12-23T00:43:23.890569-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"  testing.tRunner()\n"}
+{"Time":"2026-12-23T00:43:23.890595-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"      testing/testing.go:2195 +0x164\n"}
+{"Time":"2026-12-23T00:43:23.890616-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"  testing.(*T).Run.gowrap1()\n"}
+{"Time":"2026-12-23T00:43:23.890625-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"      testing/testing.go:2260 +0x34\n"}
+{"Time":"2026-12-23T00:43:23.890652-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"\n"}
+{"Time":"2026-12-23T00:43:23.890657-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"Goroutine 11 (running) created at:\n"}
+{"Time":"2026-12-23T00:43:23.890661-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"  example.com/fixture/concurrent.TestWritesAtOnce()\n"}
+{"Time":"2026-12-23T00:43:23.890665-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"      example.com/fixture/concurrent/concurrent_test.go:8 +0x34\n"}
+{"Time":"2026-12-23T00:43:23.890669-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"  testing.tRunner()\n"}
+{"Time":"2026-12-23T00:43:23.890672-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"      testing/testing.go:2195 +0x164\n"}
+{"Time":"2026-12-23T00:43:23.890675-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"  testing.(*T).Run.gowrap1()\n"}
+{"Time":"2026-12-23T00:43:23.890678-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"      testing/testing.go:2260 +0x34\n"}
+{"Time":"2026-12-23T00:43:23.890682-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"==================\n"}
+{"Time":"2026-12-23T00:43:23.890693-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"==================\n"}
+{"Time":"2026-12-23T00:43:23.890697-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"WARNING: DATA RACE\n"}
+{"Time":"2026-12-23T00:43:23.8907-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"Write at 0x00c0000ce130 by goroutine 10:\n"}
+{"Time":"2026-12-23T00:43:23.890703-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"  example.com/fixture/concurrent.TestWritesAtOnce.func1()\n"}
+{"Time":"2026-12-23T00:43:23.890706-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"      example.com/fixture/concurrent/concurrent_test.go:10 +0x44\n"}
+{"Time":"2026-12-23T00:43:23.890709-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"\n"}
+{"Time":"2026-12-23T00:43:23.890711-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"Previous write at 0x00c0000ce130 by goroutine 11:\n"}
+{"Time":"2026-12-23T00:43:23.890714-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"  example.com/fixture/concurrent.TestWritesAtOnce.func1()\n"}
+{"Time":"2026-12-23T00:43:23.890717-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"      example.com/fixture/concurrent/concurrent_test.go:10 +0x44\n"}
+{"Time":"2026-12-23T00:43:23.890719-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"\n"}
+{"Time":"2026-12-23T00:43:23.890722-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"Goroutine 10 (running) created at:\n"}
+{"Time":"2026-12-23T00:43:23.890725-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"  example.com/fixture/concurrent.TestWritesAtOnce()\n"}
+{"Time":"2026-12-23T00:43:23.890727-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"      example.com/fixture/concurrent/concurrent_test.go:8 +0x34\n"}
+{"Time":"2026-12-23T00:43:23.890734-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"  testing.tRunner()\n"}
+{"Time":"2026-12-23T00:43:23.890737-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"      testing/testing.go:2195 +0x164\n"}
+{"Time":"2026-12-23T00:43:23.89074-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"  testing.(*T).Run.gowrap1()\n"}
+{"Time":"2026-12-23T00:43:23.890743-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"      testing/testing.go:2260 +0x34\n"}
+{"Time":"2026-12-23T00:43:23.890745-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"\n"}
+{"Time":"2026-12-23T00:43:23.890748-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"Goroutine 11 (running) created at:\n"}
+{"Time":"2026-12-23T00:43:23.89075-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"  example.com/fixture/concurrent.TestWritesAtOnce()\n"}
+{"Time":"2026-12-23T00:43:23.890756-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"      example.com/fixture/concurrent/concurrent_test.go:8 +0x34\n"}
+{"Time":"2026-12-23T00:43:23.890762-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"  testing.tRunner()\n"}
+{"Time":"2026-12-23T00:43:23.890766-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"      testing/testing.go:2195 +0x164\n"}
+{"Time":"2026-12-23T00:43:23.890768-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"  testing.(*T).Run.gowrap1()\n"}
+{"Time":"2026-12-23T00:43:23.890772-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"      testing/testing.go:2260 +0x34\n"}
+{"Time":"2026-12-23T00:43:23.890774-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"==================\n"}
+{"Time":"2026-12-23T00:43:23.890789-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"fatal error: concurrent map writes\n"}
+{"Time":"2026-12-23T00:43:23.895345-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"\n"}
+{"Time":"2026-12-23T00:43:23.895411-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"goroutine 8 [running]:\n"}
+{"Time":"2026-12-23T00:43:23.895427-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"internal/runtime/maps.fatal({0x100348a30?, 0x0?})\n"}
+{"Time":"2026-12-23T00:43:23.895438-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"\truntime/panic.go:1197 +0x20\n"}
+{"Time":"2026-12-23T00:43:23.895454-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"example.com/fixture/concurrent.TestWritesAtOnce.func1()\n"}
+{"Time":"2026-12-23T00:43:23.895473-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"\texample.com/fixture/concurrent/concurrent_test.go:10 +0x3c\n"}
+{"Time":"2026-12-23T00:43:23.89555-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"created by example.com/fixture/concurrent.TestWritesAtOnce in goroutine 7\n"}
+{"Time":"2026-12-23T00:43:23.895593-07:00","Action":"output","Package":"example.com/fixture/concurrent","Test":"TestWritesAtOnce","Output":"\texample.com/fixture/concurrent/concurrent_test.go:8 +0x38\n"}
+{"Time":"2026-12-23T00:43:23.896033-07:00","Action":"output","Package":"example.com/fixture/concurrent","Output":"FAIL\texample.com/fixture/concurrent\t0.179s\n","OutputType":"frame"}
+{"Time":"2026-12-23T00:43:23.896068-07:00","Action":"fail","Package":"example.com/fixture/concurrent","Elapsed":0.183}
