@@ -188,25 +188,34 @@ func TestLogs(folder string, logNames ...string) (TestLogsRead, error) {
 	return TestLogsRead{Reads: reads, Measures: measures}, nil
 }
 
-// readTestLog reads one test log: the import path of the package it tested, as the importcfg.link beside it names the
-// link's main, empty when that names none; its lines after a LogHeaderLine of its own; and its bytes as they are.
-func readTestLog(log string) (tested string, lines []string, contents []byte, failure error) {
-	configuration, failure := os.ReadFile(filepath.Join(filepath.Dir(log), "importcfg.link"))
+// linkConfigurationName is the file go writes beside a test binary it links, naming the packages it links it from.
+const linkConfigurationName = "importcfg.link"
+
+// testedPackage is the import path of the package a test binary tests, as configuration, the importcfg.link beside it,
+// names the link's main, `<import path>.test`, or empty when it names none.
+func testedPackage(configuration string) (string, error) {
+	contents, failure := os.ReadFile(configuration)
 	if failure != nil {
-		return "", nil, nil, failure
+		return "", failure
 	}
-	for line := range strings.SplitSeq(string(configuration), "\n") {
+	for line := range strings.SplitSeq(string(contents), "\n") {
 		name, _, found := strings.Cut(strings.TrimPrefix(line, "packagefile "), "=")
 		if !found || !strings.HasPrefix(line, "packagefile ") {
 			continue
 		}
 		if path, isMain := strings.CutSuffix(name, ".test"); isMain {
-			tested = path
-			break
+			return path, nil
 		}
 	}
-	if tested == "" {
-		return "", nil, nil, nil
+	return "", nil
+}
+
+// readTestLog reads one test log: the import path of the package it tested (testedPackage), empty when nothing names
+// it; its lines after a LogHeaderLine of its own; and its bytes as they are.
+func readTestLog(log string) (tested string, lines []string, contents []byte, failure error) {
+	tested, failure = testedPackage(filepath.Join(filepath.Dir(log), linkConfigurationName))
+	if failure != nil || tested == "" {
+		return "", nil, nil, failure
 	}
 	contents, failure = os.ReadFile(log)
 	if failure != nil {

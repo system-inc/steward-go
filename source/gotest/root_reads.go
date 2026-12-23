@@ -1,10 +1,12 @@
 package gotest
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -112,40 +114,157 @@ func withWork(arguments []string) []string {
 	return slices.Insert(slices.Clone(arguments), 1, workFlag)
 }
 
-// workFolder is the folder a go test said it builds in, in stream, its `go test -json -work` output, or empty when it
-// named none that go would. Only go writes a build-output event, so no test's own output can name one.
-func workFolder(stream []byte) string {
-	for line := range bytes.Lines(stream) {
-		if !bytes.Contains(line, []byte(workDirectoryPrefix)) {
-			continue
-		}
-		var event struct{ Action, Output string }
-		if json.Unmarshal(line, &event) != nil || event.Action != "build-output" {
-			continue
-		}
-		folder, isWork := strings.CutPrefix(strings.TrimSpace(event.Output), workDirectoryPrefix)
-		if isWork && filepath.IsAbs(folder) && workFolderName.MatchString(filepath.Base(folder)) {
-			return filepath.Clean(folder)
-		}
+// workFolder is the folder a go test says it builds in, by line, one of its `go test -json -work` output, or empty when
+// the line names none that go would. Only go writes a build-output event, so no test's own output can name one.
+func workFolder(line []byte) string {
+	if !bytes.Contains(line, []byte(workDirectoryPrefix)) {
+		return ""
 	}
-	return ""
+	var event struct{ Action, Output string }
+	if json.Unmarshal(line, &event) != nil || event.Action != "build-output" {
+		return ""
+	}
+	folder, isWork := strings.CutPrefix(strings.TrimSpace(event.Output), workDirectoryPrefix)
+	if !isWork || !filepath.IsAbs(folder) || !workFolderName.MatchString(filepath.Base(folder)) {
+		return ""
+	}
+	return filepath.Clean(folder)
 }
 
-// removeWork removes the folders the run's go tests built in, those RunTests had go keep. One that can't be removed is
-// left where go would have left it had it been killed, in the temporary directory. The mutex is held.
-func (runner *testsRunner) removeWork() {
-	if !runner.plan.keepsWork() {
+// keptWork is the folder one go test keeps under -work, and what RunTests takes from it.
+type keptWork struct {
+	// folder is the folder go named, empty until it does.
+	folder string
+	// removes is whether RunTests had go keep it, and so removes it: never for one the plan's own Flags keep, nor for
+	// one that isn't a real folder in the temporary folder go was given.
+	removes bool
+	// binaries are the folders of the test binaries found in it so far, by the import path of the package each tests.
+	binaries map[string]string
+	// logs are the lines of each package's test log that can say it read its module's root (rootLogLines), once the go
+	// test has ended, and problem why they couldn't be read.
+	logs    map[string][]string
+	problem string
+}
+
+// noteWork keeps the folder a line of the go test's stream says it builds in. The runner's mutex is held.
+func (stream *invocationStream) noteWork(line []byte) {
+	if stream.work.folder != "" || stream.invocation.throughCommand {
 		return
 	}
-	for invocation, stream := range runner.streams {
-		folder := workFolder(stream.kept.Bytes())
-		if invocation.throughCommand || folder == "" {
-			continue
+	folder := workFolder(line)
+	if folder == "" {
+		return
+	}
+	stream.work.folder = folder
+	variables, unset := stream.runner.environmentOf(stream.invocation)
+	// A link by such a name is no folder of go's.
+	information, failure := os.Lstat(folder)
+	stream.work.removes = stream.runner.plan.keepsWork() && failure == nil && information.IsDir() && stream.runner.inTemporary(folder, variables, unset)
+}
+
+// inTemporary is whether folder lies in the temporary folder a go run with variables and unset builds in: the TMPDIR
+// it is handed, or this process's, or the GOTMPDIR go says it uses, which the environment or go's own settings may
+// name. go is asked only of a folder in neither of the first two. The runner's mutex is held.
+func (runner *testsRunner) inTemporary(folder string, variables map[string]string, unset []string) bool {
+	if variables["TMPDIR"] != "" && liesIn(folder, variables["TMPDIR"]) || liesIn(folder, os.TempDir()) {
+		return true
+	}
+	var said bytes.Buffer
+	result, failure := runner.stepContext.RunTool(steward.Tool{Name: "go", UnderTest: true, Arguments: []string{"env", "GOTMPDIR"},
+		Directory: runner.plan.Directory, StandardOutput: &said, Variables: variables, Unset: unset})
+	named := strings.TrimSpace(said.String())
+	return failure == nil && !result.Failed() && named != "" && liesIn(folder, named)
+}
+
+// liesIn is whether folder is somewhere below parent, each as named or with its links followed, since macOS's /tmp and
+// /var are links and go may name a folder either way.
+func liesIn(folder string, parent string) bool {
+	within := func(parent string, child string) bool {
+		relative, failure := filepath.Rel(parent, child)
+		return failure == nil && relative != "." && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
+	}
+	if within(parent, folder) {
+		return true
+	}
+	resolvedParent, parentError := filepath.EvalSymlinks(parent)
+	resolvedFolder, folderError := filepath.EvalSymlinks(folder)
+	return parentError == nil && folderError == nil && within(resolvedParent, resolvedFolder)
+}
+
+/*
+ * removeBinary removes the test binary of importPath, whose go test just said it ended, and keeps its log. Without
+ * -work go removes each binary as its package ends, and with it go keeps every one until the run is over, which on a
+ * project of hundreds of packages is more than a nearly full disk holds. go has no more use for it: what it saves of a
+ * result is its output and its log. The runner's mutex is held.
+ */
+func (stream *invocationStream) removeBinary(importPath string) {
+	if !stream.work.removes {
+		return
+	}
+	directory, found := stream.work.binaries[importPath]
+	if !found {
+		// Those linked since the last look are found together, so a run looks far fewer times than it has packages.
+		stream.work.binaries = testBinaries(stream.work.folder)
+		if directory, found = stream.work.binaries[importPath]; !found {
+			return
 		}
-		// A link by such a name is no folder of go's.
-		if information, failure := os.Lstat(folder); failure == nil && information.IsDir() {
-			_ = os.RemoveAll(folder)
+	}
+	entries, failure := os.ReadDir(directory)
+	if failure != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.Type().IsRegular() && (strings.HasSuffix(entry.Name(), ".test") || strings.HasSuffix(entry.Name(), ".test.exe")) {
+			// Ignored: one left behind goes with its folder as the go test ends.
+			_ = os.Remove(filepath.Join(directory, entry.Name()))
 		}
+	}
+}
+
+// testBinaries are the folders in folder, a go test's work directory, that a test binary was linked in, by the import
+// path of the package it tests.
+func testBinaries(folder string) map[string]string {
+	binaries := map[string]string{}
+	// The pattern is well formed, since go's name for the folder holds nothing a pattern reads, so only a bad path fails it.
+	configurations, _ := filepath.Glob(filepath.Join(folder, "b*", linkConfigurationName))
+	for _, configuration := range configurations {
+		if tested, failure := testedPackage(configuration); failure == nil && tested != "" {
+			binaries[tested] = filepath.Dir(configuration)
+		}
+	}
+	return binaries
+}
+
+// takeLogs reads the logs the go test left once it has ended, or was stopped, and removes its folder, so a run of many
+// go tests holds one's folder at a time and not all of them.
+func (stream *invocationStream) takeLogs() {
+	stream.runner.mutex.Lock()
+	defer stream.runner.mutex.Unlock()
+	work := &stream.work
+	switch {
+	case stream.invocation.throughCommand:
+		work.problem = "the runner's go-test command keeps no test log"
+	case stream.runner.plan.CountOnce:
+		work.problem = "go keeps no test log under -count=1"
+	case work.folder == "":
+		work.problem = "go named no folder it built in"
+	default:
+		work.problem = "go kept no log of them"
+		logs, failure := workLogs(work.folder)
+		if failure != nil {
+			work.problem = "a test log can't be read: " + failure.Error()
+		}
+		work.logs = logs
+	}
+	stream.removeWork()
+}
+
+// removeWork removes the folder the go test built in, when RunTests had go keep it. One a program the stop left running
+// still writes to may not go at once, so the run asks again as it ends. The runner's mutex is held.
+func (stream *invocationStream) removeWork() {
+	// What can't be removed is left where go leaves it when it is killed, in its temporary folder.
+	if stream.work.removes && os.RemoveAll(stream.work.folder) == nil {
+		stream.work.removes = false
 	}
 }
 
@@ -174,7 +293,6 @@ type packageRootReads struct {
 func (runner *testsRunner) judgeRootReads() error {
 	ran := []string{}
 	packages := map[string]*packageRootReads{}
-	folders := map[*testInvocation]map[string][]string{}
 	why := ""
 	for _, held := range runner.units {
 		if held.unit.Outcome != report.StepPassed && held.unit.Outcome != report.StepReplayed {
@@ -189,18 +307,13 @@ func (runner *testsRunner) judgeRootReads() error {
 			read.unlogged = true
 			continue
 		}
-		logs, known := folders[held.invocation]
-		if !known {
-			var problem string
-			logs, problem = runner.logsOf(held.invocation)
-			folders[held.invocation] = logs
-			if why == "" {
-				why = problem
-			}
-		}
-		log := logs[held.importPath]
+		work := runner.streams[held.invocation].work
+		log := work.logs[held.importPath]
 		if log == nil {
 			read.unlogged = true
+			if why == "" {
+				why = work.problem
+			}
 			if !slices.Contains(ran, held.importPath) {
 				ran = append(ran, held.importPath)
 			}
@@ -270,48 +383,55 @@ func (invocation *testInvocation) runsWhole() bool {
 	return !invocation.race && invocation.job == nil && invocation.named == "" && invocation.skip == "" && (invocation.run == "" || invocation.shard > 0)
 }
 
-// logsOf are the test logs invocation's go test left, by the import path of the package each tested, or none and why.
-func (runner *testsRunner) logsOf(invocation *testInvocation) (map[string][]string, string) {
-	switch {
-	case invocation.throughCommand:
-		return nil, "the runner's go-test command keeps no test log"
-	case runner.plan.CountOnce:
-		return nil, "go keeps no test log under -count=1"
-	}
-	folder := workFolder(runner.streams[invocation].kept.Bytes())
-	if folder == "" {
-		return nil, "go named no folder it built in"
-	}
-	logs, failure := workLogs(folder)
-	if failure != nil {
-		return nil, "a test log can't be read: " + failure.Error()
-	}
-	return logs, "go kept no log of them"
-}
-
-// workLogs are the test logs in folder, one go test's work directory, by the import path of the package each tested, as
-// TestReads reads them.
+// workLogs are the lines of each test log in folder, one go test's work directory, that can say its test read its
+// module's root (rootLogLines), by the import path of the package each tested.
 func workLogs(folder string) (map[string][]string, error) {
-	named, failure := filepath.Glob(filepath.Join(folder, "b*", testLogName))
-	if failure != nil {
-		return nil, failure
-	}
 	logs := map[string][]string{}
-	for _, log := range named {
-		tested, lines, _, failure := readTestLog(log)
-		var pathError *fs.PathError
-		if errors.As(failure, &pathError) {
-			// The folder is the machine's own, and says nothing to a reader of the report.
-			return nil, pathError.Err
+	for importPath, directory := range testBinaries(folder) {
+		log, failure := os.Open(filepath.Join(directory, testLogName))
+		if errors.Is(failure, fs.ErrNotExist) {
+			continue
+		}
+		if failure == nil {
+			logs[importPath], failure = rootLogLines(log)
+			_ = log.Close()
 		}
 		if failure != nil {
+			// The folder is the machine's own, and says nothing to a reader of the report.
+			var pathError *fs.PathError
+			if errors.As(failure, &pathError) {
+				failure = pathError.Err
+			}
 			return nil, failure
-		}
-		if tested != "" {
-			logs[tested] = append(logs[tested], lines...)
 		}
 	}
 	return logs, nil
+}
+
+// rootLogLines are the lines of a test log that can say its test read its module's root: a LogHeaderLine, then each
+// chdir, and each stat and open the first time since. A log can name one file thousands of times and run to hundreds of
+// megabytes, and is read a line at a time, so what is kept is only what it names.
+func rootLogLines(log io.Reader) ([]string, error) {
+	lines := []string{LogHeaderLine}
+	said := map[string]bool{}
+	scanner := bufio.NewScanner(log)
+	scanner.Buffer(make([]byte, 0, 64*1024), outputLineBound)
+	for scanner.Scan() {
+		kind, _, _ := bytes.Cut(scanner.Bytes(), []byte(" "))
+		switch string(kind) {
+		case "chdir":
+			clear(said)
+		case "open", "stat":
+			if said[string(scanner.Bytes())] {
+				continue
+			}
+			said[scanner.Text()] = true
+		default:
+			continue
+		}
+		lines = append(lines, scanner.Text())
+	}
+	return lines, scanner.Err()
 }
 
 // packagePlace is where a package is on disk, as go list names it: its directory, and its module's root folder.

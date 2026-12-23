@@ -60,9 +60,10 @@ func rootLogsOf(t *testing.T, logOf func(arguments []string, importPath string) 
 			stream += packageLines(importPath, "ok  \\t"+importPath+"\\t0.1s\\n")
 			binary := filepath.Join(folder, fmt.Sprintf("b%03d", index+1))
 			makeDirectories(t, binary)
+			writeFile(t, filepath.Join(binary, filepath.Base(importPath)+".test"), "a test binary")
+			writeFile(t, filepath.Join(binary, "importcfg.link"), "packagefile "+importPath+".test=/cache/51/51-d\n")
 			if log != "" {
 				writeFile(t, filepath.Join(binary, "testlog.txt"), LogHeaderLine+"\n"+log)
-				writeFile(t, filepath.Join(binary, "importcfg.link"), "packagefile "+importPath+".test=/cache/51/51-d\n")
 			}
 		}
 		return fakeAnswer{stream: stream}
@@ -278,6 +279,149 @@ func TestAPlanThatAsksForWorkKeepsItsFolders(t *testing.T) {
 		t.Errorf("go was handed -work %d times, with Findings %+v", handed, result.findings())
 	}
 	logs.expectFolders(t, true)
+}
+
+// TestABinaryGoesAsItsPackageEndsAndAFolderAsItsGoTestDoes runs two go tests, the first of two packages, looking at the
+// disk between what go says: a package's binary is gone once it has ended and the next one's is still there, its log
+// stays until its go test ends, and the first go test's folder is gone before the second starts. A project of hundreds
+// of packages would otherwise hold every binary at once.
+func TestABinaryGoesAsItsPackageEndsAndAFolderAsItsGoTestDoes(t *testing.T) {
+	t.Parallel()
+	logs := rootLogsOf(t, func([]string, string) string { return "stat ..\n" })
+	tools := logs.fake.runner()
+	looked := 0
+	expect := func(folder string, file string, stays bool, when string) {
+		looked++
+		if there := exists(t, filepath.Join(folder, file)); there != stays {
+			t.Errorf("%s, %s is there %v, want %v", when, file, there, stays)
+		}
+	}
+	tools.Run = func(_ context.Context, command steward.ToolCommand) (steward.ToolExit, error) {
+		asked, failure := askedOfGo(command.Arguments)
+		if failure != nil {
+			return steward.ToolExit{Code: -1}, failure
+		}
+		if len(logs.folders) == 1 {
+			expect(logs.folders[0], "", false, "as the next go command starts")
+		}
+		answer := logs.fake.answer(asked)
+		for line := range strings.SplitAfterSeq(answer.stream, "\n") {
+			_, _ = command.StandardOutput.Write([]byte(line))
+			if asked[0] == "list" || !strings.Contains(line, `"Elapsed":0.1`) {
+				continue
+			}
+			folder := logs.folders[len(logs.folders)-1]
+			if strings.Contains(line, alphaPackage) {
+				expect(folder, "b001/alpha.test", false, "once alpha ended")
+				expect(folder, "b001/testlog.txt", true, "once alpha ended")
+				if !slices.Contains(asked, "-race") {
+					expect(folder, "b002/beta.test", true, "once alpha ended")
+				}
+			} else {
+				expect(folder, "b002/beta.test", false, "once beta ended")
+			}
+		}
+		return steward.ToolExit{}, nil
+	}
+	result := runPlanWith(t, Plan{Packages: []string{alphaPackage, betaPackage}, Races: []RaceToken{{Package: alphaPackage}}}, logs.fake, planOptions{tools: tools})
+	if result.exit != 0 || len(result.findings()) != 2 || looked != 7 {
+		t.Errorf("exit %d with Findings %+v, having looked %d times, want a pass, two and 7", result.exit, result.findings(), looked)
+	}
+	logs.expectFolders(t, false)
+}
+
+// TestAFolderIsRemovedOnlyFromWhereGoBuilds asks of folders in and out of each temporary folder go may build in: the one
+// this process has, the TMPDIR the go test is handed, and the GOTMPDIR go says it uses, which it is asked for only when
+// the first two hold it not. One in none of them isn't RunTests' to remove, nor is a temporary folder itself.
+func TestAFolderIsRemovedOnlyFromWhereGoBuilds(t *testing.T) {
+	t.Parallel()
+	// Neither exists, so neither is in this process's own temporary folder, and nothing is read of them but their names.
+	const elsewhere, folder = "/elsewhere", "/elsewhere/go-build7"
+	for _, row := range []struct {
+		name      string
+		folder    string
+		variables map[string]string
+		said      string
+		asks      bool
+		want      bool
+	}{
+		{"in this process's", filepath.Join(os.TempDir(), "go-build7"), nil, "", false, true},
+		{"in the TMPDIR handed", folder, map[string]string{"TMPDIR": elsewhere}, "", false, true},
+		{"in the GOTMPDIR go says", folder, nil, elsewhere + "\n", true, true},
+		{"in none", folder, map[string]string{"TMPDIR": "/other"}, "\n", true, false},
+		{"beside the GOTMPDIR go says", folder, nil, "/elsewhere/go-build\n", true, false},
+		{"the GOTMPDIR go says itself", folder, nil, folder + "\n", true, false},
+	} {
+		fake := &fakeTestGo{answer: func([]string) fakeAnswer { return fakeAnswer{stream: row.said} }}
+		runTreeStep(t, t.TempDir(), nil, fake.runner(), func(stepContext *steward.Context) error {
+			runner := &testsRunner{stepContext: stepContext}
+			if got := runner.inTemporary(row.folder, row.variables, nil); got != row.want {
+				t.Errorf("a folder %s is one to remove %v, want %v", row.name, got, row.want)
+			}
+			return nil
+		})
+		if asked := slices.Contains(fake.notes(), "start env GOTMPDIR"); asked != row.asks {
+			t.Errorf("a folder %s: go was asked %q", row.name, fake.notes())
+		}
+	}
+}
+
+// TestAFolderElsewhereIsReadAndLeft runs a plan whose go test names a folder in none of the temporary folders go builds
+// in, this process's being another one: its log is read, and the folder and the binary in it stay. It isn't parallel,
+// since it moves this process's own temporary folder.
+func TestAFolderElsewhereIsReadAndLeft(t *testing.T) {
+	logs := rootLogsOf(t, func([]string, string) string { return "stat ..\n" })
+	passing := logs.fake.answer
+	logs.fake.answer = func(arguments []string) fakeAnswer {
+		if arguments[0] == "env" {
+			return fakeAnswer{stream: "\n"}
+		}
+		return passing(arguments)
+	}
+	root := t.TempDir()
+	t.Setenv("TMPDIR", t.TempDir())
+	result := logs.run(t, Plan{Packages: []string{alphaPackage}}, planOptions{root: root})
+	if len(result.findings()) != 1 {
+		t.Errorf("the log wasn't read, with Findings %+v", result.findings())
+	}
+	logs.expectFolders(t, true)
+	if !exists(t, filepath.Join(logs.folders[0], "b001", "alpha.test")) {
+		t.Error("a binary in a folder RunTests doesn't remove was removed")
+	}
+}
+
+// TestNothingGoesFromAFolderThatIsntRunTests holds one go test's folder to staying whole, its binary too, when it isn't
+// one RunTests removes, and to going, its binary first, when it is.
+func TestNothingGoesFromAFolderThatIsntRunTests(t *testing.T) {
+	t.Parallel()
+	for _, removes := range []bool{false, true} {
+		folder := t.TempDir()
+		makeDirectories(t, filepath.Join(folder, "b001"))
+		binary := filepath.Join(folder, "b001", "alpha.test")
+		writeFile(t, binary, "a test binary")
+		writeFile(t, filepath.Join(folder, "b001", "importcfg.link"), "packagefile "+alphaPackage+".test=/cache/51/51-d\n")
+		stream := &invocationStream{work: keptWork{folder: folder, removes: removes}}
+		stream.removeBinary(alphaPackage)
+		if there := exists(t, binary); there == removes {
+			t.Errorf("with removes %v, the binary is there %v", removes, there)
+		}
+		stream.removeWork()
+		if there := exists(t, folder); there == removes || stream.work.removes {
+			t.Errorf("with removes %v, the folder is there %v, to be removed again %v", removes, there, stream.work.removes)
+		}
+	}
+}
+
+// TestALogKeepsOnlyTheLinesThatCanNameTheRoot reads a log that names one file many times: each stat and open is kept
+// once until a chdir moves where it is read from, every chdir is, and a variable and the header's kind of line aren't.
+func TestALogKeepsOnlyTheLinesThatCanNameTheRoot(t *testing.T) {
+	t.Parallel()
+	log := LogHeaderLine + "\n" + strings.Repeat("stat ..\nopen data.txt\n", 1000) + "getenv HOME\nchdir inner\nstat ..\nstat ..\nchdir inner\nstat .."
+	lines, failure := rootLogLines(strings.NewReader(log))
+	want := []string{LogHeaderLine, "stat ..", "open data.txt", "chdir inner", "stat ..", "chdir inner", "stat .."}
+	if failure != nil || !slices.Equal(lines, want) {
+		t.Errorf("the log keeps %q, %v, want %q", lines, failure, want)
+	}
 }
 
 // TestARedRunSaysNothingOfTheRootAndRemovesItsFolders runs a plan whose other go test fails: the red is all it says, and
