@@ -2,6 +2,7 @@ package steward_test
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -203,7 +204,8 @@ func fillReportTo(stepContext *steward.Context, counter *frameCounter, left int)
 
 // TestARunWithNoRoomForItsLastObjectsEndsFailed runs a verify that integrates and counts its lines, whose step leaves the
 // report room for neither the count nor the Integration, or for the count alone: the exit is 1 and End says Failed, as
-// the exit does, with no Integration in the report. With room for both it passes.
+// the exit does, and why, since every step passed and no Failure says it, with no Integration in the report. With room for
+// both it passes, and End gives no reason.
 func TestARunWithNoRoomForItsLastObjectsEndsFailed(t *testing.T) {
 	t.Parallel()
 	for _, row := range []struct {
@@ -244,8 +246,62 @@ func TestARunWithNoRoomForItsLastObjectsEndsFailed(t *testing.T) {
 				t.Errorf("the report ends with %v, want %v\n%s", ends, row.ends, result.stderr)
 			}
 			outcome := map[int]report.Outcome{0: report.OutcomePassed, 1: report.OutcomeFailed}[row.exit]
-			if end, isEnd := objects[len(objects)-1].Object.(report.End); !isEnd || end.Outcome != outcome {
-				t.Errorf("the report ends %+v, want %s, as exit %d says", objects[len(objects)-1].Object, outcome, row.exit)
+			end, isEnd := objects[len(objects)-1].Object.(report.End)
+			if !isEnd || end.Outcome != outcome {
+				t.Fatalf("the report ends %+v, want %s, as exit %d says", objects[len(objects)-1].Object, outcome, row.exit)
+			}
+			expectNotWholeReason(t, end, result, row.exit != 0, "report refused: ReportTooLarge at object ")
+		})
+	}
+}
+
+// expectNotWholeReason holds that End says the report can't be written whole for failure, in the words standard error says
+// it in, or, where says is false, that it gives no reason.
+func expectNotWholeReason(t *testing.T, end report.End, result ran, says bool, failure string) {
+	t.Helper()
+	switch {
+	case !says && end.Reason != nil:
+		t.Errorf("End gives the reason %q, want none", *end.Reason)
+	case says && end.Reason == nil:
+		t.Errorf("End gives no reason, want one naming %q\n%s", failure, result.stderr)
+	case says && !strings.HasPrefix(*end.Reason, "the report can't be written whole: "+failure):
+		t.Errorf("End's reason is %q, want one naming %q", *end.Reason, failure)
+	case says && !strings.Contains(result.stderr, "steward verify: "+*end.Reason+"\n"):
+		t.Errorf("standard error doesn't say %q:\n%s", *end.Reason, result.stderr)
+	}
+}
+
+// TestAnObjectRefusedAtItsTurnIsEndsReason has a step running alongside another write a second Baseline, which the
+// report refuses only at the step's turn, when the step can't be told. Where every step passed, the run fails with no
+// Failure, and End says why. Where the other step failed, its Failure says why the run did, and End gives no reason.
+func TestAnObjectRefusedAtItsTurnIsEndsReason(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		name   string
+		fails  error
+		report []string
+	}{
+		{name: "EveryStepPassed", report: []string{"Begin Verify", "Started Vet", "Baseline 1", "Ended Vet Passed",
+			"Started Lint", "Ended Lint Passed", "End Failed"}},
+		{name: "AStepFailed", fails: errors.New("a name is shadowed"), report: []string{"Begin Verify", "Started Vet", "Baseline 1", "Ended Vet Passed",
+			"Started Lint", "Failure Lint: a name is shadowed", "Ended Lint Failed", "End Failed"}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			project := verifyProject(alongside(
+				step(&journal{}, "Vet", report.PhaseCheck, func(stepContext *steward.Context) error {
+					return errors.Join(stepContext.Baseline(1), stepContext.Baseline(2))
+				}),
+				step(&journal{}, "Lint", report.PhaseCheck, func(*steward.Context) error { return row.fails }),
+			)...)
+			result := runCommand(t, project, setup{arguments: []string{"verify", "--report", "Log"}})
+			expectExit(t, result, 1)
+			read := readLog(t, result)
+			expectReport(t, read, row.report...)
+			end := read.Objects[len(read.Objects)-1].Object.(report.End)
+			expectNotWholeReason(t, end, result, row.fails == nil, "Vet's Baseline, held for its turn, was refused there: report refused: ObjectMisplaced")
+			if !strings.Contains(result.stderr, "the report can't be written whole: Vet's Baseline") {
+				t.Errorf("standard error doesn't say the Baseline was refused:\n%s", result.stderr)
 			}
 		})
 	}

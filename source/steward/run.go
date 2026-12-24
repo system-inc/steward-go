@@ -269,11 +269,17 @@ func Run(project Project, arguments []string, environment Environment) int {
 	if failure := run.changeTree.remove(); failure != nil {
 		fmt.Fprintf(environment.StandardError, "steward %s: the change's copied tree couldn't be removed: %v\n", parsed.word, unwrapPath(failure))
 	}
-	if outcome == report.OutcomePassed && run.reportFailure != nil {
-		outcome = report.OutcomeFailed
+	// A run that would pass fails when its report isn't whole, and notWhole says why. Every step it ran passed, so no
+	// Failure holds it, and End does. A run a step already failed keeps its own outcome and says nothing here.
+	notWhole := ""
+	failNotWhole := func() {
+		if outcome == report.OutcomePassed && run.reportFailure != nil {
+			outcome, notWhole = report.OutcomeFailed, reportNotWhole(run.reportFailure)
+		}
 	}
-	// A verify that printed past its project's budget fails with no Failure, since every step it ran has already ended
-	// as it ended: the one failure of a run that belongs to no step. Standard error says it on every run.
+	failNotWhole()
+	// A verify that printed past its project's budget fails with no Failure either, since every step it ran has already
+	// ended as it ended. Standard error says it on every run.
 	pastBudget := run.printedPastBudget(outcome)
 	if pastBudget != "" {
 		fmt.Fprintf(environment.StandardError, "steward %s: %s\n", parsed.word, pastBudget)
@@ -288,10 +294,8 @@ func Run(project Project, arguments []string, environment Environment) int {
 	if run.integrates != nil && outcome == report.OutcomePassed && run.reportFailure == nil {
 		run.write(*run.integrates)
 	}
-	// The count or the Integration may be what the report couldn't hold, so End says the outcome the exit does.
-	if outcome == report.OutcomePassed && run.reportFailure != nil {
-		outcome = report.OutcomeFailed
-	}
+	// The count or the Integration may be what the report couldn't hold, so End says the outcome the exit does, and why.
+	failNotWhole()
 	end := report.End{Outcome: outcome, Seconds: run.secondsSince(run.started)}
 	switch {
 	case outcome == report.OutcomeRefused || outcome == report.OutcomeNotNow || outcome == report.OutcomeTimedOut:
@@ -303,6 +307,8 @@ func Run(project Project, arguments []string, environment Environment) int {
 		end.Reason = &reason
 	case pastBudget != "":
 		end.Reason = &pastBudget
+	case notWhole != "":
+		end.Reason = &notWhole
 	}
 	run.write(end)
 	if closeFailure := writer.Close(); closeFailure != nil {
@@ -311,9 +317,7 @@ func Run(project Project, arguments []string, environment Environment) int {
 	if closeFailure := closeDestination(); closeFailure != nil {
 		run.noteReportFailure(closeFailure)
 	}
-	if outcome == report.OutcomePassed && run.reportFailure != nil {
-		outcome = report.OutcomeFailed
-	}
+	failNotWhole()
 	// Only a verify that ends Passed, its report whole and its lines within its budget, is kept as green.
 	if outcome == report.OutcomePassed {
 		run.keepVerdict()
@@ -1255,8 +1259,13 @@ func (run *commandRun) noteReportFailure(failure error) {
 	defer run.mutex.Unlock()
 	if run.reportFailure == nil {
 		run.reportFailure = failure
-		fmt.Fprintf(run.environment.StandardError, "steward %s: the report can't be written whole: %v\n", run.invocation.word, failure)
+		fmt.Fprintf(run.environment.StandardError, "steward %s: %s\n", run.invocation.word, reportNotWhole(failure))
 	}
+}
+
+// reportNotWhole says failure, the first object the report couldn't hold, on standard error and as End's reason.
+func reportNotWhole(failure error) string {
+	return fmt.Sprintf("the report can't be written whole: %v", failure)
 }
 
 // secondsSince is the time since a moment, never below zero, since a report refuses negative seconds and
