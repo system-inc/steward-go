@@ -1,6 +1,8 @@
 package steward_test
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -151,6 +153,155 @@ func TestAnIntegrationIsWrittenAfterTheLineCount(t *testing.T) {
 				if count, isCount := object.Object.(report.Count); isCount && count.Value != linesForAPerson(result) {
 					t.Errorf("LinesPrinted is %d, and the run printed %d lines for a person", count.Value, linesForAPerson(result))
 				}
+			}
+		})
+	}
+}
+
+// reportRoom is how many bytes of frames a report on a log takes before its writer refuses every object but End: the
+// 4,194,304 a reader takes, less the 32,168 of the largest End and the 92 of the longest end line, which it keeps back.
+const reportRoom = 4194304 - 32168 - 92
+
+// frameCounter counts the bytes of the frame lines written through it, each written whole.
+type frameCounter struct {
+	bytes.Buffer
+	framed int
+}
+
+func (counter *frameCounter) Write(text []byte) (int, error) {
+	for line := range bytes.Lines(text) {
+		if bytes.HasPrefix(line, []byte("steward-report: ")) {
+			counter.framed += len(line)
+		}
+	}
+	return counter.Buffer.Write(text)
+}
+
+// fillReportTo writes Findings until left bytes of the report's room are left, or a few more, where fillReport leaves none.
+func fillReportTo(stepContext *steward.Context, counter *frameCounter, left int) error {
+	const emptyFinding = `{"type":"Finding","step":"Tests","rule":"Fills","message":""}`
+	for number := 3; ; number++ {
+		room := reportRoom - counter.framed - left
+		header := len(fmt.Sprintf("steward-report: %d 1/1 \n", number))
+		// Whole messages while there is room for two, then shorter ones, so the last is never asked for less than nothing.
+		// base64 writes four characters for each three bytes, or fewer, of the object's text.
+		length := (room-header)/4*3 - len(emptyFinding)
+		last := room <= 5000
+		switch {
+		case room > 12000:
+			length = 4000
+		case !last:
+			length = 2000
+		}
+		if failure := stepContext.Finding(report.Finding{Rule: "Fills", Message: strings.Repeat("a", length)}); failure != nil {
+			return failure
+		}
+		if last {
+			return nil
+		}
+	}
+}
+
+// TestARunWithNoRoomForItsLastObjectsEndsFailed runs a verify that integrates and counts its lines, whose step leaves the
+// report room for neither the count nor the Integration, or for the count alone: the exit is 1 and End says Failed, as
+// the exit does, and why, since every step passed and no Failure says it, with no Integration in the report. With room for
+// both it passes, and End gives no reason.
+func TestARunWithNoRoomForItsLastObjectsEndsFailed(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		name string
+		// left is the room the step leaves, of which its own end takes some 140 bytes, the count 90 and the Integration 170.
+		left int
+		exit int
+		ends []report.ObjectType
+	}{
+		{name: "Neither", left: 200, exit: 1, ends: []report.ObjectType{report.TypeStepEnded, report.TypeEnd}},
+		{name: "TheCountAlone", left: 300, exit: 1, ends: []report.ObjectType{report.TypeStepEnded, report.TypeCount, report.TypeEnd}},
+		{name: "Both", left: 500, ends: []report.ObjectType{report.TypeStepEnded, report.TypeCount, report.TypeIntegration, report.TypeEnd}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			counter := &frameCounter{}
+			project := verifyProject(step(&journal{}, "Tests", report.PhaseTest, func(stepContext *steward.Context) error {
+				if failure := stepContext.Integration(strings.Repeat("ab", 20), "Stamp the version"); failure != nil {
+					return failure
+				}
+				return fillReportTo(stepContext, counter, row.left)
+			}))
+			var standardError bytes.Buffer
+			exit := steward.Run(project, []string{"verify", "--report", "Log"}, steward.Environment{
+				StandardOutput: counter, StandardError: &standardError, WorkingDirectory: t.TempDir(),
+				Variables: map[string]string{"STEWARD_RUN_REASON": "Integrate"}, Now: fakeClock(), CountLines: true,
+			})
+			result := ran{exit: exit, stdout: counter.String(), stderr: standardError.String()}
+			if exit != row.exit {
+				t.Errorf("exited %d, want %d\n%s", exit, row.exit, result.stderr)
+			}
+			objects := readLog(t, result).Objects
+			ends := []report.ObjectType{}
+			for _, object := range objects[max(0, len(objects)-len(row.ends)):] {
+				ends = append(ends, object.Object.Type())
+			}
+			if !slices.Equal(ends, row.ends) {
+				t.Errorf("the report ends with %v, want %v\n%s", ends, row.ends, result.stderr)
+			}
+			outcome := map[int]report.Outcome{0: report.OutcomePassed, 1: report.OutcomeFailed}[row.exit]
+			end, isEnd := objects[len(objects)-1].Object.(report.End)
+			if !isEnd || end.Outcome != outcome {
+				t.Fatalf("the report ends %+v, want %s, as exit %d says", objects[len(objects)-1].Object, outcome, row.exit)
+			}
+			expectNotWholeReason(t, end, result, row.exit != 0, "report refused: ReportTooLarge at object ")
+		})
+	}
+}
+
+// expectNotWholeReason holds that End says the report can't be written whole for failure, in the words standard error says
+// it in, or, where says is false, that it gives no reason.
+func expectNotWholeReason(t *testing.T, end report.End, result ran, says bool, failure string) {
+	t.Helper()
+	switch {
+	case !says && end.Reason != nil:
+		t.Errorf("End gives the reason %q, want none", *end.Reason)
+	case says && end.Reason == nil:
+		t.Errorf("End gives no reason, want one naming %q\n%s", failure, result.stderr)
+	case says && !strings.HasPrefix(*end.Reason, "the report can't be written whole: "+failure):
+		t.Errorf("End's reason is %q, want one naming %q", *end.Reason, failure)
+	case says && !strings.Contains(result.stderr, "steward verify: "+*end.Reason+"\n"):
+		t.Errorf("standard error doesn't say %q:\n%s", *end.Reason, result.stderr)
+	}
+}
+
+// TestAnObjectRefusedAtItsTurnIsEndsReason has a step running alongside another write a second Baseline, which the
+// report refuses only at the step's turn, when the step can't be told. Where every step passed, the run fails with no
+// Failure, and End says why. Where the other step failed, its Failure says why the run did, and End gives no reason.
+func TestAnObjectRefusedAtItsTurnIsEndsReason(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		name   string
+		fails  error
+		report []string
+	}{
+		{name: "EveryStepPassed", report: []string{"Begin Verify", "Started Vet", "Baseline 1", "Ended Vet Passed",
+			"Started Lint", "Ended Lint Passed", "End Failed"}},
+		{name: "AStepFailed", fails: errors.New("a name is shadowed"), report: []string{"Begin Verify", "Started Vet", "Baseline 1", "Ended Vet Passed",
+			"Started Lint", "Failure Lint: a name is shadowed", "Ended Lint Failed", "End Failed"}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			project := verifyProject(alongside(
+				step(&journal{}, "Vet", report.PhaseCheck, func(stepContext *steward.Context) error {
+					return errors.Join(stepContext.Baseline(1), stepContext.Baseline(2))
+				}),
+				step(&journal{}, "Lint", report.PhaseCheck, func(*steward.Context) error { return row.fails }),
+			)...)
+			result := runCommand(t, project, setup{arguments: []string{"verify", "--report", "Log"}})
+			expectExit(t, result, 1)
+			read := readLog(t, result)
+			expectReport(t, read, row.report...)
+			end := read.Objects[len(read.Objects)-1].Object.(report.End)
+			expectNotWholeReason(t, end, result, row.fails == nil, "Vet's Baseline, held for its turn, was refused there: report refused: ObjectMisplaced")
+			if !strings.Contains(result.stderr, "the report can't be written whole: Vet's Baseline") {
+				t.Errorf("standard error doesn't say the Baseline was refused:\n%s", result.stderr)
 			}
 		})
 	}
