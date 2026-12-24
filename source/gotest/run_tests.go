@@ -1092,7 +1092,7 @@ func (stream *invocationStream) racesSaid(account *packageAccount) string {
 
 // rerun is the command that runs one package's tests as invocation ran them, those run selects, or every one when
 // run is empty: with the plan's tags, so the rerun builds the files that hold the test it names, -race for a race run,
-// the pass's -skip for a pass that skips some, and a test job's flags and variables for a job's. A package of a tier's
+// the pass's -skip for a pass that skips some, and a test job's tags, flags and variables for a job's. A package of a tier's
 // run (RunTier) reruns as `steward test <tier> <package>` in place of go's own command.
 func (runner *testsRunner) rerun(invocation *testInvocation, importPath string, run string) string {
 	// A tier's run reruns a package as the steward runs the tier's, `steward test <tier> <package>`, which builds it
@@ -1100,7 +1100,7 @@ func (runner *testsRunner) rerun(invocation *testInvocation, importPath string, 
 	if directory, held := runner.plan.packageDirectories[importPath]; held {
 		return runner.stepContext.TestRerun(directory)
 	}
-	arguments := slices.Concat([]string{"test"}, tagsArguments(runner.plan.Tags))
+	arguments := slices.Concat([]string{"test"}, tagsArguments(goTestTags(runner.plan, invocation.job)))
 	if invocation.job != nil {
 		arguments = append(arguments, invocation.job.Flags...)
 	}

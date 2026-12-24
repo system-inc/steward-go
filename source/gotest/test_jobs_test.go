@@ -65,13 +65,53 @@ func TestJobsRunAfterTheRestWithTheirOwnFlagsAndVariables(t *testing.T) {
 	}
 }
 
+// TestAJobsTagsReachItsGoTestsAlone runs a plan built with one tag, whose job over alpha and manyPackage is built with
+// another: the job's plain go test, manyPackage's listing and each of its shards are handed both as one word, and the
+// plan's own go test its one. No go test is handed them in its environment, which the tests they run would read.
+func TestAJobsTagsReachItsGoTestsAlone(t *testing.T) {
+	t.Parallel()
+	fake := shardFake(t, map[string]string{pinnedRun: "pinned.jsonl", secondRun: "second.jsonl", thirdRun: "third.jsonl"},
+		map[string]fakeAnswer{"": {stream: streamOf(t, "plain.jsonl", alphaPackage)}})
+	result := runPlan(t, Plan{
+		Module:    fixtureModule,
+		Packages:  []string{alphaPackage},
+		Shards:    []ShardRow{manyRow},
+		Cores:     4,
+		Tags:      []string{IntegrationTag},
+		Variables: map[string]string{"GOFLAGS": "-trimpath"},
+		Jobs:      []TestJob{{Name: "ruled", Packages: []string{alphaPackage, manyPackage}, Tags: []string{"every_rule"}}},
+	}, fake)
+	if result.exit != 0 {
+		t.Fatalf("the run exited %d, want 0:\n%s", result.exit, result.stderr)
+	}
+	if len(fake.commands) != 6 {
+		t.Fatalf("the run started %d go tests, want the plan's own, the job's, and manyPackage's listing and three shards",
+			len(fake.commands))
+	}
+	for index, command := range fake.commands {
+		want := "-tags=every_rule,integration"
+		if index == 0 {
+			want = "-tags=integration"
+		}
+		tagged := slices.DeleteFunc(slices.Clone(command.Arguments), func(word string) bool {
+			return !strings.HasPrefix(word, "-tags")
+		})
+		if !slices.Equal(tagged, []string{want}) {
+			t.Errorf("%q was handed the tags %q, want %s once", command.Arguments, tagged, want)
+		}
+		if goFlags := commandVariables(command.Variables)["GOFLAGS"]; goFlags != "-trimpath" {
+			t.Errorf("%q was handed GOFLAGS %q, want the plan's own", command.Arguments, goFlags)
+		}
+	}
+}
+
 // TestARedStopsTheJobsAfterItBeforeTheyStart fails beta before any job, and then in the first job: either way no job
 // after the red starts, side by side or in series, and its units are Skipped. A job's Failure is in its own unit, and
-// its rerun carries the job's flags and sets its variables, as a shell reads them.
+// its rerun carries the job's tags and flags and sets its variables, as a shell reads them.
 func TestARedStopsTheJobsAfterItBeforeTheyStart(t *testing.T) {
 	t.Parallel()
 	jobs := []TestJob{
-		{Name: "under exec", Packages: []string{betaPackage}, Flags: []string{"-exec", "/wrap/run"},
+		{Name: "under exec", Packages: []string{betaPackage}, Tags: []string{"every_rule"}, Flags: []string{"-exec", "/wrap/run"},
 			Variables: map[string]string{"EXTRA_ONLY": "a b"}},
 		{Name: "after", Packages: []string{alphaPackage}},
 	}
@@ -87,7 +127,7 @@ func TestARedStopsTheJobsAfterItBeforeTheyStart(t *testing.T) {
 		}, betaPackage, "go test -run '^TestHalf$' ./beta"},
 		{"a red in a job", []string{alphaPackage}, []string{
 			alphaPackage + " Passed", alphaPackage + " after Skipped", betaPackage + " under exec Failed",
-		}, betaPackage + " under exec", "EXTRA_ONLY='a b' go test -exec /wrap/run -run '^TestHalf$' ./beta"},
+		}, betaPackage + " under exec", "EXTRA_ONLY='a b' go test -tags=every_rule -exec /wrap/run -run '^TestHalf$' ./beta"},
 	} {
 		for _, beside := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s beside %t", given.name, beside), func(t *testing.T) {
@@ -284,7 +324,7 @@ func TestAnUnshardedJobRunsAShardedPackageWhole(t *testing.T) {
 // with a dash, two of one name, one with no package, an empty one or a pattern, a -run that doesn't compile, a -run
 // beside a sharded package, or a unit a pass already names; shards on fewer than no threads; and tags go can't be
 // handed as one word, an empty one, one with a dash, one twice, or a -tags among the plan's flags or a job's, which
-// would replace the plan's own Tags.
+// would replace the plan's own Tags, and a job's tag the plan builds with already.
 func TestJobsThatCantRunAsDeclaredAreRefused(t *testing.T) {
 	t.Parallel()
 	job := func(name string, packages ...string) TestJob { return TestJob{Name: name, Packages: packages} }
@@ -313,9 +353,14 @@ func TestJobsThatCantRunAsDeclaredAreRefused(t *testing.T) {
 			Packages: []string{alphaPackage, manyPackage}, Run: "^TestAlpha$"}}},
 			`runs ` + manyPackage + `, which is sharded, with the -run "^TestAlpha$"`},
 		{"shards on fewer than no threads", Plan{ShardGoMaxProcs: -1}, "GOMAXPROCS -1"},
-		{"a test job's own tags", Plan{Tags: []string{IntegrationTag}, Jobs: []TestJob{{Name: "tagged",
+		{"tags among a test job's flags", Plan{Tags: []string{IntegrationTag}, Jobs: []TestJob{{Name: "tagged",
 			Packages: []string{alphaPackage}, Flags: []string{"-tags", "planted"}}}},
 			`the test job "tagged"'s flags hand go -tags`},
+		{"a test job's tag with a dash", Plan{Jobs: []TestJob{{Name: "tagged", Packages: []string{alphaPackage},
+			Tags: []string{"web-browser"}}}}, `the test job "tagged"'s tag "web-browser" isn't a build tag`},
+		{"a test job's tag the plan builds with", Plan{Tags: []string{IntegrationTag}, Jobs: []TestJob{{Name: "tagged",
+			Packages: []string{alphaPackage}, Tags: []string{IntegrationTag}}}},
+			`the test job "tagged"'s tags name integration, which the plan builds every go test with`},
 		{"tags among the plan's flags", Plan{Flags: []string{"-work", "--tags=planted"}},
 			"the plan's flags hand go --tags=planted"},
 		{"a tag with a dash", Plan{Tags: []string{"web-browser"}}, `the plan's tag "web-browser" isn't a build tag`},

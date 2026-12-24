@@ -50,9 +50,9 @@ func tierTag(tier steward.Tier) string {
 //
 // Each listing costs one `go list` of the plan's packages for Unit, and two for every other tier, the untagged one
 // and the tagged one, and the tagged files' tests are read from the files, building nothing. A step that declares no
-// tier, a plan holding Tags of its own, which the tier decides, and a plan of any tier but Unit holding Races, Shards,
-// Passes, Jobs or First, which each select tests by a -run of their own that would run tests the tier's exact run
-// leaves out, answer an error and run nothing.
+// tier, a plan holding Tags of its own, which the tier decides, a Unit plan's test job built with another tier's tag, and
+// a plan of any tier but Unit holding Races, Shards, Passes, Jobs or First, which each select tests by a -run of their
+// own that would run tests the tier's exact run leaves out, answer an error and run nothing.
 func RunTier(stepContext *steward.Context, plan Plan) (TestsRan, error) {
 	tier := stepContext.Tier()
 	none := TestsRan{Runs: []TestRun{}, Units: []TestUnit{}, written: &atomic.Bool{}, logBound: plan.TestLogBound,
@@ -137,7 +137,8 @@ func tierPlan(plan Plan, tier steward.Tier, selected []tierPackage, named bool) 
 // checkTierPlan refuses a run RunTier can't make as the tier says: a step that declares no tier, a plan with Tags of
 // its own, since the tier decides them, and a plan of a tier with a tag holding Races, Shards, Passes, Jobs or First.
 // Each of those selects tests by a -run of its own, which would run tests of untagged files the tier's exact run leaves
-// out, or leave out the tier's own; no project yet runs a tagged tier under the race detector, so none is carried.
+// out, or leave out the tier's own; no project yet runs a tagged tier under the race detector, so none is carried. The
+// Unit tier's jobs may build with a tag of the project's own, and never with another tier's, whose tests they would run.
 func checkTierPlan(tier steward.Tier, plan Plan) error {
 	switch {
 	case tier.Word() == "":
@@ -146,6 +147,14 @@ func checkTierPlan(tier steward.Tier, plan Plan) error {
 		return fmt.Errorf("gotest: the plan hands RunTier the tags %s, and the %s tier decides its own build's tags",
 			strings.Join(plan.Tags, ","), tier)
 	case tier == steward.TierUnit:
+		for _, job := range plan.Jobs {
+			for _, tag := range job.Tags {
+				if slices.Contains(tierTags, tag) {
+					return fmt.Errorf("gotest: the test job %q builds with the tag %s, another tier's, and the %s tier "+
+						"runs its own files' tests alone", job.Name, tag, tier)
+				}
+			}
+		}
 		return nil
 	case len(plan.Races) > 0, len(plan.Shards) > 0, len(plan.Passes) > 0, len(plan.Jobs) > 0, len(plan.First) > 0:
 		return fmt.Errorf("gotest: the plan of the %s tier holds races, shards, passes, jobs or a first pass, each "+

@@ -490,6 +490,9 @@ func TestAPlanTheCommandCantCarryRunsNothing(t *testing.T) {
 		{"a test job's flags", func(plan *Plan) {
 			plan.Jobs = []TestJob{{Name: "under exec", Packages: []string{betaPackage}, Flags: []string{"-exec", "/wrap/run"}}}
 		}, 1, `the test job "under exec" hands go test the flags -exec /wrap/run`},
+		{"a test job's tags", func(plan *Plan) {
+			plan.Jobs = []TestJob{{Name: "ruled", Packages: []string{betaPackage}, Tags: []string{"every_rule"}}}
+		}, 1, `the test job "ruled" builds with the tags every_rule`},
 		{"a test job's variables", func(plan *Plan) {
 			plan.Jobs = []TestJob{{Name: "seen", Packages: []string{betaPackage},
 				Variables: map[string]string{"EXTRA_ONLY": "1"}}}

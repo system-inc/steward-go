@@ -38,6 +38,11 @@ type TestJob struct {
 	Run string
 	// Race runs the job's go tests under -race, its sharded packages' listings and shards among them.
 	Race bool
+	// Tags are build tags the job's go tests are built with beside the plan's own Tags, all in the one -tags word go
+	// takes, so a job alone runs the test files behind a tag no other go test of the plan builds. Handed as an argument
+	// and never in `GOFLAGS`, which a test reads and every go it starts obeys, they reach the job's go tests alone: a
+	// sharded package's listing and shards among them, and its Failures' reruns.
+	Tags []string
 	// Flags are flags the job's go test gets after the plan's own and before its -race and -run, such as
 	// `-exec <wrapper>`, and its Failures' reruns carry them.
 	Flags []string
@@ -129,7 +134,7 @@ func jobPasses(plan Plan) [][]testJob {
 	passes := [][]testJob{}
 	for index := range plan.Jobs {
 		job := &plan.Jobs[index]
-		arguments := slices.Concat([]string{"test", "-json"}, planFlags(plan), job.Flags)
+		arguments := slices.Concat([]string{"test", "-json"}, planFlags(plan, job))
 		if job.Race {
 			arguments = append(arguments, "-race")
 		}

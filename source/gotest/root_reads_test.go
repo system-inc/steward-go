@@ -474,6 +474,33 @@ func TestOnlyAFolderGoNamesIsRemoved(t *testing.T) {
 	}
 }
 
+// TestAPackageOnlyAJobsTagBuildsIsPlacedByIt has go list place packages only when it is handed the plan's tag and the
+// tag of each job, once each however many jobs share it, as go lists a package whose every file is behind a tag: the
+// job's package is checked and named, rather than leaving the run's packages unchecked.
+func TestAPackageOnlyAJobsTagBuildsIsPlacedByIt(t *testing.T) {
+	t.Parallel()
+	logs := rootLogsOf(t, func([]string, string) string { return "stat ..\n" })
+	passing := logs.fake.answer
+	logs.fake.answer = func(arguments []string) fakeAnswer {
+		if arguments[0] == "list" && !slices.Contains(arguments, "-tags=every_rule,integration") {
+			return fakeAnswer{standardError: "build constraints exclude all Go files\n", exit: 1}
+		}
+		return passing(arguments)
+	}
+	result := logs.run(t, Plan{Packages: []string{betaPackage}, Tags: []string{IntegrationTag}, Jobs: []TestJob{
+		{Name: "ruled", Packages: []string{alphaPackage}, Tags: []string{"every_rule"}},
+		{Name: "ruled race", Packages: []string{alphaPackage}, Tags: []string{"every_rule"}, Race: true},
+	}}, planOptions{})
+	named := []string{}
+	for _, finding := range result.findings() {
+		named = append(named, strings.SplitN(finding.Message, "'s tests", 2)[0])
+	}
+	slices.Sort(named)
+	if result.exit != 0 || !slices.Equal(named, []string{alphaPackage, betaPackage}) {
+		t.Errorf("exit %d naming %q, want alpha and beta:\n%s", result.exit, named, result.output)
+	}
+}
+
 // TestAPackageThatCantBePlacedIsSaidAndNotJudged has go list fail once the tests passed: the run passes, saying why no
 // package was checked.
 func TestAPackageThatCantBePlacedIsSaidAndNotJudged(t *testing.T) {

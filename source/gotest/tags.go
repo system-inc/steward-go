@@ -61,6 +61,24 @@ func tagsArguments(tags []string) []string {
 	return []string{"-tags=" + strings.Join(slices.Sorted(slices.Values(tags)), ",")}
 }
 
+// goTestTags are the tags one go test of the plan is built with: the plan's, and beside them job's own for a go test of
+// a test job, nil for any other. They are one list, since go takes one -tags and a second replaces the first.
+func goTestTags(plan Plan, job *TestJob) []string {
+	if job == nil {
+		return plan.Tags
+	}
+	return slices.Concat(plan.Tags, job.Tags)
+}
+
+// everyTag is each tag any go test of the plan is built with, the plan's and its jobs', once.
+func everyTag(plan Plan) []string {
+	tags := slices.Clone(plan.Tags)
+	for _, job := range plan.Jobs {
+		tags = append(tags, job.Tags...)
+	}
+	return slices.Compact(slices.Sorted(slices.Values(tags)))
+}
+
 // checkTags refuses tags go can't be handed as one word: an empty tag, one holding what no build tag holds, such as a
 // dash, a comma or a space, and one given twice. whose names whose tags they are, as a refusal says it.
 func checkTags(tags []string, whose string) error {
@@ -80,8 +98,8 @@ func checkTags(tags []string, whose string) error {
 	return nil
 }
 
-// checkPlanTags refuses a plan whose tags go can't be handed (checkTags), or whose own flags or a test job's hand go
-// tags of their own (checkFlagsHoldNoTags).
+// checkPlanTags refuses a plan whose tags or a test job's go can't be handed (checkTags), a job's tag the plan builds
+// with already, and flags of the plan's or a job's that hand go tags of their own (checkFlagsHoldNoTags).
 func checkPlanTags(plan Plan) error {
 	if tagsError := checkTags(plan.Tags, "the plan's"); tagsError != nil {
 		return tagsError
@@ -90,7 +108,16 @@ func checkPlanTags(plan Plan) error {
 		return flagsError
 	}
 	for _, job := range plan.Jobs {
-		if flagsError := checkFlagsHoldNoTags(job.Flags, fmt.Sprintf("the test job %q's", job.Name)); flagsError != nil {
+		whose := fmt.Sprintf("the test job %q's", job.Name)
+		if tagsError := checkTags(job.Tags, whose); tagsError != nil {
+			return tagsError
+		}
+		for _, tag := range job.Tags {
+			if slices.Contains(plan.Tags, tag) {
+				return fmt.Errorf("gotest: %s tags name %s, which the plan builds every go test with", whose, tag)
+			}
+		}
+		if flagsError := checkFlagsHoldNoTags(job.Flags, whose); flagsError != nil {
 			return flagsError
 		}
 	}
