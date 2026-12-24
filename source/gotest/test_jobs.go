@@ -41,7 +41,8 @@ type TestJob struct {
 	// Tags are build tags the job's go tests are built with beside the plan's own Tags, all in the one -tags word go
 	// takes, so a job alone runs the test files behind a tag no other go test of the plan builds. Handed as an argument
 	// and never in `GOFLAGS`, which a test reads and every go it starts obeys, they reach the job's go tests alone: a
-	// sharded package's listing and shards among them, and its Failures' reruns.
+	// sharded package's listing and shards among them, and its Failures' reruns. Importers and Readers never see a
+	// plan's jobs, so a project that narrows a run by its change names these tags in the scope's Plan too.
 	Tags []string
 	// Flags are flags the job's go test gets after the plan's own and before its -race and -run, such as
 	// `-exec <wrapper>`, and its Failures' reruns carry them.

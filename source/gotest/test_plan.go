@@ -109,9 +109,10 @@ type Plan struct {
 	// Tags are the build tags every go test of the plan is built with (tags.go). A tier's step leaves them empty and
 	// runs its plan through RunTier, which builds each tier with its own tag, and refuses Tags of the plan's. Each go
 	// test is handed them as one word, `-tags=<tag>,<tag>`, sorted, after its timeout and count and before Flags: the
-	// plain run, the race runs, each pass, each test job, with the job's own Tags in the word and before its own flags, a sharded package's listing and each of its shards, and each Failure's rerun, so a person's rerun
-	// builds the test it names. A -tags among Flags or a job's Flags is refused, since a second -tags replaces the first,
-	// and so are Tags under a TestCommand, which carries -race and -run alone. Empty builds with no tag.
+	// plain run, the race runs, each pass, each test job, with the job's own Tags in the word and before its own flags,
+	// a sharded package's listing and each of its shards, and each Failure's rerun, so a person's rerun builds the test
+	// it names. A -tags among Flags or a job's Flags is refused, since a second -tags replaces the first, and so are
+	// Tags under a TestCommand, which carries -race and -run alone. Empty builds with no tag.
 	Tags []string
 	// Flags are any other flags every go test gets, after the plan's own and before the packages, such as -work.
 	Flags []string

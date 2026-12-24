@@ -38,8 +38,9 @@ func Changed(stepContext *steward.Context) steward.ChangedPaths {
 type Scope struct {
 	// Plan is the modules whose packages are listed, and the flags and environment each go list runs with, as
 	// ListPackages reads them: empty Modules is every module judged, GOOS among Variables chooses the platform, and Tags
-	// the tags, so a tier's test file is listed with its package when the tier's tag is among them. Its Packages and
-	// VetTags aren't read.
+	// the tags, so a tier's test file is listed with its package when the tier's tag is among them. A test job's own
+	// Tags belong here too, since nothing here reads a test plan's jobs: left out, a change that only the job's tagged
+	// test files read doesn't select their package. Its Packages and VetTags aren't read.
 	Plan ModulesPlan
 	// Reads name the paths a package reads that none of its file lists hold, such as its tests' testdata, so a change
 	// to one reaches that package rather than making the selection whole.
