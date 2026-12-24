@@ -440,8 +440,9 @@ type packagePlace struct {
 	root      string
 }
 
-// packagePlaces is each of importPaths' place, asked of go list with the plan's own environment and tags, so a relative
-// path in a log is read from where its test ran. None asks nothing.
+// packagePlaces is each of importPaths' place, asked of go list with the plan's own environment and every tag
+// of the plan and its jobs, so a relative path in a log is read from where its test ran, a package only a job's tag
+// builds among them. None asks nothing.
 func (runner *testsRunner) packagePlaces(importPaths []string) (map[string]packagePlace, error) {
 	if len(importPaths) == 0 {
 		return nil, nil
@@ -450,7 +451,7 @@ func (runner *testsRunner) packagePlaces(importPaths []string) (map[string]packa
 	result, failure := runner.stepContext.RunTool(steward.Tool{
 		Name:           "go",
 		UnderTest:      true,
-		Arguments:      slices.Concat([]string{"list", "-json=ImportPath,Dir,Module"}, tagsArguments(runner.plan.Tags), importPaths),
+		Arguments:      slices.Concat([]string{"list", "-json=ImportPath,Dir,Module"}, tagsArguments(everyTag(runner.plan)), importPaths),
 		Directory:      runner.plan.Directory,
 		StandardOutput: &listing,
 		Variables:      runner.plan.Variables,

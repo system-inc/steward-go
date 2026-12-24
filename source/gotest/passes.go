@@ -105,7 +105,7 @@ func checkPasses(plan Plan) error {
 // orderedPassJobs are one ordered pass's jobs: each named test alone in a job of its own, so with Beside they run side
 // by side, then its packages in one go test with its -run and -skip. Each job's name opens with the pass's.
 func orderedPassJobs(plan Plan, pass Pass) []testJob {
-	flags := slices.Concat([]string{"test", "-json"}, planFlags(plan))
+	flags := slices.Concat([]string{"test", "-json"}, planFlags(plan, nil))
 	jobs := []testJob{}
 	for _, test := range pass.Tests {
 		jobs = append(jobs, testJob{name: pass.Name + " " + test.String(), invocations: []testInvocation{{

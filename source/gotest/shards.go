@@ -403,8 +403,9 @@ func shardIndexes(indexes []int) string {
 }
 
 // planFlags are the flags every go test of the plan gets after its subcommand: its timeout, its count, its tags as one
-// word (tagsArguments), and its own. Every go test the plan runs starts from these, so its tags reach each one.
-func planFlags(plan Plan) []string {
+// word (goTestTags), and its own, then a test job's own flags for a go test of job's, nil for any other. Every go test
+// the plan runs starts from these, so its tags reach each one.
+func planFlags(plan Plan, job *TestJob) []string {
 	flags := []string{}
 	if plan.Timeout > 0 {
 		flags = append(flags, "-timeout", durationWritten(plan.Timeout))
@@ -412,8 +413,12 @@ func planFlags(plan Plan) []string {
 	if plan.CountOnce {
 		flags = append(flags, "-count=1")
 	}
-	flags = append(flags, tagsArguments(plan.Tags)...)
-	return append(flags, plan.Flags...)
+	flags = append(flags, tagsArguments(goTestTags(plan, job))...)
+	flags = append(flags, plan.Flags...)
+	if job != nil {
+		flags = append(flags, job.Flags...)
+	}
+	return flags
 }
 
 // durationWritten is a duration as a person writes it, which time.ParseDuration reads back as the same duration:
@@ -481,18 +486,15 @@ func shardGoMaxProcs(plan Plan, shards int) int {
 // runShardedJob lists a sharded package's top-level tests, deals them, and runs every shard side by side under the
 // run's one stop, or one after another through the plan's go-test command, the listing and a shard of tests the
 // command can't carry (uncarriedShards) on the account's own go, then reads the package's one unit from them all and
-// proves they ran its listing exactly once. A test job's listing and shards get the plan's flags, then the job's, then
-// -race, and the job's variables over the plan's, as its plain go test does.
+// proves they ran its listing exactly once. A test job's listing and shards get the plan's flags and tags, the job's
+// tags among them, then the job's flags, then -race, and the job's variables over the plan's, as its plain go test does.
 func (runner *testsRunner) runShardedJob(job testJob) {
 	sharded := job.sharded
 	if runner.isStopped() {
 		return
 	}
 	plan := runner.plan
-	flags := planFlags(plan)
-	if sharded.job != nil {
-		flags = append(flags, sharded.job.Flags...)
-	}
+	flags := planFlags(plan, sharded.job)
 	if sharded.race {
 		flags = append(flags, "-race")
 	}

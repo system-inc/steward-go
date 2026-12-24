@@ -132,12 +132,15 @@ func checkTestCommand(stepContext *steward.Context, plan Plan) error {
 				"alone", pass.Name, pass.Skip)
 		}
 	}
-	// A job's flags and variables are what make it the job, so one the command would run without them is refused
+	// A job's tags, flags and variables are what make it the job, so one the command would run without them is refused
 	// rather than run as another test, as the plan's own Flags are.
 	for _, job := range plan.Jobs {
 		switch {
 		case job.Uncarried:
-			// Its go tests run on the account's own go, which carries every flag and variable.
+			// Its go tests run on the account's own go, which carries every tag, flag and variable.
+		case len(job.Tags) > 0:
+			return fmt.Errorf("gotest: the test job %q builds with the tags %s, and a runner's go-test command carries "+
+				"-race and -run alone", job.Name, strings.Join(slices.Sorted(slices.Values(job.Tags)), ","))
 		case len(job.Flags) > 0:
 			return fmt.Errorf("gotest: the test job %q hands go test the flags %s, and a runner's go-test command "+
 				"carries -race and -run alone", job.Name, strings.Join(job.Flags, " "))

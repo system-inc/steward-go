@@ -108,11 +108,11 @@ type Plan struct {
 	CountOnce bool
 	// Tags are the build tags every go test of the plan is built with (tags.go). A tier's step leaves them empty and
 	// runs its plan through RunTier, which builds each tier with its own tag, and refuses Tags of the plan's. Each go
-	// test is handed them as one word, `-tags=<tag>,<tag>`, sorted,
-	// after its timeout and count and before Flags: the plain run, the race runs, each pass, each test job before the
-	// job's own flags, a sharded package's listing and each of its shards, and each Failure's rerun, so a person's rerun
-	// builds the test it names. A -tags among Flags or a job's Flags is refused, since a second -tags replaces the first,
-	// and so are Tags under a TestCommand, which carries -race and -run alone. Empty builds with no tag.
+	// test is handed them as one word, `-tags=<tag>,<tag>`, sorted, after its timeout and count and before Flags: the
+	// plain run, the race runs, each pass, each test job, with the job's own Tags in the word and before its own flags,
+	// a sharded package's listing and each of its shards, and each Failure's rerun, so a person's rerun builds the test
+	// it names. A -tags among Flags or a job's Flags is refused, since a second -tags replaces the first, and so are
+	// Tags under a TestCommand, which carries -race and -run alone. Empty builds with no tag.
 	Tags []string
 	// Flags are any other flags every go test gets, after the plan's own and before the packages, such as -work.
 	Flags []string
@@ -137,8 +137,8 @@ type Plan struct {
 	// read as go test's own, so units, counts, Failures and budgets read as without it, and every go test runs one
 	// after another, shards among them, since the runner runs one at a time. The runner's own flags and environment
 	// rule its go, so Timeout, CountOnce, Variables, Unset and a shard's thread count reach only the account's own go;
-	// a plan that asks what the command can't carry, a Directory, Tags, Flags, a pass's Skip, the Flags or Variables of a
-	// test job not marked Uncarried, a TestLogBound, or tests it can't carry that can't be told apart from the rest, is
+	// a plan that asks what the command can't carry, a Directory, Tags, Flags, a pass's Skip, the Tags, Flags or Variables
+	// of a test job not marked Uncarried, a TestLogBound, or tests it can't carry that can't be told apart from the rest, is
 	// refused, and so is a program or an end that can't be used (checkTestCommand). An Uncarried job runs on the
 	// account's own go. Nil runs every go test on the account's own go.
 	TestCommand *TestCommand
@@ -320,7 +320,7 @@ func testPasses(plan Plan) ([][]testJob, error) {
 // tierJobs are a tier's run's go tests (Plan.tierRuns), one job each, in one pass: each go test its packages under
 // the plan's flags and the run naming the tier's tests in them.
 func tierJobs(plan Plan) []testJob {
-	flags := slices.Concat([]string{"test", "-json"}, planFlags(plan))
+	flags := slices.Concat([]string{"test", "-json"}, planFlags(plan, nil))
 	jobs := []testJob{}
 	for index, each := range plan.tierRuns {
 		jobs = append(jobs, testJob{name: fmt.Sprintf("tier %d", index+1), invocations: []testInvocation{{
@@ -338,7 +338,7 @@ func tierJobs(plan Plan) []testJob {
 // with a run each in a go test of its own, one after another in one job. Each job's name opens with prefix, so a stop
 // names the pass it was in.
 func passJobs(plan Plan, prefix string, packages []string, races []RaceToken) []testJob {
-	flags := slices.Concat([]string{"test", "-json"}, planFlags(plan))
+	flags := slices.Concat([]string{"test", "-json"}, planFlags(plan, nil))
 	jobs := []testJob{}
 	plain, sharded := []string{}, []testJob{}
 	for _, importPath := range packages {

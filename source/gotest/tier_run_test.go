@@ -351,7 +351,8 @@ func TestDefinedTestsAreWhatGoTestRuns(t *testing.T) {
 }
 
 // TestRunTierRefusesAPlanItCantRunAsTheTierSays answers an error and runs nothing for a step with no tier, a plan with
-// tags of its own, and a tagged tier's plan holding what selects tests by a -run of its own.
+// tags of its own, a Unit plan's job built with another tier's tag, and a tagged tier's plan holding what
+// selects tests by a -run of its own.
 func TestRunTierRefusesAPlanItCantRunAsTheTierSays(t *testing.T) {
 	t.Parallel()
 	for _, row := range []struct {
@@ -361,6 +362,8 @@ func TestRunTierRefusesAPlanItCantRunAsTheTierSays(t *testing.T) {
 	}{
 		{tier: "", plan: Plan{}, says: "the step declares none"},
 		{tier: steward.TierUnit, plan: Plan{Tags: []string{IntegrationTag}}, says: "the Unit tier decides its own build's tags"},
+		{tier: steward.TierUnit, plan: Plan{Jobs: []TestJob{{Name: "ruled", Tags: []string{"every_rule", DeployedTag}}}},
+			says: `the test job "ruled" builds with the tag deployed, another tier's`},
 		{tier: steward.TierIntegration, plan: Plan{Races: []RaceToken{{Package: "x"}}}, says: "the plan of the Integration tier holds races"},
 		{tier: steward.TierWebBrowser, plan: Plan{First: []string{"x"}}, says: "the plan of the WebBrowser tier holds races"},
 	} {
@@ -369,8 +372,9 @@ func TestRunTierRefusesAPlanItCantRunAsTheTierSays(t *testing.T) {
 			t.Errorf("%s with %+v answered %v, want %q", row.tier, row.plan, failure, row.says)
 		}
 	}
-	if failure := checkTierPlan(steward.TierUnit, Plan{Races: []RaceToken{{Package: "x"}}}); failure != nil {
-		t.Errorf("the Unit tier refused races: %v", failure)
+	if failure := checkTierPlan(steward.TierUnit, Plan{Races: []RaceToken{{Package: "x"}},
+		Jobs: []TestJob{{Name: "ruled", Tags: []string{"every_rule"}}}}); failure != nil {
+		t.Errorf("the Unit tier refused races or a job's own tag: %v", failure)
 	}
 }
 
